@@ -5,6 +5,8 @@ import { logWarning } from './logging.js';
 import { getChannelsTool } from './tools/get-channels.js';
 import { getChannelTool } from './tools/get-channel.js';
 import { getThreadTool } from './tools/get-thread.js';
+import { listFilesTool } from './tools/list-files.js';
+import { scanChannelTool } from './tools/scan-channel.js';
 import { postMessageTool } from './tools/post-message.js';
 import { replyToThreadTool } from './tools/reply-to-thread.js';
 import { updateMessageTool } from './tools/update-message.js';
@@ -98,6 +100,8 @@ const ALL_TOOLS: ToolDefinition[] = [
   { factory: getChannelsTool, groups: ['readonly', 'write'] },
   { factory: getChannelTool, groups: ['readonly', 'write'] },
   { factory: getThreadTool, groups: ['readonly', 'write'] },
+  { factory: listFilesTool, groups: ['readonly', 'write'] },
+  { factory: scanChannelTool, groups: ['readonly', 'write'] },
   { factory: downloadFileTool, groups: ['readonly', 'write'] },
   { factory: getDmsTool, groups: ['readonly', 'write'] },
   { factory: getDmTool, groups: ['readonly', 'write'] },

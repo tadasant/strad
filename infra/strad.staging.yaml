@@ -80,7 +80,7 @@
 # call with an auth error naming no cause.
 #
 # The allow-lists below are derived from each upstream's own tool-group
-# definitions, so the counts stay honest: slack 8/14 · tailscale 7/15 ·
+# definitions, so the counts stay honest: slack 10/16 · tailscale 7/15 ·
 # monarch 10/24 · gmail 5/10/11 · google-docs 4/13/14 · google-calendar 4/7 ·
 # 1Password 5/9 · telegram 5/6 · bill-spend 4/5 · digitalocean 19/29 ·
 # hetzner 14/28.
@@ -409,10 +409,13 @@ servers:
     enabled: false
 
   # ---------------------------------------------------------------------------
-  # Slack — 13 tools full, 7 read-only. ONE container, ONE path, TWO slugs.
+  # Slack — 16 tools full, 10 read-only. ONE container, ONE path, TWO slugs.
   #
-  # Nine of the thirteen are upstream's; four are the fork's DM surface
-  # (`slack_send_dm`, `slack_get_dm`, `slack_get_dms`, `slack_find_user`). Those
+  # Nine of the sixteen are upstream's; four are the fork's DM surface
+  # (`slack_send_dm`, `slack_get_dm`, `slack_get_dms`, `slack_find_user`), one is
+  # `slack_events_status`, and two reach past a channel's first page and into
+  # threads (`slack_list_files`, `slack_scan_channel` — `files:read` and the
+  # history scopes, both already held). The DM
   # four need OAuth scopes the channel tools never asked for — `im:write`,
   # `im:read` and `users:read`, plus `users:read.email` to address someone by
   # email and `mpim:read` for group DMs. A scope the installed token lacks fails
@@ -441,6 +444,11 @@ servers:
         - slack_get_channel
         - slack_get_thread
         - slack_download_file
+        # The reads that reach what the newest page of a channel does not:
+        # files wherever they were posted, thread replies included, and a
+        # bounded text scan over history and threads. Both only read.
+        - slack_list_files
+        - slack_scan_channel
         # The DM reads. `slack_get_dm` resolves an EXISTING conversation rather
         # than calling conversations.open, so nothing here creates anything.
         #

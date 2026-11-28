@@ -236,12 +236,14 @@ async function registeredNames(groups) {
   return tools.map((t) => t.name).sort();
 }
 
-test('the fork renames and drops no upstream tool, and adds exactly the DM four and the events status tool', async () => {
+test('the fork renames and drops no upstream tool, and adds exactly the DM four, the events status tool and the history pair', async () => {
   // Read from createRegisterTools rather than a hand-written list, so a tool
   // dropped from ALL_TOOLS in src/tools.ts fails here too. Every caller of the
   // published package addresses these names — upstream's nine are untouched, and
   // the four the fork ADDS are the DM surface (test/dm.test.ts covers them), plus
-  // slack_events_status, the MCP Events feed's state (test/events.test.ts).
+  // slack_events_status, the MCP Events feed's state (test/events.test.ts), plus
+  // slack_list_files and slack_scan_channel, the reads that reach past the first
+  // page and into threads (test/history-files.test.ts).
   assert.deepEqual(await registeredNames(['readonly', 'write']), [
     'slack_download_file',
     'slack_events_status',
@@ -251,16 +253,18 @@ test('the fork renames and drops no upstream tool, and adds exactly the DM four 
     'slack_get_dm',
     'slack_get_dms',
     'slack_get_thread',
+    'slack_list_files',
     'slack_post_message',
     'slack_react_to_message',
     'slack_reply_to_thread',
+    'slack_scan_channel',
     'slack_send_dm',
     'slack_update_message',
     'slack_upload_snippet',
   ]);
 });
 
-test('the readonly group is exactly the eight tools slack-readonly allows', async () => {
+test('the readonly group is exactly the ten tools slack-readonly allows', async () => {
   // infra/strad.staging.yaml and strad.config.example.yaml both carve the
   // `slack-readonly` slug's `tools: allow` list out of this group. An allow-list
   // is exhaustive, so a tool moving between groups narrows that slug in silence.
@@ -273,6 +277,8 @@ test('the readonly group is exactly the eight tools slack-readonly allows', asyn
     'slack_get_dm',
     'slack_get_dms',
     'slack_get_thread',
+    'slack_list_files',
+    'slack_scan_channel',
   ]);
 });
 

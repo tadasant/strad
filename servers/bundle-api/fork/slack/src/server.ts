@@ -11,7 +11,16 @@ import {
 import type { DownloadLinkConfig } from './tools/download-file.js';
 import type { OpenDmResult } from './slack-client/lib/open-dm.js';
 import type { SlackFileStream } from './slack-client/lib/download-file.js';
-import type { Channel, DmList, Message, SlackFile, User, UserSearch } from './types.js';
+import type { ListFilesOptions } from './slack-client/lib/list-files.js';
+import type {
+  Channel,
+  DmList,
+  FileList,
+  Message,
+  SlackFile,
+  User,
+  UserSearch,
+} from './types.js';
 
 /**
  * Slack API client interface
@@ -87,6 +96,12 @@ export interface ISlackClient {
    * Get file metadata from Slack
    */
   getFileInfo(fileId: string): Promise<SlackFile>;
+
+  /**
+   * List files, optionally in one conversation (`files.list`). Sees files in
+   * thread replies, which `getMessages` does not.
+   */
+  listFiles(options?: ListFilesOptions): Promise<FileList>;
 
   /**
    * Open a file from Slack for streaming (requires authenticated URL).
@@ -223,6 +238,11 @@ export class SlackClient implements ISlackClient {
   async getFileInfo(fileId: string): Promise<SlackFile> {
     const { getFileInfo } = await import('./slack-client/lib/get-file-info.js');
     return getFileInfo(this.baseUrl, this.headers, fileId);
+  }
+
+  async listFiles(options?: ListFilesOptions): Promise<FileList> {
+    const { listFiles } = await import('./slack-client/lib/list-files.js');
+    return listFiles(this.baseUrl, this.headers, options);
   }
 
   async openFile(fileUrl: string): Promise<SlackFileStream> {

@@ -1014,7 +1014,7 @@ describe('events over MCP', () => {
     ).rejects.toMatchObject({ code: -32023, message: expect.stringContaining('SLACK_APP_TOKEN') });
 
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(14);
+    expect(tools).toHaveLength(16);
     expect(tools.map((t) => t.name)).toContain('slack_events_status');
     expect(tools.map((t) => t.name)).toContain('slack_post_message');
 
