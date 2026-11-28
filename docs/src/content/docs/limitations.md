@@ -1874,11 +1874,15 @@ produces the bug, and never mention the tilde. The fork rewrites those
 descriptions and appends a warning to the tool result when the text that was
 just sent contains a construct Slack will render differently.
 
-The fork also **adds four tools** upstream does not have — `slack_send_dm`,
-`slack_get_dm`, `slack_get_dms` and `slack_find_user`. Upstream can post to a
+The fork also **adds seven tools** upstream does not have. Four are the DM
+surface — `slack_send_dm`, `slack_get_dm`, `slack_get_dms` and
+`slack_find_user`. Upstream can post to a
 channel and to a thread and cannot address a person at all, and Slack's own DM
 flow is two calls an agent should not have to know about. The OAuth scopes they
 need are [#59](#59-a-dm-needs-slack-scopes-the-channel-tools-never-asked-for).
+The other three are `slack_events_status` for the events feed, and `slack_list_files` and
+`slack_scan_channel`, which reach files and replies inside threads
+([#175](#175-slack-has-no-search-here-only-a-bounded-scan)).
 
 **Cost:** a fork has no upstream to diff against, so a re-vendor that pastes
 `experimental/slack/shared/src` over `fork/slack/src` reverts the fix and nothing
@@ -1887,7 +1891,7 @@ drift test; this has neither, by construction. What stands in for one is
 `fork/slack/test/mrkdwn.test.ts` and `fork/slack/test/dm.test.ts`,
 run on every PR by `ci.yml`'s `servers (bundle-api)` leg. They fail if a write tool stops
 leading with the tilde rule, if the registered set is no longer exactly the
-thirteen expected names, or if the server starts rewriting a caller's text.
+sixteen expected names, or if the server starts rewriting a caller's text.
 
 **The warning is after the fact.** It cannot stop the bad message — nothing
 errors, so there is no send to refuse — and it is heuristic: deliberately lenient
@@ -5301,3 +5305,26 @@ in this repo, read-only, against Google's API reference.
   runtime is not served until a deploy puts its variables on the bundle.
 
 See `HACKS.md` #174.
+
+---
+
+### 175. Slack has no search here, only a bounded scan
+
+The Slack mount holds a bot token, and Slack's search methods need a user token.
+So there is no `search.messages`. What there is instead:
+
+- **`slack_get_channel` pages back** with `cursor`, `oldest` and `latest`. A
+  page is top-level messages only. Each thread parent says how many replies it
+  has and how to open them.
+- **`slack_list_files` finds files wherever they were posted**, thread replies
+  included, and names the thread each one is in. When `files.list` leaves out
+  which message a file is on, it asks `files.info`, for up to 25 files per call.
+- **`slack_scan_channel` is a scan, not search.** It reads up to 2,000
+  top-level messages and opens up to 200 threads per call, and matches a plain
+  substring. Every result says what it covered and which threads it skipped,
+  so "no match" only means "not in what was read".
+- **Slack rate-limits thread reads.** On the first rate limit the scan stops
+  opening threads and lists the ones it skipped. A failed history page ends
+  the scan with what it found so far and a cursor to retry from.
+
+See `HACKS.md` #175.

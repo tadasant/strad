@@ -101,6 +101,45 @@ export interface SlackFile {
   thumb_720?: string;
   thumb_800?: string;
   thumb_1024?: string;
+  /** The uploader. */
+  user?: string;
+  /** Upload time, Unix seconds. */
+  created?: number;
+  /**
+   * Where the file was shared, by conversation id. `files.info` and
+   * `files.list` both carry it for conversations the token can see, and it is
+   * the only place a file says which MESSAGE it is attached to — including a
+   * thread reply, which `conversations.history` never returns.
+   */
+  shares?: {
+    public?: Record<string, FileShare[]>;
+    private?: Record<string, FileShare[]>;
+  };
+  /** Conversation ids the file is shared into, by kind. */
+  channels?: string[];
+  groups?: string[];
+  ims?: string[];
+}
+
+/** One message a file is attached to, as `shares` reports it. */
+export interface FileShare {
+  /** The message the file is attached to. */
+  ts: string;
+  /** Set, and different from `ts`, when that message is a thread reply. */
+  thread_ts?: string;
+  /** Set when that message is itself a thread parent. */
+  reply_count?: number;
+  latest_reply?: string;
+  channel_name?: string;
+  share_user_id?: string;
+}
+
+/** One page of `files.list`. Slack pages this method by number, not cursor. */
+export interface FileList {
+  files: SlackFile[];
+  page: number;
+  pages: number;
+  total: number;
 }
 
 export interface Block {

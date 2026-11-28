@@ -2603,6 +2603,8 @@ channel and to a thread and cannot address a person at all, and Slack's DM flow
 is two calls (`conversations.open` for the `D…` channel, then the ordinary
 `chat.postMessage`) — which is a dance an agent should not have to know. The
 scopes those calls need are #59.
+It also adds `slack_events_status`, and `slack_list_files` and
+`slack_scan_channel`, which reach files and replies inside threads (#175).
 
 **Why.** Two other vendored trees carry the same divergence risk (#15, #19, #45),
 and the rule everywhere else is that fixes go upstream and get re-vendored. This
@@ -2621,9 +2623,9 @@ nothing to say so. What stands in for the drift test is
 `servers/bundle-api/fork/slack/test/mrkdwn.test.ts`, run by `ci.yml`'s
 `servers (bundle-api)` leg: it asserts that every write tool leads with the tilde rule,
 that none of them still says "Supports Slack markdown formatting", that the
-registered tool set is exactly the expected thirteen names, and that the bytes
+registered tool set is exactly the expected sixteen names, and that the bytes
 handed to `chat.postMessage` are the bytes the caller passed. `test/dm.test.ts`
-pins the DM tools' behaviour and asserts the read-only tier is exactly its seven
+pins the DM tools' behaviour and asserts the read-only tier is exactly its ten
 names. A revert fails those. A revert that also deletes the tests does
 not — the same hole `check-tool-policy` has (#46), and the same answer: the test
 file is the artifact under review.
@@ -8872,3 +8874,44 @@ through the same console Connect flow as the other Google slugs.
   bundle. google-sheets has that loader; this server does not yet.
 
 **Undo.** Delete the tree and its loader if Google ships a server of its own.
+
+## 175. Slack has no search here, only a bounded scan, because the token is a bot's
+
+**What.** The slack fork reaches content past a channel's newest page three
+ways: `slack_get_channel` pages back (`cursor`, `oldest`, `latest`),
+`slack_list_files` lists files through `files.list` wherever they were posted,
+thread replies included, and `slack_scan_channel` reads history page by page,
+opens each thread it passes, and matches a plain substring against message
+text, file names and link previews. There is no `search.messages` or
+`search.files` tool.
+
+**Why.** `conversations.history` returns top-level messages only. A file
+attached to a thread reply is in none of its pages. An agent that read the
+newest 100 posts told two people a set of documents had never been shared; they
+had been, as a file in a thread reply weeks earlier. Slack's search methods
+would answer that directly, but they need a USER token (`search:read`), and
+the mount holds a bot token. A bot token cannot call them at all.
+
+**What it costs.**
+
+- **A scan is not search.** It reads at most 2,000 top-level messages and 200
+  threads per call, newest first, and a match is only "found in what was read".
+  Every result says what it covered, where it stopped, and which threads it
+  did not open, so "no match" cannot pass for "never said".
+- **Rate limits.** One call per 200 messages and at least one per thread.
+  Slack rate-limits `conversations.replies`. On the first rate-limited thread
+  read the scan stops opening threads and lists the ones it skipped. A failed
+  history page ends the scan with what it found so far and a cursor to retry
+  from.
+- **`files.list` sometimes omits `shares`**, the field that names the message a
+  file is attached to. The tool falls back to `files.info` for at most 25 files
+  per call and says when a file came back without its message.
+- **Only conversations the bot is a member of.** Both new tools see what the
+  bot sees, the same as every other read here.
+
+No new scope: `files:read`, `channels:history` and `groups:history` were in
+the last enumeration of the token's scopes (#59).
+
+**Undo.** If the mount is ever given a user token with `search:read`, add the
+search tools beside the scan rather than in place of it, since the scan needs
+no user identity.

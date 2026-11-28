@@ -6,6 +6,7 @@ import type {
   Channel,
   DirectMessage,
   DmList,
+  FileList,
   Message,
   SlackFile,
   User,
@@ -19,6 +20,7 @@ interface MockData {
   threads?: Record<string, Message[]>; // threadTs -> messages
   users?: User[];
   dms?: DirectMessage[]; // DM conversations, and the userId -> D… mapping
+  files?: SlackFile[]; // files.list, newest first
   [key: string]: unknown;
 }
 
@@ -217,6 +219,22 @@ export function createIntegrationMockSlackClient(
         size: 1024,
         url_private: `https://files.slack.com/files-pri/mock/${fileId}`,
         url_private_download: `https://files.slack.com/files-pri/mock/${fileId}/download`,
+      };
+    },
+
+    async listFiles(options?: { channel?: string; count?: number; page?: number }): Promise<FileList> {
+      const all = (mockData.files ?? []).filter(
+        (f) =>
+          !options?.channel ||
+          [...(f.channels ?? []), ...(f.groups ?? []), ...(f.ims ?? [])].includes(options.channel)
+      );
+      const count = options?.count ?? 50;
+      const page = options?.page ?? 1;
+      return {
+        files: all.slice((page - 1) * count, page * count),
+        page,
+        pages: Math.max(1, Math.ceil(all.length / count)),
+        total: all.length,
       };
     },
 

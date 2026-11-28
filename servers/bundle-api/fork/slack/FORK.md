@@ -12,10 +12,11 @@ v0.0.7. At that commit the vendored copy was byte-identical to upstream.
 
 ## Why it is forked
 
-Four reasons, in the order they arrived: the message format upstream describes
+Five reasons, in the order they arrived: the message format upstream describes
 wrongly, the conversation type upstream cannot address at all, the file
-download upstream reports as a success the caller cannot use, and the feed of
-new messages upstream does not have.
+download upstream reports as a success the caller cannot use, the feed of
+new messages upstream does not have, and the history and thread content
+upstream cannot reach past one page.
 
 ### 1. mrkdwn is not Markdown
 
@@ -302,9 +303,60 @@ No existing tool changed.
 | `src/tools/events-status.ts` | **New.** `slack_events_status`, read-only. |
 | `src/server.ts`, `src/tools.ts`, `src/index.ts` | One ingest per process, threaded to the status tool and the handlers; `close()` flushes the buffer. |
 
-Fourteen tools, eight of them read-only. `test/events.test.ts` pins the event id,
+`test/events.test.ts` pins the event id,
 what is dropped, the cursor, backfill across a restart, the inviting mention, the lease handover, and
 the unconfigured mount.
+
+### 5. Upstream reads one page, and never a thread reply
+
+Upstream's `slack_get_channel` reads the newest page of `conversations.history`,
+at most 100 messages, and says "increase message_limit" when there is more.
+That page holds TOP-LEVEL messages only. A thread reply is not in it, and
+neither is a file attached to a thread reply. An agent asked whether some
+documents had been shared read the newest page, found nothing, and said they had
+never been posted. They had been, weeks earlier, as a file in a thread reply.
+Seven of the eighteen files in that channel were reachable only from inside a
+thread. Nothing errored: the tool answered truthfully about the one page it read
+and said nothing about what it had not.
+
+So the delta is reach and signposting together:
+
+| File | Change |
+| --- | --- |
+| `src/tools/get-channel.ts` | `cursor`, `oldest`, `latest`. Every page prints `next_cursor` when older messages exist and says that replies and their files are not in it. Each thread parent gets a `🧵 Thread:` line with its reply count and the `thread_ts` to open. |
+| `src/tools/get-thread.ts` | `cursor`, for a thread longer than 200 replies. The description says replies and their files are read here. |
+| `src/tools/list-files.ts` | **New.** `slack_list_files`: `files.list` by channel, user, `ts_from`/`ts_to`, types, page. Per file: name, title, type, size, uploader, time, permalink, and every message it is attached to from `shares`. For a thread reply that includes the `thread_ts`. Falls back to `files.info` (at most 25 per call) when `files.list` omits `shares`. |
+| `src/tools/scan-channel.ts` | **New.** `slack_scan_channel`: a bounded substring scan over history AND the replies of each thread it passes, with a coverage report on every answer. |
+| `src/tools/time-bounds.ts` | **New.** One parser for every time bound: a Slack ts, Unix seconds or an ISO date. A malformed bound is refused, because Slack answers one with an empty page. |
+| `src/slack-client/lib/list-files.ts` | **New.** `files.list`, carrying Slack's `needed` scope into its error. |
+| `src/server.ts`, `src/types.ts`, `src/tools.ts`, the mock | The interface, `shares`, the registration. |
+
+`test/history-files.test.ts` pins it.
+
+#### No search, on purpose
+
+`search.messages` and `search.files` need a user token with `search:read`. This
+mount holds a bot token, which cannot call them. So there is no search tool, and
+nothing is dressed up as one. `slack_scan_channel` is a scan and says so, in its
+name, its description and its result. It reads at most 2,000 top-level messages
+and opens at most 200 threads per call. Every answer reports what span it
+covered, whether it reached the start, which threads it did not open and why. A
+"no match" therefore comes with the limits of what was read. On the first
+rate-limited thread read it stops opening threads and lists the rest; any other
+failed thread is named and skipped, and a failed history page ends the scan
+with what it found so far and the cursor to retry from. `HACKS.md` #175.
+
+#### Scopes
+
+`files.list` and `files.info` need `files:read`. `conversations.history` and
+`.replies` need `channels:history` and `groups:history`. All three were in the
+token's last measured scope set (see the DM section above), and the live mount
+already serves `slack_download_file` (`files.info`) and thread reads. No scope
+change.
+
+All sixteen tools are read-only apart from upstream's five writes and
+`slack_send_dm`. The two new tools are in the read-only group, and
+`slack-readonly` allows them.
 
 ## Re-vendoring
 

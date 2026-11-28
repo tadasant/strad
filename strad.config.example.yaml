@@ -760,6 +760,11 @@ servers:
         - slack_get_channel
         - slack_get_thread
         - slack_download_file
+        # The reads that reach what the newest page of a channel does not:
+        # files wherever they were posted, thread replies included, and a
+        # bounded text scan over history and threads. Both only read.
+        - slack_list_files
+        - slack_scan_channel
         # The DM reads. `slack_get_dm` resolves an EXISTING conversation rather
         # than calling conversations.open, so nothing here creates anything.
         # Sending one is `slack_send_dm`, which this tier deliberately withholds.
