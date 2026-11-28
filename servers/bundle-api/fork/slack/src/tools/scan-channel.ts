@@ -13,9 +13,13 @@ const PARAM_DESCRIPTIONS = {
   channel_id: 'The conversation to scan (e.g., "C1234567890", or a "D…" DM id).',
   query:
     'Text to look for, matched case-insensitively as a plain substring (no wildcards, no operators) ' +
-    'against message text, attached file names and titles, and link-preview titles and text.',
-  oldest: 'Only scan messages posted at or after this time. ' + TIME_BOUND_FORMS,
-  latest: 'Only scan messages posted at or before this time. ' + TIME_BOUND_FORMS,
+    'against message text, attached file names and titles, and link-preview titles and text. ' +
+    'A mention is stored as <@U…>, so a person\'s name does not match their mentions — search their user ID.',
+  oldest:
+    'Only scan top-level messages posted at or after this time. A thread whose parent is in range ' +
+    'has all its replies scanned, whenever they were posted. ' +
+    TIME_BOUND_FORMS,
+  latest: 'Only scan top-level messages posted at or before this time. ' + TIME_BOUND_FORMS,
   cursor:
     'Continue an earlier scan further back: pass the next_cursor it printed, with the same ' +
     'channel_id, oldest and latest.',
@@ -43,14 +47,14 @@ Slack's real search (search.messages) needs a user token, and this server holds 
 
 **Because it is a scan, the result always says how much it read:** the time span covered, whether it reached the start of the history, how many threads it opened, and which threads it did not open. A query that does not match is only "not found in what was scanned". If the coverage says it stopped early, continue with next_cursor or narrow oldest/latest before concluding something was never said.
 
-**Returns:** each match with its ts, its thread_ts when it is a reply, the sender, the matching excerpt and any file ids; then the coverage report.
+**Returns:** each match with its ts, its thread_ts when it is a reply, the sender, the matching excerpt and the id of any file whose name matched; then the coverage report.
 
 **Use cases:**
 - "Did anyone mention X in this channel?" when the answer may be inside a thread
 - Find the thread a topic was discussed in, then open it with slack_get_thread
 - For files specifically, slack_list_files is faster and covers the whole history at once
 
-**Cost:** one Slack call per 200 top-level messages and one or more per thread opened. Slack rate-limits these calls; when it pushes back, the scan stops opening threads and says which ones it skipped.`;
+**Cost:** one Slack call per 200 top-level messages and one or more per thread opened. Slack rate-limits these calls; when it pushes back, the scan stops opening threads and says which ones it skipped. A failed history page ends the scan early but keeps every match found so far.`;
 
 interface Match {
   msg: Message;
@@ -59,16 +63,21 @@ interface Match {
 }
 
 /** Where `needle` occurs in a message, or an empty list. */
+/** Slack escapes exactly these three in message text. */
+export function decodeEntities(text: string): string {
+  return text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
 export function matchMessage(msg: Message, needle: string): string[] {
   const where: string[] = [];
-  if (msg.text?.toLowerCase().includes(needle)) where.push('text');
+  if (msg.text && decodeEntities(msg.text).toLowerCase().includes(needle)) where.push('text');
   for (const f of msg.files ?? []) {
     if (`${f.name ?? ''}\n${f.title ?? ''}`.toLowerCase().includes(needle)) {
       where.push(`file ${f.name || f.title} (id: ${f.id})`);
     }
   }
   for (const a of msg.attachments ?? []) {
-    const hay = [a.title, a.text, a.pretext, a.fallback].filter(Boolean).join('\n').toLowerCase();
+    const hay = decodeEntities([a.title, a.text, a.pretext, a.fallback].filter(Boolean).join('\n')).toLowerCase();
     if (hay.includes(needle)) {
       where.push('link preview');
       break;
@@ -97,9 +106,24 @@ export interface ScanResult {
   threadsOpened: number;
   repliesScanned: number;
   threadsPartlyRead: string[];
+  /** Over max_threads, or include_thread_replies was false. */
   threadsNotOpened: string[];
+  /** Left unread after Slack rate-limited a thread read. */
+  threadsRateLimited: string[];
   threadError?: string;
+  /** Threads whose read failed for a reason other than a rate limit. */
+  threadsFailed: Array<{ ts: string; error: string }>;
+  /** Set when a history page failed: everything before it is still reported. */
+  historyError?: string;
 }
+
+/** Slack's 429 surfaces as an HTTP status in the error text, or as `ratelimited`. */
+export function isRateLimit(message: string): boolean {
+  return /\b429\b|ratelimited|rate.?limit/i.test(message);
+}
+
+/** Consecutive empty pages that still claim more, before the scan stops following them. */
+const MAX_EMPTY_PAGES = 3;
 
 export async function scanChannel(
   client: ISlackClient,
@@ -118,19 +142,33 @@ export async function scanChannel(
     repliesScanned: 0,
     threadsPartlyRead: [],
     threadsNotOpened: [],
+    threadsRateLimited: [],
+    threadsFailed: [],
   };
   const seen = new Set<string>();
   const threads: string[] = [];
 
   let cursor = args.cursor;
+  let emptyPages = 0;
   while (result.scanned < args.max_messages) {
-    const page = await client.getMessages(args.channel_id, {
-      // Ask for exactly what is left, so the cursor never skips a half-read page.
-      limit: Math.min(PAGE, args.max_messages - result.scanned),
-      cursor,
-      oldest,
-      latest,
-    });
+    let page;
+    try {
+      page = await client.getMessages(args.channel_id, {
+        // Ask for exactly what is left, so the cursor never skips a half-read page.
+        limit: Math.min(PAGE, args.max_messages - result.scanned),
+        cursor,
+        oldest,
+        latest,
+        // A bound is "at or after" / "at or before": the message AT a ts a
+        // caller names is in range, not silently excluded.
+        inclusive: oldest || latest ? true : undefined,
+      });
+    } catch (error) {
+      // Keep what was read. The cursor of the page that failed is the resume point.
+      result.historyError = error instanceof Error ? error.message : String(error);
+      result.nextCursor = cursor;
+      break;
+    }
     for (const msg of page.messages) {
       result.scanned++;
       seen.add(msg.ts);
@@ -143,7 +181,7 @@ export async function scanChannel(
       }
       if (isThreadParent(msg)) threads.push(msg.ts);
     }
-    if (!page.hasMore || !page.nextCursor || page.messages.length === 0) {
+    if (!page.hasMore || !page.nextCursor) {
       result.historyExhausted = !page.hasMore;
       // Either the end, or "more" with no cursor — which `latest` reaches instead.
       result.nextCursor = undefined;
@@ -151,6 +189,10 @@ export async function scanChannel(
     }
     cursor = page.nextCursor;
     result.nextCursor = cursor;
+    // Slack can answer an empty page that still has a cursor. Follow a few, then
+    // stop and hand the cursor back rather than loop on it.
+    emptyPages = page.messages.length === 0 ? emptyPages + 1 : 0;
+    if (emptyPages >= MAX_EMPTY_PAGES) break;
   }
 
   result.threadsFound = threads.length;
@@ -160,20 +202,24 @@ export async function scanChannel(
   }
 
   for (const [i, threadTs] of threads.entries()) {
-    if (i >= args.max_threads || result.threadError) {
+    if (result.threadError) {
+      result.threadsRateLimited.push(threadTs);
+      continue;
+    }
+    if (i >= args.max_threads) {
       result.threadsNotOpened.push(threadTs);
       continue;
     }
+    let read = 0;
     try {
       let threadCursor: string | undefined;
-      let read = 0;
       for (;;) {
         const page = await client.getThread(args.channel_id, threadTs, {
           limit: PAGE,
           cursor: threadCursor,
         });
         for (const reply of page.messages) {
-          // The parent heads the page; a broadcast reply was already read from history.
+          // The parent heads every page; a broadcast reply was already read from history.
           if (reply.ts === threadTs || seen.has(reply.ts)) continue;
           seen.add(reply.ts);
           read++;
@@ -190,10 +236,16 @@ export async function scanChannel(
       }
       result.threadsOpened++;
     } catch (error) {
-      // Most likely a rate limit. Stop opening threads rather than hammer Slack,
-      // and say exactly which ones went unread.
-      result.threadError = error instanceof Error ? error.message : String(error);
-      result.threadsNotOpened.push(threadTs);
+      const message = error instanceof Error ? error.message : String(error);
+      if (isRateLimit(message)) {
+        // Stop opening threads rather than hammer Slack, and say which went unread.
+        result.threadError = message;
+        result.threadsRateLimited.push(threadTs);
+      } else {
+        // One bad thread (a deleted parent, say) is not a reason to skip the rest.
+        result.threadsFailed.push({ ts: threadTs, error: message });
+      }
+      if (read > 0) result.threadsPartlyRead.push(threadTs);
     }
   }
 
@@ -211,7 +263,7 @@ export function formatScan(args: z.infer<typeof ScanChannelSchema>, r: ScanResul
       const sender = m.msg.user || m.msg.bot_id || 'unknown';
       const place = m.inThread ? `reply in thread ${m.inThread}` : 'top-level';
       out += `**${sender}** (${tsToIso(m.msg.ts)}) — ${place} — matched in ${m.where.join(', ')}\n`;
-      if (m.msg.text) out += `> ${excerpt(m.msg.text, needle)}\n`;
+      if (m.msg.text) out += `> ${excerpt(decodeEntities(m.msg.text), needle)}\n`;
       out += `ts: ${m.msg.ts}`;
       if (m.inThread) out += ` · open with slack_get_thread (thread_ts: ${m.inThread})`;
       out += '\n\n';
@@ -224,12 +276,19 @@ export function formatScan(args: z.infer<typeof ScanChannelSchema>, r: ScanResul
   } else {
     out += `- Top-level messages: ${r.scanned}, from ${tsToIso(r.oldestTs!)} to ${tsToIso(r.newestTs!)}.\n`;
   }
-  if (r.historyExhausted) {
+  if (r.historyError) {
+    out += `- History read FAILED partway (${r.historyError}); older messages were NOT scanned.`;
+    out += r.nextCursor
+      ? ` next_cursor: ${r.nextCursor} — pass it as cursor to retry from there.\n`
+      : ' Re-run the scan to retry.\n';
+  } else if (r.historyExhausted) {
     out += `- Reached the ${args.oldest ? 'start of the requested range' : 'start of the channel history'}.\n`;
   } else if (r.nextCursor) {
-    out += `- Stopped at max_messages; older messages were NOT scanned. next_cursor: ${r.nextCursor} — pass it as cursor to continue.\n`;
+    out += `- Stopped before the start; older messages were NOT scanned. next_cursor: ${r.nextCursor} — pass it as cursor to continue.\n`;
   } else if (r.oldestTs) {
-    out += `- Stopped before the start of the history; pass latest: "${r.oldestTs}" to continue further back.\n`;
+    out += `- Stopped before the start of the history; pass latest: "${r.oldestTs}" to continue further back (that message repeats).\n`;
+  } else {
+    out += `- Slack reported more history but returned no cursor; re-run with a narrower oldest/latest.\n`;
   }
   if (!args.include_thread_replies) {
     out += `- Threads: ${r.threadsFound} in range, NONE opened (include_thread_replies is false).\n`;
@@ -237,13 +296,22 @@ export function formatScan(args: z.infer<typeof ScanChannelSchema>, r: ScanResul
     out += `- Threads: ${r.threadsOpened} of ${r.threadsFound} opened, ${r.repliesScanned} replies read.\n`;
   }
   if (r.threadsPartlyRead.length) {
-    out += `- Partly read (over ${MAX_REPLIES_PER_THREAD} replies): ${r.threadsPartlyRead.join(', ')}.\n`;
+    out += `- Partly read (over ${MAX_REPLIES_PER_THREAD} replies, or the read failed partway): ${r.threadsPartlyRead.join(', ')}.\n`;
   }
+  const list = (ts: string[]) =>
+    ts.slice(0, 20).join(', ') + (ts.length > 20 ? ` and ${ts.length - 20} more` : '');
+  const reopen = 'Open them with slack_get_thread, or re-run with a narrower oldest/latest.';
   if (r.threadsNotOpened.length && args.include_thread_replies) {
-    const shown = r.threadsNotOpened.slice(0, 20).join(', ');
-    const more = r.threadsNotOpened.length > 20 ? ` and ${r.threadsNotOpened.length - 20} more` : '';
-    const why = r.threadError ? `Slack refused a thread read (${r.threadError})` : 'over max_threads';
-    out += `- NOT opened (${why}): ${shown}${more}. Open them with slack_get_thread, or re-run with a narrower oldest/latest.\n`;
+    out += `- NOT opened (over max_threads): ${list(r.threadsNotOpened)}. ${reopen}\n`;
+  }
+  if (r.threadsRateLimited.length) {
+    out += `- NOT read (Slack rate-limited a thread read: ${r.threadError}): ${list(r.threadsRateLimited)}. ${reopen}\n`;
+  }
+  for (const f of r.threadsFailed.slice(0, 20)) {
+    out += `- Thread ${f.ts} could not be read: ${f.error}\n`;
+  }
+  if (r.threadsFailed.length > 20) {
+    out += `- …and ${r.threadsFailed.length - 20} more threads could not be read.\n`;
   }
   return out;
 }

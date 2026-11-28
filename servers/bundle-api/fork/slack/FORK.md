@@ -342,8 +342,9 @@ name, its description and its result. It reads at most 2,000 top-level messages
 and opens at most 200 threads per call. Every answer reports what span it
 covered, whether it reached the start, which threads it did not open and why. A
 "no match" therefore comes with the limits of what was read. On the first
-refused thread read, usually a rate limit, it stops opening threads and lists
-the rest. `HACKS.md` #175.
+rate-limited thread read it stops opening threads and lists the rest; any other
+failed thread is named and skipped, and a failed history page ends the scan
+with what it found so far and the cursor to retry from. `HACKS.md` #175.
 
 #### Scopes
 

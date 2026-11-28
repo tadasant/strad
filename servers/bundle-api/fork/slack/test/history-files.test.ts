@@ -80,6 +80,10 @@ test('a time bound accepts a Slack ts, Unix seconds, or an ISO date — and refu
   // was posted then". Refusing is the only honest answer.
   assert.throws(() => parseTimeBound('last week', 'oldest'), /oldest "last week" is not a time/);
   assert.throws(() => parseTimeBound('2026-13-45', 'latest'), /latest/);
+  // Date.parse would roll this over to 2026-03-02.
+  assert.throws(() => parseTimeBound('2026-02-30', 'latest'), /latest/);
+  // No offset is UTC, never the server's zone.
+  assert.equal(parseTimeBound('2026-10-07T15:00:00', 'latest'), String(Date.UTC(2026, 9, 7, 15) / 1000));
 });
 
 // ---------------------------------------------------------------------------
@@ -109,6 +113,7 @@ test('slack_get_channel forwards cursor, oldest and latest, and prints the next 
     cursor: 'cHJldg==',
     oldest: String(Date.UTC(2026, 9, 7) / 1000),
     latest: '1795500000.000000',
+    inclusive: true,
   });
   assert.match(text, /next_cursor: bmV4dA== — pass it as cursor/);
   assert.match(text, /reaches back to ts 1794000000\.000100/);
@@ -281,7 +286,8 @@ test('slack_list_files converts bounds and types into files.list parameters', as
     count: 10,
     page: 2,
   });
-  assert.match(text, /This covers thread replies too/);
+  assert.match(text, /That includes files on thread replies/);
+  assert.match(text, /a document shared as a link/);
 });
 
 test('a file files.list returns without `shares` is looked up with files.info, a bounded number of times', async () => {
@@ -299,7 +305,8 @@ test('a file files.list returns without `shares` is looked up with files.info, a
   assert.equal(calls.filter((c) => c.name === 'getFileInfo').length, MAX_SHARE_LOOKUPS);
   assert.match(text, /f0\.txt[\s\S]*thread reply ts 1793200000\.000900 in thread 1793100000\.000100/);
   assert.match(text, /shared in C0TESTCHAN1 — Slack did not say which message; it may be in a thread/);
-  assert.match(text, /2 file\(s\) above came without their message location/);
+  // 24 looked up and still unlocated, plus the 2 past the cap.
+  assert.match(text, /26 file\(s\) above came without the message they are on/);
   assert.match(text, /pass page: 2 for the next \(older\) page/);
 });
 
@@ -428,8 +435,86 @@ test('a refused thread read stops the scan from opening more, and names what it 
   assert.ok(!isError, 'a partial scan is still an answer');
   assert.equal(calls.filter((c) => c.name === 'getThread').length, 1);
   assert.match(text, /Threads: 0 of 2 opened/);
-  assert.match(text, /NOT opened \(Slack refused a thread read \(Failed to fetch thread: 429/);
+  assert.match(text, /NOT read \(Slack rate-limited a thread read: Failed to fetch thread: 429/);
   assert.match(text, /1793000002\.000100, 1793000001\.000100/);
+});
+
+test('a thread error that is not a rate limit skips that thread and reads the rest', async () => {
+  const parents = ['1793000002.000100', '1793000001.000100'].map((ts) =>
+    msg(ts, 'p', { thread_ts: ts, reply_count: 1 })
+  );
+  const { client } = scanFixture({
+    getMessages: () => ({ messages: parents, hasMore: false }),
+    getThread: (_c: string, ts: string) => {
+      if (ts === '1793000002.000100') throw new Error('Slack API error on conversations.replies: thread_not_found');
+      return { messages: [msg(ts, 'p'), msg('1793000001.000200', 'the needle', { thread_ts: ts })], hasMore: false };
+    },
+  });
+  const { text } = await call(scanChannelTool(null as any, () => client), { channel_id: CHANNEL, query: 'needle' });
+  assert.match(text, /1 match\(es\)/);
+  assert.match(text, /Threads: 1 of 2 opened/);
+  assert.match(text, /Thread 1793000002\.000100 could not be read: .*thread_not_found/);
+  assert.doesNotMatch(text, /rate-limited/);
+});
+
+test('a history page that fails partway keeps every match so far, and the cursor to retry from', async () => {
+  const { client } = scanFixture({
+    getMessages: (_c: string, opts: any) => {
+      if (opts.cursor === 'page2') throw new Error('Failed to fetch messages: 429 Too Many Requests');
+      return { messages: [msg('1795000000.000100', 'the needle')], hasMore: true, nextCursor: 'page2' };
+    },
+  });
+  const { text, isError } = await call(scanChannelTool(null as any, () => client), {
+    channel_id: CHANNEL,
+    query: 'needle',
+  });
+  assert.ok(!isError, 'a partial scan is still an answer');
+  assert.match(text, /1 match\(es\)/);
+  assert.match(text, /History read FAILED partway \(Failed to fetch messages: 429.*next_cursor: page2/);
+});
+
+test('an empty page that still claims more is followed, not mistaken for the end', async () => {
+  const { client, calls } = scanFixture({
+    getMessages: (_c: string, opts: any) =>
+      opts.cursor
+        ? { messages: [msg('1794000000.000100', 'the needle')], hasMore: false }
+        : { messages: [], hasMore: true, nextCursor: 'next' },
+  });
+  const { text } = await call(scanChannelTool(null as any, () => client), { channel_id: CHANNEL, query: 'needle' });
+  assert.equal(calls.filter((c) => c.name === 'getMessages').length, 2);
+  assert.match(text, /1 match\(es\)/);
+  assert.match(text, /Reached the start of the channel history/);
+});
+
+test('a scan with bounds asks Slack for inclusive bounds, and matches across Slack\'s HTML escaping', async () => {
+  const { client, calls } = scanFixture({
+    getMessages: () => ({ messages: [msg('1794000000.000100', 'Q&amp;A notes')], hasMore: false }),
+  });
+  const { text } = await call(scanChannelTool(null as any, () => client), {
+    channel_id: CHANNEL,
+    query: 'q&a',
+    oldest: '1794000000.000100',
+  });
+  assert.equal((calls[0].args[1] as any).inclusive, true);
+  assert.match(text, /1 match\(es\)/);
+  assert.match(text, /> Q&A notes/);
+  assert.match(text, /start of the requested range/);
+});
+
+test('a thread read across pages skips the parent each page repeats', async () => {
+  const { client } = scanFixture({
+    getThread: (_c: string, _ts: string, opts: any) =>
+      opts.cursor
+        ? { messages: [PARENT, msg('1793200000.000400', 'needle two', { thread_ts: PARENT.ts })], hasMore: false }
+        : {
+            messages: [PARENT, msg('1793200000.000200', 'needle one', { thread_ts: PARENT.ts })],
+            hasMore: true,
+            nextCursor: 'more',
+          },
+  });
+  const { text } = await call(scanChannelTool(null as any, () => client), { channel_id: CHANNEL, query: 'needle' });
+  assert.match(text, /2 match\(es\)/);
+  assert.match(text, /Threads: 1 of 1 opened, 2 replies read/);
 });
 
 test('a reply also sent to the channel is reported once, not twice', async () => {

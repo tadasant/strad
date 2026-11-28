@@ -47,6 +47,8 @@ export interface ISlackClient {
       cursor?: string;
       oldest?: string;
       latest?: string;
+      /** Include a message whose ts equals oldest or latest. Slack's default is false. */
+      inclusive?: boolean;
     }
   ): Promise<{
     messages: Message[];
@@ -187,6 +189,8 @@ export class SlackClient implements ISlackClient {
       cursor?: string;
       oldest?: string;
       latest?: string;
+      /** Include a message whose ts equals oldest or latest. Slack's default is false. */
+      inclusive?: boolean;
     }
   ): Promise<{
     messages: Message[];

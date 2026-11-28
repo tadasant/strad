@@ -1,10 +1,12 @@
 import type { Message } from '../../types.js';
+import { slackApiError } from './slack-error.js';
 
 interface ConversationsHistoryResponse {
   ok: boolean;
   messages?: Message[];
   has_more?: boolean;
   error?: string;
+  needed?: string;
   response_metadata?: {
     next_cursor?: string;
   };
@@ -60,7 +62,7 @@ export async function getMessages(
   const data = (await response.json()) as ConversationsHistoryResponse;
 
   if (!data.ok) {
-    throw new Error(`Slack API error: ${data.error}`);
+    throw slackApiError('conversations.history', data);
   }
 
   return {

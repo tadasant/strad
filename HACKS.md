@@ -2625,7 +2625,7 @@ nothing to say so. What stands in for the drift test is
 that none of them still says "Supports Slack markdown formatting", that the
 registered tool set is exactly the expected sixteen names, and that the bytes
 handed to `chat.postMessage` are the bytes the caller passed. `test/dm.test.ts`
-pins the DM tools' behaviour and asserts the read-only tier is exactly its seven
+pins the DM tools' behaviour and asserts the read-only tier is exactly its ten
 names. A revert fails those. A revert that also deletes the tests does
 not — the same hole `check-tool-policy` has (#46), and the same answer: the test
 file is the artifact under review.
@@ -8899,8 +8899,10 @@ the mount holds a bot token. A bot token cannot call them at all.
   Every result says what it covered, where it stopped, and which threads it
   did not open, so "no match" cannot pass for "never said".
 - **Rate limits.** One call per 200 messages and at least one per thread.
-  Slack rate-limits `conversations.replies`. On the first refused thread read
-  the scan stops opening threads and lists the ones it skipped.
+  Slack rate-limits `conversations.replies`. On the first rate-limited thread
+  read the scan stops opening threads and lists the ones it skipped. A failed
+  history page ends the scan with what it found so far and a cursor to retry
+  from.
 - **`files.list` sometimes omits `shares`**, the field that names the message a
   file is attached to. The tool falls back to `files.info` for at most 25 files
   per call and says when a file came back without its message.

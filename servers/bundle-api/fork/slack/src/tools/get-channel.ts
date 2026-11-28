@@ -133,6 +133,8 @@ export function getChannelTool(server: Server, clientFactory: ClientFactory) {
             cursor: parsed.cursor,
             oldest,
             latest,
+            // "at or after" / "at or before": the message AT a named ts is in range.
+            inclusive: oldest || latest ? true : undefined,
           });
 
           const paged = Boolean(parsed.cursor || oldest || latest);
@@ -164,9 +166,11 @@ export function getChannelTool(server: Server, clientFactory: ClientFactory) {
                 `_Older messages exist (this page reaches back to ts ${oldestShown}). ` +
                 `next_cursor: ${nextCursor} — pass it as cursor to read the next older page._\n`;
             } else if (hasMore) {
-              output += `_Older messages exist: pass latest: "${oldestShown}" to read back from here._\n`;
+              output += `_Older messages exist: pass latest: "${oldestShown}" to read back from here (that message repeats)._\n`;
             } else {
-              output += `_No older messages${oldest ? ' in this range' : ''}: this is the start of the history._\n`;
+              output += oldest
+                ? '_No older messages in this range: this is the start of the requested range._\n'
+                : '_No older messages: this is the start of the history._\n';
             }
             output +=
               '_Thread replies, and files attached to them, are not in this list — see the 🧵 lines, slack_list_files and slack_scan_channel._\n';

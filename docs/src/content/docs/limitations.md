@@ -1874,12 +1874,13 @@ produces the bug, and never mention the tilde. The fork rewrites those
 descriptions and appends a warning to the tool result when the text that was
 just sent contains a construct Slack will render differently.
 
-The fork also **adds four tools** upstream does not have — `slack_send_dm`,
-`slack_get_dm`, `slack_get_dms` and `slack_find_user`. Upstream can post to a
+The fork also **adds seven tools** upstream does not have. Four are the DM
+surface — `slack_send_dm`, `slack_get_dm`, `slack_get_dms` and
+`slack_find_user`. Upstream can post to a
 channel and to a thread and cannot address a person at all, and Slack's own DM
 flow is two calls an agent should not have to know about. The OAuth scopes they
 need are [#59](#59-a-dm-needs-slack-scopes-the-channel-tools-never-asked-for).
-It adds `slack_events_status` for the events feed, and `slack_list_files` and
+The other three are `slack_events_status` for the events feed, and `slack_list_files` and
 `slack_scan_channel`, which reach files and replies inside threads
 ([#175](#175-slack-has-no-search-here-only-a-bounded-scan)).
 
@@ -5322,7 +5323,8 @@ So there is no `search.messages`. What there is instead:
   top-level messages and opens up to 200 threads per call, and matches a plain
   substring. Every result says what it covered and which threads it skipped,
   so "no match" only means "not in what was read".
-- **Slack rate-limits thread reads.** On the first refusal the scan stops
-  opening threads and lists the ones it skipped.
+- **Slack rate-limits thread reads.** On the first rate limit the scan stops
+  opening threads and lists the ones it skipped. A failed history page ends
+  the scan with what it found so far and a cursor to retry from.
 
 See `HACKS.md` #175.

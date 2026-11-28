@@ -8,6 +8,8 @@ export const FILE_TYPES = ['all', 'spaces', 'snippets', 'images', 'gdocs', 'zips
 
 /** files.info lookups per call when `files.list` omits `shares`. Bounded so one call stays cheap. */
 export const MAX_SHARE_LOOKUPS = 25;
+/** The default page is the lookup cap, so a default call can locate every file on it. */
+const DEFAULT_COUNT = MAX_SHARE_LOOKUPS;
 
 const PARAM_DESCRIPTIONS = {
   channel_id:
@@ -19,7 +21,7 @@ const PARAM_DESCRIPTIONS = {
   types:
     'Only these kinds of file. "all" (default), "spaces" (posts), "snippets", "images", "gdocs", ' +
     '"zips", "pdfs". A document such as a .docx or .xlsx is only matched by "all".',
-  count: 'Files per page. Default: 50. Maximum: 100.',
+  count: 'Files per page. Default: 25. Maximum: 100. Above 25, some files may come back without the message they are on.',
   page: 'Page number, starting at 1. The result says how many pages there are.',
 } as const;
 
@@ -29,7 +31,7 @@ export const ListFilesSchema = z.object({
   ts_from: z.string().min(1).optional().describe(PARAM_DESCRIPTIONS.ts_from),
   ts_to: z.string().min(1).optional().describe(PARAM_DESCRIPTIONS.ts_to),
   types: z.array(z.enum(FILE_TYPES)).min(1).optional().describe(PARAM_DESCRIPTIONS.types),
-  count: z.number().int().min(1).max(100).default(50).describe(PARAM_DESCRIPTIONS.count),
+  count: z.number().int().min(1).max(100).default(DEFAULT_COUNT).describe(PARAM_DESCRIPTIONS.count),
   page: z.number().int().min(1).default(1).describe(PARAM_DESCRIPTIONS.page),
 });
 
@@ -52,7 +54,7 @@ Reading a channel with slack_get_channel only shows top-level messages, so a fil
 \`\`\`
 
 **Use cases:**
-- "Was X ever shared here?" — check this before saying a document was never posted
+- "Was X ever shared here?" — check this before saying a document was never posted (a document shared as a LINK is not a file; use slack_scan_channel for those)
 - Find an attachment from a given week (ts_from / ts_to) or a given person (user)
 - Get a file id to download, or the thread a file was discussed in
 
@@ -132,7 +134,7 @@ export function listFilesTool(server: Server, clientFactory: ClientFactory) {
         },
         count: {
           type: 'number',
-          default: 50,
+          default: DEFAULT_COUNT,
           minimum: 1,
           maximum: 100,
           description: PARAM_DESCRIPTIONS.count,
@@ -164,14 +166,9 @@ export function listFilesTool(server: Server, clientFactory: ClientFactory) {
         // a file says which channel it is in but not which message, and the
         // message is the whole point when it is a thread reply.
         let lookups = 0;
-        let lookupsSkipped = 0;
         const files = await Promise.all(
           list.files.map(async (file) => {
-            if (file.shares) return file;
-            if (lookups >= MAX_SHARE_LOOKUPS) {
-              lookupsSkipped++;
-              return file;
-            }
+            if (fileShares(file).length > 0 || lookups >= MAX_SHARE_LOOKUPS) return file;
             lookups++;
             try {
               return { ...file, ...(await client.getFileInfo(file.id)) };
@@ -186,14 +183,18 @@ export function listFilesTool(server: Server, clientFactory: ClientFactory) {
           const empty =
             list.total > 0
               ? `No files on page ${list.page}: there are ${list.pages} page(s), ${list.total} file(s) in all.`
-              : `No files ${scope} match these filters. This covers thread replies too, so the files are not in this conversation — unless the bot is not a member of where they were posted.`;
+              : `files.list returned no files ${scope} for these filters. That includes files on thread replies. ` +
+                'It does NOT cover: a document shared as a link (Google Docs, Drive, Dropbox — not a Slack file; ' +
+                'slack_scan_channel matches link previews), files hidden by a plan history limit, some ' +
+                'externally shared files, and conversations the bot is not a member of.';
           return { content: [{ type: 'text', text: empty }] };
         }
 
         let output = `# Files ${scope} — ${list.total} in all, page ${list.page} of ${list.pages}, newest first\n\n`;
         output += files.map((f) => formatFile(f, parsed.channel_id)).join('\n');
-        if (lookupsSkipped > 0) {
-          output += `\n_${lookupsSkipped} file(s) above came without their message location; slack_download_file on the id still works._\n`;
+        const unlocated = files.filter((f) => fileShares(f).length === 0).length;
+        if (unlocated > 0) {
+          output += `\n_${unlocated} file(s) above came without the message they are on; slack_download_file on the id still works._\n`;
         }
         if (list.page < list.pages) {
           output += `\n_More files: pass page: ${list.page + 1} for the next (older) page._\n`;

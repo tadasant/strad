@@ -6,7 +6,7 @@ import type { Message } from '../types.js';
  */
 export const TIME_BOUND_FORMS =
   'A Slack message ts ("1700000000.123456"), Unix seconds ("1700000000"), ' +
-  'or an ISO 8601 date or date-time ("2026-10-07", "2026-10-07T15:00:00Z"; a bare date is midnight UTC).';
+  'or an ISO 8601 date or date-time ("2026-10-07", "2026-10-07T15:00:00Z"; a bare date is midnight UTC, and a time with no offset is UTC).';
 
 const SLACK_TS = /^\d{9,11}(\.\d{1,6})?$/;
 
@@ -22,9 +22,16 @@ const SLACK_TS = /^\d{9,11}(\.\d{1,6})?$/;
 export function parseTimeBound(value: string, param: string): string {
   const v = value.trim();
   if (SLACK_TS.test(v)) return v;
-  if (/^\d{4}-\d{2}-\d{2}/.test(v)) {
-    const ms = Date.parse(v);
-    if (!Number.isNaN(ms)) return String(Math.floor(ms / 1000));
+  const date = /^(\d{4})-(\d{2})-(\d{2})(T.*)?$/.exec(v);
+  if (date) {
+    // No offset means UTC, not whatever zone this server happens to run in.
+    const iso = date[4] && !/(Z|[+-]\d{2}:?\d{2})$/i.test(date[4]) ? `${v}Z` : v;
+    const ms = Date.parse(iso);
+    // Date.parse rolls 2026-02-30 over to March; a date that does not round-trip is refused.
+    const [y, m, d] = [Number(date[1]), Number(date[2]), Number(date[3])];
+    const day = new Date(Date.UTC(y, m - 1, d));
+    const real = day.getUTCFullYear() === y && day.getUTCMonth() === m - 1 && day.getUTCDate() === d;
+    if (!Number.isNaN(ms) && real) return String(Math.floor(ms / 1000));
   }
   throw new Error(`${param} "${value}" is not a time Slack can use. ${TIME_BOUND_FORMS}`);
 }
