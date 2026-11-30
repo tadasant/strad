@@ -68,7 +68,7 @@ jobs:
       - name: Report the toolchain
         run: |
           xcodebuild -version
-          ls /Applications | grep -i '^Xcode' || true
+          for app in /Applications/Xcode*; do echo "$app"; done
 
       - name: Check the testflight environment is set up
         id: configured

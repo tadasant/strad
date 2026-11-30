@@ -52,7 +52,7 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
-          ls /Applications | grep -i '^Xcode' || true
+          for app in /Applications/Xcode*; do echo "$app"; done
 
       - name: Test the App Store Connect helper's export retry
         # What `testflight.yml` retries and what it never does, against a stand-in
