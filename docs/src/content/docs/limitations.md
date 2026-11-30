@@ -5406,5 +5406,11 @@ its own. It is the first flow-through source on the public bundle image.
   writer adds for up to 15 minutes.** A warm read takes only the rows below the
   last one it saw. The server's own writes are never hidden, and editing rows in
   place and appending are fine.
+- **The app has met only the dev harness.** It is built to the console's bridge
+  and frame policy, and a harness that copies them, but has not been opened on
+  the console itself.
+- **Undoing a failed log only forgets it.** If the log did land and only its
+  answer was lost, the entry comes back on the next read of the day, and is
+  deleted from there.
 
-See `HACKS.md` #176.
+See `HACKS.md` #177.

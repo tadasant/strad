@@ -1,0 +1,275 @@
+/**
+ * The app's pure pieces (ui/pure.js): routes, amounts, drinks, the library
+ * filter, and the op model that makes every write optimistic and every retry
+ * safe. The file is loaded exactly as the page gets it — as a plain script —
+ * so what is tested is what is inlined into the served HTML.
+ */
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const src = readFileSync(new URL("../ui/pure.js", import.meta.url), "utf8");
+// eslint-disable-next-line @typescript-eslint/no-implied-eval
+const P = new Function(`${src}\n;return DietPure;`)() as Record<string, any>;
+
+const goal = { effective_from: "2026-11-01", protein_g: 160, carbs_g: 220, fat_g: 75, alcohol_g: 14, kcal: 2293 };
+const entry = (p: Record<string, unknown>) => ({
+  id: "e1", rev: 1, date: "2026-11-30", slot: "lunch", kind: "food", ref_id: "f_bowl", name: "Chicken rice bowl",
+  amount: 1, unit: "serving", grams: 450, protein_g: 41, carbs_g: 60, fat_g: 16, alcohol_g: 0, kcal: 548, deleted: false, ...p,
+});
+const bowl = { id: "f_bowl", kind: "food", name: "Chicken rice bowl", brand: null, serving_label: "1 bowl", serving_grams: 450, per_serving: { protein_g: 41, carbs_g: 60, fat_g: 16, alcohol_g: 0, kcal: 548 } };
+const emptySlots = () => Object.fromEntries(P.SLOTS.map((s: string) => [s, { entries: [], totals: {}, suggestions: { repeat: null, usuals: [] } }]));
+const serverDay = (entries: any[] = [], extra: Record<string, any> = {}) => {
+  const slots = emptySlots();
+  for (const e of entries) slots[e.slot].entries.push(e);
+  return { date: "2026-11-30", goal, slots, ...extra };
+};
+
+describe("arithmetic and dates", () => {
+  it("derives kcal as 4P + 4C + 9F + 7A, the server's rule", () => {
+    expect(P.kcalOf({ protein_g: 160, carbs_g: 220, fat_g: 75, alcohol_g: 14 })).toBe(2293);
+  });
+  it("picks the slot for a time of day the way the server does", () => {
+    expect(P.slotAt(10 * 60 + 29)).toBe("breakfast");
+    expect(P.slotAt(10 * 60 + 30)).toBe("lunch");
+    expect(P.slotAt(15 * 60)).toBe("snack");
+    expect(P.slotAt(17 * 60)).toBe("dinner");
+    expect(P.slotAt(21 * 60 + 30)).toBe("snack");
+  });
+  it("titles a day, relative to today", () => {
+    expect(P.dayTitle("2026-11-30", "2026-11-30")).toBe("Today · Mon Nov 30");
+    expect(P.dayTitle("2026-11-29", "2026-11-30")).toBe("Yesterday · Sun Nov 29");
+    expect(P.dayTitle("2026-11-20", "2026-11-30")).toBe("Fri Nov 20");
+    expect(P.repeatLabel("2026-11-29", "2026-11-30", "lunch")).toBe("Yesterday's lunch");
+    expect(P.repeatLabel("2026-11-28", "2026-11-30", "lunch")).toBe("Sat's lunch");
+  });
+  it("reads the device's local date, not UTC", () => {
+    expect(P.localNow(new Date(2026, 10, 30, 23, 59))).toEqual({ date: "2026-11-30", minutes: 23 * 60 + 59 });
+  });
+});
+
+describe("routes", () => {
+  const cases: Array<[string, unknown]> = [
+    ["", { tab: "today", date: null, sheet: null }],
+    ["day/2026-11-29", { tab: "today", date: "2026-11-29", sheet: null }],
+    ["add/lunch", { tab: "today", date: null, sheet: { type: "add", slot: "lunch" } }],
+    ["day/2026-11-29/entry/a_x1", { tab: "today", date: "2026-11-29", sheet: { type: "entry", id: "a_x1" } }],
+    ["library", { tab: "library", date: null, sheet: null }],
+    ["library/goal", { tab: "library", date: null, sheet: { type: "goal" } }],
+    ["trends", { tab: "trends", date: null, sheet: null }],
+  ];
+  it.each(cases)("parses and rebuilds %j", (hash, route) => {
+    expect(P.parseRoute(`#${hash}`)).toEqual(route);
+    expect(P.buildRoute(route)).toBe(hash);
+  });
+  it("treats a hostile or malformed hash as today", () => {
+    expect(P.parseRoute("#day/2026-02-31")).toEqual({ tab: "today", date: null, sheet: null });
+    expect(P.parseRoute("#entry/<img onerror=x>")).toEqual({ tab: "today", date: null, sheet: null });
+    expect(P.parseRoute("#%E0%A4%A")).toEqual({ tab: "today", date: null, sheet: null });
+    expect(P.parseRoute("#add/brunch").sheet).toEqual({ type: "add", slot: null });
+  });
+});
+
+describe("amounts", () => {
+  it("steps a quarter serving, or 10 g, never below one step", () => {
+    expect(P.stepAmount(1, "serving", 1)).toBe(1.25);
+    expect(P.stepAmount(0.25, "serving", -1)).toBe(0.25);
+    expect(P.stepAmount(170, "g", 1)).toBe(180);
+    expect(P.stepAmount(10, "g", -1)).toBe(10);
+  });
+  it("labels amounts with two decimals for servings", () => {
+    expect(P.amountLabel(1, "serving")).toBe("1 serving");
+    expect(P.amountLabel(1.25, "serving")).toBe("1.25 servings");
+    expect(P.amountLabel(170, "g")).toBe("170 g");
+  });
+  it("scales an item the way the server's scaleItem does", () => {
+    expect(P.scaleItem(bowl, 2, "serving")).toEqual({ macros: { protein_g: 82, carbs_g: 120, fat_g: 32, alcohol_g: 0 }, grams: 900 });
+    expect(P.scaleItem(bowl, 225, "g").macros.protein_g).toBe(20.5);
+    expect(P.scaleItem({ ...bowl, serving_grams: null }, 100, "g")).toBeNull();
+  });
+  it("rescales an entry within and across units, as update_entry does", () => {
+    const e = entry({});
+    expect(P.rescaleEntry(e, 1.5, "serving", 450)).toMatchObject({ amount: 1.5, unit: "serving", grams: 675, protein_g: 61.5 });
+    expect(P.rescaleEntry(e, 225, "g", 450)).toMatchObject({ amount: 225, unit: "g", grams: 225, protein_g: 20.5 });
+    expect(P.rescaleEntry(entry({ kind: "quick", ref_id: null, grams: null }), 100, "g", null)).toBeNull();
+    expect(P.weightUnit(entry({ kind: "drink", grams: 355 }), 355)).toBe("ml");
+    expect(P.weightUnit(entry({ kind: "recipe" }), null)).toBeNull();
+  });
+});
+
+describe("drinks", () => {
+  it("gives the spec's standard drinks: 14.0 g, 15.2 g and 14.0 g of alcohol", () => {
+    const grams = P.DRINK_PRESETS.map((d: any) => P.drinkFood(d).alcohol_g);
+    expect(grams).toEqual([14, 15.2, 14]);
+    expect(P.DRINK_PRESETS.map((d: any) => d.carbs_g)).toEqual([13, 4, 0]);
+    expect(P.drinkFood(P.DRINK_PRESETS[0])).toMatchObject({ id: "drink_beer", kind: "drink", serving_grams: 355 });
+  });
+});
+
+describe("the Add sheet's list", () => {
+  const lib = [
+    { ...bowl, last_used: { amount: 1, unit: "serving" } },
+    { id: "f_yog", kind: "food", name: "Greek yogurt", brand: "Fage", serving_grams: 170, per_serving: bowl.per_serving },
+    { id: "r1", kind: "recipe", name: "Farro carbonara", per_serving: bowl.per_serving },
+    { id: "drink_wine", kind: "drink", name: "Wine", serving_grams: 148, per_serving: bowl.per_serving, last_used: { amount: 2, unit: "serving" } },
+  ];
+  it("keeps the server's frecency order and filters by every word, name or brand", () => {
+    expect(P.filterLibrary(lib, "fage yog", "recent").map((i: any) => i.id)).toEqual(["f_yog"]);
+    expect(P.filterLibrary(lib, "", "recent").map((i: any) => i.id)).toEqual(["f_bowl", "drink_wine"]);
+    expect(P.filterLibrary(lib, "", "recipes").map((i: any) => i.id)).toEqual(["r1"]);
+    expect(P.filterLibrary(lib, "", "drinks").map((i: any) => i.id)).toEqual(["drink_wine"]);
+  });
+  it("logs a row at its last amount, else one serving", () => {
+    expect(P.defaultAmount(lib[3])).toEqual({ amount: 2, unit: "serving" });
+    expect(P.defaultAmount(lib[1])).toEqual({ amount: 1, unit: "serving" });
+    expect(P.defaultAmount({ ...lib[1], serving_grams: null, last_used: { amount: 100, unit: "g" } })).toEqual({ amount: 1, unit: "serving" });
+  });
+});
+
+describe("the day as drawn", () => {
+  it("draws four bars; alcohol is a ceiling and turns amber over it", () => {
+    const m = P.dayModel(serverDay([entry({ alcohol_g: 20, protein_g: 98 })]), [], { today: "2026-11-30", minutes: 12 * 60 });
+    const byKey = Object.fromEntries(m.bars.map((b: any) => [b.key, b]));
+    expect(byKey.protein_g).toMatchObject({ total: 98, goal: 160, note: "62 to go", tone: "ok", pct: 61 });
+    expect(byKey.alcohol_g).toMatchObject({ tone: "over", note: "6 g over", ceiling: true, pct: 100 });
+    expect(m.totals.kcal).toBe(P.kcalOf(m.totals));
+  });
+  it("expands the slot for the time today, and the logged slots on another day", () => {
+    expect(P.dayModel(serverDay(), [], { today: "2026-11-30", minutes: 12 * 60 }).expanded).toEqual(["lunch"]);
+    expect(P.dayModel(serverDay([entry({ slot: "dinner" })]), [], { today: "2026-12-01", minutes: 12 * 60 }).expanded).toEqual(["dinner"]);
+  });
+  it("draws a log at once, takes the usual it logged off the chips, and adds it to the totals", () => {
+    const day = serverDay();
+    day.slots.lunch.suggestions.usuals = [{ ref_id: "f_bowl", kind: "food", name: "Chicken rice bowl", amount: 1, unit: "serving", macros: bowl.per_serving }];
+    const e = P.entryFor("a_1", "2026-11-30", "lunch", day.slots.lunch.suggestions.usuals[0], 1, "serving");
+    const op = P.logOp(1, "2026-11-30", "lunch", [e]);
+    const m = P.dayModel(day, [op], { today: "2026-11-30", minutes: 0 });
+    expect(m.slots.lunch.entries).toHaveLength(1);
+    expect(m.slots.lunch.entries[0].status).toBe("pending");
+    expect(m.slots.lunch.usuals).toHaveLength(0);
+    expect(m.totals.protein_g).toBe(41);
+  });
+  it("marks an entry whose write failed, so it shows a retry chip", () => {
+    const op = { ...P.logOp(1, "2026-11-30", "lunch", [P.entryFor("a_1", "2026-11-30", "lunch", bowl, 1, "serving")]), status: "failed" };
+    expect(P.dayModel(serverDay(), [op], {}).slots.lunch.entries[0].status).toBe("failed");
+  });
+  it("does not draw a FAILED edit, so a failed delete or move keeps its row and its retry chip", () => {
+    const e = entry({});
+    const del = { ...P.updateOp(1, e, { ...e, deleted: true }), status: "failed" };
+    const m = P.dayModel(serverDay([e]), [del], {});
+    expect(m.slots.lunch.entries).toHaveLength(1);
+    expect(m.slots.lunch.entries[0]).toMatchObject({ status: "failed", deleted: false });
+    const move = { ...P.updateOp(2, e, { ...e, slot: "dinner" }), status: "failed" };
+    expect(P.dayModel(serverDay([e]), [move], {}).slots.lunch.entries[0].status).toBe("failed");
+  });
+  it("hides the Repeat chip once that meal is logged, so a second tap cannot log it twice", () => {
+    const day = serverDay();
+    const item = { ref_id: "f_bowl", kind: "food", name: "Chicken rice bowl", amount: 1, unit: "serving", macros: bowl.per_serving };
+    day.slots.lunch.suggestions.repeat = { date: "2026-11-29", items: [item], totals: bowl.per_serving };
+    expect(P.dayModel(day, [], {}).slots.lunch.repeat).not.toBeNull();
+    const op = P.logOp(1, "2026-11-30", "lunch", [P.entryFor("a_1", "2026-11-30", "lunch", item, 1, "serving")]);
+    expect(P.dayModel(day, [op], {}).slots.lunch.repeat).toBeNull();
+  });
+  it("does not draw a landed log twice once the server returns it", () => {
+    const e = P.entryFor("a_1", "2026-11-30", "lunch", bowl, 1, "serving");
+    const op = { ...P.logOp(1, "2026-11-30", "lunch", [e]), status: "done", doneAt: 5 };
+    expect(P.dayModel(serverDay([{ ...e }]), [op], {}).slots.lunch.entries).toHaveLength(1);
+  });
+  it("applies an edit, a move and a delete on top of the server's day", () => {
+    const e = entry({});
+    const day = serverDay([e]);
+    const more = P.updateOp(1, e, P.rescaleEntry(e, 2, "serving", 450));
+    expect(P.dayModel(day, [more], {}).slots.lunch.entries[0]).toMatchObject({ amount: 2, protein_g: 82, status: "pending" });
+    const moved = P.updateOp(2, e, { ...e, slot: "dinner" });
+    const m = P.dayModel(day, [moved], {});
+    expect(m.slots.lunch.entries).toHaveLength(0);
+    expect(m.slots.dinner.entries).toHaveLength(1);
+    expect(P.dayModel(day, [P.updateOp(3, e, { ...e, deleted: true })], {}).totals.kcal).toBe(0);
+    // A move to another day leaves this one, and the other day draws it before it is re-read.
+    const away = P.updateOp(4, e, { ...e, date: "2026-12-01" });
+    expect(P.dayModel(day, [away], {}).totals.kcal).toBe(0);
+    expect(P.dayModel({ ...serverDay(), date: "2026-12-01" }, [away], {}).totals.protein_g).toBe(41);
+  });
+});
+
+describe("writes are safe to retry, and undo is a write", () => {
+  it("sends the client-generated id with every logged item", () => {
+    const e = P.entryFor("a_1", "2026-11-30", "lunch", bowl, 1.5, "serving");
+    const q = P.entryFor("a_2", "2026-11-30", "lunch", { kind: "quick", name: "Snack", macros: { protein_g: 1, carbs_g: 2, fat_g: 3, alcohol_g: 0 } }, 1, "serving");
+    const op = P.logOp(1, "2026-11-30", "lunch", [e, q]);
+    expect(op.calls).toEqual([
+      {
+        name: "log_entries",
+        arguments: {
+          date: "2026-11-30",
+          slot: "lunch",
+          written_by: "app",
+          items: [
+            { id: "a_1", food_id: "f_bowl", amount: 1.5, unit: "serving" },
+            { id: "a_2", quick: { protein_g: 1, carbs_g: 2, fat_g: 3, alcohol_g: 0, name: "Snack" } },
+          ],
+        },
+      },
+    ]);
+  });
+  it("logs a recipe by recipe_id", () => {
+    const r = { ...bowl, id: "r1", kind: "recipe", serving_grams: null };
+    expect(P.logItem(P.entryFor("a_3", "2026-11-30", "dinner", r, 1, "serving"))).toEqual({ id: "a_3", recipe_id: "r1", amount: 1, unit: "serving" });
+  });
+  it("sends an update as absolute values, so a repeat lands in the same place", () => {
+    const e = entry({});
+    const op = P.updateOp(1, e, { ...P.rescaleEntry(e, 2, "serving", 450), slot: "dinner" });
+    expect(op.calls[0]).toEqual({ name: "update_entry", arguments: { id: "e1", written_by: "app", amount: 2, unit: "serving", slot: "dinner" } });
+    expect(P.updateChanges(P.updateOp(2, e, { ...e }))).toBe(false);
+  });
+  it("undoes a log with a delete per entry, and an edit with its reverse", () => {
+    const e = P.entryFor("a_1", "2026-11-30", "lunch", bowl, 1, "serving");
+    const undoLog = P.undoOp(10, P.logOp(1, "2026-11-30", "lunch", [e]));
+    expect(undoLog.map((o: any) => o.calls[0].arguments)).toEqual([{ id: "a_1", written_by: "app", deleted: true }]);
+    const x = entry({});
+    const edit = P.updateOp(2, x, P.rescaleEntry(x, 2, "serving", 450));
+    expect(P.undoOp(11, edit)[0].calls[0].arguments).toEqual({ id: "e1", written_by: "app", amount: 1, unit: "serving" });
+    const del = P.updateOp(3, x, { ...x, deleted: true });
+    expect(P.undoOp(12, del)[0].calls[0].arguments).toEqual({ id: "e1", written_by: "app", deleted: false });
+  });
+  it("holds later writes to an entry behind its failed write, and lets other entries' writes through", () => {
+    const a = entry({ id: "A" });
+    const b = entry({ id: "B" });
+    const failedA = { ...P.updateOp(1, a, P.rescaleEntry(a, 2, "serving", 450)), status: "failed" };
+    const laterA = P.updateOp(2, a, P.rescaleEntry(a, 3, "serving", 450));
+    const otherB = P.updateOp(3, b, { ...b, slot: "dinner" });
+    expect(P.nextOp([failedA, laterA, otherB])).toBe(otherB);
+    // Retried, the failed write goes first, and the later one after it.
+    const retried = { ...failedA, status: "pending" };
+    expect(P.nextOp([retried, laterA])).toBe(retried);
+    expect(P.nextOp([{ ...retried, status: "done" }, laterA])).toBe(laterA);
+    // A log that failed holds an edit of its own entry, which could not land before it.
+    const log = { ...P.logOp(4, "2026-11-30", "lunch", [P.entryFor("a_9", "2026-11-30", "lunch", bowl, 1, "serving")]), status: "failed" };
+    const e9 = log.entries[0];
+    expect(P.nextOp([log, P.updateOp(5, e9, { ...e9, deleted: true })])).toBeNull();
+  });
+  it("lets a landed op go only once every date it touches is re-read after it landed", () => {
+    const e = entry({});
+    const move = { ...P.updateOp(1, e, { ...e, date: "2026-12-01" }), status: "done", doneAt: 5 };
+    expect(P.settle([move], { "2026-11-30": 6 })).toHaveLength(1);
+    expect(P.settle([move], { "2026-11-30": 6, "2026-12-01": 4 })).toHaveLength(1);
+    expect(P.settle([move], { "2026-11-30": 6, "2026-12-01": 7 })).toHaveLength(0);
+    expect(P.settle([{ ...move, status: "failed" }], { "2026-11-30": 9, "2026-12-01": 9 })).toHaveLength(1);
+  });
+});
+
+describe("forms", () => {
+  it("parses a goal, with alcohol defaulting to 0", () => {
+    expect(P.parseGoal({ protein_g: "160", carbs_g: "220", fat_g: "75", alcohol_g: "" })).toEqual({ goal: { protein_g: 160, carbs_g: 220, fat_g: 75, alcohol_g: 0 } });
+    expect(P.parseGoal({ protein_g: "-1", carbs_g: "1", fat_g: "1" }).error).toMatch(/Protein/);
+    expect(P.goalSummary({ protein_g: 160, carbs_g: 220, fat_g: 75, alcohol_g: 14 })).toBe("2,293 kcal · 28% P 38% C 29% F 4% A");
+  });
+  it("parses a quick add, and refuses an empty one", () => {
+    expect(P.parseQuick({ protein_g: "30", name: " Shake " })).toEqual({ macros: { protein_g: 30, carbs_g: 0, fat_g: 0, alcohol_g: 0 }, name: "Shake" });
+    expect(P.parseQuick({}).error).toMatch(/at least one/);
+  });
+  it("makes ids the server accepts", () => {
+    const id = P.makeId(new Uint8Array(16).fill(200));
+    expect(id).toMatch(/^[A-Za-z0-9_.:-]{1,64}$/);
+    expect(id).toHaveLength(18);
+  });
+});

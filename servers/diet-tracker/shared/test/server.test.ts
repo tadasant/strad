@@ -21,7 +21,7 @@ const NOW = new Date("2026-11-30T20:00:00Z");
 
 async function connect(opts: Parameters<typeof createMCPServer>[0]) {
   const created = createMCPServer(opts);
-  const server = new Server({ name: "t", version: "0" }, { capabilities: { tools: {} } });
+  const server = new Server({ name: "t", version: "0" }, { capabilities: { tools: {}, resources: {} } });
   await created.registerHandlers(server);
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a);

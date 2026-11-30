@@ -55,6 +55,7 @@ import {
   entriesOn,
   type LibraryItem,
 } from "./diary.js";
+import { appToolMeta } from "./resources.js";
 import type { Store, StoreSession } from "./store.js";
 
 /** The caller's input was wrong. Its message is shown as-is. */
@@ -73,6 +74,8 @@ export interface ToolDefinition {
   description: string;
   inputSchema: Record<string, unknown>;
   annotations: Record<string, unknown>;
+  /** `_meta` on the listed tool — `get_day`'s names the app (`resources.ts`). */
+  _meta?: Record<string, unknown>;
   handler: (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
 }
 
@@ -246,6 +249,7 @@ const getDay: ToolDefinition = {
     additionalProperties: false,
   },
   annotations: { title: "Get a day", readOnlyHint: true, openWorldHint: false },
+  _meta: appToolMeta(),
   handler: async (args, ctx) => {
     const now = today(ctx);
     const date = optDate(args, "date") ?? now.date;
