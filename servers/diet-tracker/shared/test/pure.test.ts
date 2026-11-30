@@ -414,7 +414,16 @@ describe("trends", () => {
     expect(c.bars[2].kcal).toBe(4 * 160 + 4 * 220 + 9 * 75 + 7 * 14);
     expect(c.yMax).toBe(3000);
     const sum = c.bars[2].segments.reduce((a: number, s: any) => a + s.h, 0);
-    expect(sum).toBeCloseTo((c.bars[2].kcal / c.yMax) * 100, 0);
+    // 14 px are kept above the bars for the scale's label.
+    expect(sum).toBeCloseTo((c.bars[2].kcal / c.yMax) * (100 - 14), 0);
+    expect(Math.min(...c.bars.flatMap((b: any) => b.segments.map((s: any) => s.y)))).toBeGreaterThanOrEqual(14);
+  });
+
+  it("draws nothing worse than an empty box for no days or zero kcal", () => {
+    expect(P.trendChart([], 300, 100)).toMatchObject({ bars: [], goalLines: [], yMax: 500 });
+    const z = P.trendChart([day("a", true, 0, 0, 0, 0, null)], 300, 100);
+    expect(z.bars[0]).toMatchObject({ gap: false, segments: [] });
+    expect(Number.isFinite(z.bars[0].x)).toBe(true);
   });
 
   it("draws the goal as one line per run of the same goal, broken where there is none", () => {
@@ -434,7 +443,9 @@ describe("trends", () => {
 
   it("rows: the average against the average goal, and days within goal out of the days judged", () => {
     const rows = P.trendRows({
-      average_per_logged_day: { protein_g: 142.4, carbs_g: 250, fat_g: 70, alcohol_g: 20, kcal: 0 },
+      // Logged days include ones before any goal; the rows compare like for like.
+      average_per_logged_day: { protein_g: 1, carbs_g: 1, fat_g: 1, alcohol_g: 1, kcal: 0 },
+      average_per_judged_day: { protein_g: 142.4, carbs_g: 250, fat_g: 70, alcohol_g: 20, kcal: 0 },
       average_goal_per_judged_day: { protein_g: 160, carbs_g: 220, fat_g: 75, alcohol_g: 14, kcal: 0 },
       days_judged_against_a_goal: 7,
       days_within_goal: { protein_g: 5, carbs_g: 2, fat_g: 6, alcohol_g: 4 },
@@ -447,6 +458,7 @@ describe("trends", () => {
     ]);
     expect(rows[0].within).toBe("5 of 7 days within goal");
     expect(rows[3].within).toBe("4 of 7 days at or under");
-    expect(P.trendRows({ average_per_logged_day: null, average_goal_per_judged_day: null, days_judged_against_a_goal: 0, days_within_goal: { protein_g: 0 } })[0].within).toBe("no goal to judge by");
+    const noGoal = P.trendRows({ average_per_logged_day: { protein_g: 90, carbs_g: 1, fat_g: 1, alcohol_g: 0 }, average_per_judged_day: null, average_goal_per_judged_day: null, days_judged_against_a_goal: 0, days_within_goal: { protein_g: 0 } });
+    expect(noGoal[0]).toMatchObject({ average: 90, goal: null, within: "no goal to judge by" });
   });
 });

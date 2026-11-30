@@ -373,9 +373,10 @@ const getLog: ToolDefinition = {
     "the delta against it, and whether each macro was within goal (protein, carbs and fat within 10%; " +
     "alcohol at or under its ceiling). A day with nothing logged is a gap — `logged: false`, no delta — " +
     "and is left out of the averages. `summary` has the average per logged day, the days within goal per " +
-    "macro (count and percent of the days judged), the average goal and the average delta against it over " +
-    "those same judged days, the number of unlogged days, and the logging streak ending at `to` (a `to` " +
-    `with nothing logged yet, today in progress, does not break it). At most ${MAX_LOG_DAYS} days. ` +
+    "macro (count and percent of the days judged — logged, with a goal in force), the average intake, the " +
+    "average goal and the delta over those same judged days, the number of unlogged days, and the logging " +
+    "streak ending at `to`, followed back past `from` (today with nothing logged yet does not break it). " +
+    `At most ${MAX_LOG_DAYS} days. ` +
     '`detail: "entries"` adds every entry.',
   inputSchema: {
     type: "object",
@@ -398,7 +399,8 @@ const getLog: ToolDefinition = {
       throw new InputError(`That is ${span} days; get_log answers at most ${MAX_LOG_DAYS} per call.`);
     }
     const detail = optEnum(args, "detail", ["days", "entries"] as const) ?? "days";
-    return withSession(ctx, async (s) => logView(await s.load(), from, to, detail));
+    const now = today(ctx).date;
+    return withSession(ctx, async (s) => logView(await s.load(), from, to, detail, { today: now }));
   },
 };
 

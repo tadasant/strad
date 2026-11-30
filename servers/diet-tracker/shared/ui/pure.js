@@ -444,12 +444,14 @@ const DietPure = (() => {
   const trendRange = (today, n) => ({ from: addDays(today, -(n - 1)), to: today });
 
   /**
-   * One row per macro: the average per logged day against the average goal
-   * over the same judged days, and how many of those days were within goal.
+   * One row per macro: intake against goal, LIKE FOR LIKE — both averaged
+   * over the judged days (logged, with a goal in force) — and how many of
+   * those days were within goal. With no goal in the range at all, the
+   * average per logged day, against nothing.
    */
   function trendRows(summary) {
-    const avg = summary.average_per_logged_day;
     const goal = summary.average_goal_per_judged_day;
+    const avg = goal ? summary.average_per_judged_day : summary.average_per_logged_day;
     const judged = summary.days_judged_against_a_goal || 0;
     return MACROS.map((k) => {
       const a = avg ? round1(avg[k]) : null;
@@ -482,7 +484,9 @@ const DietPure = (() => {
    * segments that break where no goal was in force. Pure numbers; the page
    * draws them as SVG.
    */
-  function trendChart(days, width, height) {
+  function trendChart(days, width, height, pad) {
+    // Room above the tallest bar for the scale's label.
+    const top0 = pad === undefined ? 14 : pad;
     const n = Math.max(1, days.length);
     const step = width / n;
     const barW = Math.max(1, step * (n > 40 ? 0.8 : 0.66));
@@ -493,7 +497,7 @@ const DietPure = (() => {
       if (d.goal) top = Math.max(top, kcal(d.goal));
     }
     const yMax = Math.max(500, Math.ceil((top * 1.1) / 500) * 500);
-    const y = (v) => height - (v / yMax) * height;
+    const y = (v) => height - (v / yMax) * (height - top0);
     const bars = days.map((d, i) => {
       const x = round1(i * step + (step - barW) / 2);
       if (!d.logged) return { date: d.date, x, w: round1(barW), gap: true, segments: [] };
@@ -505,7 +509,8 @@ const DietPure = (() => {
         segments.push({ key: k, y: round1(y(base + v)), h: round1(y(base) - y(base + v)) });
         base += v;
       }
-      return { date: d.date, x, w: round1(barW), gap: false, kcal: Math.round(base), segments };
+      // The day's kcal as the server reckoned it, so a tooltip matches the Today screen.
+      return { date: d.date, x, w: round1(barW), gap: false, kcal: d.totals.kcal !== undefined ? d.totals.kcal : Math.round(base), segments };
     });
     // The goal: one horizontal segment per day, joined across days with the same goal.
     const goalLines = [];
@@ -520,7 +525,7 @@ const DietPure = (() => {
     return { bars, goalLines, yMax, yMaxLabel: `${yMax.toLocaleString("en-US")} kcal` };
   }
 
-  /** "Mon Nov 30" or "Nov 30" for a chart label. */
+  /** "Nov 30", for a chart label. */
   function shortDate(date) {
     const d = new Date(`${date}T00:00:00Z`);
     return `${MONTH[d.getUTCMonth()]} ${d.getUTCDate()}`;

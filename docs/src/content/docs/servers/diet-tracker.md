@@ -190,9 +190,9 @@ Its `summary`:
 | `days_logged`, `days_unlogged` | how many days have an entry, and how many are gaps                                                   |
 | `average_per_logged_day`      | the four macros and kcal, averaged over logged days only                                             |
 | `days_within_goal`, `percent_within_goal` | per macro, over the days judged (logged, with a goal in force)                           |
-| `average_goal_per_judged_day` | the goal averaged over those same judged days, so a goal that changed mid-range is weighed fairly     |
+| `average_per_judged_day`, `average_goal_per_judged_day` | intake and goal averaged over the judged days only, so a goal that changed mid-range is weighed day by day and a day before any goal is in neither |
 | `average_delta_vs_goal`       | intake against goal over the judged days: like for like                                              |
-| `logging_streak`              | the run of logged days ending at `to`; a `to` with nothing logged yet (today, in progress) does not break it |
+| `logging_streak` | the run of logged days ending at `to`, followed back past `from`; when `to` is today with nothing logged yet, the run ends the day before |
 
 ## The app
 
@@ -260,9 +260,10 @@ can do nothing the tools cannot.
   the page.
 - **Trends** (`#trends`, `#trends/28`, `#trends/90`). A 7, 28 or 90-day toggle,
   each ONE `get_log` call for the days ending today, kept until a write lands.
-  A line says how many days were logged and the streak. Four rows, in the
-  Today screen's bars, put each macro's average per logged day against the
-  average goal, with "5 of 7 days within goal" (alcohol: "at or under"). Below
+  A line says how many days were logged and the streak, which can run back
+  past the range. Four rows, in the Today screen's bars, put each macro's
+  average against the average goal over the same days, the days with a goal
+  in force, with "5 of 7 days within goal" (alcohol: "at or under"). Below
   is one stacked bar per day, kcal by macro, with the goal as a dashed line that
   breaks where no goal was in force. An unlogged day is a gap, a faint tick at
   the baseline, and is in no average. Tapping a day opens it. The chart is

@@ -172,14 +172,32 @@ describe("get_log over a fixture week", () => {
     const goalP = (150 * 2 + 160 * 4) / 6;
     expect(s.average_goal_per_judged_day?.protein_g).toBe(Math.round(goalP * 10) / 10);
     const ateP = (150 + 120 + 160 + 150 + 165 + 100) / 6;
-    expect(s.average_delta_vs_goal?.protein_g).toBeCloseTo(ateP - goalP, 0);
+    // Each average is rounded to 0.1 first, and the delta is between the two.
+    expect(s.average_delta_vs_goal?.protein_g).toBe(Math.round((Math.round(ateP * 10) / 10 - Math.round(goalP * 10) / 10) * 10) / 10);
+    expect(s.average_per_judged_day?.protein_g).toBe(Math.round(ateP * 10) / 10);
   });
 
-  it("the logging streak ends at `to`, and a `to` with nothing logged yet does not break it", () => {
+  it("a logged day before any goal counts in the per-logged-day average, but not against a goal", () => {
+    const l = ledgerWith((l) => {
+      l.applyEntry(entry({ date: "2026-11-01", slot: "lunch", protein_g: 50 }));
+      l.applyGoal(goal("2026-11-02", 150, 200, 70, 14));
+      l.applyEntry(entry({ date: "2026-11-02", slot: "lunch", protein_g: 150 }));
+    });
+    const s = logView(l, "2026-11-01", "2026-11-02", "days").summary;
+    expect(s.average_per_logged_day?.protein_g).toBe(100);
+    expect(s.days_judged_against_a_goal).toBe(1);
+    expect(s.average_per_judged_day?.protein_g).toBe(150);
+    expect(s.average_goal_per_judged_day?.protein_g).toBe(150);
+    expect(s.average_delta_vs_goal?.protein_g).toBe(0);
+  });
+
+  it("the logging streak ends at `to`, follows back past `from`, and today with nothing logged does not break it", () => {
     expect(log.summary.logging_streak).toEqual({ days: 4, through: "2026-11-29" });
-    // The 30th is outside this week but logged; a range ending at an unlogged 1 Dec skips it as "in progress".
-    const next = logView(week, "2026-11-26", "2026-12-01", "days");
-    expect(next.summary.logging_streak).toEqual({ days: 5, through: "2026-11-30" });
+    // A two-day range still reports the four-day run.
+    expect(logView(week, "2026-11-28", "2026-11-29", "days").summary.logging_streak).toEqual({ days: 4, through: "2026-11-29" });
+    // 1 Dec is unlogged: as today it is a day in progress, as a past day it ends the streak.
+    expect(logView(week, "2026-11-26", "2026-12-01", "days", { today: "2026-12-01" }).summary.logging_streak).toEqual({ days: 5, through: "2026-11-30" });
+    expect(logView(week, "2026-11-26", "2026-12-01", "days").summary.logging_streak).toEqual({ days: 0, through: null });
     const none = logView(week, "2026-11-25", "2026-11-25", "days");
     expect(none.summary).toMatchObject({ days_logged: 0, average_per_logged_day: null, percent_within_goal: null, logging_streak: { days: 0, through: null } });
   });

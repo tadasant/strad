@@ -328,7 +328,7 @@
     const dates = [...refreshDue];
     refreshDue.clear();
     for (const d of dates) if (state.days.has(d)) loadDay(d);
-    if (dates.length) trends.cache.clear();
+    if (dates.length) invalidateTrends();
   }
   function retry(id) {
     for (const op of state.ops) if (op.status === "failed" && (id === null || P.opIds(op).includes(id))) op.status = "pending";
@@ -554,16 +554,28 @@
   // the goal — and one stacked bar of kcal per day, with the goal as a line.
   // An unlogged day is a gap: a faint tick, no bar, in no average. Tapping a
   // bar opens that day.
-  const trends = { cache: new Map(), loading: new Set(), errors: new Map() };
+  // `gen` counts invalidations: an answer to a read that started before the
+  // latest one is dropped, so a slow read never caches what a write changed.
+  const trends = { cache: new Map(), loading: new Set(), errors: new Map(), gen: 0 };
   const trendKey = (n) => `${n}|${today()}`;
+  function invalidateTrends() {
+    trends.gen += 1;
+    trends.cache.clear();
+    trends.loading.clear();
+    if (state.route.tab === "trends") render();
+  }
   async function loadTrends(n) {
     const key = trendKey(n);
     if (trends.loading.has(key)) return;
+    const gen = trends.gen;
     trends.loading.add(key);
     trends.errors.delete(key);
-    try { trends.cache.set(key, await callTool("get_log", P.trendRange(today(), n))); }
-    catch (e) { trends.errors.set(key, e.message); }
+    let log = null, err = "";
+    try { log = await callTool("get_log", P.trendRange(today(), n)); } catch (e) { err = e.message; }
+    if (gen !== trends.gen) return;
     trends.loading.delete(key);
+    if (log && log.summary && Array.isArray(log.days)) trends.cache.set(key, log);
+    else trends.errors.set(key, err || "get_log answered with no summary.");
     if (state.route.tab === "trends") render();
   }
   const SVG = "http://www.w3.org/2000/svg";
@@ -595,7 +607,6 @@
       out.push(el("div", { class: "center muted" }, "Nothing logged in these days."));
       return out;
     }
-    // The four rows.
     // The Today screen's bars, with the averages: the same look, a different question.
     const rows = P.trendRows(s).map((r) => [
       el("div", { class: `bar${r.over ? " over" : ""}`, "data-trend": r.key },
@@ -603,7 +614,7 @@
         el("div", { class: "track" }, el("div", { class: "fill", style: `width:${Math.min(100, r.pct)}%;background:${MACRO_VAR[r.key]}` })),
         el("div", { class: "nums" }, `${Math.round(r.average)}${r.goal !== null ? ` / ${Math.round(r.goal)}` : ""} g`)),
       el("div", { class: "bnote" }, r.within)]);
-    out.push(el("div", { class: "bars", id: "trend-rows" }, el("div", { class: "muted", style: "font-size:12px;margin-bottom:2px" }, "Average per logged day, against the goal"), rows));
+    out.push(el("div", { class: "bars", id: "trend-rows" }, el("div", { class: "muted", style: "font-size:12px;margin-bottom:2px" }, s.days_judged_against_a_goal ? "Average on days with a goal, against it" : "Average per logged day"), rows));
     // The chart.
     const W = 560, H = 160;
     const chart = P.trendChart(log.days, W, H);
@@ -624,7 +635,7 @@
     for (const l of chart.goalLines) g.append(svg("line", { x1: l.x1, x2: l.x2, y1: l.y, y2: l.y, stroke: "var(--ink)", "stroke-width": 1.5, "stroke-dasharray": "4 3", "data-goal-line": "" }));
     const label = (x, anchor, text) => { const t = svg("text", { x, y: H + 14, "text-anchor": anchor, "font-size": 11, fill: "var(--ink-3)" }); t.textContent = text; return t; };
     g.append(label(0, "start", P.shortDate(log.from)), label(W, "end", P.shortDate(log.to)));
-    const top = svg("text", { x: 2, y: 11, "font-size": 11, fill: "var(--ink-3)" });
+    const top = svg("text", { x: 2, y: 10, "font-size": 10, fill: "var(--ink-3)" });
     top.textContent = chart.yMaxLabel;
     g.append(top);
     const legend = el("div", { class: "muted", style: "display:flex;gap:12px;justify-content:center;font-size:12px;margin-top:6px" },
@@ -1368,6 +1379,7 @@
       state.goalEdit = null;
       for (const [d, day] of state.days) if (d >= t) day.goal = { ...parsed.goal, kcal: P.kcalOf(parsed.goal), effective_from: t };
       showToast("Goal saved", prev ? { kind: "goal", prev, date: t } : null);
+      invalidateTrends();
       for (const d of [...state.days.keys()]) if (d >= t) loadDay(d);
     } catch (e) {
       state.goalError = `Not saved: ${e.message} Tap Save to retry.`;
@@ -1380,6 +1392,7 @@
     try {
       await callTool("set_goal", { protein_g: op.prev.protein_g, carbs_g: op.prev.carbs_g, fat_g: op.prev.fat_g, alcohol_g: op.prev.alcohol_g, effective_from: op.date });
       for (const d of [...state.days.keys()]) if (d >= op.date) loadDay(d);
+      invalidateTrends();
       showToast("Goal restored", null);
     } catch (e) {
       showToast(`Undo failed: ${e.message}`, null);
