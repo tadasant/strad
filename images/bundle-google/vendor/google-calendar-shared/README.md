@@ -20,6 +20,7 @@ standalone entrypoint is strad's too, and lives outside the tree in
 | `create_calendar_event` takes `send_updates` (`all` \| `externalOnly` \| `none`) and passes it to `events.insert` as `sendUpdates`, the way update and delete already do. `none` creates the event without emailing invites. Omitted, the request carries no `sendUpdates` and Google's default stands | `src/tools/create-event.ts`, `src/calendar-client/lib/create-event.ts`, `src/server.ts` (the `createEvent` options) | `../../test/calendar-create-send-updates.test.ts` |
 | Show as Free / Busy: `create_calendar_event` and `update_calendar_event` take `transparency` (`opaque` = Busy \| `transparent` = Free) and its alias `show_as` (`busy` \| `free`), set on the event body; the two disagreeing is an error before any request. Omitted, the body carries no `transparency`, so a new event is Busy (Google's default) and an update leaves it as it was. The create, update, get and list results print `**Show as:** Free (transparent)` or `Busy (opaque)`, reading an absent field as Busy; a cancelled event gets no line, and a value Google may add later prints as `Unknown (…)` | `src/utils/show-as.ts`, `src/tools/create-event.ts`, `src/tools/update-event.ts`, `src/tools/get-event.ts`, `src/tools/list-events.ts` | `../../test/calendar-show-as.test.ts` |
 | The read tools default to every shown calendar (`HACKS.md` #166). With no calendar named, `list_calendar_events` and `query_calendar_freebusy` search every calendar in the user's calendar list with `selected` set, plus primary (first), at most 50, eight requests at a time. `list_calendar_events` takes `calendar_ids` (a list) beside `calendar_id` (no longer defaulting to `primary`; both are unioned), asks each calendar for `max_results` ordered by start (exact while `single_events` is true; with it false and no `order_by` the merge is approximate and says so), merges by start (all-day at local midnight), lists one occurrence on two calendars once (`**Also on:**`), and prints `**Calendar:**` on every event. `max_results` is a total; the result says when more matched. A calendar that fails is named and the rest still answer; all failing is an error. An explicit empty or blank id is refused rather than widened. `query_calendar_freebusy`'s `calendar_ids` is optional (still at least one when given) and batched at 50 | `src/utils/calendar-fanout.ts`, `src/tools/list-events.ts`, `src/tools/query-freebusy.ts` | `../../test/calendar-all-calendars.test.ts` |
+| Gmail-created events (`eventType: fromGmail`, `HACKS.md` #176). Google refuses a title change on one and silently drops a description change, so `update_calendar_event` reads the event first when an update touches `summary`, `description`, `location`, a start or end, or `attachments`, and refuses a `fromGmail` event without writing, naming what still works (`show_as`, `attendees`, delete, recreate). A 400 carries Google's own `error.message`. `get_calendar_event` and `list_calendar_events` print `**Type:**` for any non-`default` event | `src/utils/event-type.ts`, `src/tools/update-event.ts`, `src/calendar-client/lib/api-errors.ts`, `src/calendar-client/lib/update-event.ts`, `src/tools/get-event.ts`, `src/tools/list-events.ts`, `src/tools/delete-event.ts`, `src/types.ts` | `../../test/calendar-from-gmail.test.ts` |
 
 ## Tools
 
@@ -53,6 +54,12 @@ them. Pass `calendar_ids` (for example `["primary"]`) to search only those
 calendars; `calendar_id` still works for one. A calendar that cannot be read is
 named in the result and does not fail the call. `get_calendar_event` and the
 write tools still take one calendar and default to `primary`.
+
+An event Gmail created from an email (a hotel stay, a flight) can be deleted,
+and its `show_as` and attendees can change, but Google refuses edits to its
+title, time, location and description. `update_calendar_event` refuses those
+before writing anything. To correct one, create a new event and delete the
+Gmail one.
 
 All seven are served unless you set `GOOGLE_CALENDAR_ENABLED_TOOLGROUPS`. The
 standalone entrypoint refuses to start on a group it does not recognise

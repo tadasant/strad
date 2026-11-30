@@ -5353,3 +5353,24 @@ So there is no `search.messages`. What there is instead:
   the scan with what it found so far and a cursor to retry from.
 
 See `HACKS.md` #175.
+
+---
+
+### 176. A Gmail-created calendar event cannot be retitled
+
+Google lets no API client change the title, time, location or description of an
+event Gmail created from an email (`eventType: "fromGmail"`). It rejects a title
+change and quietly drops a description change. It does allow deleting the event.
+
+- **`update_calendar_event` refuses before writing** when an update touches a
+  locked field on such an event. The error names the fields and what still works:
+  `show_as`, `attendees`, deleting it, or creating a replacement and deleting
+  the original.
+- **The read tools say which events these are.** `get_calendar_event` and
+  `list_calendar_events` print `**Type:** Created from Gmail (fromGmail)`.
+- **A 400 from the calendar server carries Google's own message**, not a
+  generic "check the request parameters".
+- **The cost is one extra read** on an update that touches a locked field, to
+  learn the event's type.
+
+See `HACKS.md` #176.

@@ -1,5 +1,5 @@
 import type { CalendarEvent } from '../../types.js';
-import { handleApiError } from './api-errors.js';
+import { googleErrorMessage, handleApiError } from './api-errors.js';
 
 export async function updateEvent(
   baseUrl: string,
@@ -7,7 +7,10 @@ export async function updateEvent(
   calendarId: string,
   eventId: string,
   event: Partial<CalendarEvent>,
-  options?: { sendUpdates?: 'all' | 'externalOnly' | 'none'; supportsAttachments?: boolean }
+  options?: {
+    sendUpdates?: 'all' | 'externalOnly' | 'none';
+    supportsAttachments?: boolean;
+  }
 ): Promise<CalendarEvent> {
   const params = new URLSearchParams();
   if (options?.sendUpdates) {
@@ -27,7 +30,12 @@ export async function updateEvent(
   });
 
   if (!response.ok) {
-    handleApiError(response.status, 'updating calendar event', eventId);
+    handleApiError(
+      response.status,
+      'updating calendar event',
+      eventId,
+      await googleErrorMessage(response)
+    );
   }
 
   return (await response.json()) as CalendarEvent;

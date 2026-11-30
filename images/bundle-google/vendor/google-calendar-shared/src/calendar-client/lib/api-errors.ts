@@ -2,7 +2,12 @@
  * Structured error handling for Google Calendar API errors
  */
 
-export function handleApiError(status: number, operation: string, resourceId?: string): never {
+export function handleApiError(
+  status: number,
+  operation: string,
+  resourceId?: string,
+  googleMessage?: string
+): never {
   if (status === 401) {
     throw new Error(
       'Service account authentication failed. Verify the credentials and domain-wide delegation.'
@@ -25,7 +30,10 @@ export function handleApiError(status: number, operation: string, resourceId?: s
   }
 
   if (status === 400) {
-    throw new Error(`Bad request while ${operation}. Check the request parameters.`);
+    const detail = googleMessage
+      ? ` Google said: ${googleMessage}`
+      : ' Check the request parameters.';
+    throw new Error(`Bad request while ${operation}.${detail}`);
   }
 
   if (status === 410) {
@@ -33,4 +41,15 @@ export function handleApiError(status: number, operation: string, resourceId?: s
   }
 
   throw new Error(`Google Calendar API error while ${operation}: HTTP ${status}`);
+}
+
+/** Google's own `error.message` from a failed response body, if it has one. */
+export async function googleErrorMessage(response: Response): Promise<string | undefined> {
+  try {
+    const body = (await response.json()) as { error?: { message?: unknown } };
+    const message = body?.error?.message;
+    return typeof message === 'string' && message.trim() ? message.trim().slice(0, 500) : undefined;
+  } catch {
+    return undefined;
+  }
 }

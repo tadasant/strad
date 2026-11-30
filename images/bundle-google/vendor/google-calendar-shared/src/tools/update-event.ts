@@ -11,6 +11,7 @@ import {
   TRANSPARENCY_VALUES,
   transparencyField,
 } from '../utils/show-as.js';
+import { FROM_GMAIL, fromGmailRefusal, lockedFieldsIn } from '../utils/event-type.js';
 
 export const UpdateEventSchema = z.object({
   event_id: z.string().min(1).describe('The ID of the event to update.'),
@@ -84,6 +85,8 @@ export function updateEventTool(server: Server, clientFactory: ClientFactory) {
       'Updates an existing event in Google Calendar. ' +
       'Only the fields provided will be updated (PATCH semantics). ' +
       'Can update title, description, location, time, attendees, and whether the event shows as Free or Busy (show_as / transparency). ' +
+      'An event Gmail created from an email (get_calendar_event shows "Type: Created from Gmail") accepts only show_as / transparency and attendees: ' +
+      'Google refuses its title, time, location and description, so this tool refuses them before writing anything. Delete it instead, or create a replacement and then delete the original. ' +
       'Returns the updated event details.',
     inputSchema: {
       type: 'object' as const,
@@ -236,6 +239,25 @@ export function updateEventTool(server: Server, clientFactory: ClientFactory) {
             fileUrl: attachment.file_url,
             title: attachment.title,
           }));
+        }
+
+        // A `fromGmail` event 400s on a title change and silently drops a
+        // description change, so check the type before a write that carries
+        // a field Google locks on it. Updates that carry none skip the read.
+        const locked = lockedFieldsIn(eventUpdate);
+        if (locked.length > 0) {
+          const current = await client.getEvent(parsed.calendar_id, parsed.event_id);
+          if (current.eventType === FROM_GMAIL) {
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: `Error updating event: ${fromGmailRefusal(parsed.event_id, locked)}`,
+                },
+              ],
+              isError: true,
+            };
+          }
         }
 
         // Build options object

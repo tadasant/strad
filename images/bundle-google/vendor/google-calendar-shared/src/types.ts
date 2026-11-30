@@ -48,6 +48,8 @@ export interface CalendarEvent {
     }>;
   };
   transparency?: string;
+  /** `default`, `fromGmail`, `outOfOffice`, `focusTime`, `workingLocation`, `birthday`. */
+  eventType?: string;
   visibility?: string;
   colorId?: string;
   iCalUID?: string;

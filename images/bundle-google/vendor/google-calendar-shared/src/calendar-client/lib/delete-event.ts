@@ -1,4 +1,4 @@
-import { handleApiError } from './api-errors.js';
+import { googleErrorMessage, handleApiError } from './api-errors.js';
 
 export async function deleteEvent(
   baseUrl: string,
@@ -21,7 +21,12 @@ export async function deleteEvent(
   });
 
   if (!response.ok) {
-    handleApiError(response.status, 'deleting calendar event', eventId);
+    handleApiError(
+      response.status,
+      'deleting calendar event',
+      eventId,
+      await googleErrorMessage(response)
+    );
   }
 
   // DELETE returns 204 No Content on success

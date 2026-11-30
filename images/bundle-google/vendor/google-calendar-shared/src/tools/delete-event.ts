@@ -24,7 +24,8 @@ export function deleteEventTool(server: Server, clientFactory: ClientFactory) {
     description:
       'Deletes an event from Google Calendar. ' +
       'This action is permanent and cannot be undone. ' +
-      'Optionally sends cancellation notifications to attendees.',
+      'Optionally sends cancellation notifications to attendees. ' +
+      'Works on events Gmail created from an email, which update_calendar_event cannot retitle.',
     inputSchema: {
       type: 'object' as const,
       properties: {
