@@ -240,7 +240,7 @@ final class AppBridgeTests: XCTestCase {
     }
 
     func test_the_fixture_speaks_the_same_protocol() async throws {
-        let fixture = FixtureStrad(slugs: ["trip-board", "stay-search"], selected: ["trip-board"])
+        let fixture = FixtureStrad(slugs: ["trip-board", "recipe-box"], selected: ["trip-board"])
         let app = try await MCPApp.load(slug: "trip-board", from: fixture)
         XCTAssertEqual(app.openingTool, "show_board")
         XCTAssertTrue(app.html.contains("ui/initialize"))

@@ -38,7 +38,7 @@ enum AppConfiguration {
         if let i = args.firstIndex(of: "-StradFixtureApps"), i + 1 < args.count {
             return HomeScreen.seedSlugs(from: args[i + 1])
         }
-        return Array(Set(defaultApps + ["stay-search", "good-eggs"])).sorted()
+        return Array(Set(defaultApps + ["recipe-box", "good-eggs"])).sorted()
     }
     /// `-StradFixtureSeed a,b`: the app tiles a fixture run's home screen starts with, in
     /// place of `STRAD_DEFAULT_APPS`. A fixture run keeps its home screen in memory, so

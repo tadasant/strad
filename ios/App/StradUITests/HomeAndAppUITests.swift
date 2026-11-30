@@ -11,7 +11,7 @@ final class HomeAndAppUITests: XCTestCase {
         app.launchArguments = [
             "-StradFixture",
             "-StradFixtureSeed", "trip-board",
-            "-StradFixtureApps", "trip-board,stay-search,good-eggs",
+            "-StradFixtureApps", "trip-board,recipe-box,good-eggs",
         ] + extra
         app.launch()
         return app
@@ -57,13 +57,13 @@ final class HomeAndAppUITests: XCTestCase {
         let add = app.buttons["add-tile-row"]
         XCTAssertTrue(add.waitForExistence(timeout: 5))
         add.tap()
-        let found = app.buttons["discovered-stay-search"]
+        let found = app.buttons["discovered-recipe-box"]
         XCTAssertTrue(found.waitForExistence(timeout: 10))
         photograph("add-app")
         found.tap()
         app.navigationBars["Add"].buttons["Done"].tap()
         app.navigationBars["Edit"].buttons["Done"].tap()
-        XCTAssertTrue(app.buttons["tile-app:stay-search"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tile-app:recipe-box"].waitForExistence(timeout: 5))
     }
 
     func test_settings_reports_the_build_it_is() {
