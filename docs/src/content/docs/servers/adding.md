@@ -317,13 +317,13 @@ does not surface them.
 ## The full worked example
 
 `infra/strad.staging.yaml` in the repo deliberately exercises all four kinds at
-once. It declares forty-eight server slugs: a core builtin (`echo`), a
+once. It declares forty-nine server slugs: a core builtin (`echo`), a
 credential-free `remote-http` canary (`deepwiki` → `https://mcp.deepwiki.com/mcp`),
 a `local-tunnel` (`anki`, which ships disabled),
-and forty-five `supplementary-image` entries — forty-one sharing ONE bundle
-over the private network, which resolve onto twenty-eight paths because every
-read-only / read-write pair is two entries on one path. Twenty-seven of those are
-among the bundle image's forty-one baked mounts; the twenty-eighth,
+and forty-six `supplementary-image` entries — forty-two sharing ONE bundle
+over the private network, which resolve onto twenty-nine paths because every
+read-only / read-write pair is two entries on one path. Twenty-eight of those are
+among the bundle image's forty-two baked mounts; the twenty-ninth,
 `/grafana-registry`, is a per-slug instance the host stands up because the
 container carries that slug's own Grafana credential. One of
 those, `secrets`, is also the worked example for the split `env:` / `consoleEnv:`

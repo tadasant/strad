@@ -142,6 +142,7 @@ export default defineConfig({
             { label: "strad fetch", slug: "servers/strad-fetch" },
             { label: "Image diff and SVG tracer", slug: "servers/image-tools" },
             { label: "Nutrition facts", slug: "servers/nutrition-facts" },
+            { label: "Diet tracker", slug: "servers/diet-tracker" },
             { label: "Grafana", slug: "servers/grafana" },
             { label: "VictoriaLogs", slug: "servers/victorialogs" },
           ],

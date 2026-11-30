@@ -1,0 +1,803 @@
+/**
+ * The seven phase-1 tools. Four reads and three writes, on one slug.
+ *
+ *   get_day          a day: entries by slot, the goal in force, totals,
+ *                    what is left, and per-slot one-tap suggestions
+ *   get_log          a range of days: daily totals and deltas against the
+ *                    goal in force on EACH day, and a summary — the weekly
+ *                    report in one call
+ *   search_library   foods, drinks and recipes, with per-serving macros
+ *   log_entries      log items (or copy a slot from another day) — idempotent
+ *                    on each item's id
+ *   update_entry     amount, unit, slot, date, macros, delete and undo
+ *   save_food        add or edit a library food
+ *   set_goal         a dated goal
+ *
+ * Every write is an append (see `model.ts`). Every result carries `store`,
+ * and `durable: false` when the diary is in memory.
+ */
+
+import { randomUUID } from "node:crypto";
+import {
+  FOOD_KINDS,
+  MACRO_KEYS,
+  SLOTS,
+  UNITS,
+  addDays,
+  daysBetween,
+  isDate,
+  kcalOf,
+  localNow,
+  pickMacros,
+  round1,
+  slotAt,
+  withKcal,
+  type Entry,
+  type EntryKind,
+  type Food,
+  type FoodKind,
+  type Ledger,
+  type Macros,
+  type Slot,
+  type Unit,
+} from "./model.js";
+import {
+  AmountError,
+  MAX_LOG_DAYS,
+  dayView,
+  entryOut,
+  findItem,
+  libraryItems,
+  libraryScores,
+  logView,
+  scaleItem,
+  totalsOf,
+  entriesOn,
+  type LibraryItem,
+} from "./diary.js";
+import type { Store, StoreSession } from "./store.js";
+
+/** The caller's input was wrong. Its message is shown as-is. */
+export class InputError extends Error {}
+
+export interface ToolContext {
+  /** The store, built on first use (so a misconfigured mount still lists its tools). */
+  store: () => Store;
+  timeZone: () => string;
+  now: () => Date;
+  newId: () => string;
+}
+
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  annotations: Record<string, unknown>;
+  handler: (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
+}
+
+// ---------------------------------------------------------------------------
+// Argument readers
+
+type Args = Record<string, unknown>;
+
+function optString(args: Args, key: string): string | undefined {
+  const v = args[key];
+  if (v === undefined || v === null || v === "") return undefined;
+  if (typeof v !== "string") throw new InputError(`${key} must be a string.`);
+  return v.trim();
+}
+
+function optNumber(args: Args, key: string): number | undefined {
+  const v = args[key];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "number" || !Number.isFinite(v)) throw new InputError(`${key} must be a number.`);
+  return v;
+}
+
+function optBool(args: Args, key: string): boolean | undefined {
+  const v = args[key];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "boolean") throw new InputError(`${key} must be true or false.`);
+  return v;
+}
+
+function optEnum<T extends string>(args: Args, key: string, allowed: readonly T[]): T | undefined {
+  const v = optString(args, key);
+  if (v === undefined) return undefined;
+  if (!(allowed as readonly string[]).includes(v)) {
+    throw new InputError(`${key} must be one of ${allowed.join(", ")}; got ${JSON.stringify(v)}.`);
+  }
+  return v as T;
+}
+
+function optDate(args: Args, key: string): string | undefined {
+  const v = optString(args, key);
+  if (v === undefined) return undefined;
+  if (!isDate(v)) throw new InputError(`${key} must be a date as YYYY-MM-DD; got ${JSON.stringify(v)}.`);
+  return v;
+}
+
+function nonNegative(key: string, v: number | undefined): number | undefined {
+  if (v !== undefined && v < 0) throw new InputError(`${key} cannot be negative.`);
+  return v;
+}
+
+function macrosArg(obj: Args, where: string, requireAll: boolean): Partial<Macros> {
+  const out: Partial<Macros> = {};
+  for (const k of MACRO_KEYS) {
+    const v = nonNegative(`${where}${k}`, optNumber(obj, k));
+    if (v === undefined) {
+      if (requireAll && k !== "alcohol_g") throw new InputError(`${where}${k} is required.`);
+      continue;
+    }
+    out[k] = v;
+  }
+  return out;
+}
+
+function today(ctx: ToolContext): { date: string; minutes: number } {
+  return localNow(ctx.now(), ctx.timeZone());
+}
+
+function storeInfo(store: Store) {
+  return store.durable
+    ? { store: store.kind, durable: true }
+    : {
+        store: store.kind,
+        durable: false,
+        warning: "This diary is in process memory: a restart or a redeploy empties it.",
+      };
+}
+
+async function withSession<T>(ctx: ToolContext, fn: (s: StoreSession, store: Store) => Promise<T>) {
+  const store = ctx.store();
+  const session = store.session();
+  try {
+    return { ...storeInfo(store), ...(await fn(session, store)) };
+  } finally {
+    await session.close();
+  }
+}
+
+function libraryEntry(item: LibraryItem, lastUsed?: { amount: number; unit: Unit }) {
+  return {
+    id: item.id,
+    kind: item.kind,
+    name: item.name,
+    brand: item.brand || null,
+    serving_label: item.serving_label || null,
+    serving_grams: item.serving_grams,
+    per_serving: item.per_serving,
+    source: item.source || null,
+    ...(item.archived ? { archived: true } : {}),
+    ...(lastUsed ? { last_used: lastUsed } : {}),
+  };
+}
+
+/** Each item's most recent logged amount, for logging it again "at its last amount". */
+function lastUsed(ledger: Ledger): Map<string, { amount: number; unit: Unit; at: string }> {
+  const out = new Map<string, { amount: number; unit: Unit; at: string }>();
+  for (const e of ledger.live()) {
+    if (!e.ref_id) continue;
+    const key = `${e.date} ${e.written_at}`;
+    const cur = out.get(e.ref_id);
+    if (!cur || key > cur.at) out.set(e.ref_id, { amount: e.amount, unit: e.unit, at: key });
+  }
+  return out;
+}
+
+function searchLibrary(ledger: Ledger, opts: { query?: string; kind?: string; includeArchived: boolean; limit: number; today: string }) {
+  const scores = libraryScores(ledger, opts.today);
+  const used = lastUsed(ledger);
+  const tokens = (opts.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const items = libraryItems(ledger)
+    .filter((i) => opts.includeArchived || !i.archived)
+    .filter((i) => !opts.kind || i.kind === opts.kind)
+    .filter((i) => {
+      const hay = `${i.name} ${i.brand}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    })
+    .sort((a, b) => (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0) || a.name.localeCompare(b.name));
+  return {
+    total: items.length,
+    items: items.slice(0, opts.limit).map((i) => {
+      const u = used.get(i.id);
+      return libraryEntry(i, u ? { amount: u.amount, unit: u.unit } : undefined);
+    }),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Shared schema pieces
+
+const DATE_SCHEMA = { type: "string", description: "A calendar date, YYYY-MM-DD." };
+const SLOT_SCHEMA = { type: "string", enum: [...SLOTS] };
+const MACRO_PROPS = {
+  protein_g: { type: "number", minimum: 0 },
+  carbs_g: { type: "number", minimum: 0 },
+  fat_g: { type: "number", minimum: 0 },
+  alcohol_g: { type: "number", minimum: 0, description: "Grams of ethanol. Defaults to 0." },
+};
+
+// ---------------------------------------------------------------------------
+// The tools
+
+const getDay: ToolDefinition = {
+  name: "get_day",
+  description:
+    "One day of the macro diary (protein, carbs, fat, alcohol; kcal is derived as 4P + 4C + 9F + 7A). " +
+    "Returns the entries by slot (breakfast, lunch, dinner, snack), the goal in force that day, totals, " +
+    "what is left, and for each slot one-tap suggestions: `repeat` (the most recent day in the last week " +
+    "with that slot logged) and up to six `usuals` (items logged in that slot over eight weeks, ranked by " +
+    "how often and how recently, each at its last amount, minus what is already logged). Re-log a " +
+    "suggestion with log_entries. `date` defaults to today in the diary's time zone. " +
+    "`include_library` adds the whole library (foods, drinks, recipes) so a client can search it locally.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      date: DATE_SCHEMA,
+      include_library: { type: "boolean", description: "Also return the whole library. Default false." },
+      reload: {
+        type: "boolean",
+        description: "Re-read the whole sheet first, picking up hand edits now rather than within 15 minutes.",
+      },
+    },
+    additionalProperties: false,
+  },
+  annotations: { title: "Get a day", readOnlyHint: true, openWorldHint: false },
+  handler: async (args, ctx) => {
+    const now = today(ctx);
+    const date = optDate(args, "date") ?? now.date;
+    const includeLibrary = optBool(args, "include_library") ?? false;
+    const fresh = optBool(args, "reload") ?? false;
+    return withSession(ctx, async (s) => {
+      const ledger = await s.load({ fresh });
+      const view = dayView(ledger, date, { currentSlot: date === now.date ? slotAt(now.minutes) : null });
+      return {
+        today: now.date,
+        ...view,
+        ...(includeLibrary
+          ? { library: searchLibrary(ledger, { includeArchived: false, limit: 10_000, today: now.date }).items }
+          : {}),
+      };
+    });
+  },
+};
+
+const getLog: ToolDefinition = {
+  name: "get_log",
+  description:
+    "The diary over a range of days, for a weekly (or any) report in ONE call. Each day has its totals, " +
+    "the goal in force on THAT day (goals are dated, so a past day is judged against the goal it had), " +
+    "the delta against it, and whether each macro was within goal (protein, carbs and fat within 10%; " +
+    "alcohol at or under its ceiling). A day with nothing logged is a gap — `logged: false`, no delta — " +
+    "and is left out of the averages. `summary` has the averages over logged days and the count of days " +
+    `within goal per macro. At most ${MAX_LOG_DAYS} days. \`detail: "entries"\` adds every entry.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      from: { ...DATE_SCHEMA, description: "First day, YYYY-MM-DD, inclusive." },
+      to: { ...DATE_SCHEMA, description: "Last day, YYYY-MM-DD, inclusive." },
+      detail: { type: "string", enum: ["days", "entries"], description: 'Default "days".' },
+    },
+    required: ["from", "to"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Get the log for a range", readOnlyHint: true, openWorldHint: false },
+  handler: async (args, ctx) => {
+    const from = optDate(args, "from");
+    const to = optDate(args, "to");
+    if (!from || !to) throw new InputError("from and to are both required, as YYYY-MM-DD.");
+    if (to < from) throw new InputError(`to (${to}) is before from (${from}).`);
+    const span = daysBetween(from, to) + 1;
+    if (span > MAX_LOG_DAYS) {
+      throw new InputError(`That is ${span} days; get_log answers at most ${MAX_LOG_DAYS} per call.`);
+    }
+    const detail = optEnum(args, "detail", ["days", "entries"] as const) ?? "days";
+    return withSession(ctx, async (s) => logView(await s.load(), from, to, detail));
+  },
+};
+
+const searchLibraryTool: ToolDefinition = {
+  name: "search_library",
+  description:
+    "Search the diary's own library — foods, drinks, restaurant items and recipes already saved — by name " +
+    "or brand (every word must match). Each result has its id (for log_entries), per-serving macros and " +
+    "the amount it was last logged at. Ordered by how often and how recently it has been logged. With no " +
+    "query, lists the library. This does NOT search a nutrition database; for a food that is not here, " +
+    "look it up (e.g. with nutrition-facts) and add it with save_food.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      query: { type: "string" },
+      kind: { type: "string", enum: [...FOOD_KINDS, "recipe"] },
+      include_archived: { type: "boolean", description: "Default false." },
+      limit: { type: "number", minimum: 1, maximum: 500, description: "Default 50." },
+    },
+    additionalProperties: false,
+  },
+  annotations: { title: "Search the library", readOnlyHint: true, openWorldHint: false },
+  handler: async (args, ctx) => {
+    const query = optString(args, "query");
+    const kind = optEnum(args, "kind", [...FOOD_KINDS, "recipe"] as const);
+    const includeArchived = optBool(args, "include_archived") ?? false;
+    const limit = Math.min(500, Math.max(1, Math.floor(optNumber(args, "limit") ?? 50)));
+    const now = today(ctx);
+    return withSession(ctx, async (s) =>
+      searchLibrary(await s.load(), { query, kind, includeArchived, limit, today: now.date }),
+    );
+  },
+};
+
+interface ItemInput {
+  id?: string;
+  food_id?: string;
+  recipe_id?: string;
+  quick?: Args;
+  amount?: number;
+  unit?: Unit;
+  note?: string;
+}
+
+function readItems(raw: unknown): ItemInput[] {
+  if (!Array.isArray(raw) || raw.length === 0) throw new InputError("items must be a non-empty array.");
+  if (raw.length > 50) throw new InputError("At most 50 items per call.");
+  return raw.map((r, i) => {
+    if (typeof r !== "object" || r === null || Array.isArray(r)) throw new InputError(`items[${i}] must be an object.`);
+    const a = r as Args;
+    const item: ItemInput = {
+      id: optString(a, "id"),
+      food_id: optString(a, "food_id"),
+      recipe_id: optString(a, "recipe_id"),
+      amount: optNumber(a, "amount"),
+      unit: optEnum(a, "unit", UNITS),
+      note: optString(a, "note"),
+    };
+    if (a.quick !== undefined && a.quick !== null) {
+      if (typeof a.quick !== "object" || Array.isArray(a.quick)) throw new InputError(`items[${i}].quick must be an object.`);
+      item.quick = a.quick as Args;
+    }
+    const sources = [item.food_id, item.recipe_id, item.quick].filter((x) => x !== undefined).length;
+    if (sources !== 1) throw new InputError(`items[${i}] needs exactly one of food_id, recipe_id or quick.`);
+    if (item.id !== undefined && !/^[A-Za-z0-9_.:-]{1,64}$/.test(item.id)) {
+      throw new InputError(`items[${i}].id must be 1–64 letters, digits, or . _ : -`);
+    }
+    return item;
+  });
+}
+
+function nowIso(ctx: ToolContext): string {
+  return ctx.now().toISOString();
+}
+
+function buildEntry(
+  ledger: Ledger,
+  item: ItemInput,
+  base: { date: string; slot: Slot; writtenAt: string; writtenBy: "app" | "mcp"; id: string },
+  used: Map<string, { amount: number; unit: Unit }>,
+  i: number,
+): Entry {
+  const common = {
+    id: base.id,
+    rev: 1,
+    date: base.date,
+    slot: base.slot,
+    note: item.note ?? "",
+    deleted: false,
+    written_at: base.writtenAt,
+    written_by: base.writtenBy,
+  };
+  if (item.quick) {
+    const m = macrosArg(item.quick, `items[${i}].quick.`, true) as Macros;
+    const macros = { protein_g: m.protein_g, carbs_g: m.carbs_g, fat_g: m.fat_g, alcohol_g: m.alcohol_g ?? 0 };
+    const name = optString(item.quick, "name") ?? "Quick add";
+    return {
+      ...common,
+      kind: "quick",
+      ref_id: "",
+      name,
+      amount: 1,
+      unit: "serving",
+      grams: null,
+      ...macros,
+      kcal: kcalOf(macros),
+      source: "manual",
+    };
+  }
+  const refId = (item.food_id ?? item.recipe_id)!;
+  const found = findItem(ledger, refId);
+  if (!found || (item.recipe_id ? found.kind !== "recipe" : found.kind === "recipe")) {
+    throw new InputError(
+      `items[${i}]: no ${item.recipe_id ? "recipe" : "food"} with id ${JSON.stringify(refId)}. ` +
+        `search_library lists the library's ids.`,
+    );
+  }
+  // No amount: the last amount, in its unit (or 1 serving). An amount with no
+  // unit is servings — never "whatever unit it was last logged in".
+  const last = used.get(refId);
+  let amount: number;
+  let unit: Unit;
+  if (item.amount !== undefined) {
+    amount = item.amount;
+    unit = item.unit ?? "serving";
+  } else if (last && (item.unit === undefined || item.unit === last.unit)) {
+    amount = last.amount;
+    unit = last.unit;
+  } else {
+    amount = 1;
+    unit = item.unit ?? "serving";
+    if (unit !== "serving") throw new InputError(`items[${i}]: give an amount in ${unit}.`);
+  }
+  if (unit === "ml" && found.kind !== "drink") {
+    throw new InputError(`items[${i}]: ml is for drinks; log "${found.name}" in servings or g.`);
+  }
+  if (found.kind === "recipe" && unit !== "serving") {
+    throw new InputError(`items[${i}]: a recipe is logged in servings.`);
+  }
+  let scaled;
+  try {
+    scaled = scaleItem(found, amount, unit);
+  } catch (e) {
+    if (e instanceof AmountError) throw new InputError(`items[${i}]: ${e.message}`);
+    throw e;
+  }
+  const kind: EntryKind = found.kind === "recipe" ? "recipe" : found.kind === "drink" ? "drink" : "food";
+  return {
+    ...common,
+    kind,
+    ref_id: refId,
+    name: found.brand ? `${found.name} (${found.brand})` : found.name,
+    amount,
+    unit,
+    grams: scaled.grams,
+    ...scaled.macros,
+    kcal: kcalOf(scaled.macros),
+    source: found.source,
+  };
+}
+
+const logEntries: ToolDefinition = {
+  name: "log_entries",
+  description:
+    "Log food into one slot of one day. Either `items` — each exactly one of `food_id`, `recipe_id` " +
+    "(ids from search_library or get_day's suggestions) or `quick` ({protein_g, carbs_g, fat_g, " +
+    "alcohol_g?, name?}), with an optional `amount` and `unit` (serving, g, or ml for a drink; default: " +
+    "the amount it was last logged at, else 1 serving) — or `copy_from: {date, slot}` to copy every " +
+    "entry of another slot. IDEMPOTENT on an item's `id`: pass a client-generated id and a retry that " +
+    "already landed logs nothing twice. Macros are snapshotted at logging time. Returns the entries " +
+    "written and the day's new totals. `date` defaults to today.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      date: DATE_SCHEMA,
+      slot: SLOT_SCHEMA,
+      items: {
+        type: "array",
+        maxItems: 50,
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "Client-generated id; makes the write safe to retry." },
+            food_id: { type: "string" },
+            recipe_id: { type: "string" },
+            quick: {
+              type: "object",
+              properties: { ...MACRO_PROPS, name: { type: "string" } },
+              required: ["protein_g", "carbs_g", "fat_g"],
+            },
+            amount: { type: "number", exclusiveMinimum: 0 },
+            unit: { type: "string", enum: [...UNITS] },
+            note: { type: "string" },
+          },
+        },
+      },
+      copy_from: {
+        type: "object",
+        properties: { date: DATE_SCHEMA, slot: SLOT_SCHEMA },
+        required: ["date", "slot"],
+      },
+      written_by: { type: "string", enum: ["app", "mcp"], description: 'Who wrote it. Default "mcp".' },
+    },
+    required: ["slot"],
+    additionalProperties: false,
+  },
+  // Idempotent only for items that carry an `id`, so not declared idempotent.
+  annotations: { title: "Log entries", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  handler: async (args, ctx) => {
+    const now = today(ctx);
+    const date = optDate(args, "date") ?? now.date;
+    const slot = optEnum(args, "slot", SLOTS);
+    if (!slot) throw new InputError(`slot is required: one of ${SLOTS.join(", ")}.`);
+    const writtenBy = optEnum(args, "written_by", ["app", "mcp"] as const) ?? "mcp";
+    const hasItems = args.items !== undefined && args.items !== null;
+    const copy = args.copy_from;
+    if (hasItems === (copy !== undefined && copy !== null)) {
+      throw new InputError("Pass exactly one of items or copy_from.");
+    }
+    return withSession(ctx, async (s) => {
+      const ledger = await s.load();
+      const writtenAt = nowIso(ctx);
+      const written: Entry[] = [];
+      const skipped: Entry[] = [];
+
+      if (hasItems) {
+        const items = readItems(args.items);
+        const used = lastUsed(ledger);
+        const seen = new Set<string>();
+        items.forEach((item, i) => {
+          const existing = item.id ? ledger.entries.get(item.id) : undefined;
+          if (existing) {
+            skipped.push(existing);
+            return;
+          }
+          const id = item.id ?? ctx.newId();
+          if (seen.has(id)) throw new InputError(`items[${i}].id ${JSON.stringify(id)} appears twice in this call.`);
+          seen.add(id);
+          written.push(buildEntry(ledger, item, { date, slot, writtenAt, writtenBy, id }, used, i));
+        });
+      } else {
+        if (typeof copy !== "object" || Array.isArray(copy)) throw new InputError("copy_from must be {date, slot}.");
+        const fromDate = optDate(copy as Args, "date");
+        const fromSlot = optEnum(copy as Args, "slot", SLOTS);
+        if (!fromDate || !fromSlot) throw new InputError("copy_from needs both date and slot.");
+        const source = entriesOn(ledger, fromDate).filter((e) => e.slot === fromSlot);
+        if (source.length === 0) throw new InputError(`Nothing is logged in ${fromSlot} on ${fromDate}.`);
+        for (const e of source) {
+          written.push({
+            ...e,
+            id: ctx.newId(),
+            rev: 1,
+            date,
+            slot,
+            deleted: false,
+            written_at: writtenAt,
+            written_by: writtenBy,
+          });
+        }
+      }
+
+      if (written.length > 0) await s.appendEntries(written);
+      const day = entriesOn(ledger, date);
+      return {
+        date,
+        slot,
+        logged: written.map(entryOut),
+        already_logged: skipped.map(entryOut),
+        day_totals: totalsOf(day),
+        slot_totals: totalsOf(day.filter((e) => e.slot === slot)),
+      };
+    });
+  },
+};
+
+const updateEntry: ToolDefinition = {
+  name: "update_entry",
+  description:
+    "Change one logged entry: its `amount` and/or `unit` (the macros scale with it), `slot`, `date`, " +
+    "`macros` (set the four directly), `note`, or `deleted` — true deletes it, false undoes a delete. " +
+    "Each change is a new revision of the entry; nothing is lost. Returns the entry as it now stands.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string" },
+      amount: { type: "number", exclusiveMinimum: 0 },
+      unit: { type: "string", enum: [...UNITS] },
+      slot: SLOT_SCHEMA,
+      date: DATE_SCHEMA,
+      macros: { type: "object", properties: MACRO_PROPS },
+      note: { type: "string" },
+      deleted: { type: "boolean" },
+      written_by: { type: "string", enum: ["app", "mcp"] },
+    },
+    required: ["id"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Update an entry", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  handler: async (args, ctx) => {
+    const id = optString(args, "id");
+    if (!id) throw new InputError("id is required.");
+    const amount = optNumber(args, "amount");
+    if (amount !== undefined && !(amount > 0)) throw new InputError("amount must be greater than 0.");
+    const unit = optEnum(args, "unit", UNITS);
+    const slot = optEnum(args, "slot", SLOTS);
+    const date = optDate(args, "date");
+    const note = typeof args.note === "string" ? args.note : undefined;
+    const deleted = optBool(args, "deleted");
+    const writtenBy = optEnum(args, "written_by", ["app", "mcp"] as const) ?? "mcp";
+    let macros: Partial<Macros> | undefined;
+    if (args.macros !== undefined && args.macros !== null) {
+      if (typeof args.macros !== "object" || Array.isArray(args.macros)) throw new InputError("macros must be an object.");
+      macros = macrosArg(args.macros as Args, "macros.", false);
+    }
+    if ([amount, unit, slot, date, note, deleted, macros].every((x) => x === undefined)) {
+      throw new InputError("Nothing to change: pass at least one of amount, unit, slot, date, macros, note, deleted.");
+    }
+
+    return withSession(ctx, async (s) => {
+      const ledger = await s.load();
+      const current = ledger.entries.get(id);
+      if (!current) throw new InputError(`No entry with id ${JSON.stringify(id)}.`);
+      const next: Entry = { ...current, rev: current.rev + 1, written_at: nowIso(ctx), written_by: writtenBy };
+
+      if (amount !== undefined || unit !== undefined) {
+        const newAmount = amount ?? current.amount;
+        const newUnit = unit ?? current.unit;
+        if (current.kind === "quick" && newUnit !== "serving") {
+          throw new InputError("A quick add has no weight; change its amount (as servings) or its macros.");
+        }
+        let factor: number;
+        let newGrams: number | null;
+        if (newUnit === current.unit) {
+          factor = newAmount / current.amount;
+          newGrams = current.grams === null ? null : round1(current.grams * factor);
+        } else {
+          // Across units, the entry's weight is the bridge, and a serving's
+          // weight comes from the entry itself or its food.
+          const foodServing = findItem(ledger, current.ref_id)?.serving_grams ?? null;
+          const gramsPerServing =
+            current.unit === "serving" && current.grams ? current.grams / current.amount : foodServing;
+          const currentGrams =
+            current.grams ?? (current.unit === "serving" && foodServing ? current.amount * foodServing : null);
+          if ((newUnit === "ml") !== (current.unit === "ml") && current.kind !== "drink") {
+            throw new InputError("ml is for drinks; use serving or g.");
+          }
+          if (!currentGrams || (newUnit === "serving" && !gramsPerServing)) {
+            throw new InputError(
+              `This entry's weight per serving is not known, so it cannot change from ${current.unit} to ` +
+                `${newUnit}. Change its amount in ${current.unit}, or set its macros.`,
+            );
+          }
+          newGrams = round1(newUnit === "serving" ? newAmount * gramsPerServing! : newAmount);
+          factor = newGrams / currentGrams;
+        }
+        const scaled = {
+          protein_g: round1(current.protein_g * factor),
+          carbs_g: round1(current.carbs_g * factor),
+          fat_g: round1(current.fat_g * factor),
+          alcohol_g: round1(current.alcohol_g * factor),
+        };
+        Object.assign(next, scaled, {
+          amount: newAmount,
+          unit: newUnit,
+          grams: newGrams,
+        });
+      }
+      if (macros) Object.assign(next, macros);
+      if (slot) next.slot = slot;
+      if (date) next.date = date;
+      if (note !== undefined) next.note = note;
+      if (deleted !== undefined) next.deleted = deleted;
+      next.kcal = kcalOf(next);
+
+      await s.appendEntries([next]);
+      return { entry: entryOut(next), day_totals: totalsOf(entriesOn(ledger, next.date)) };
+    });
+  },
+};
+
+const saveFood: ToolDefinition = {
+  name: "save_food",
+  description:
+    "Add a food, drink or restaurant item to the library, or edit one (pass its `id`; fields you omit " +
+    "keep their values). Macros are PER SERVING; `serving_grams` (ml for a drink) lets it be logged by " +
+    "weight. `archived: true` hides it from the library and suggestions without touching past entries. " +
+    "Values read from FatSecret cannot be saved: its terms allow keeping them for 24 hours only.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Omit to add a new food." },
+      name: { type: "string" },
+      brand: { type: "string" },
+      kind: { type: "string", enum: [...FOOD_KINDS], description: 'Default "food".' },
+      serving_label: { type: "string", description: 'e.g. "1 cup (158 g)".' },
+      serving_grams: { type: "number", exclusiveMinimum: 0 },
+      ...MACRO_PROPS,
+      source: { type: "string", description: 'Where the numbers came from: "usda:<fdc id>", "menustat:<id>", "manual".' },
+      archived: { type: "boolean" },
+    },
+    additionalProperties: false,
+  },
+  // A call without an `id` adds a new food each time.
+  annotations: { title: "Save a food", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  handler: async (args, ctx) => {
+    const id = optString(args, "id");
+    const name = optString(args, "name");
+    const brand = optString(args, "brand");
+    const kind = optEnum(args, "kind", FOOD_KINDS);
+    const servingLabel = optString(args, "serving_label");
+    const servingGrams = optNumber(args, "serving_grams");
+    if (servingGrams !== undefined && !(servingGrams > 0)) throw new InputError("serving_grams must be greater than 0.");
+    const source = optString(args, "source");
+    const archived = optBool(args, "archived");
+    const macros = macrosArg(args, "", false);
+    if (source && /fatsecret/i.test(source)) {
+      throw new InputError(
+        "FatSecret values cannot be saved: its terms allow keeping them for at most 24 hours. Use a USDA or " +
+          "MenuStat match, or enter the numbers yourself with source \"manual\".",
+      );
+    }
+    if (id !== undefined && !/^[A-Za-z0-9_.:-]{1,64}$/.test(id)) throw new InputError("id must be 1–64 letters, digits, or . _ : -");
+
+    return withSession(ctx, async (s) => {
+      const ledger = await s.load();
+      const current = id ? ledger.foods.get(id) : undefined;
+      if (!current) {
+        if (!name) throw new InputError("name is required for a new food.");
+        for (const k of ["protein_g", "carbs_g", "fat_g"] as const) {
+          if (macros[k] === undefined) throw new InputError(`${k} is required for a new food.`);
+        }
+      }
+      const base: Food = current ?? {
+        id: id ?? ctx.newId(),
+        name: "",
+        brand: "",
+        kind: "food" as FoodKind,
+        serving_label: "",
+        serving_grams: null,
+        protein_g: 0,
+        carbs_g: 0,
+        fat_g: 0,
+        alcohol_g: 0,
+        kcal: 0,
+        source: "manual",
+        archived: false,
+        updated_at: "",
+      };
+      const food: Food = {
+        ...base,
+        ...(name !== undefined ? { name } : {}),
+        ...(brand !== undefined ? { brand } : {}),
+        ...(kind !== undefined ? { kind } : {}),
+        ...(servingLabel !== undefined ? { serving_label: servingLabel } : {}),
+        ...(servingGrams !== undefined ? { serving_grams: servingGrams } : {}),
+        ...macros,
+        ...(source !== undefined ? { source } : {}),
+        ...(archived !== undefined ? { archived } : {}),
+        updated_at: nowIso(ctx),
+      };
+      food.kcal = kcalOf(food);
+      await s.appendFoods([food]);
+      return { created: !current, food: libraryEntry(findItem(ledger, food.id)!) };
+    });
+  },
+};
+
+const setGoal: ToolDefinition = {
+  name: "set_goal",
+  description:
+    "Set the daily macro goal, in grams, from `effective_from` (default today) onward. Goals are dated: " +
+    "days before it keep the goal they had, so past reports do not change. alcohol_g is a ceiling. kcal " +
+    "is derived (4P + 4C + 9F + 7A) and is never a goal of its own.",
+  inputSchema: {
+    type: "object",
+    properties: { ...MACRO_PROPS, alcohol_g: { type: "number", minimum: 0, description: "A ceiling, in grams of ethanol." }, effective_from: DATE_SCHEMA },
+    required: ["protein_g", "carbs_g", "fat_g", "alcohol_g"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Set the goal", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  handler: async (args, ctx) => {
+    const m = macrosArg(args, "", true);
+    if (m.alcohol_g === undefined) throw new InputError("alcohol_g is required (0 for none).");
+    const effectiveFrom = optDate(args, "effective_from") ?? today(ctx).date;
+    const goal = { effective_from: effectiveFrom, ...pickMacros(m as Macros), set_at: nowIso(ctx) };
+    return withSession(ctx, async (s) => {
+      const ledger = await s.load();
+      await s.appendGoals([goal]);
+      const later = ledger.goals().filter((g) => g.effective_from > effectiveFrom);
+      return {
+        goal: { effective_from: effectiveFrom, ...withKcal(goal) },
+        ...(later.length
+          ? { note: `A later goal starts ${later[0].effective_from}; this one applies until the day before (${addDays(later[0].effective_from, -1)}).` }
+          : {}),
+      };
+    });
+  },
+};
+
+export const TOOLS: ToolDefinition[] = [getDay, getLog, searchLibraryTool, logEntries, updateEntry, saveFood, setGoal];
+export const TOOL_NAMES = TOOLS.map((t) => t.name);
+
+export function defaultNewId(): string {
+  return `e_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+}

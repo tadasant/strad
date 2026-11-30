@@ -12,13 +12,13 @@
 # ---------------------------------------------------------------------------
 # CAPABILITY LIVES AT THE GATEWAY. THREE COMPONENTS, NOT THIRTEEN.
 # ---------------------------------------------------------------------------
-# This file declares forty-eight server SLUGS: forty-five supplementary-image
+# This file declares forty-nine server SLUGS: forty-six supplementary-image
 # entries, the `echo` builtin in core, the `deepwiki` remote-http canary, and
 # the `anki` local-tunnel, which ships disabled — see its entry below.
-# Forty-one of the forty-five land on twenty-eight upstream mounts inside the
+# Forty-two of the forty-six land on twenty-nine upstream mounts inside the
 # one bundle image, because capability variants share a mount; the other four
 # (`zimmer-secrets`, `whatsapp-zimmer`, and the two Messenger slugs) run that
-# same image on three bundles of their own. The image serves forty-one mounts: `/x-twitter`,
+# same image on three bundles of their own. The image serves forty-two mounts: `/x-twitter`,
 # `/google-search-console`,
 # `/google-sheets`, `/grafana`, `/victorialogs`, `/glitchtip`, `/vendor-billing`, `/postgres`,
 # `/hatchbox`, `/google-drive`, `/aws-device-farm` and `/ssh` are in it with no staging slug pointing at any of them — every SSH host is a store-served
@@ -29,7 +29,7 @@
 # environment yet because its AWS credential has not been minted. The block to
 # paste once it has is in docs/servers/aws-device-farm-setup.
 #
-# FOURTEEN of the forty-five carry `enabled: false` — telegram-ro, telegram-rw,
+# FOURTEEN of the forty-six carry `enabled: false` — telegram-ro, telegram-rw,
 # pulse-subregistry, grafana-registry, whatsapp-zimmer, messenger-tadas,
 # messenger-tadas-admin, liveoak, airtable, flightaware,
 # digitalocean-tadasant-ro, digitalocean-tadasant-rw, hetzner-pulse-ro and
@@ -221,10 +221,10 @@ roles:
     servers: [zimmer-secrets, secrets, echo]
 
 bundles:
-  # THE bundle. One image, one component, and twenty-seven of the image's
-  # forty-one upstream MCP servers — the bundle-api fleet, the Google
+  # THE bundle. One image, one component, and twenty-eight of the image's
+  # forty-two upstream MCP servers — the bundle-api fleet, the Google
   # servers, 1Password (with the `op` CLI baked in), telegram, liveoak,
-  # airtable, flightaware, digitalocean, hetzner, image-diff, svg-tracer and the
+  # airtable, flightaware, digitalocean, hetzner, image-diff, svg-tracer, diet-tracker and the
   # three browser servers, which share ONE Chromium (never one per server: see
   # servers/bundle/host/src/browser.ts). Thirteen mounts have no slug here:
   # `/x-twitter`, `/google-search-console` and `/google-drive`, whose slugs are per-account `oauth:` slugs
@@ -236,7 +236,7 @@ bundles:
   # staging slug uses yet, `/aws-device-farm`, whose AWS credential does
   # not exist yet, `/whatsapp`, whose one slug is served from
   # `bundle-whatsapp`, and `/ssh`, whose hosts are store-served instances.
-  # The PROCESS registers all forty-one either way — including `/telegram`,
+  # The PROCESS registers all forty-two either way — including `/telegram`,
   # `/liveoak`, `/airtable`, `/flightaware`, `/digitalocean` and `/hetzner`,
   # whose slugs are disabled until their secrets are seeded — which is what the
   # sizing below is about.
@@ -246,7 +246,7 @@ bundles:
   # single Chromium's process tree accounts for ~940MB RSS, most of it shared),
   # and Node with twenty-three servers registered added ~200MB when measured.
   # 0.5GB is absurd here; 1GB would be one bad page render from an OOM that
-  # takes all 39 of this bundle's slugs down with it. image-diff and svg-tracer
+  # takes all 40 of this bundle's slugs down with it. image-diff and svg-tracer
   # add a bounded peak on top: one job at a time across both, in a worker
   # thread, at most ~400MB for a diff at their 10-megapixel limit
   # (servers/image-tools/shared/src/limits.ts). The real constraint is CPU — 1
@@ -1739,3 +1739,26 @@ servers:
       - FATSECRET_PROXY_URL
       - USDA_FDC_API_KEY
     # No `tools:` — all four read.
+
+  # diet-tracker — strad's own macro diary (servers/diet-tracker): protein,
+  # carbs, fat and alcohol by day and slot, with dated goals and one-tap
+  # suggestions.
+  #
+  # IN MEMORY HERE, AND NOT DURABLE. Production keeps the diary in a Google
+  # Sheet that the server reaches through core's flow-through endpoint
+  # (`reaches:` onto a google-sheets slug), holding no credential of its own.
+  # Staging has no google-sheets slug to reach, so `DIET_TRACKER_STORE=memory`
+  # runs it on process memory: a restart or a deploy empties it, and every tool
+  # result says `durable: false`. What staging proves is the mount, the seven
+  # tools and the round trip through the gateway. See docs/servers/diet-tracker.
+  - slug: diet-tracker
+    kind: supplementary-image
+    title: Diet tracker
+    description: A macro diary — protein, carbs, fat and alcohol by day and meal, against a dated goal. In memory on staging.
+    image: ghcr.io/tadasant/strad-bundle:latest
+    bundle: bundle
+    path: /diet-tracker
+    entitlements: [admin]
+    env:
+      DIET_TRACKER_STORE: memory
+    # No `tools:` — all seven.

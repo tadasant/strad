@@ -626,12 +626,12 @@ nothing warns beforehand. Publishing the OAuth app removes the expiry.
 
 ## The deployment
 
-### 24. Forty-one servers share one process and one CPU
+### 24. Forty-two servers share one process and one CPU
 
-The `bundle` component runs one Node process that mounts forty-one MCP servers,
+The `bundle` component runs one Node process that mounts forty-two MCP servers,
 launches one shared Chromium and supervises an `mcp-grafana` and an
 `mcp-victorialogs` child process per mount that uses one, on
-`apps-s-1vcpu-2gb`. A crash in the host takes all forty-one down together, and
+`apps-s-1vcpu-2gb`. A crash in the host takes all forty-two down together, and
 Chromium contends with every other server for the single vCPU.
 
 Measured working set is ~760MB with two browser servers logging in at once, against
@@ -1022,7 +1022,7 @@ a store-wide read.
 keeps a listed parameter current in a supplementary container's environment
 without a redeploy. It cannot make the MCP server inside that container **look**
 at the new value — that is a property of the upstream, and the bundle image runs
-forty-one of them, most written by other people.
+forty-two of them, most written by other people.
 
 `strad-fetch` builds its scraping clients inside a factory the host invokes per
 request, so a rotated key is used by the next tool call; that is the case the
@@ -2235,7 +2235,7 @@ ever rebuilt with a rootless or hand-installed docker, where buildx lives in
 
 **Serialising the workflows was the alternative.** A `concurrency:` group would
 have ended it too, at the cost of every push taking the sum of its builds rather
-than the longest — the bundle alone is thirty dependency trees. Isolation costs a
+than the longest — the bundle alone is thirty-one dependency trees. Isolation costs a
 `mkdir`.
 
 ### 49. The Telegram MTProto library is archived upstream
@@ -2335,7 +2335,7 @@ for the telegram pair, `BILL_SPEND_API_TOKEN` for the bill-spend pair,
 then delete that entry's `enabled:` line and add each seeded name to
 `PROVISIONED_STATICS` in `test/staging-config.test.ts`.
 
-### 56. Per-slug variable names are emitted for every server; only eighteen of the thirty trees can read one
+### 56. Per-slug variable names are emitted for every server; only nineteen of the thirty-one trees can read one
 
 Every supplementary server's `env:` lands on its bundle twice — under the bare
 name and under `<SLUG>__<NAME>` — with no condition attached, so what a server's
@@ -2353,7 +2353,7 @@ whatever the variables are called.
 **Only `telegram`, `remote-filesystem`, `bundle-google` (for `google-sheets`),
 `grafana`, `victorialogs`, `bill-spend`, `aws-device-farm`,
 `whatsapp`, `liveoak`, `airtable`, `flightaware`, `digitalocean`, `hetzner`,
-`glitchtip`, `vendor-billing`, `postgres`, `hatchbox` and `ssh` read an injected environment.** The other twelve
+`glitchtip`, `vendor-billing`, `postgres`, `hatchbox`, `diet-tracker` and `ssh` read an injected environment.** The other twelve
 trees in the bundle image are vendored upstream code that reads `process.env` directly,
 often lazily at call time, so they see the bare names only. `bill-spend` reads
 the injected view for one mount rather than one per slug: one BILL token is one
@@ -2633,7 +2633,7 @@ leak. Nothing in the cache is a credential; it is public pages someone fetched.
 
 **What the fork DID bound is the memory.** Upstream's store grows for the life of
 the process, which is fine for a subprocess the OS reclaims and an out-of-memory
-kill in a container that hosts forty-one mounts. The cache is LRU-bounded on both
+kill in a container that hosts forty-two mounts. The cache is LRU-bounded on both
 entry count and bytes, and the filesystem backend is gone (App Platform gives the
 container no persistent volume, so it was memory with extra steps).
 
@@ -5383,5 +5383,28 @@ change and quietly drops a description change. It does allow deleting the event.
   generic "check the request parameters".
 - **The cost is one extra read** on an update that touches a locked field, to
   learn the event's type.
+
+---
+
+### 177. diet-tracker's diary is reachable by the whole bundle, in memory on staging, and has met only fake sheets
+
+[Diet tracker](/servers/diet-tracker/) keeps its diary in a Google Sheet it
+reaches through [flow-through](/servers/flow-through/), holding no credential of
+its own. It is the first flow-through source on the public bundle image.
+
+- **The grant belongs to the component.** Core can only tell which component is
+  calling, and every mount on `bundle` shares one token. Any of the bundle's
+  forty-two servers, most of them third-party code, could read or append to the
+  one pinned spreadsheet. A bundle of its own for `diet-tracker` closes that, at
+  the cost of a component.
+- **Staging is not durable.** Staging runs the memory store, because it has no
+  `google-sheets` slug to reach. A restart or a deploy empties the diary, and
+  every result says `durable: false`.
+- **The sheet path has met only fakes.** Its tests run against a fake of core's
+  reach endpoint. Production is its first real sheet.
+- **Deleting or clearing rows in the middle of `Entries` can hide rows another
+  writer adds for up to 15 minutes.** A warm read takes only the rows below the
+  last one it saw. The server's own writes are never hidden, and editing rows in
+  place and appending are fine.
 
 See `HACKS.md` #176.

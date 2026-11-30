@@ -10,7 +10,7 @@
  * Everything here is a pure function of the environment it is handed, and
  * `test/mounts.test.ts` is what exercises it.
  */
-import { prefixedEnvName, slugsWithPrefixedNames } from "./env-prefix.js";
+import { prefixedEnvName, slugEnvView, slugsWithPrefixedNames } from "./env-prefix.js";
 import { log, logWarn } from "./log.js";
 
 /**
@@ -288,6 +288,21 @@ export function missingCredentialsDegraded(
 ): string | null {
   if (missing.length === 0) return null;
   return `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not set; every tool will fail`;
+}
+
+/**
+ * The environment the diet-tracker mount reads: its slug's view, and on
+ * purpose the WHOLE of it. diet-tracker holds no credential; it reaches its
+ * sheet through core's `/_strad/reach/diet-tracker/mcp`, and the two things
+ * that takes are core's private URL (`STRAD_CORE_URL`) and this component's
+ * own `STRAD_INTERNAL_TOKEN` — both bare process variables. A view cut down to
+ * the tree's own names, as hatchbox's is, would leave it unable to reach
+ * anything, so `test/mounts.test.ts` asserts both survive.
+ */
+export function dietTrackerEnvView(
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, string | undefined> {
+  return slugEnvView(env, "diet-tracker");
 }
 
 /**

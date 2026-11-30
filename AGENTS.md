@@ -268,6 +268,7 @@ not a confession.
 | `servers/ssh/**` — a tool, the host-key pin, what an SSH slug may be entitled to                                                     | `servers/ssh.md`, `limitations.md`, `strad.config.example.yaml`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                            |
 | `servers/image-tools/**` — a tool, the URL guard, a bound in `limits.ts`, the alignment                                              | `servers/image-tools.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                 |
 | `servers/nutrition-facts/**` — a tool, a pinned source, the matching or range rules, the FatSecret budget                            | `servers/nutrition-facts.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                             |
+| `servers/diet-tracker/**` — a tool, the fold, the store, the sheet's tabs, the reach grant                                           | `servers/diet-tracker.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                |
 | `servers/{airtable,flightaware,digitalocean}/**` — a tool, a tier, what a result may carry                                           | `servers/airtable.md`, `servers/flightaware.md`, `servers/digitalocean.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                               |
 | `servers/hetzner/**` — a tool, a tier, the blast-radius text, what a result may carry                                                | `servers/hetzner.md`, `limitations.md`, the `hetzner-pulse-ro` allow list in `infra/strad.staging.yaml`, and the counts in `servers/bundle/scripts/smoke.mjs`                                    |
 | `servers/glitchtip/**` — a tool, the path guard, the https rule, the result cap                                                      | `servers/glitchtip.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                   |
@@ -322,10 +323,10 @@ numbers describe "how many servers," and they count different things:
 | The number | What it counts                                                                                     |
 | ---------- | -------------------------------------------------------------------------------------------------- |
 | **3**      | App Platform components: `core`, `bundle`, `bundle-zimmer-secrets`                                 |
-| **30**     | dependency trees the bundle Dockerfile builds into `/app/trees`                                    |
-| **41**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
-| **45**     | `supplementary-image` entries in `infra/strad.staging.yaml` (capability variants included)         |
-| **48**     | total server slugs in staging (45 + `echo` builtin + `deepwiki` remote-http + `anki` local-tunnel) |
+| **31**     | dependency trees the bundle Dockerfile builds into `/app/trees`                                    |
+| **42**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
+| **46**     | `supplementary-image` entries in `infra/strad.staging.yaml` (capability variants included)         |
+| **49**     | total server slugs in staging (46 + `echo` builtin + `deepwiki` remote-http + `anki` local-tunnel) |
 
 A slug is not a mount, and a mount is not a component. Before you write a number,
 grep for the others.
@@ -392,8 +393,8 @@ slop behind when you fix a stale fact.
   "did I typo a key" is answered here, by `scripts/check-config.ts`.
 - `src/deploy/appspec.ts` — turns the config into a DigitalOcean App Platform spec.
   The server list decides the container topology.
-- `servers/bundle/` — one image, 41 mounted MCP servers, one shared Chromium,
-  assembled from THIRTY independently-built dependency trees.
+- `servers/bundle/` — one image, 42 mounted MCP servers, one shared Chromium,
+  assembled from THIRTY-ONE independently-built dependency trees.
 - `servers/remote-filesystem/` — strad's own artifact store, behind the
   `remote-filesystem-tmp-public` slug. `is_sensitive` picks the KIND of link;
   GCS's 7-day V4 ceiling is why the 14-day default is signed with V2.
@@ -519,6 +520,14 @@ slop behind when you fix a stale fact.
   cached for 23 hours under a 4,500-a-day budget, and every credential is
   optional: unconfigured, it answers locally and says FatSecret is
   `unavailable`. `HACKS.md` #122.
+- `servers/diet-tracker/` — strad's own macro diary, behind `diet-tracker`:
+  protein, carbs, fat and alcohol by day and slot, against a dated goal. Its
+  data is a Google Sheet reached through FLOW-THROUGH (`reaches:` onto a
+  google-sheets slug, the spreadsheet id pinned), so it holds no credential —
+  the first flow-through source in the public bundle, which means every mount
+  on `bundle` shares that grant. Every tab is an append-only log: an entry's
+  highest `rev` wins and a delete is a tombstone. `DIET_TRACKER_STORE=memory`
+  is staging's store, and is not durable. `HACKS.md` #177.
 - `servers/ssh/` — strad's own SSH server: break-glass `ssh_execute` and SFTP
   on ONE host per slug, each a store-served instance at `/_instance/ssh/{slug}`
   reading the private key and a PINNED host key from its own namespace. No

@@ -1,12 +1,12 @@
 # bundle — THE strad supplementary image
 
-Forty-one MCP servers. One container. One Chromium. One `op` binary. One
+Forty-two MCP servers. One container. One Chromium. One `op` binary. One
 `mcp-grafana` binary and one `mcp-victorialogs` binary.
 
 ```
 /slack /serpapi-hotels /tailscale /monarch-money /gcs /remote-filesystem-tmp-public
 /x-twitter /telegram /whatsapp /messenger /bill-spend /aws-device-farm /liveoak /ssh /image-diff
-/svg-tracer /nutrition-facts /airtable /flightaware /digitalocean /hetzner /glitchtip /vendor-billing /postgres /hatchbox
+/svg-tracer /nutrition-facts /diet-tracker /airtable /flightaware /digitalocean /hetzner /glitchtip /vendor-billing /postgres /hatchbox
 /pulse-subregistry
 /strad-fetch /grafana /victorialogs
 /google-flights /gmail /google-calendar /google-docs /google-sheets /google-drive /google-search-console
@@ -14,7 +14,7 @@ Forty-one MCP servers. One container. One Chromium. One `op` binary. One
 /good-eggs /fetchpet /pointsyeah
 ```
 
-Forty-one is the floor, not a constant: fourteen of those mounts (`/telegram`,
+Forty-two is the floor, not a constant: fourteen of those mounts (`/telegram`,
 `/remote-filesystem-tmp-public`, `/google-sheets`, `/google-search-console`, `/google-drive`, `/gmail`,
 `/google-docs`, `/google-calendar`, `/grafana`, `/victorialogs`, `/glitchtip`,
 `/postgres`, `/hatchbox`, `/onepassword`) are re-mounted once more per slug the container holds a separate
@@ -75,10 +75,10 @@ binaries sit in the image unused. `/healthz` reports the sidecar under
 `tailnet` and never folds it into `ok`. See
 [`docs/operate/tailnet`](../../docs/src/content/docs/operate/tailnet.md).
 
-## How thirty projects become one image
+## How thirty-one projects become one image
 
 `Dockerfile`'s build context is the **repo root**, because the servers live in
-thirty different places:
+thirty-one different places:
 
 | tree | source | servers |
 | --- | --- | --- |
@@ -109,13 +109,14 @@ thirty different places:
 | `hatchbox` | `servers/hatchbox` | hatchbox (one Hatchbox app: running env vars over pinned SSH, env-var writes, deploys; strad's own) |
 | `image-tools` | `servers/image-tools` | image-diff, svg-tracer (compare two images; trace a bitmap to SVG — inputs are URLs) |
 | `nutrition-facts` | `servers/nutrition-facts` | nutrition-facts (USDA FDC + MenuStat data built into the image; FatSecret live) |
+| `diet-tracker` | `servers/diet-tracker` | diet-tracker (a macro diary in a Google Sheet, reached through core's flow-through endpoint; strad's own) |
 | `good-eggs` | `servers/good-eggs` | good-eggs |
 | `fetchpet` | `servers/fetchpet` | fetchpet |
 | `pointsyeah` | `servers/pointsyeah` | pointsyeah |
 
 Each is built **in its own stage, with its own lockfile and its own
 `node_modules`**, exactly as its standalone image builds it, and lands at
-`/app/trees/<name>`. Nothing is merged. Merging thirty dependency trees is how
+`/app/trees/<name>`. Nothing is merged. Merging thirty-one dependency trees is how
 you find out in production that two of them wanted different Playwright versions.
 
 `host/` imports across the trees **by path** (`src/trees.ts`). Node resolves each
@@ -219,7 +220,7 @@ could perform one. See [`servers/secrets/README.md`](../secrets/README.md).
 
 ## Blast radius, honestly
 
-Forty-one servers share a process. A crash is a forty-one-server outage. Everything
+Forty-two servers share a process. A crash is a forty-two-server outage. Everything
 that *can* be made survivable is:
 
 - a browser server whose **login fails** is marked `degraded` in `/healthz`; the
