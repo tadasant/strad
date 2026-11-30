@@ -426,6 +426,15 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
     "strad.param_written": ["slug", "variable"],
     "strad.param_write_failed": ["slug", "variable", "reason", "status"],
     /**
+     * A secret rotate's best-effort destroy of the Secret Manager versions it
+     * superseded (`pruneSupersededSecretVersions` in
+     * src/secrets/parameters/gcp.ts). Two counts and the store's numeric HTTP
+     * `status` of the first failure — no secret id, no path, no `error`. A
+     * non-zero `failed` with `status: 403` is the credential missing
+     * `secretmanager.versions.destroy`; the rotate itself succeeded either way.
+     */
+    "strad.secret_versions_pruned": ["destroyed", "failed", "status"],
+    /**
      * The `/mcp` system-token roster changed, or could not be read.
      *
      * `pubid` is the non-secret half of a token by construction (`mintToken` in

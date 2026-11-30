@@ -568,7 +568,7 @@ export function renderSecrets(opts: SecretsViewOptions): string {
   const addVersion = opts.addVersion
     ? `<section class="addbox add-version">
   <h2 class="addbox-title">Add a new version to ${esc(variableOf(opts.addVersion.path))}</h2>
-  <p class="addbox-sub">${esc(opts.addVersion.path)} already exists in ${esc(store.label)}. Paste the value again to make it the current version; earlier versions are kept.</p>
+  <p class="addbox-sub">${esc(opts.addVersion.path)} already exists in ${esc(store.label)}. Paste the value again to make it the current version.</p>
   <form method="post" action="${action}/rotate" class="addform">
     <input type="hidden" name="path" value="${esc(opts.addVersion.path)}" />${nsField}
     <textarea class="in in-value in-masked" name="value" rows="2" placeholder="new value" spellcheck="false" data-gramm="false" data-enable-grammarly="false"

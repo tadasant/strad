@@ -36,9 +36,11 @@ import {
 import {
   nextVersionId,
   rankVersions,
+  supersededSecretVersions,
   versionIdOf,
   withSecretAccessor,
   type IamPolicy,
+  type ListedSecretVersion,
 } from "./write-rules.ts";
 import {
   ParameterStoreError,
@@ -51,6 +53,7 @@ import {
   type ResolvedNamespace,
 } from "./types.ts";
 import { errorSummary } from "../../util/error-text.ts";
+import { event } from "../../telemetry/index.ts";
 
 /**
  * The GCP implementation of the parameter store: Parameter Manager as the index
@@ -989,6 +992,93 @@ export function createGcpParameterStore(
     };
   }
 
+  /**
+   * Destroy every Secret Manager version a rotate just superseded. Best effort:
+   * it never throws, and the write it follows has already succeeded.
+   *
+   * Every `__REF__` points at `versions/latest`, so nothing reads a superseded
+   * version — but Secret Manager bills every version that is not `DESTROYED`,
+   * and a self-refreshing connector rotates its refresh token on every
+   * exchange. Without this, each refresh is one more billed version forever,
+   * and the rotated-away credential stays readable through
+   * `versions/{n}:access`.
+   *
+   * WHICH versions is `supersededSecretVersions` (write-rules.ts, vendored into
+   * `servers/secrets`): strictly below the one this rotate added, never it and
+   * never above it, so two racing rotates cannot destroy each other's live
+   * version.
+   *
+   * WHY IT CANNOT FAIL THE WRITE: the new value is already live. Throwing here
+   * would report a rotate as failed whose value every reader is already being
+   * served — and a write-back caller would then report a credential as dead
+   * that is not. So a failure is a stderr line and a
+   * `strad.secret_versions_pruned` event with `failed` and `status`, and the
+   * rotate returns as it would have. A 403 stops the loop on the first version:
+   * it means the credential lacks `secretmanager.versions.destroy`
+   * (`docs/operate/secrets-iam.md`), and every later call would 403 the same
+   * way.
+   */
+  async function pruneSupersededSecretVersions(
+    id: string,
+    added: string,
+  ): Promise<void> {
+    let destroyed = 0;
+    let failed = 0;
+    let status: number | undefined;
+    try {
+      const listed: ListedSecretVersion[] = [];
+      let pageToken: string | undefined;
+      do {
+        const qs = new URLSearchParams({ pageSize: "100" });
+        if (pageToken) qs.set("pageToken", pageToken);
+        const page = (await sm(
+          "GET",
+          `${smParent}/secrets/${id}/versions?${qs}`,
+        )) as { versions?: ListedSecretVersion[]; nextPageToken?: string };
+        listed.push(...(page.versions ?? []));
+        pageToken = page.nextPageToken;
+      } while (pageToken);
+
+      const superseded = supersededSecretVersions(listed, added);
+      for (const n of superseded) {
+        try {
+          await sm(
+            "POST",
+            `${smParent}/secrets/${id}/versions/${n}:destroy`,
+            {},
+          );
+          destroyed++;
+        } catch (err) {
+          failed++;
+          status ??=
+            err instanceof ParameterStoreError ? err.status : undefined;
+          console.warn(
+            `[strad] could not destroy superseded version ${n} of secret ${id}: ${errorSummary(err)}`,
+          );
+          if (err instanceof ParameterStoreError && err.status === 403) {
+            // The rest are counted as failed: none of them was destroyed.
+            failed = superseded.length - destroyed;
+            break;
+          }
+        }
+      }
+    } catch (err) {
+      failed++;
+      status = err instanceof ParameterStoreError ? err.status : undefined;
+      console.warn(
+        `[strad] could not list the versions of secret ${id} to prune them: ${errorSummary(err)}`,
+      );
+    }
+    if (destroyed > 0 || failed > 0) {
+      event({
+        evt: "strad.secret_versions_pruned",
+        destroyed,
+        failed,
+        ...(status !== undefined ? { status } : {}),
+      });
+    }
+  }
+
   async function rotate(
     path: string,
     value: string,
@@ -1024,6 +1114,7 @@ export function createGcpParameterStore(
           encoding: SECRET_VALUE_ENCODING,
         });
       }
+      let name: string;
       try {
         // The Secret Manager version is the value; the Parameter Manager `__REF__`
         // already points at `versions/latest`, so it needs no new version.
@@ -1038,9 +1129,7 @@ export function createGcpParameterStore(
             },
           },
         )) as { name?: unknown } | undefined;
-        const name = typeof added?.name === "string" ? added.name : "";
-        const valueVersion = name.slice(name.lastIndexOf("/") + 1);
-        return valueVersion ? { valueVersion } : {};
+        name = typeof added?.name === "string" ? added.name : "";
       } catch (err) {
         // Put the envelope back. Without this the window above is not a window
         // at all — a 403 or a socket reset here strands the parameter declaring
@@ -1050,6 +1139,11 @@ export function createGcpParameterStore(
         if (upgraded) await addVersion(id, cur.envelope).catch(() => {});
         throw err;
       }
+      // Outside the try above, on purpose: the value is live from here, so
+      // nothing the prune does may roll the envelope back or fail the rotate.
+      await pruneSupersededSecretVersions(id, name).catch(() => {});
+      const valueVersion = name.slice(name.lastIndexOf("/") + 1);
+      return valueVersion ? { valueVersion } : {};
     } else {
       await addVersion(id, { ...cur.envelope, value });
       return {};

@@ -62,7 +62,9 @@ const RAW_REF_RE =
  */
 function stubStore() {
   const params = new Map(); // id -> { labels, versions: Map<vid, envelopeJson> }
-  const secrets = new Map(); // id -> [values]
+  const secrets = new Map(); // id -> [values]; version n is index n - 1
+  const destroyed = new Map(); // id -> Set<n>; a destroyed version keeps its slot
+  let destroyStatus = 0; // non-zero: every `:destroy` answers this status
   const secretPolicies = new Map(); // id -> [{ role, members, condition? }]
   const policyWrites = new Map(); // id -> count; the etag is derived from it
   const etagOf = (id) => `etag-${policyWrites.get(id) ?? 0}`;
@@ -124,8 +126,38 @@ function stubStore() {
     m = /^\/v1\/projects\/[^/]+\/secrets\/([^/:]+):addVersion$/.exec(path);
     if (m && method === "POST") {
       const body = JSON.parse(init.body);
-      secrets.get(m[1]).push(Buffer.from(body.payload.data, "base64").toString("utf8"));
-      return json({});
+      const versions = secrets.get(m[1]);
+      versions.push(Buffer.from(body.payload.data, "base64").toString("utf8"));
+      return json({ name: `projects/${PROJECT}/secrets/${m[1]}/versions/${versions.length}` });
+    }
+    // The version LIST: names and states, never a payload.
+    m = /^\/v1\/projects\/[^/]+\/secrets\/([^/:]+)\/versions$/.exec(path);
+    if (m && method === "GET") {
+      const versions = secrets.get(m[1]);
+      if (!versions) return json({ error: "no" }, 404);
+      const gone = destroyed.get(m[1]) ?? new Set();
+      return json({
+        versions: versions.map((_, i) => ({
+          name: `projects/${PROJECT}/secrets/${m[1]}/versions/${i + 1}`,
+          state: gone.has(i + 1) ? "DESTROYED" : "ENABLED",
+        })),
+      });
+    }
+    // `:destroy` — irreversible, and Google refuses a second destroy of one
+    // version, so the stub does too: a client that does not skip DESTROYED
+    // versions fails here rather than against the real store.
+    m = /^\/v1\/projects\/[^/]+\/secrets\/([^/:]+)\/versions\/(\d+):destroy$/.exec(path);
+    if (m && method === "POST") {
+      if (destroyStatus) return json({ error: "refused" }, destroyStatus);
+      const versions = secrets.get(m[1]);
+      const n = Number(m[2]);
+      if (!versions || n < 1 || n > versions.length) return json({ error: "no" }, 404);
+      const gone = destroyed.get(m[1]) ?? new Set();
+      if (gone.has(n)) return json({ error: "FAILED_PRECONDITION" }, 400);
+      gone.add(n);
+      destroyed.set(m[1], gone);
+      versions[n - 1] = "";
+      return json({ state: "DESTROYED" });
     }
     m = /^\/v1\/projects\/[^/]+\/secrets\/([^/]+)$/.exec(path);
     if (m && method === "DELETE") { secrets.delete(m[1]); return json({}); }
@@ -236,8 +268,13 @@ function stubStore() {
     client,
     params,
     secrets,
+    destroyed,
     secretPolicies,
     fetchImpl,
+    /** Make every `:destroy` answer `status` — 403 is a credential without the grant. */
+    refuseDestroy: (status) => {
+      destroyStatus = status;
+    },
     /**
      * A second client over the SAME store state whose Secret Manager
      * `:addVersion` always 503s. The only way to observe the ordering inside
@@ -590,4 +627,44 @@ test("destroy of a secret parameter also drops its Secret Manager secret", async
 
   assert.equal(params.has(parameterId(path)), false);
   assert.equal(secrets.has(parameterId(path)), false);
+});
+
+test("a secret rotate destroys the versions it superseded, and only those", async () => {
+  const { client, secrets, destroyed } = stubStore();
+  const path = `${NS}demo/static/SECRET_TOKEN`;
+  await client.create({ path, secret: true, value: "one" });
+  await client.rotate(path, "two");
+  await client.rotate(path, "three");
+
+  const id = parameterId(path);
+  // Three versions exist; the two below the live one are destroyed, and the
+  // live one still serves the value.
+  assert.equal(secrets.get(id).length, 3);
+  assert.deepEqual([...destroyed.get(id)].sort(), [1, 2]);
+  assert.equal(await client.readValue(path), "three");
+});
+
+test("a rotate the credential may not prune still succeeds, and serves the new value", async () => {
+  // Until `secretmanager.versions.destroy` is granted, every destroy is a 403.
+  // That must cost a log line, not the write: the new version is already live.
+  const { client, destroyed, refuseDestroy } = stubStore();
+  const path = `${NS}demo/static/SECRET_TOKEN`;
+  await client.create({ path, secret: true, value: "one" });
+  refuseDestroy(403);
+  await client.rotate(path, "two");
+  assert.equal(await client.readValue(path), "two");
+  assert.equal(destroyed.get(parameterId(path)), undefined);
+
+  // Once the grant lands, the next rotate clears the whole backlog.
+  refuseDestroy(0);
+  await client.rotate(path, "three");
+  assert.deepEqual([...destroyed.get(parameterId(path))].sort(), [1, 2]);
+  assert.equal(await client.readValue(path), "three");
+});
+
+test("a non-secret rotate touches no Secret Manager version", async () => {
+  const { client, destroyed } = stubStore();
+  await client.create({ path: PATH, secret: false, value: "one" });
+  await client.rotate(PATH, "two");
+  assert.equal(destroyed.size, 0);
 });
