@@ -45,7 +45,7 @@ import { CONNECTORS_PREFIX } from "./paths.ts";
  * The bar is omitted entirely on the pages reached WITHOUT a console session —
  * the sign-in refusal, the offline shell, and the `/mcp` OAuth consent and
  * refusal screens (src/ui/oauth-consent.ts). Every link in it is gated, so on
- * those pages it would advertise four doors that answer 401.
+ * those pages it would advertise five doors that answer 401.
  *
  * No `esc()` here on purpose: every label and href below is a literal in this
  * module, and keeping it free of `src/ui/render.ts` is what lets render.ts
@@ -53,7 +53,8 @@ import { CONNECTORS_PREFIX } from "./paths.ts";
  */
 
 /** A top-level console destination. The page it names marks itself active. */
-export type NavKey = "gateway" | "connectors" | "playground" | "tokens";
+export type NavKey =
+  "gateway" | "connectors" | "playground" | "apps" | "tokens";
 
 export interface NavDestination {
   key: NavKey;
@@ -88,6 +89,12 @@ export const NAV_DESTINATIONS: readonly NavDestination[] = [
     href: "/playground",
     label: "playground",
     hint: "Open a server by hand: list its tools and call one",
+  },
+  {
+    key: "apps",
+    href: "/apps",
+    label: "apps",
+    hint: "The MCP Apps your servers ship: open one, or add it to a home screen",
   },
   {
     key: "tokens",

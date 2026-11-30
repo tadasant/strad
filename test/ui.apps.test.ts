@@ -239,7 +239,11 @@ describe("pure units", () => {
  * the one the server rendered, not a copy.
  */
 function runHost(html: string, url: string) {
-  const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
+  // The bridge, not the head's service-worker registration.
+  const script =
+    [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+      .map((m) => m[1]!)
+      .find((s) => s.includes("const slug =")) ?? "";
   const u = new URL(url);
   const location = { pathname: u.pathname, search: u.search, hash: u.hash };
   const posted: unknown[] = [];
@@ -646,5 +650,86 @@ describe("POST /apps/:server/tools/call", () => {
       body: "tool=act",
     });
     expect(res.status).toBe(415);
+  });
+});
+
+type Manifest = Record<string, unknown> & { name: string };
+const manifestOf = async (path: string): Promise<Manifest> =>
+  (await (await get(path, false)).json()) as Manifest;
+
+describe("installing an app to a home screen", () => {
+  it("/apps lists the slugs this identity may open whose tools declare a UI", async () => {
+    const res = await get("/apps");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('href="/apps/shop"');
+    // echo ships no app; walled is not this identity's.
+    expect(html).not.toContain('href="/apps/echo"');
+    expect(html).not.toContain("walled");
+    expect(html).toContain('<nav class="mainnav"');
+  });
+
+  it("/apps is gated, so an anonymous caller learns no slug", async () => {
+    const res = await get("/apps", false);
+    expect(res.status).toBe(401);
+    expect(await res.text()).not.toContain("shop");
+  });
+
+  it("the host page links the app's own manifest and names the install", async () => {
+    const html = await (await get("/apps/shop")).text();
+    expect(html).toContain(
+      '<link rel="manifest" href="/apps/shop/manifest.webmanifest?name=shop" />',
+    );
+    expect(html).toContain(
+      '<meta name="apple-mobile-web-app-title" content="shop" />',
+    );
+    expect(html).toContain(
+      '<link rel="apple-touch-icon" href="/pwa/icon-192.png" />',
+    );
+    expect(html).toContain('navigator.serviceWorker.register("/sw.js"');
+  });
+
+  it("the manifest is its own app — not the console's id — and opens straight into it", async () => {
+    const res = await get(
+      "/apps/shop/manifest.webmanifest?name=Shop%20Window",
+      false,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain(
+      "application/manifest+json",
+    );
+    const m = (await res.json()) as Record<string, unknown>;
+    expect(m.id).toBe("/apps/shop");
+    expect(m.id).not.toBe("/ui");
+    expect(m.start_url).toBe("/apps/shop");
+    expect(m.scope).toBe("/");
+    expect(m.display).toBe("standalone");
+    expect(m.name).toBe("Shop Window");
+    expect(m.short_name).toBe("Shop Window");
+    expect((m.icons as unknown[]).length).toBeGreaterThan(0);
+  });
+
+  it("the manifest looks nothing up: a slug that does not exist answers the same way", async () => {
+    const real = await manifestOf("/apps/shop/manifest.webmanifest");
+    const fake = await manifestOf("/apps/no-such-app/manifest.webmanifest");
+    expect(real.name).toBe("shop");
+    expect(fake.name).toBe("no-such-app");
+    expect(Object.keys(fake).sort()).toEqual(Object.keys(real).sort());
+    // A walled slug's manifest says nothing the path did not.
+    const walled = await (
+      await get("/apps/walled/manifest.webmanifest", false)
+    ).text();
+    expect(walled).not.toContain("127.0.0.1");
+  });
+
+  it("the manifest refuses a path outside the slug alphabet and strips markup from the name", async () => {
+    expect(
+      (await get("/apps/Bad_Slug/manifest.webmanifest", false)).status,
+    ).toBe(404);
+    const m = await manifestOf(
+      `/apps/shop/manifest.webmanifest?name=${encodeURIComponent("<b>x</b>\n" + "y".repeat(100))}`,
+    );
+    expect(m.name).not.toMatch(/[<>\n]/);
+    expect(m.name.length).toBeLessThanOrEqual(60);
   });
 });

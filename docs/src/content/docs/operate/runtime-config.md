@@ -604,7 +604,7 @@ writer may **stop**.
 ## The console flow
 
 `/connectors`, behind the same Google Workspace SSO gate as the rest of the
-console, and one of the four destinations on its [shared nav
+console, and one of the five destinations on its [shared nav
 bar](/auth/overview/#what-the-console-serves-and-how-you-get-between-the-pages).
 It is at the top level rather than under `/ui` because `/ui/:server` is a
 wildcard — `/ui/connectors` would be one config entry away from being shadowed by

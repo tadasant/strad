@@ -17,10 +17,11 @@ import {
   type ConsoleSessionPayload,
   type ConsoleSessions,
 } from "../auth/session.ts";
-import type { StradConfig } from "../config/schema.ts";
+import { SLUG_PATTERN, type StradConfig } from "../config/schema.ts";
 import { event } from "../telemetry/index.ts";
 import { CONNECTORS_PREFIX } from "./paths.ts";
-import { renderSignIn } from "./render.ts";
+import { appPwaHead, STANDALONE_COOKIE } from "./pwa.ts";
+import { renderSignIn, renderSignInPrompt } from "./render.ts";
 
 /**
  * The SSO gate for the human console UI.
@@ -152,7 +153,25 @@ export function requireConsoleUi(deps: ConsoleAuthDeps) {
     // Not authenticated. When Google sign-in can actually complete, that is the
     // front door — begin it, and come back to the page they asked for.
     if (googleReady) {
-      res.redirect(302, `/console/login?next=${encodeURIComponent(here(req))}`);
+      const login = `/console/login?next=${encodeURIComponent(here(req))}`;
+      // An installed app, or a navigation into an MCP App, gets the door as a
+      // page instead of a redirect: the trip to Google then starts from a tap
+      // inside the app's own window. HACKS.md #42.
+      if (wantsSignInPage(req)) {
+        const app = appSlugOf(req.path);
+        res
+          .status(401)
+          .set("Cache-Control", "no-store")
+          .type("html")
+          .send(
+            renderSignInPrompt({
+              loginHref: login,
+              pwaHead: app ? appPwaHead({ slug: app, name: app }) : undefined,
+            }),
+          );
+        return;
+      }
+      res.redirect(302, login);
       return;
     }
 
@@ -389,6 +408,41 @@ function cleanUrl(req: Request): string {
   const qs = url.searchParams.toString();
   return `${url.pathname}${qs ? `?${qs}` : ""}`;
 }
+
+/**
+ * Whether an unauthenticated request should get the in-scope sign-in page
+ * rather than a 302 towards Google (HACKS.md #42).
+ *
+ * Only a top-level GET navigation for a document: a fetch, a frame or a POST
+ * keeps the redirect it always had, because a page cannot render in any of
+ * them. Of those, two kinds qualify:
+ *
+ *   - a navigation into an MCP App (`/apps`, `/apps/:slug`) — the pages that
+ *     install as their own apps, opened from a home-screen icon;
+ *   - any navigation from a browser context that has run a page as an
+ *     installed app — the `STANDALONE_COOKIE` marker src/ui/pwa.ts sets.
+ *
+ * `Sec-Fetch-*` are absent on an old browser; absent counts as a navigation,
+ * and `Accept` must still ask for HTML.
+ */
+export function wantsSignInPage(req: Request): boolean {
+  if (req.method !== "GET") return false;
+  const dest = req.get("sec-fetch-dest");
+  const mode = req.get("sec-fetch-mode");
+  if (dest !== undefined && dest !== "document") return false;
+  if (mode !== undefined && mode !== "navigate") return false;
+  if (!(req.get("accept") ?? "").includes("text/html")) return false;
+  if (/^\/apps\/?$/.test(req.path) || appSlugOf(req.path)) return true;
+  return readCookies(req.headers.cookie, STANDALONE_COOKIE).includes("1");
+}
+
+/** The slug in `/apps/:slug`, when the path is exactly one app's host page. */
+function appSlugOf(path: string): string | null {
+  const m = APP_PAGE.exec(path);
+  return m ? m[1]! : null;
+}
+
+const APP_PAGE = new RegExp(`^/apps/(${SLUG_PATTERN})/?$`);
 
 /**
  * Where to return after sign-in. Only GET is worth resuming — a POST cannot be

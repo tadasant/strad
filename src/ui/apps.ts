@@ -1,7 +1,6 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { Express, RequestHandler, Request, Response } from "express";
 import { asyncRoute, jsonFailure } from "../http/async-route.ts";
-import { compileToolPolicies } from "../gateway/toolPolicy.ts";
 import { denamespace } from "../gateway/adapters/types.ts";
 import { event } from "../telemetry/index.ts";
 import {
@@ -15,7 +14,17 @@ import {
   withSession,
   type PlaygroundOptions,
 } from "./playground.ts";
-import { esc, jsonForScript, renderMessage } from "./render.ts";
+import { entitledServers } from "../gateway/entitlements.ts";
+import type { Registry } from "../gateway/registry.ts";
+import {
+  compileToolPolicies,
+  toolAllowed,
+  type ToolPolicies,
+} from "../gateway/toolPolicy.ts";
+import type { ServerConfig } from "../config/schema.ts";
+import { withDeadline } from "../util/deadline.ts";
+import { appPwaHead } from "./pwa.ts";
+import { esc, jsonForScript, layout, renderMessage } from "./render.ts";
 
 /**
  * `/apps/:server` — the console as an MCP Apps HOST.
@@ -259,6 +268,33 @@ export function mountApps(
   opts: PlaygroundOptions,
 ): void {
   const policies = compileToolPolicies(opts.config);
+  const discovery = new AppDiscovery(opts.registry, policies);
+
+  // The launcher: every app this console identity may open. Behind the gate,
+  // so an anonymous request learns nothing about which servers ship one.
+  app.get(
+    "/apps",
+    gate,
+    asyncRoute(async (_req: Request, res: Response) => {
+      const entitled = entitledServers(consolePrincipal(res), opts.config);
+      const servers = opts.config.servers.filter(
+        (s) => s.enabled && entitled.has(s.slug) && opts.registry.has(s.slug),
+      );
+      const found = await discovery.scan(servers.map((s) => s.slug));
+      res
+        .set("Cache-Control", "no-store")
+        .type("html")
+        .send(
+          renderAppLauncher({
+            apps: servers.filter((s) => found.get(s.slug) === "app"),
+            unreachable: servers.filter(
+              (s) => found.get(s.slug) === "unreachable",
+            ),
+            signedInAs: signedInLabel(res),
+          }),
+        );
+    }, jsonFailure("apps_index")),
+  );
 
   // The host page. Deliberately NOT the console layout: the app is the page,
   // and a phone should spend its screen on it, so the chrome is one thin bar.
@@ -280,7 +316,7 @@ export function mountApps(
               heading: decision.heading,
               sub: decision.detail,
               tone: "warn",
-              nav: "playground",
+              nav: "apps",
             }),
           );
         return;
@@ -305,7 +341,7 @@ export function mountApps(
                     `${server.slug} lists no ${MCP_APP_MIME} resource, so there ` +
                     `is nothing to render. Its tools are in the playground.`,
                   tone: "info",
-                  nav: "playground",
+                  nav: "apps",
                 }),
               );
             return;
@@ -471,6 +507,153 @@ export function mountApps(
   );
 }
 
+/** What a scan found for one slug. */
+type Scan = "app" | "none" | "unreachable";
+
+/**
+ * Which slugs ship an MCP App, by the same two tests `loadApp` finds one with:
+ * a tool this slug's policy allows whose `_meta.ui.resourceUri` names a
+ * `ui://` page, or failing that a listed resource of the MCP App mimeType.
+ *
+ * Read straight off the registry's long-lived adapters, in parallel, each
+ * under its own deadline, so one dead upstream costs the page a few seconds
+ * rather than the page. A tool list does not depend on who is asking — the
+ * entitlement filter is applied by the caller, per request — so an answer is
+ * kept for a few minutes. A slug that could not be listed is NOT kept: it is
+ * asked again on the next load.
+ */
+export class AppDiscovery {
+  private readonly known = new Map<string, { at: number; scan: Scan }>();
+  /** Probes in flight, so concurrent loads share one per slug. */
+  private readonly pending = new Map<string, Promise<Scan>>();
+
+  constructor(
+    private readonly registry: Registry,
+    private readonly policies: ToolPolicies,
+    private readonly ttlMs = 5 * 60_000,
+    private readonly deadlineMs = 5_000,
+  ) {}
+
+  async scan(slugs: readonly string[]): Promise<Map<string, Scan>> {
+    const now = Date.now();
+    const entries = await Promise.all(
+      slugs.map(async (slug): Promise<[string, Scan]> => {
+        const hit = this.known.get(slug);
+        if (hit && now - hit.at < this.ttlMs) return [slug, hit.scan];
+        let inflight = this.pending.get(slug);
+        if (!inflight) {
+          inflight = this.probe(slug).finally(() => this.pending.delete(slug));
+          this.pending.set(slug, inflight);
+        }
+        const scan = await inflight;
+        if (scan !== "unreachable") this.known.set(slug, { at: now, scan });
+        return [slug, scan];
+      }),
+    );
+    return new Map(entries);
+  }
+
+  private async probe(slug: string): Promise<Scan> {
+    const adapter = this.registry.get(slug);
+    if (!adapter) return "unreachable";
+    try {
+      const tools = await withDeadline(
+        () => adapter.listTools(),
+        this.deadlineMs,
+        `apps: list ${slug}`,
+      );
+      const policy = this.policies.get(slug);
+      if (
+        tools.some(
+          (t) =>
+            toolAllowed(policy, t.name) && toolResourceUri(t._meta) !== null,
+        )
+      ) {
+        return "app";
+      }
+      if (!adapter.listResources) return "none";
+      const listResources = adapter.listResources.bind(adapter);
+      const resources = await withDeadline(
+        () => listResources(),
+        this.deadlineMs,
+        `apps: list resources ${slug}`,
+      );
+      return resources.some((r) => r.mimeType === MCP_APP_MIME)
+        ? "app"
+        : "none";
+    } catch {
+      return "unreachable";
+    }
+  }
+}
+
+/**
+ * `/apps` — the launcher. One card per app this console identity may open,
+ * each a link to its host page, which is also the page to add to a home
+ * screen. A server that could not be asked is named separately rather than
+ * silently missing, since "it ships no app" and "it did not answer" are
+ * different facts.
+ */
+export function renderAppLauncher(opts: {
+  apps: ServerConfig[];
+  unreachable: ServerConfig[];
+  signedInAs?: string;
+}): string {
+  const card = (server: ServerConfig): string => {
+    const title = server.title ?? server.slug;
+    const restated =
+      title === server.slug ? "" : `<code>${esc(server.slug)}</code>`;
+    return `    <a class="card card-link" href="${esc(appHref(server.slug))}">
+      <div class="card-head"><span class="card-title">${esc(title)}</span></div>
+      ${server.description ? `<p class="card-desc">${esc(server.description)}</p>` : ""}
+      <div class="card-foot">${restated}<span class="card-cta">Open →</span></div>
+    </a>`;
+  };
+  const body = `
+<section class="intro">
+  <h1>Apps</h1>
+  <p class="lede">Pages your servers ship as MCP Apps, rendered here behind your console
+    sign-in. Each one installs as its own app: open it, then use your browser's
+    <strong>Add to Home Screen</strong> (Safari: the share button) to get an icon that opens
+    straight into it.</p>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Open one</h2>
+    <span class="panel-note">${opts.apps.length} app${opts.apps.length === 1 ? "" : "s"} you may open</span>
+  </div>
+${
+  opts.apps.length
+    ? `  <div class="card-grid">
+${opts.apps.map(card).join("\n")}
+  </div>`
+    : `  <p class="empty">None of the servers your console identity may open ships an MCP App.</p>`
+}
+</section>
+${
+  opts.unreachable.length
+    ? `
+<section class="panel">
+  <div class="panel-head">
+    <h2>Did not answer</h2>
+    <span class="panel-note">could not list tools · asked again on the next load</span>
+  </div>
+  <p class="empty">${opts.unreachable.map((s) => `<code>${esc(s.slug)}</code>`).join(" ")}</p>
+</section>`
+    : ""
+}
+<style>.card-foot .card-cta{margin-left:auto}</style>`;
+  return layout({
+    title: "Apps",
+    body,
+    signedInAs: opts.signedInAs,
+    nav: "apps",
+    brandHref: "/",
+    footNote: "MCP Apps · each installable on its own",
+  });
+}
+
 /** The page a cross-site arrival gets: one same-origin link, and no tool run. */
 export function renderOpenPrompt(opts: {
   title: string;
@@ -563,10 +746,11 @@ export function renderAppHost(opts: {
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="robots" content="noindex, nofollow" />
 <title>${esc(opts.title)} · strad</title>
+${appPwaHead({ slug: opts.slug, name: opts.title })}
 <style>
   html, body { margin: 0; height: 100%; background: #f6f5f2; }
   body { display: flex; flex-direction: column; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #444; }
-  .bar { display: flex; align-items: center; gap: 10px; padding: 6px 14px; border-bottom: 1px solid #e4e1db; background: #fff; flex: none; }
+  .bar { display: flex; align-items: center; gap: 10px; padding: 6px 14px; padding-top: max(6px, env(safe-area-inset-top)); padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); border-bottom: 1px solid #e4e1db; background: #fff; flex: none; }
   .bar a { color: inherit; text-decoration: none; }
   .bar .brand { font-weight: 650; color: #111; }
   .bar .slug { color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -261,27 +261,38 @@ every theme tweak evicts more often than the problem warrants.
 
 ### 42. The installed console's sign-in leaves the app window
 
-The console is [installable](/operate/console-pwa/) as a `display: standalone`
-app. Open it on an expired session and the gate answers `/connectors` with a 302 to
-`/console/login`, which redirects on to `accounts.google.com` — outside the app's
-scope, so the browser takes the navigation out of the app window and into a tab.
-You return through `/console/oauth/callback` and land back on `/connectors`.
+The console, and each [MCP App](/servers/apps/), is
+[installable](/operate/console-pwa/) as a `display: standalone` app. Google
+sign-in **is live in production**: an expired session at `/connectors` is a
+`302` to `/console/login`, which redirects on to `accounts.google.com`. That host
+is outside the app's scope, so a redirect there takes the browser out of the
+app window. On iOS a standalone web app has historically had its own cookie
+jar, so a session minted wherever that trip ended might not be the one the app
+reads, and the app would loop back to sign-in.
 
-That is ordinary on Chrome and Android, and it depends on the standalone window
-and the browser sharing a cookie jar. **It has not been exercised on iOS**, where
-a standalone web app has historically had its own storage partition — which is
-exactly the assumption. A session minted in the tab that ran the OAuth trip might
-not be the session the app window reads, which would bounce you back to sign-in in
-a loop.
+So the gate does not redirect an installed app. A top-level navigation into
+`/apps` or `/apps/<slug>`, or any navigation from a browser carrying the
+`strad_standalone` marker cookie the installed window sets, gets an in-scope
+"Sign in to continue" page instead. Its button links to `/console/login`, so
+the trip to Google starts from a tap inside the app window, and the return
+lands in the window that began it. An ordinary tab, a fetch, a frame and a
+POST keep the `302`.
 
-None of this is live yet: Google OAuth is not provisioned, so the gate answers
-`401` with a sign-in wall rendered in place (#2) and nothing leaves the window.
-The two should be tested on the same day.
+**It has not been exercised on a real iPhone.** The fix rests on two
+assumptions about iOS. The hop off the origin is still a server redirect — the
+button links to the in-scope `/console/login`, which `302`s to Google — so the
+first assumption is that a navigation the human started in scope stays in the
+app's own browsing context (and cookie jar) when it is redirected out of scope,
+rather than handing off to Safari. The second is that the return to an
+in-scope URL comes back to the app window.
+Also, the marker cookie only exists once a page has run inside the installed
+window. A console whose window has not run a page since the marker existed, opened
+straight onto an expired session, has no marker yet, so `/connectors` still redirects; an app
+page does not need the marker.
 
-**Undo:** test it on real iOS Safari when OAuth lands. If the partition does break
-it, the fix is to stop redirecting off-origin from a gated navigation — render an
-in-scope interstitial that starts the trip from a user gesture, so the return
-lands in the window that began it.
+**Undo:** add to home screen on a real iPhone, let the session expire (or sign
+out), relaunch, and sign in. If it loops, the next step is a sign-in that
+completes in a popup and posts back, rather than a navigation.
 
 ### 60. A local-tunnel that is not answering answers with a tool about itself
 

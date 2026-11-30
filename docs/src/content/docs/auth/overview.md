@@ -1058,6 +1058,14 @@ GET /console/oauth/callback                → verify hd, mint strad_console_ses
                                            → 302 /ui/secrets
 ```
 
+An installed app does not get the first `302`. A top-level document navigation
+into `/apps` or `/apps/<slug>`, or one carrying the `strad_standalone` marker
+cookie an installed window sets, is answered `401` with an in-scope "Sign in to
+continue" page instead, whose button is a link to the same
+`/console/login?next=…`. The rest of the trip is unchanged. Why, and what it
+assumes about iOS, is
+[limitation #42](/limitations/#42-the-installed-consoles-sign-in-leaves-the-app-window).
+
 The **authorized redirect URI** to register on the OAuth client is derived from
 `gateway.publicUrl`, so it is per-deployment: `${gateway.publicUrl}/console/oauth/callback`.
 For prod that is `https://strad.tadasant.com/console/oauth/callback`; for staging,
@@ -1228,7 +1236,7 @@ decision, so a row whose playground would refuse does not offer one.
 
 ### What the console serves, and how you get between the pages
 
-Four destinations, and every page draws the same bar naming all four. That bar is
+Five destinations, and every page draws the same bar naming all five. That bar is
 one definition — `NAV_DESTINATIONS` in `src/ui/nav.ts`, rendered by `layout()` —
 so a page cannot disagree with its siblings about what this console can do, and a
 destination added there appears everywhere at once.
@@ -1238,11 +1246,13 @@ destination added there appears everywhere at once.
 | `gateway`    | `/`           | A splash: the `/mcp` endpoint to paste into a client, and the doors into the console.               |
 | `connectors` | `/connectors` | Every server — its scope, whether its secrets are seeded, and the roster editor where there is one. |
 | `playground` | `/playground` | Open a server by hand: list the tools it serves you, and call one.                                  |
+| `apps`       | `/apps`       | The [MCP Apps](/servers/apps/) your servers ship, each one installable to a home screen on its own. |
 | `tokens`     | `/tokens`     | Mint and revoke the credentials `/mcp` accepts.                                                     |
 
-A per-server or per-action route is **not** a fifth destination — it marks the
+A per-server or per-action route is **not** a sixth destination — it marks the
 destination it belongs to. `/ui/slack` and `/ui/slack/connect` both light up
-`connectors`; `/playground/slack` lights up `playground`; `/connectors/slack` and
+`connectors`; `/playground/slack` lights up `playground`; an app's refusal page at
+`/apps/slack` lights up `apps`; `/connectors/slack` and
 `/connectors/new` light up `connectors` too. The bar's mark is a section, not a
 URL, and it is carried by `aria-current="page"` as well as by colour.
 
@@ -1265,7 +1275,7 @@ hunting for controls that were never going to be there.
 The bar is omitted on exactly the pages reached **without** a console session: the
 `401` sign-in refusal, the precached offline page, and the `/mcp` OAuth consent
 and refusal screens. Every link in it is gated, so drawing it there would
-advertise four doors that answer `401`. `/console`, `/console/login` and
+advertise five doors that answer `401`. `/console`, `/console/login` and
 `/console/logout` are not in it either — they are the session endpoints, not
 pages.
 
@@ -1402,7 +1412,8 @@ freshness; contents are not in it. See
 
 The console is installable, and the three things that make it so —
 `/manifest.webmanifest`, `/sw.js`, and the icons under `/pwa/` — answer an
-anonymous request. That is not an oversight. A browser fetches
+anonymous request. So does each MCP App's own manifest,
+`/apps/<slug>/manifest.webmanifest`. That is not an oversight. A browser fetches
 `<link rel="manifest">` **without credentials** unless the tag carries
 `crossorigin="use-credentials"`, so a gated manifest is a `401` and an app nobody
 can install.
@@ -1414,6 +1425,12 @@ hostname. `/pwa/offline` — the one page the worker precaches — is in the sam
 category, and it takes no arguments so it cannot accidentally leave that
 category. `test/pwa.test.ts` asserts each absence against what an anonymous
 caller can actually pull.
+
+The per-app manifest is the one that varies, and it varies only by what the
+caller sent. It looks nothing up: every slug-shaped path gets a manifest built
+from that path and a sanitised `?name=`, so a slug that does not exist answers
+the same way as one that does, and an anonymous caller learns nothing it did
+not type. `test/ui.apps.test.ts` asserts that.
 
 Nothing else moved. `/`, `/connectors`, `/ui/:server` and every console `POST` still sit
 behind `requireConsoleUi`, and the worker declines to cache or even observe any

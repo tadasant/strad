@@ -1902,37 +1902,47 @@ than the problem justifies.
 
 ## 42. The installed console's sign-in leaves the app window, and iOS is untested
 
-**What.** The console is installable (`display: standalone`, scope `/`). Open the
-installed app on an expired session and `requireConsoleUi` answers `/connectors` with a
-302 to `/console/login`, which redirects on to `accounts.google.com`. That host
-is outside the app's scope, so the browser takes the navigation out of the app
-window and into a tab or an in-app browser; the trip returns through
-`/console/oauth/callback` and lands back on `/connectors`.
+**What.** The console (`id: /ui`) and each MCP App (`id: /apps/<slug>`) are
+installable, `display: standalone`, scope `/`. Google sign-in is live in
+production (checked 2026-11-30: `/connectors` → `302 /console/login` → `302
+accounts.google.com`). A server redirect from a gated navigation to
+`accounts.google.com` is an out-of-scope navigation, which takes the browser out
+of the app window.
 
-**Why it matters.** It is the one user-visible flow installing actually changes,
-and it depends on the standalone window and the browser sharing a cookie jar.
-That is ordinary on Chrome and Android. On iOS a `standalone` web app has
-historically had its own storage partition, which is precisely the assumption
-here — a session minted in the Safari tab that ran the OAuth round trip may not be
-the session the app window reads, and the app would bounce back to sign-in in a
-loop. **Nothing here has been exercised on iOS.** It is written down as unknown
-rather than claimed as working.
+**Why it matters.** On iOS a standalone web app has historically had its own
+storage partition. A session minted in whatever context ran the OAuth round trip
+may not be the one the app window reads, and the app would bounce back to
+sign-in in a loop.
 
-The question does not arise today: `auth.google` is not provisioned, so the gate
-answers `401` with a sign-in wall rendered in place (hack #2) and nothing leaves
-the window. It arrives the day Google OAuth lands — the same day hack #2 is
-undone, which is why the two should be tested together.
+**What is done about it.** `requireConsoleUi` does not redirect an installed
+app. `wantsSignInPage` (src/ui/console-auth.ts) picks top-level GET document
+navigations that either open `/apps` or `/apps/<slug>`, or carry the
+`strad_standalone` cookie the registration script in src/ui/pwa.ts sets when
+`display-mode: standalone` is true. Those get `renderSignInPrompt`: a `401`,
+in scope, whose button links to `/console/login?next=…`. The trip to Google
+then starts from a user gesture inside the app window, so the return lands in
+the window that began it. Everything else keeps the `302`.
+
+Three soft spots. It has **not been exercised on a real iPhone**. The hop off
+the origin is still a server redirect — the tapped link is the in-scope
+`/console/login`, which `302`s to Google — so what is assumed is that iOS keeps
+a navigation the human STARTED in scope in the app's context when it is
+redirected out of scope, where it may not for one the server started. The
+marker cookie exists only after a page has run in the installed window, so a
+console whose window has not run one since, opened straight onto an expired
+session, still redirects once (an app page does not need the marker). On a browser whose
+installed window shares the tab's jar (Chrome desktop), tabs see the marker too
+and get one extra tap.
 
 A smaller consequence of the same scope: an offline navigation to
-`/console/oauth/callback` now renders the offline page rather than a browser
-error. That consumes the trip without spending the authorization code, so nothing
+`/console/oauth/callback` renders the offline page rather than a browser error.
+That consumes the trip without spending the authorization code, so nothing
 is burned; sign in again once the network is back.
 
-**Undo.** Test the flow on iOS Safari the day OAuth is provisioned, against a
-real installed app rather than a simulator tab. If the partition does break it,
-the fix is not in the manifest — it is to stop redirecting off-origin from a
-gated navigation, i.e. render an in-scope interstitial that starts the OAuth trip
-from a user gesture, so the return lands in the window that began it.
+**Undo.** Test it on a real iPhone: add `/apps/<slug>` to the home screen, sign
+out or let the session expire, relaunch, sign in. If it still loops, replace the
+navigation with a sign-in that completes in a popup and posts the result back to
+the app window.
 
 ## 43. A link longer than seven days is signed with GCS's LEGACY V2 process
 

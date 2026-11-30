@@ -41,6 +41,10 @@ move without an already-installed console re-installing itself as a second app
 beside the first. Leaving it to default would make it track `start_url`, which is
 the one thing it must not do. `test/pwa.test.ts` asserts both values together.
 
+**Each MCP App is, on its own.** `/apps/<slug>` links its own manifest, so it
+installs as a separate app — `id: /apps/<slug>`, named after the server, opening
+straight into the app. See below.
+
 **These docs are not.** This site is a separate Astro build on a different origin,
 deployed to Cloudflare Pages. A service worker cannot cross an origin, and there
 is no manifest here. Making the docs installable would be a change in `docs/`,
@@ -48,6 +52,35 @@ not in the gateway.
 
 **`/mcp` is not, and could not be.** It is a JSON-RPC endpoint for agents. There
 is nothing to install.
+
+## Installing an app on its own
+
+Every [MCP App](/servers/apps/) the console renders can go on a home screen as
+its own icon, separate from the console. `/apps` lists the ones you may open.
+
+On an iPhone:
+
+1. Open `https://<your-gateway>/apps/<slug>` in **Safari** and sign in.
+2. Tap **Share**, then **Add to Home Screen**. The name is pre-filled with the
+   server's `title:` (or its slug); keep it or change it.
+3. Tap the new icon. It opens in its own window, with no address bar, straight
+   into the app.
+
+On Chrome or Edge, open the same page and use **Install app** from the address
+bar or the menu.
+
+| Path                                | What it is                                                               |
+| ----------------------------------- | ------------------------------------------------------------------------ |
+| `/apps/<slug>/manifest.webmanifest` | That app's manifest. `id` and `start_url` are `/apps/<slug>`; scope `/`. |
+
+The manifest is served in front of the gate and builds its answer from the path
+and a `?name=` the gated page wrote, without looking anything up. Why, and what
+that does and does not reveal, is on [the apps page](/servers/apps/#the-launcher-and-installing-an-app).
+The icon is the strad mark for every app, for the reasons given there too.
+
+An installed app uses the same service worker as the console, and the worker
+caches none of it. An app page is a navigation, so it goes to the network every
+time, and the per-app manifest is not in the shell list.
 
 ## What the service worker caches
 
@@ -141,22 +174,31 @@ before signing in. It lands on `/connectors`, which is gated, and the gate does 
 Signing in is the one flow the install genuinely changes, and it is worth knowing
 about before you install.
 
-:::caution[Sign-in leaves the app window]
-With Google sign-in live, opening the installed app on an expired session does
-not show a sign-in page inside the app. `requireConsoleUi` answers
-`/connectors` with a 302 to `/console/login`, which redirects on to
-`accounts.google.com` — an **out-of-scope** navigation from a
-`display: standalone` window, so the browser hands it to a tab or an in-app
-browser and the app window is left behind. You come back through
-`/console/oauth/callback` and land on `/connectors`.
+:::caution[Signing in from an installed app]
+Google sign-in is live in production. Open an installed app on an expired
+session and the gate does **not** redirect you to Google. It answers with a
+"Sign in to continue" page, inside the app window, whose button goes to
+`/console/login`, which redirects on to `accounts.google.com`. The trip starts
+from your tap inside the app window rather than from a server redirect, which is
+meant to keep it — and the cookie it ends with — in that window, and you come
+back through `/console/oauth/callback` to the page you opened. Whether iOS
+honours that is not yet known.
 
-That round trip is ordinary on Chrome and Android. It has **not** been exercised
-on iOS, where a standalone window has historically had its own storage partition —
-which is exactly the thing this flow depends on. See
+The gate shows that page instead of the automatic `302` for a top-level
+navigation that:
+
+- opens an app or the launcher (`/apps`, `/apps/<slug>`), or
+- comes from a browser that has run a console page as an installed app. The
+  registration script sets a `strad_standalone` cookie when
+  `display-mode: standalone` (or iOS's `navigator.standalone`) is true. It is
+  a marker, not a credential.
+
+Everything else keeps the redirect: an ordinary tab, a fetch, a frame, a POST.
+On a browser whose installed window shares the tab's cookie jar (Chrome
+desktop), the marker reaches the tabs too, and they get one extra tap.
+
+This has **not** been exercised on a real iPhone. See
 [Known limitations](/limitations/#42-the-installed-consoles-sign-in-leaves-the-app-window).
-
-Under today's dev bypass the question does not arise: the gate answers `401` with
-a sign-in wall rendered in place, and nothing leaves the window.
 :::
 
 One smaller consequence of the same scope: an offline navigation to
