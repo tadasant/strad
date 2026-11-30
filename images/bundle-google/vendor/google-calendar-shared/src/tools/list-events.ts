@@ -259,12 +259,12 @@ export function listEventsTool(server: Server, clientFactory: ClientFactory) {
 
           // Show as Free / Busy
           output += showAsLine(event);
-          output += eventTypeLine(event);
 
           // Status
           if (event.status) {
             output += `**Status:** ${event.status}\n`;
           }
+          output += eventTypeLine(event);
 
           // Organizer
           if (event.organizer) {

@@ -5343,8 +5343,8 @@ change and quietly drops a description change. It does allow deleting the event.
   the original.
 - **The read tools say which events these are.** `get_calendar_event` and
   `list_calendar_events` print `**Type:** Created from Gmail (fromGmail)`.
-- **Any other 400 carries Google's own message**, not a generic "check the
-  request parameters".
+- **A 400 from the calendar server carries Google's own message**, not a
+  generic "check the request parameters".
 - **The cost is one extra read** on an update that touches a locked field, to
   learn the event's type.
 

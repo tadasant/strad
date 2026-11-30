@@ -8937,12 +8937,13 @@ human to delete it by hand, because the server never said what would work.
 event first. If the event is `fromGmail`, it refuses without writing, names the
 locked fields, and says what still works: `show_as` / `transparency`,
 `attendees`, `delete_calendar_event`, or create a replacement and delete the
-original. An update that touches none of those fields skips the read. Any 400
-now carries Google's own `error.message`. `get_calendar_event` and
+original, and nothing in the call is written. An update that touches none of
+those fields skips the read. A 400 from any of the server's requests carries
+Google's own `error.message`. `get_calendar_event` and
 `list_calendar_events` print a `**Type:**` line for any event that is not a
 `default` one.
 
-**What it costs.** One extra GET on most updates. The refusal list is ours, so
+**What it costs.** One extra GET on an update that touches a locked field. The refusal list is ours, so
 if Google widens the set it is stale until someone edits
 `images/bundle-google/vendor/google-calendar-shared/src/utils/event-type.ts`.
 `colorId` and `reminders` are allowed by Google but are not tool arguments.

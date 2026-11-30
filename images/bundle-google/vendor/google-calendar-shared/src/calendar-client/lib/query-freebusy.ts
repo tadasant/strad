@@ -1,5 +1,5 @@
 import type { FreeBusyRequest, FreeBusyResponse } from '../../types.js';
-import { handleApiError } from './api-errors.js';
+import { googleErrorMessage, handleApiError } from './api-errors.js';
 
 export async function queryFreebusy(
   baseUrl: string,
@@ -15,7 +15,12 @@ export async function queryFreebusy(
   });
 
   if (!response.ok) {
-    handleApiError(response.status, 'querying freebusy information');
+    handleApiError(
+      response.status,
+      'querying freebusy information',
+      undefined,
+      await googleErrorMessage(response)
+    );
   }
 
   return (await response.json()) as FreeBusyResponse;

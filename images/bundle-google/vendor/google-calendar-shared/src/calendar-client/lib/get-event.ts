@@ -1,5 +1,5 @@
 import type { CalendarEvent } from '../../types.js';
-import { handleApiError } from './api-errors.js';
+import { googleErrorMessage, handleApiError } from './api-errors.js';
 
 export async function getEvent(
   baseUrl: string,
@@ -12,7 +12,12 @@ export async function getEvent(
   const response = await fetch(url, { headers });
 
   if (!response.ok) {
-    handleApiError(response.status, 'getting calendar event', eventId);
+    handleApiError(
+      response.status,
+      'getting calendar event',
+      eventId,
+      await googleErrorMessage(response)
+    );
   }
 
   return (await response.json()) as CalendarEvent;

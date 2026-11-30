@@ -1,8 +1,8 @@
 import type { CalendarEvent } from '../types.js';
 
 /**
- * Google's event types that accept only some fields on update. Today that is
- * `fromGmail`, the events Gmail creates from a booking or reservation email.
+ * Google's event type that accepts only some fields on update: `fromGmail`,
+ * the events Gmail creates from a booking or reservation email.
  * Google's event-types guide lists what the API may change on one: colorId,
  * reminders, visibility, transparency, status, attendees and the extended
  * properties. Everything else is refused or dropped: a summary change is a
@@ -10,22 +10,19 @@ import type { CalendarEvent } from '../types.js';
  */
 export const FROM_GMAIL = 'fromGmail';
 
-/** The update tool's arguments a `fromGmail` event does not accept. */
-export const FROM_GMAIL_LOCKED_ARGS = [
+/** The event-body fields a `fromGmail` event does not accept. */
+export const FROM_GMAIL_LOCKED_FIELDS = [
   'summary',
   'description',
   'location',
-  'start_datetime',
-  'start_date',
-  'start_timezone',
-  'end_datetime',
-  'end_date',
-  'end_timezone',
+  'start',
+  'end',
   'attachments',
 ] as const;
 
-export function lockedArgsIn(args: Record<string, unknown>): string[] {
-  return FROM_GMAIL_LOCKED_ARGS.filter((name) => args[name] !== undefined);
+/** The locked fields an update body actually carries. */
+export function lockedFieldsIn(update: Record<string, unknown>): string[] {
+  return FROM_GMAIL_LOCKED_FIELDS.filter((name) => update[name] !== undefined);
 }
 
 export function fromGmailRefusal(eventId: string, locked: string[]): string {
@@ -33,7 +30,7 @@ export function fromGmailRefusal(eventId: string, locked: string[]): string {
     `Event ${eventId} was created by Gmail from an email (Google eventType "fromGmail"). ` +
     `Google does not let any API client change its ${locked.join(', ')}: ` +
     'a title change is rejected, and a description change is accepted and then discarded. ' +
-    'Nothing was changed. On this event update_calendar_event can still set show_as / transparency and attendees, ' +
+    'Nothing was changed, including any allowed field in the same call. On this event update_calendar_event can still set show_as / transparency and attendees, ' +
     'and delete_calendar_event removes it. To keep a corrected copy, create a new event with ' +
     'create_calendar_event and then delete this one.'
   );

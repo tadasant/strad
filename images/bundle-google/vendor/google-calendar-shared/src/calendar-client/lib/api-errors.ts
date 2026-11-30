@@ -30,7 +30,9 @@ export function handleApiError(
   }
 
   if (status === 400) {
-    const detail = googleMessage ? ` Google said: ${googleMessage}` : ' Check the request parameters.';
+    const detail = googleMessage
+      ? ` Google said: ${googleMessage}`
+      : ' Check the request parameters.';
     throw new Error(`Bad request while ${operation}.${detail}`);
   }
 

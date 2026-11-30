@@ -1,5 +1,5 @@
 import type { CalendarList } from '../../types.js';
-import { handleApiError } from './api-errors.js';
+import { googleErrorMessage, handleApiError } from './api-errors.js';
 
 export async function listCalendars(
   baseUrl: string,
@@ -19,7 +19,12 @@ export async function listCalendars(
   const response = await fetch(url, { headers });
 
   if (!response.ok) {
-    handleApiError(response.status, 'listing calendars');
+    handleApiError(
+      response.status,
+      'listing calendars',
+      undefined,
+      await googleErrorMessage(response)
+    );
   }
 
   return (await response.json()) as CalendarList;

@@ -7,7 +7,10 @@ export async function updateEvent(
   calendarId: string,
   eventId: string,
   event: Partial<CalendarEvent>,
-  options?: { sendUpdates?: 'all' | 'externalOnly' | 'none'; supportsAttachments?: boolean }
+  options?: {
+    sendUpdates?: 'all' | 'externalOnly' | 'none';
+    supportsAttachments?: boolean;
+  }
 ): Promise<CalendarEvent> {
   const params = new URLSearchParams();
   if (options?.sendUpdates) {

@@ -100,7 +100,8 @@ async function call(name: string, args: Record<string, unknown>) {
 test.each([
   [{ summary: "CANCELED: Stay" }, "summary"],
   [{ description: "cancelled" }, "description"],
-  [{ start_date: "2026-12-01" }, "start_date"],
+  [{ start_date: "2026-12-01" }, "start"],
+  [{ attachments: [{ file_url: "https://example.com/a" }] }, "attachments"],
   [{ location: "x", show_as: "free" }, "location"],
 ])(
   "update %j on a fromGmail event is refused before any write",
@@ -127,6 +128,18 @@ test("an allowed field on a fromGmail event PATCHes without a read first", async
   expect(calls.map((c) => c.method)).toEqual(["PATCH"]);
 });
 
+test.each([[{ attendees: ["a@example.com"] }], [{ start_timezone: "UTC" }]])(
+  "%j on a fromGmail event is not locked, and PATCHes without a read",
+  async (args) => {
+    const { result } = await call("update_calendar_event", {
+      event_id: "gm1",
+      ...args,
+    });
+    expect(result.isError).toBeFalsy();
+    expect(calls.map((c) => c.method)).toEqual(["PATCH"]);
+  },
+);
+
 test("an ordinary event's description change reads, then PATCHes", async () => {
   eventType = "default";
   const { result, text } = await call("update_calendar_event", {
@@ -147,6 +160,7 @@ test("a 400 surfaces Google's own message", async () => {
   });
   expect(result.isError).toBe(true);
   expect(text).toContain("Google said: Invalid event type for this update.");
+  expect(calls.map((c) => c.method)).toEqual(["GET", "PATCH"]);
 });
 
 test("get and list name a fromGmail event's type; a default event gets no line", async () => {
