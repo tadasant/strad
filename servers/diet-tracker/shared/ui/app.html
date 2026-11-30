@@ -111,6 +111,7 @@
   #toast { position: fixed; left: 12px; right: 12px; bottom: 74px; max-width: 536px; margin: 0 auto; background: var(--ink); color: var(--bg); border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; z-index: 20; box-shadow: var(--shadow); }
   #toast .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #toast button { color: var(--accent); font-weight: 700; padding: 4px 6px; }
+  .badge.warn { background: var(--red); color: #fff; }
   .badge { display: inline-block; font-size: 11px; font-weight: 650; letter-spacing: .02em; padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var(--ink-2); margin-right: 4px; }
   .fs { border: 1px dashed var(--line); border-radius: 12px; padding: 4px 12px 10px; margin-top: 10px; }
   .fs .row { cursor: default; }
@@ -139,7 +140,7 @@
   "use strict";
   /*@@PURE@@*/
   const P = DietPure;
-  const APP = { name: "diet-tracker-app", version: "0.3.0" };
+  const APP = { name: "diet-tracker-app", version: "0.4.0" };
   const $ = (id) => document.getElementById(id);
 
   // ── The host bridge ────────────────────────────────────────────────
@@ -412,6 +413,8 @@
     commitDraft();
     if (!(route.sheet && route.sheet.type === "goal")) { state.goalEdit = null; state.goalError = ""; }
     if (!(route.sheet && route.sheet.type === "add")) state.addKeep = false;
+    // Leaving a recipe forgets it: reopening reads it again, after a failed load too.
+    if (!(route.sheet && route.sheet.type === "recipe")) recipes.id = null;
     state.route = route;
     if (route.tab === "today") ensureDay(viewDate());
     const h = P.buildRoute(route);
@@ -567,16 +570,175 @@
       }
       return out;
     }
-    const groups = [["Foods", (i) => i.kind === "food" || i.kind === "restaurant"], ["Drinks", (i) => i.kind === "drink"], ["Recipes", (i) => i.kind === "recipe"]];
+    out.push(...renderRecipeList());
+    const groups = [["Foods", (i) => i.kind === "food" || i.kind === "restaurant"], ["Drinks", (i) => i.kind === "drink"]];
     for (const [label, test] of groups) {
       const items = state.library.filter(test);
       out.push(el("h2", {}, `${label} · ${items.length}`));
       out.push(el("div", { class: "card" }, items.length ? items.map((i) => el("div", { class: "row" },
         el("div", { class: "grow" }, el("div", {}, i.name), el("div", { class: "sub" }, [i.brand, i.serving_label].filter(Boolean).join(" · ") || "1 serving")),
-        el("span", { class: "emac" }, P.macroLine(i.per_serving)))) : el("div", { class: "row muted" }, label === "Recipes" ? "Recipes sync from the journal in a later release." : "Nothing yet.")));
+        el("span", { class: "emac" }, P.macroLine(i.per_serving)))) : el("div", { class: "row muted" }, "Nothing yet.")));
     }
     out.push(btn("big secondary", "Reload from sheet", () => { state.libraryLoaded = false; state.days.clear(); loadDay(t, { library: true, reload: true }); }, { style: "margin-top:16px" }));
     return out;
+  }
+
+  // ── Recipes ────────────────────────────────────────────────────────
+  // The Library's Recipes list, "Sync from journal" (sync_recipes, called
+  // again while it says recipes remain), and a recipe's sheet: servings,
+  // every ingredient line with what it matched, and a fix per line —
+  // grams, a different USDA match, leave it out — each one save_recipe.
+  const recipes = { id: null, syncing: false, sync: "", syncError: "", lastSync: null, open: null, loading: false, error: "", busy: false, line: null, servings: null, match: null };
+  function renderRecipeList() {
+    const items = state.library.filter((i) => i.kind === "recipe");
+    const head = el("div", { style: "display:flex;align-items:baseline;gap:8px" }, el("h2", { style: "flex:1" }, `Recipes · ${items.length}`),
+      btn("chip", recipes.syncing ? "Syncing…" : "Sync from journal", syncRecipes, { id: "recipe-sync", disabled: recipes.syncing }));
+    const note = recipes.syncError ? el("div", { class: "err" }, recipes.syncError)
+      : recipes.sync ? el("div", { class: "muted", style: "font-size:12.5px", id: "recipe-sync-note" }, `${recipes.lastSync ? `Synced ${recipes.lastSync}` : "Synced"} · ${recipes.sync}`) : null;
+    const rows = items.map((i) => {
+      const badge = P.recipeBadge(P.recipeStatus(i));
+      const r = btn("row", null, () => go({ tab: "library", date: null, sheet: { type: "recipe", id: i.id } }), { "data-recipe": i.id });
+      r.append(el("div", { class: "grow" }, el("div", {}, i.name), el("div", { class: "sub" }, badge ? el("span", { class: `badge${P.recipeStatus(i) === "partial" ? " warn" : ""}` }, badge) : null, "per serving")),
+        el("span", { class: "emac" }, P.macroLine(i.per_serving)));
+      return r;
+    });
+    return [head, note, el("div", { class: "card" }, rows.length ? rows : el("div", { class: "row muted" }, "None yet. Sync from the Cooking Journal."))];
+  }
+  async function syncRecipes() {
+    if (recipes.syncing) return;
+    Object.assign(recipes, { syncing: true, syncError: "", sync: "" });
+    render();
+    const results = [];
+    try {
+      // Each call computes at most five; ten calls is fifty recipes.
+      for (let n = 0; n < 10; n++) {
+        const r = await callTool("sync_recipes", {});
+        results.push(r);
+        recipes.sync = P.syncSummary(results);
+        render();
+        if (!r.remaining) break;
+      }
+      const t = new Date();
+      recipes.lastSync = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+    } catch (e) {
+      recipes.syncError = `Sync failed: ${e.message}`;
+    }
+    recipes.syncing = false;
+    recipes.id = null;
+    state.libraryLoaded = false;
+    await loadDay(today(), { library: true });
+  }
+
+  // Every await below checks the sheet is still on the recipe it started with:
+  // an answer for a recipe the person has left is dropped.
+  const onRecipe = (id) => state.route.sheet && state.route.sheet.type === "recipe" && recipes.id === id;
+  async function loadRecipe(id) {
+    Object.assign(recipes, { open: null, loading: true, error: "", line: null, match: null, servings: null });
+    renderSheet();
+    let open = null, error = "";
+    try { open = await callTool("get_recipe", { id }); } catch (e) { error = e.message; }
+    if (recipes.id !== id) return;
+    Object.assign(recipes, { open, error, loading: false });
+    if (onRecipe(id)) renderSheet();
+  }
+  async function saveRecipe(args, keepLine) {
+    const open = recipes.open;
+    if (!open || recipes.busy) return;
+    const id = open.recipe.id;
+    recipes.busy = true;
+    recipes.error = "";
+    renderSheet();
+    try {
+      const r = await callTool("save_recipe", { id, ...args });
+      // The write landed either way; the library is re-read below. Only the sheet's view is dropped.
+      if (recipes.id !== id) { recipes.busy = false; state.libraryLoaded = false; ensureLibrary(); return; }
+      recipes.open = r;
+      recipes.servings = null;
+      if (!keepLine) recipes.line = null;
+      recipes.match = null;
+      state.libraryLoaded = false;
+      ensureLibrary();
+    } catch (e) { recipes.error = e.message; }
+    recipes.busy = false;
+    renderSheet();
+  }
+  async function matchLine(i) {
+    const m = (recipes.match = { idx: i.idx, loading: true, hits: [], error: "" });
+    renderSheet();
+    try {
+      const r = await callTool("search_food_database", { query: i.name || i.line });
+      m.hits = (r.results || []).filter((h) => h.source === "usda").slice(0, 6);
+    } catch (e) { m.error = e.message; }
+    m.loading = false;
+    if (recipes.match === m) renderSheet();
+  }
+
+  function renderRecipe() {
+    const id = state.route.sheet.id;
+    const sheet = $("sheet");
+    // Another recipe, this one after a sync, or this one reopened: start over.
+    if (recipes.id !== id) Object.assign(recipes, { id, open: null, loading: false, error: "", line: null, match: null, servings: null });
+    if (!recipes.open && !recipes.loading && !recipes.error) { loadRecipe(id); return; }
+    // A background render must not rebuild a grams field being typed in.
+    if (sheet.contains(document.activeElement) && document.activeElement.matches && document.activeElement.matches("[data-grams]")) return;
+    const close = btn("done", "Done", () => closeSheet(), { id: "recipe-done" });
+    if (!recipes.open) {
+      sheet.replaceChildren(...sheetFrame("Recipe", close, [recipes.loading ? el("div", { class: "center muted" }, "Loading…") : el("div", { class: "err" }, recipes.error)]));
+      return;
+    }
+    const { recipe: r, ingredients, journal_url } = recipes.open;
+    const servings = recipes.servings ?? r.servings ?? 4;
+    const badge = P.recipeBadge(r.status, r.unresolved);
+    const body = [
+      el("div", { class: "macros-sum", id: "recipe-macros" }, `${P.macroLine(r.per_serving)} · ${r.per_serving.kcal} kcal per serving`),
+      badge ? el("div", { class: "center", style: "padding:4px" }, el("span", { class: `badge${r.status === "partial" ? " warn" : ""}`, id: "recipe-status" }, r.summary || badge)) : null,
+      el("h2", {}, "Servings"),
+      el("div", { class: "stepper" },
+        btn("step", "−", () => { recipes.servings = Math.max(1, servings - 1); renderSheet(); }, { "aria-label": "Fewer servings" }),
+        el("div", { class: "val", id: "recipe-servings" }, `${servings} serving${servings === 1 ? "" : "s"}`),
+        btn("step", "+", () => { recipes.servings = Math.min(100, servings + 1); renderSheet(); }, { "aria-label": "More servings", id: "servings-up" })),
+      recipes.servings !== null || !r.servings_confirmed
+        ? btn("big", recipes.busy ? "Saving…" : r.servings_confirmed ? `Save ${servings} servings` : `Confirm ${servings} servings`, () => saveRecipe({ servings }), { id: "recipe-servings-save", disabled: recipes.busy })
+        : null,
+      el("h2", {}, `Ingredients · ${ingredients.length}`),
+      el("div", { class: "card" }, ingredients.map(ingredientRow)),
+      recipes.error ? el("div", { class: "err" }, recipes.error) : null,
+      el("div", { class: "muted", style: "font-size:12.5px;margin-top:8px" }, `Whole recipe: ${P.macroLine(r.totals)} · ${r.totals.kcal} kcal. Matches are USDA's; a fix is kept while the journal line reads the same.`),
+      journal_url ? btn("attr", "Open the Cooking Journal", () => openLink(journal_url), { id: "recipe-journal" }) : null,
+      btn("big secondary", r.archived ? "Restore" : "Archive", () => saveRecipe({ archived: !r.archived }), { style: "margin-top:16px" }),
+    ];
+    sheet.replaceChildren(...sheetFrame(r.name, close, body));
+  }
+
+  function ingredientRow(i) {
+    const unresolved = i.flags.includes("unresolved");
+    const wrap = el("div", { "data-line": String(i.idx) });
+    const row = btn("row", null, () => { recipes.line = recipes.line === i.idx ? null : i.idx; recipes.match = null; renderSheet(); }, { style: "width:100%;text-align:left" });
+    row.append(el("div", { class: "grow" }, el("div", {}, i.line),
+      el("div", { class: "sub" }, unresolved ? el("span", { class: "badge warn" }, "unresolved") : null, i.override ? el("span", { class: "badge" }, "fixed") : null, P.ingredientSub(i))));
+    wrap.append(row);
+    if (recipes.line !== i.idx) return wrap;
+    const grams = el("input", { type: "number", inputmode: "decimal", min: "0", step: "any", placeholder: "grams", "data-grams": String(i.idx), class: "search", style: "flex:1" });
+    if (i.grams) grams.value = String(P.round1(i.grams));
+    const m = recipes.match && recipes.match.idx === i.idx ? recipes.match : null;
+    wrap.append(el("div", { style: "padding:2px 0 12px" },
+      el("div", { style: "display:flex;gap:8px;align-items:center" }, grams, btn("chip", "Set grams", () => {
+        const g = Number(grams.value);
+        if (!(g > 0)) { recipes.error = "Give the grams as a number above 0."; return renderSheet(); }
+        saveRecipe({ overrides: [{ line: i.line, grams: g }] }, true);
+      }, { "data-set-grams": String(i.idx) })),
+      el("div", { class: "chips", style: "margin-top:8px" },
+        btn("chip", "Re-match…", () => matchLine(i), { "data-rematch": String(i.idx) }),
+        btn("chip", i.excluded ? "Include it" : "Leave it out", () => saveRecipe({ overrides: [{ line: i.line, excluded: !i.excluded }] }, true), { "data-exclude": String(i.idx) }),
+        i.override || i.excluded ? btn("chip", "Clear my fix", () => saveRecipe({ overrides: [{ line: i.line, clear: true }] }, true), { "data-clear": String(i.idx) }) : null),
+      m ? el("div", { class: "card", style: "margin-top:6px" }, m.loading ? el("div", { class: "row muted" }, "Searching USDA…")
+        : m.error ? el("div", { class: "err" }, m.error)
+        : m.hits.length ? m.hits.map((h) => {
+          const b = btn("row", null, () => saveRecipe({ overrides: [{ line: i.line, matched_id: h.id }] }, true), { "data-match": h.id });
+          b.append(el("div", { class: "grow" }, el("div", {}, h.name), el("div", { class: "sub" }, P.sourceLine(h))), el("span", { class: "emac" }, h.macros ? `${P.macroLine(h.macros)} / ${h.per}` : ""));
+          return b;
+        }) : el("div", { class: "row muted" }, "No USDA match. Set the grams, or leave it out.")) : null));
+    return wrap;
   }
 
   // ── Sheets ─────────────────────────────────────────────────────────
@@ -589,6 +751,7 @@
     if (s.type === "add") return renderAdd();
     if (s.type === "entry") return renderEdit();
     if (s.type === "db") return renderDb();
+    if (s.type === "recipe") return renderRecipe();
     if (s.type === "goal") return renderGoal();
   }
   $("scrim").addEventListener("click", () => closeSheet());

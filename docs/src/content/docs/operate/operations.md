@@ -124,6 +124,8 @@ failure:
     core. The food database runs against a fake `nutrition-facts` with
     distinctive FatSecret numbers, and every write path is driven with them in
     play, on the memory store and on the sheet, to show none is ever stored.
+    Recipes run against a representative `notion-fetch` fixture and count every
+    reach call: one for a sync with no change, one estimate per changed recipe.
   - **`x-twitter`** — tests: timeline, search, lookups and private bookmarks. The
     functional suites read no credentials, so they run here like the rest; only
     `test:e2e`, which CI does not run, resolves X API keys.

@@ -532,6 +532,10 @@ slop behind when you fix a stale fact.
   every write optimistic, carrying a client id so a retry never duplicates.
   Its food database is a second reach grant, onto `nutrition-facts` (USDA and
   MenuStat; FatSecret only as unloggable, attributed evidence, never stored).
+  Recipes come from the Cooking Journal, a Notion page read with ONE pinned
+  `notion-fetch` (a third grant) and parsed by rule; a recipe recomputes only
+  when its ingredient lines' hash changes, one `estimate_components` call,
+  USDA matches only, an unresolved line flagged and the recipe `partial`.
   `HACKS.md` #177.
 - `servers/ssh/` — strad's own SSH server: break-glass `ssh_execute` and SFTP
   on ONE host per slug, each a store-served instance at `/_instance/ssh/{slug}`

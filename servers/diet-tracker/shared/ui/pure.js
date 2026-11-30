@@ -103,6 +103,7 @@ const DietPure = (() => {
   //   …/entry/<id>             the Edit sheet for an entry
   //   …/db/lunch               the database search, over a day, for a slot
   //   library · library/goal   the Library tab, and its goal editor
+  //   library/recipe/<id>      a recipe
   //   trends                   the Trends tab
   // A route is `{tab, date, sheet}`; `date` is null for "today".
   const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -110,7 +111,11 @@ const DietPure = (() => {
     const h = String(hash || "").replace(/^#/, "");
     let parts;
     try { parts = h.split("/").map(decodeURIComponent); } catch (e) { parts = []; }
-    if (parts[0] === "library") return { tab: "library", date: null, sheet: parts[1] === "goal" ? { type: "goal" } : null };
+    if (parts[0] === "library") {
+      if (parts[1] === "goal") return { tab: "library", date: null, sheet: { type: "goal" } };
+      if (parts[1] === "recipe" && ID.test(parts[2] || "")) return { tab: "library", date: null, sheet: { type: "recipe", id: parts[2] } };
+      return { tab: "library", date: null, sheet: null };
+    }
     if (parts[0] === "trends") return { tab: "trends", date: null, sheet: null };
     let date = null;
     let rest = parts;
@@ -125,7 +130,11 @@ const DietPure = (() => {
     return { tab: "today", date, sheet };
   }
   function buildRoute(route) {
-    if (route.tab === "library") return route.sheet && route.sheet.type === "goal" ? "library/goal" : "library";
+    if (route.tab === "library") {
+      if (route.sheet && route.sheet.type === "goal") return "library/goal";
+      if (route.sheet && route.sheet.type === "recipe") return `library/recipe/${encodeURIComponent(route.sheet.id)}`;
+      return "library";
+    }
     if (route.tab === "trends") return "trends";
     const parts = route.date ? ["day", route.date] : [];
     const s = route.sheet;
@@ -385,6 +394,41 @@ const DietPure = (() => {
     if (!r) return "";
     const lo = Math.round(r.low), hi = Math.round(r.high);
     return lo === hi ? "" : `${lo}–${hi}`;
+  }
+
+  // ── Recipes ───────────────────────────────────────────────────────────
+  const RECIPE_STATUS = { ok: "", partial: "partial", needs_review: "check servings" };
+  /** A library recipe's status, from its `source` ("recipe:partial"). */
+  const recipeStatus = (item) => String((item && item.source) || "").replace(/^recipe:?/, "");
+  /** The badge a recipe row carries, or "" when it is fine. */
+  function recipeBadge(status, unresolved) {
+    if (status === "partial") return unresolved ? `${unresolved} unresolved` : "partial";
+    return RECIPE_STATUS[status] || "";
+  }
+  /** An ingredient row's second line: what it matched, the grams, the macros. */
+  function ingredientSub(i) {
+    if (i.excluded) return "left out";
+    const parts = [];
+    if (i.matched_name) parts.push(i.matched_name);
+    else if (i.flags.includes("to_taste")) parts.push("to taste");
+    else if (i.flags.includes("overridden")) parts.push("your numbers");
+    else if (i.flags.includes("unresolved")) parts.push("no match: counted as 0");
+    if (i.grams) parts.push(`${round1(i.grams)} g`);
+    if (!i.flags.includes("unresolved") && !i.flags.includes("to_taste")) parts.push(macroLine(i.macros));
+    return parts.join(" · ");
+  }
+  /** One sync's result, in a line: "3 new, 1 changed · 2 to go". */
+  function syncSummary(results) {
+    const computed = results.flatMap((r) => r.computed || []);
+    const fresh = computed.filter((c) => c.was === "new").length;
+    const changed = computed.length - fresh;
+    const last = results[results.length - 1] || {};
+    const parts = [];
+    if (fresh) parts.push(`${fresh} new`);
+    if (changed) parts.push(`${changed} changed`);
+    if (!parts.length) parts.push("no changes");
+    if (last.remaining) parts.push(`${last.remaining} to go`);
+    return parts.join(", ");
   }
 
   // ── Writes (ops) and the day the page draws ───────────────────────────
@@ -680,6 +724,7 @@ const DietPure = (() => {
     round1, round2, kcalOf, withKcal, totalsOf, isDate, addDays, localNow, slotAt, dayTitle, relativeDay, repeatLabel,
     parseRoute, buildRoute, amountLabel, shortAmount, stepAmount, macroLine, scaleItem, rescaleEntry, weightUnit,
     alcoholGrams, drinkFood, foodAsItem, filterLibrary, defaultAmount,
+    recipeStatus, recipeBadge, ingredientSub, syncSummary,
     FATSECRET, namesFatSecret, SOURCE_LABEL, sourceLine, dbUnits, dbStart, dbScale, dbStep, dbName, dbPlan, restaurantPlan, rangeText,
     opDates, opIds, applyOps, nextOp, dayModel, bars, remainingOf, settle,
     entryFor, logItem, logOp, updateOp, updateChanges, undoOp, opMessage, parseGoal, goalSummary, parseQuick, makeId,

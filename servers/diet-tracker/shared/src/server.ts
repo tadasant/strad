@@ -5,7 +5,17 @@ import {
   ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 
-import { ConfigError, loadReachConfig, loadSheetTargets, missingConfig, nutritionSlug, storeKind, timeZone } from "./config.js";
+import {
+  ConfigError,
+  journalPageId,
+  loadReachConfig,
+  loadSheetTargets,
+  missingConfig,
+  notionSlug,
+  nutritionSlug,
+  storeKind,
+  timeZone,
+} from "./config.js";
 import { APP_LIST_ENTRY, readApp } from "./resources.js";
 import { ReachError, HttpReachClient, type ReachFactory } from "./reach.js";
 import { SheetStore } from "./sheet.js";
@@ -14,7 +24,7 @@ import { DatabaseError } from "./nutrition.js";
 import { FatSecretWriteError, InputError, TOOLS, defaultNewId, type ToolContext } from "./tools.js";
 
 /**
- * The mount: nine tools over one diary and the food database, and the app (`resources.ts`) that
+ * The mount: twelve tools over one diary, its recipes and the food database, and the app (`resources.ts`) that
  * `get_day` names. The mount must declare the `resources` capability.
  *
  * The STORE IS BUILT ON FIRST USE and kept for the life of the process — the
@@ -60,6 +70,8 @@ export function createMCPServer(options: CreateMCPServerOptions) {
     newId: options.newId ?? defaultNewId,
     reach: options.reach ?? (() => new HttpReachClient(loadReachConfig(env), options.version)),
     nutritionSlug: () => nutritionSlug(env),
+    notionSlug: () => notionSlug(env),
+    journalPageId: () => journalPageId(env),
   };
 
   const call = async (name: string, args: Record<string, unknown>) => {
@@ -81,7 +93,11 @@ export function createMCPServer(options: CreateMCPServerOptions) {
       let text: string;
       if (error instanceof InputError || error instanceof ConfigError || error instanceof FatSecretWriteError || error instanceof DatabaseError) text = message;
       else if (error instanceof ReachError) {
-        const what = error.tool.startsWith(`${nutritionSlug(env)}__`) ? "The food database" : "The diary's sheet";
+        const what = error.tool.startsWith(`${nutritionSlug(env)}__`)
+          ? "The food database"
+          : error.tool.startsWith(`${notionSlug(env)}__`)
+            ? "The Cooking Journal"
+            : "The diary's sheet";
         text =
           `${what} could not be reached (${error.tool}): ${message}. If this says the tool is ` +
           `not granted, the slug's reaches: grant or the target's reachableFrom: is missing.`;

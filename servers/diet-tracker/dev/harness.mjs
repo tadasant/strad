@@ -14,6 +14,9 @@
  * tests' fake nutrition-facts (`shared/test/fake-nutrition.ts`, loaded with
  * Node's type stripping): it knows "rice" and Chipotle's "burrito", and
  * always has a FatSecret row, so the read-only block and its attribution show.
+ * The Cooking Journal is the tests' representative notion-fetch fixture
+ * (`shared/test/fixtures/cooking-journal.notion-fetch.json`), so "Sync from
+ * journal" works.
  *
  *   cd servers/diet-tracker && npm run build && node dev/harness.mjs
  *
@@ -34,11 +37,28 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 
 import { MemoryStore, appHtml, createMCPServer } from "../shared/build/index.js";
-import { fakeNutrition } from "../shared/test/fake-nutrition.ts";
+import { readFileSync } from "node:fs";
+import { nutritionHandler } from "../shared/test/fake-nutrition.ts";
 
 const PORT = Number(process.env.PORT ?? 8795);
 
-const created = createMCPServer({ version: "harness", env: { DIET_TRACKER_STORE: "memory", DIET_TRACKER_TZ: Intl.DateTimeFormat().resolvedOptions().timeZone }, store: new MemoryStore(), reach: fakeNutrition().factory });
+// core's reach endpoint, faked: the journal page, and nutrition-facts.
+const JOURNAL_PAGE = "cb42d008-7808-4739-a92e-90bcd8472fd9";
+const journal = readFileSync(new URL("../shared/test/fixtures/cooking-journal.notion-fetch.json", import.meta.url), "utf8");
+const nutrition = nutritionHandler([]);
+const reach = () => ({
+  async callTool(name, args) {
+    if (name === "notion-t3s-marketing__notion-fetch") return { content: [{ type: "text", text: journal }] };
+    return (await nutrition(name, args)) ?? { content: [{ type: "text", text: `tool ${name} is not granted` }], isError: true };
+  },
+  async close() {},
+});
+const created = createMCPServer({
+  version: "harness",
+  env: { DIET_TRACKER_STORE: "memory", DIET_TRACKER_TZ: Intl.DateTimeFormat().resolvedOptions().timeZone, DIET_TRACKER_JOURNAL_PAGE_ID: JOURNAL_PAGE },
+  store: new MemoryStore(),
+  reach,
+});
 const server = new Server({ name: "strad-diet-tracker", version: "harness" }, { capabilities: { tools: {}, resources: {} } });
 await created.registerHandlers(server);
 const [a, b] = InMemoryTransport.createLinkedPair();

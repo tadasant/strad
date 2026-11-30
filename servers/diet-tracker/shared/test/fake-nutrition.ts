@@ -118,28 +118,44 @@ export function nutritionHandler(calls: NutritionCall[]) {
       in_range: true,
     };
     if (name === `${NUTRITION}__estimate_components`) {
-      const comp = (args.components as Array<Record<string, unknown>>)[0];
-      const q = String(comp.name).toLowerCase();
-      const usda = q.includes("rice")
-        ? [
-            { id: RICE.id, source: "usda", dataset: "sr_legacy", name: RICE.name, data_year: 2018, match: "strong", match_score: 0.81, grams_assumed: 158, grams_basis: '1 cup via source portion "1 cup" = 158 g', nutrients: { calories: 205, protein_g: 4.3, carbs_g: 44.6, fat_g: 0.4 }, in_range: true },
-          ]
-        : [];
+      // Each component in order, as nutrition-facts answers. A FatSecret
+      // candidate always comes FIRST, with distinctive numbers, so anything
+      // that took "the first candidate" would show. "rice" is SR Legacy's
+      // rice; a name with "mystery" or "unobtainium" has no USDA match; a
+      // pinned food_id comes back as itself; anything else gets a USDA
+      // candidate whose macros scale with the grams it assumed.
+      const comps = args.components as Array<Record<string, unknown>>;
+      const components = comps.map((comp, k) => {
+        const q = String(comp.name).toLowerCase();
+        const qty = Number(comp.quantity);
+        const grams = comp.unit === "g" ? qty : comp.unit === "cup" ? qty * 158 : comp.unit === "tbsp" ? qty * 14 : comp.unit === "tsp" ? qty * 5 : comp.unit === "oz" ? qty * 28.35 : comp.unit === "lb" ? qty * 453.6 : qty * 100;
+        let usda: Array<Record<string, unknown>> = [];
+        if (comp.food_id) {
+          usda = [{ id: comp.food_id, source: "usda", name: `Pinned ${comp.food_id}`, data_year: 2018, match: "pinned", match_score: 1, grams_assumed: grams, grams_basis: "pinned", nutrients: { calories: 0, protein_g: 1, carbs_g: 1, fat_g: 1 }, in_range: true }];
+        } else if (q.includes("rice") && comps.length === 1) {
+          usda = [{ id: RICE.id, source: "usda", dataset: "sr_legacy", name: RICE.name, data_year: 2018, match: "strong", match_score: 0.81, grams_assumed: 158, grams_basis: '1 cup via source portion "1 cup" = 158 g', nutrients: { calories: 205, protein_g: 4.3, carbs_g: 44.6, fat_g: 0.4 }, in_range: true }];
+        } else if (!/mystery|unobtainium/.test(q)) {
+          const r1 = (n: number) => Math.round(n * 10) / 10;
+          usda = [{ id: `usda:${100 + k}${q.length}`, source: "usda", dataset: "sr_legacy", name: `USDA ${q}`, data_year: 2018, match: "strong", match_score: 0.8, grams_assumed: r1(grams), grams_basis: `${qty} ${comp.unit}`, nutrients: { calories: 0, protein_g: r1(grams / 10), carbs_g: r1(grams / 5), fat_g: r1(grams / 20) }, in_range: true }];
+        }
+        // A MenuStat candidate too, which an ingredient must never take.
+        const menu = { id: "menustat:9", source: "menustat", name: "Menu thing", restaurant: "Chain", data_year: 2018, match: "exact", match_score: 1, grams_assumed: null, grams_basis: "1 item", nutrients: { calories: 1, protein_g: 66.6, carbs_g: 1, fat_g: 1 }, in_range: true };
+        return {
+          input: comp,
+          expected_from: usda.length ? usda[0].id : fsCandidate.id,
+          // nutrition-facts' own range spans FatSecret too; the diary must not use it.
+          range: { protein_g: { low: 1, expected: usda.length ? 1 : FS_PROTEIN, high: FS_PROTEIN } },
+          flags: usda.length ? ["sources_disagree"] : [],
+          candidates: [fsCandidate, ...(comps.length > 1 ? [menu] : []), ...usda],
+          alternatives: {},
+          source_status: {},
+        };
+      });
+      const anyUsda = components.some((c) => c.candidates.some((x: any) => x.source === "usda"));
       return text({
-        components: [
-          {
-            input: comp,
-            expected_from: usda.length ? usda[0].id : fsCandidate.id,
-            // nutrition-facts' own range spans FatSecret too; the diary must not use it.
-            range: { protein_g: { low: 4.3, expected: usda.length ? 4.3 : FS_PROTEIN, high: FS_PROTEIN } },
-            flags: usda.length ? ["sources_disagree"] : [],
-            candidates: [fsCandidate, ...usda],
-            alternatives: {},
-            source_status: { usda: usda.length ? "answered" : "no_match", fatsecret: "answered", menustat: "not_queried" },
-          },
-        ],
+        components,
         totals: {},
-        sources: { usda: { status: usda.length ? "answered" : "no_match" }, menustat: { status: "not_queried" }, fatsecret: { status: "answered" } },
+        sources: { usda: { status: anyUsda ? "answered" : "no_match" }, menustat: { status: "not_queried" }, fatsecret: { status: "answered" } },
         attribution: ATTRIBUTION,
       });
     }

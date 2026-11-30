@@ -9061,6 +9061,29 @@ interface if the sheet turns out too slow.
   asked to append is refused if its id, `ref_id` or `source` names FatSecret.
   What no code can stop is a person reading a FatSecret number and typing it
   into Quick add, which the app invites; that is their entry, under `manual`.
+- **Recipes are parsed from a journal this server has never read.** The
+  Cooking Journal is a Notion page fetched through a third grant (`notion-fetch`,
+  the page id pinned), and nothing here had access to Notion when the parser
+  was written. `servers/diet-tracker/shared/test/fixtures/cooking-journal.notion-fetch.json`
+  is REPRESENTATIVE: Notion's documented notion-flavored Markdown (`<details>`
+  toggles, `{toggle="true"}` headings, tab-indented children) with invented
+  recipes. The parser takes both toggle shapes, and its rules for names, people
+  prefixes and the "Ingredients" line are guesses at the journal's habits. The
+  first real sync is the test. A page laid out differently fails two ways. If
+  it nests recipes deeper, truncates a long page, or has no "Ingredients"
+  lines, the sync reports every toggle as skipped and computes nothing. If a
+  line reads in a way the line parser does not expect, that line gets a wrong
+  amount, with no flag. The recipe sheet shows every line beside what it was
+  read as, so check each recipe once. That Notion grant is also held by the
+  whole `bundle` component, read-only on the one pinned page.
+- **Recipes spend FatSecret's budget for nothing.** nutrition-facts'
+  `estimate_components` always queries FatSecret, roughly two calls per line,
+  and diet-tracker discards those answers. A first sync of a large journal can
+  spend a large part of the shared 4,500-a-day budget. A source opt-out on
+  `estimate_components` would end it.
+- **The last sync time is per recipe.** A sync with no change writes nothing,
+  so the journal-wide "Synced 17:40" is the app's own clock for this page load.
+  A recomputed recipe's row does carry its `synced_at`.
 - **The app has met only the dev harness.** `ui://diet-tracker/app` is built to
   the console's bridge, frame CSP and `x-strad/` extensions, and
   `servers/diet-tracker/dev/harness.mjs` copies them, but the console itself has

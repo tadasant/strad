@@ -41,12 +41,17 @@ import {
   foodFromRecord,
   foodRecord,
   goalFromRecord,
+  ingredientFromRecord,
+  ingredientRecord,
   recipeFromRecord,
+  recipeRecord,
   toRow,
   type Cell,
   type Entry,
   type Food,
   type Goal,
+  type Recipe,
+  type RecipeIngredient,
   type TabName,
 } from "./model.js";
 import { callOrThrow, ReachError, resultText, type ReachClient, type ReachFactory } from "./reach.js";
@@ -121,6 +126,7 @@ export class SheetStore implements Store {
       appendEntries: (rows) => this.serial(() => this.appendEntries(reach(), rows)),
       appendFoods: (rows) => this.serial(() => this.appendFoods(reach(), rows)),
       appendGoals: (rows) => this.serial(() => this.appendGoals(reach(), rows)),
+      appendRecipes: (recipes, ingredients) => this.serial(() => this.appendRecipes(reach(), recipes, ingredients)),
       close: async () => {
         const c = client;
         client = undefined;
@@ -195,6 +201,10 @@ export class SheetStore implements Store {
     for (const r of records("Recipes")) {
       const x = recipeFromRecord(r);
       if (x) ledger.applyRecipe(x);
+    }
+    for (const r of records("RecipeIngredients")) {
+      const x = ingredientFromRecord(r);
+      if (x) ledger.applyIngredient(x);
     }
     for (const r of records("Goals")) {
       const g = goalFromRecord(r);
@@ -309,6 +319,15 @@ export class SheetStore implements Store {
     const ledger = await this.ensureLoaded(reach);
     await this.append(reach, "Foods", foods.map(foodRecord));
     for (const f of foods) ledger.applyFood(f);
+  }
+
+  /** Ingredients before the recipe row: a recipe row never names a compute whose lines did not land. */
+  private async appendRecipes(reach: ReachClient, recipes: Recipe[], ingredients: RecipeIngredient[]): Promise<void> {
+    const ledger = await this.ensureLoaded(reach);
+    await this.append(reach, "RecipeIngredients", ingredients.map(ingredientRecord));
+    for (const i of ingredients) ledger.applyIngredient(i);
+    await this.append(reach, "Recipes", recipes.map(recipeRecord));
+    for (const r of recipes) ledger.applyRecipe(r);
   }
 
   private async appendGoals(reach: ReachClient, goals: Goal[]): Promise<void> {
