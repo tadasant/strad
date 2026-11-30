@@ -26,6 +26,7 @@ servers: []
   const gate = requireConsoleUi({ config, env: {}, googleReady: true });
   const app = express();
   app.get("/apps", gate, (_req, res) => res.send("launcher"));
+  app.get("/apps/", gate, (_req, res) => res.send("launcher"));
   app.get("/apps/:server", gate, (_req, res) => res.send("host"));
   app.get("/apps/:server/frame", gate, (_req, res) => res.send("frame"));
   app.get("/connectors", gate, (_req, res) => res.send("roster"));
@@ -112,6 +113,15 @@ describe("the in-scope sign-in page", () => {
     expect(html).toContain(
       '<link rel="manifest" href="/manifest.webmanifest" />',
     );
+  });
+
+  it("treats a browser that sends no Sec-Fetch headers as navigating", async () => {
+    const res = await go("/apps/demo-app", { accept: "text/html" });
+    expect(res.status).toBe(401);
+  });
+
+  it("answers the launcher with a trailing slash the same way", async () => {
+    expect((await go("/apps/")).status).toBe(401);
   });
 
   it("keeps the redirect for a console page in an ordinary tab", async () => {

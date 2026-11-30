@@ -1923,11 +1923,14 @@ in scope, whose button links to `/console/login?next=…`. The trip to Google
 then starts from a user gesture inside the app window, so the return lands in
 the window that began it. Everything else keeps the `302`.
 
-Three soft spots. It has **not been exercised on a real iPhone**. It assumes
-iOS keeps a tapped off-scope navigation in the app's context. The marker cookie
-exists only after a page has run in the installed window, so a console
-installed before this change and opened straight onto an expired session still
-redirects once (an app page does not need the marker). On a browser whose
+Three soft spots. It has **not been exercised on a real iPhone**. The hop off
+the origin is still a server redirect — the tapped link is the in-scope
+`/console/login`, which `302`s to Google — so what is assumed is that iOS keeps
+a navigation the human STARTED in scope in the app's context when it is
+redirected out of scope, where it may not for one the server started. The
+marker cookie exists only after a page has run in the installed window, so a
+console whose window has not run one since, opened straight onto an expired
+session, still redirects once (an app page does not need the marker). On a browser whose
 installed window shares the tab's jar (Chrome desktop), tabs see the marker too
 and get one extra tap.
 

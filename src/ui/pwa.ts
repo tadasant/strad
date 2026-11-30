@@ -197,7 +197,7 @@ export function appDisplayName(raw: unknown, slug: string): string {
   if (typeof raw !== "string") return slug;
   const clean = raw
     .replace(/\s+/g, " ")
-    .replace(/[\p{Cc}<>]/gu, "")
+    .replace(/[\p{Cc}\p{Cf}<>]/gu, "")
     .trim()
     .slice(0, APP_NAME_MAX);
   return clean || slug;
@@ -245,7 +245,8 @@ export function appManifest(
  * that writes the link is behind the gate, so the name in it came from the
  * config the signed-in human may read.
  */
-export function appPwaHead(opts: { slug: string; name: string }): string {
+export function appPwaHead(raw: { slug: string; name: string }): string {
+  const opts = { slug: raw.slug, name: appDisplayName(raw.name, raw.slug) };
   const href = `${appManifestPath(opts.slug)}?name=${encodeURIComponent(opts.name)}`;
   return `<link rel="manifest" href="${escAttr(href)}" />
 <meta name="theme-color" content="${APP_THEME_COLOR}" />
@@ -395,6 +396,10 @@ export interface PwaOptions {
  * 401 and an app that cannot be installed. The offline page is here for the same
  * reason it is safe to precache — it is the same document for everyone, and it
  * says nothing except that the network is gone.
+ *
+ * One route here varies: an app's manifest, `/apps/:server/manifest.webmanifest`.
+ * It varies only by what the caller sent — the path and a sanitised `?name=` —
+ * and looks nothing up, so it says nothing about which slugs exist.
  *
  * The gated surfaces are unchanged. `/`, `/connectors`, `/ui/:server` and every POST
  * still sit behind `requireConsoleUi`.

@@ -74,7 +74,9 @@ identity. Three layers keep a second document out:
 
 `GET /apps` lists every app the signed-in human may open: each enabled slug
 they are entitled to with a tool, allowed by the slug's `tools:` policy, whose
-`_meta.ui.resourceUri` names a `ui://` page. It is a destination on the
+`_meta.ui.resourceUri` names a `ui://` page — or, failing that, a listed
+resource of the MCP App mimeType, the same two tests the host page finds an app
+by. It is a destination on the
 console's nav bar, behind the same gate. Finding the apps means listing every
 entitled slug's tools, so it reads the registry's long-lived upstream
 connections in parallel, five seconds each, and keeps each answer for five
@@ -90,7 +92,10 @@ it as a separate install with its own icon. `start_url` is `/apps/<slug>`, so
 the icon opens straight into the app. `scope` is `/`, the same as the console's,
 because the sign-in round trip (`/console/login` → Google →
 `/console/oauth/callback`) and the bar's link to `/connectors` have to stay in
-the installed window. To install one on an iPhone: open `/apps/<slug>` in
+the installed window. The name comes from the host page: an install started
+from the sign-in page in front of an app is named after the slug, because that
+page is served to a caller with no session and reads no config. To install one
+on an iPhone: open `/apps/<slug>` in
 Safari, tap Share, then **Add to Home Screen**. The
 [installed console page](/operate/console-pwa/#installing-an-app-on-its-own)
 has the rest.

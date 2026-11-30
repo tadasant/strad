@@ -45,7 +45,7 @@ import { CONNECTORS_PREFIX } from "./paths.ts";
  * The bar is omitted entirely on the pages reached WITHOUT a console session —
  * the sign-in refusal, the offline shell, and the `/mcp` OAuth consent and
  * refusal screens (src/ui/oauth-consent.ts). Every link in it is gated, so on
- * those pages it would advertise four doors that answer 401.
+ * those pages it would advertise five doors that answer 401.
  *
  * No `esc()` here on purpose: every label and href below is a literal in this
  * module, and keeping it free of `src/ui/render.ts` is what lets render.ts

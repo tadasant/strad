@@ -17,7 +17,7 @@ import {
 import { entitledServers } from "../gateway/entitlements.ts";
 import type { Registry } from "../gateway/registry.ts";
 import {
-  compileToolPolicies as compileToolPolicies,
+  compileToolPolicies,
   toolAllowed,
   type ToolPolicies,
 } from "../gateway/toolPolicy.ts";
@@ -511,9 +511,9 @@ export function mountApps(
 type Scan = "app" | "none" | "unreachable";
 
 /**
- * Which slugs ship an MCP App: a tool this slug's policy allows whose
- * `_meta.ui.resourceUri` names a `ui://` page — the same test `loadApp` finds
- * the app by.
+ * Which slugs ship an MCP App, by the same two tests `loadApp` finds one with:
+ * a tool this slug's policy allows whose `_meta.ui.resourceUri` names a
+ * `ui://` page, or failing that a listed resource of the MCP App mimeType.
  *
  * Read straight off the registry's long-lived adapters, in parallel, each
  * under its own deadline, so one dead upstream costs the page a few seconds
@@ -524,6 +524,8 @@ type Scan = "app" | "none" | "unreachable";
  */
 export class AppDiscovery {
   private readonly known = new Map<string, { at: number; scan: Scan }>();
+  /** Probes in flight, so concurrent loads share one per slug. */
+  private readonly pending = new Map<string, Promise<Scan>>();
 
   constructor(
     private readonly registry: Registry,
@@ -538,7 +540,12 @@ export class AppDiscovery {
       slugs.map(async (slug): Promise<[string, Scan]> => {
         const hit = this.known.get(slug);
         if (hit && now - hit.at < this.ttlMs) return [slug, hit.scan];
-        const scan = await this.probe(slug);
+        let inflight = this.pending.get(slug);
+        if (!inflight) {
+          inflight = this.probe(slug).finally(() => this.pending.delete(slug));
+          this.pending.set(slug, inflight);
+        }
+        const scan = await inflight;
         if (scan !== "unreachable") this.known.set(slug, { at: now, scan });
         return [slug, scan];
       }),
@@ -556,9 +563,22 @@ export class AppDiscovery {
         `apps: list ${slug}`,
       );
       const policy = this.policies.get(slug);
-      return tools.some(
-        (t) => toolAllowed(policy, t.name) && toolResourceUri(t._meta) !== null,
-      )
+      if (
+        tools.some(
+          (t) =>
+            toolAllowed(policy, t.name) && toolResourceUri(t._meta) !== null,
+        )
+      ) {
+        return "app";
+      }
+      if (!adapter.listResources) return "none";
+      const listResources = adapter.listResources.bind(adapter);
+      const resources = await withDeadline(
+        () => listResources(),
+        this.deadlineMs,
+        `apps: list resources ${slug}`,
+      );
+      return resources.some((r) => r.mimeType === MCP_APP_MIME)
         ? "app"
         : "none";
     } catch {

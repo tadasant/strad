@@ -17,7 +17,7 @@ import {
   type ConsoleSessionPayload,
   type ConsoleSessions,
 } from "../auth/session.ts";
-import type { StradConfig } from "../config/schema.ts";
+import { SLUG_PATTERN, type StradConfig } from "../config/schema.ts";
 import { event } from "../telemetry/index.ts";
 import { CONNECTORS_PREFIX } from "./paths.ts";
 import { appPwaHead, STANDALONE_COOKIE } from "./pwa.ts";
@@ -432,15 +432,17 @@ export function wantsSignInPage(req: Request): boolean {
   if (dest !== undefined && dest !== "document") return false;
   if (mode !== undefined && mode !== "navigate") return false;
   if (!(req.get("accept") ?? "").includes("text/html")) return false;
-  if (req.path === "/apps" || /^\/apps\/[^/]+\/?$/.test(req.path)) return true;
+  if (/^\/apps\/?$/.test(req.path) || appSlugOf(req.path)) return true;
   return readCookies(req.headers.cookie, STANDALONE_COOKIE).includes("1");
 }
 
 /** The slug in `/apps/:slug`, when the path is exactly one app's host page. */
 function appSlugOf(path: string): string | null {
-  const m = /^\/apps\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/.exec(path);
+  const m = APP_PAGE.exec(path);
   return m ? m[1]! : null;
 }
+
+const APP_PAGE = new RegExp(`^/apps/(${SLUG_PATTERN})/?$`);
 
 /**
  * Where to return after sign-in. Only GET is worth resuming — a POST cannot be

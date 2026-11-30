@@ -178,9 +178,11 @@ about before you install.
 Google sign-in is live in production. Open an installed app on an expired
 session and the gate does **not** redirect you to Google. It answers with a
 "Sign in to continue" page, inside the app window, whose button goes to
-`/console/login`. The trip to `accounts.google.com` starts from your tap, so it
-starts in the window that will receive the cookie, and you come back through
-`/console/oauth/callback` to the page you opened.
+`/console/login`, which redirects on to `accounts.google.com`. The trip starts
+from your tap inside the app window rather than from a server redirect, which is
+meant to keep it — and the cookie it ends with — in that window, and you come
+back through `/console/oauth/callback` to the page you opened. Whether iOS
+honours that is not yet known.
 
 The gate shows that page instead of the automatic `302` for a top-level
 navigation that:

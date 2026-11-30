@@ -112,6 +112,8 @@ export interface LayoutOptions {
    * The install tags, when this page should install as something other than
    * the console — the sign-in page in front of an MCP App (src/ui/pwa.ts's
    * `appPwaHead`). Defaults to `PWA_HEAD`.
+   *
+   * PRE-ESCAPED HTML, built by src/ui/pwa.ts. Never pass caller-supplied text.
    */
   pwaHead?: string;
 }
@@ -2031,8 +2033,8 @@ export function renderSignInPrompt(opts: {
 <div class="state state-warn signin">
   <div class="state-icon">${LOCK_SVG}</div>
   <p class="state-title">Sign in to continue</p>
-  <p class="state-sub">Your console session has ended. Sign-in goes through your
-    Google Workspace account and comes back to this page.</p>
+  <p class="state-sub">This page is behind the console's sign-in. It goes through
+    your Google Workspace account and comes back here.</p>
   <p><a class="btn" href="${esc(opts.loginHref)}">Sign in with Google</a></p>
 </div>`;
   return layout({

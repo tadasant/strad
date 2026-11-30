@@ -1058,6 +1058,14 @@ GET /console/oauth/callback                → verify hd, mint strad_console_ses
                                            → 302 /ui/secrets
 ```
 
+An installed app does not get the first `302`. A top-level document navigation
+into `/apps` or `/apps/<slug>`, or one carrying the `strad_standalone` marker
+cookie an installed window sets, is answered `401` with an in-scope "Sign in to
+continue" page instead, whose button is a link to the same
+`/console/login?next=…`. The rest of the trip is unchanged. Why, and what it
+assumes about iOS, is
+[limitation #42](/limitations/#42-the-installed-consoles-sign-in-leaves-the-app-window).
+
 The **authorized redirect URI** to register on the OAuth client is derived from
 `gateway.publicUrl`, so it is per-deployment: `${gateway.publicUrl}/console/oauth/callback`.
 For prod that is `https://strad.tadasant.com/console/oauth/callback`; for staging,
@@ -1404,7 +1412,8 @@ freshness; contents are not in it. See
 
 The console is installable, and the three things that make it so —
 `/manifest.webmanifest`, `/sw.js`, and the icons under `/pwa/` — answer an
-anonymous request. That is not an oversight. A browser fetches
+anonymous request. So does each MCP App's own manifest,
+`/apps/<slug>/manifest.webmanifest`. That is not an oversight. A browser fetches
 `<link rel="manifest">` **without credentials** unless the tag carries
 `crossorigin="use-credentials"`, so a gated manifest is a `401` and an app nobody
 can install.
@@ -1416,6 +1425,12 @@ hostname. `/pwa/offline` — the one page the worker precaches — is in the sam
 category, and it takes no arguments so it cannot accidentally leave that
 category. `test/pwa.test.ts` asserts each absence against what an anonymous
 caller can actually pull.
+
+The per-app manifest is the one that varies, and it varies only by what the
+caller sent. It looks nothing up: every slug-shaped path gets a manifest built
+from that path and a sanitised `?name=`, so a slug that does not exist answers
+the same way as one that does, and an anonymous caller learns nothing it did
+not type. `test/ui.apps.test.ts` asserts that.
 
 Nothing else moved. `/`, `/connectors`, `/ui/:server` and every console `POST` still sit
 behind `requireConsoleUi`, and the worker declines to cache or even observe any

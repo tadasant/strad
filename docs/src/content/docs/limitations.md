@@ -279,12 +279,15 @@ lands in the window that began it. An ordinary tab, a fetch, a frame and a
 POST keep the `302`.
 
 **It has not been exercised on a real iPhone.** The fix rests on two
-assumptions about iOS: that a tapped navigation off the app's scope stays in
-the app's own browsing context (and cookie jar) rather than handing off to
-Safari, and that the return to an in-scope URL comes back to the app window.
+assumptions about iOS. The hop off the origin is still a server redirect — the
+button links to the in-scope `/console/login`, which `302`s to Google — so the
+first assumption is that a navigation the human started in scope stays in the
+app's own browsing context (and cookie jar) when it is redirected out of scope,
+rather than handing off to Safari. The second is that the return to an
+in-scope URL comes back to the app window.
 Also, the marker cookie only exists once a page has run inside the installed
-window. A console installed before this change and opened straight onto an
-expired session has no marker yet, so `/connectors` still redirects; an app
+window. A console whose window has not run a page since the marker existed, opened
+straight onto an expired session, has no marker yet, so `/connectors` still redirects; an app
 page does not need the marker.
 
 **Undo:** add to home screen on a real iPhone, let the session expire (or sign
