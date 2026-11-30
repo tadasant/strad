@@ -29,7 +29,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -145,7 +144,9 @@ func (h *Headless) GetPowerLevels(context.Context, id.RoomID) (*event.PowerLevel
 
 // GetMembers answers from the member table (record.go), so bridgev2's
 // participant sync sees who is already in a chat and sends only what changed —
-// including the leave for someone a full member list no longer has.
+// including the leave for someone a full member list no longer has. The
+// profile is the ghost's own, as a homeserver would have it: an empty one reads
+// to bridgev2 as a profile that drifted, which it re-pushes and logs by name.
 func (h *Headless) GetMembers(ctx context.Context, roomID id.RoomID) (map[id.UserID]*event.MemberEventContent, error) {
 	rooms, err := h.rec.Members(ctx, roomID)
 	if err != nil {
@@ -153,7 +154,13 @@ func (h *Headless) GetMembers(ctx context.Context, roomID id.RoomID) (map[id.Use
 	}
 	out := make(map[id.UserID]*event.MemberEventContent, len(rooms[roomID]))
 	for _, m := range rooms[roomID] {
-		out[h.FormatGhostMXID(m.UserID)] = &event.MemberEventContent{Membership: m.Membership}
+		content := &event.MemberEventContent{Membership: m.Membership}
+		if h.br != nil {
+			if g, err := h.br.DB.Ghost.GetByID(ctx, m.UserID); err == nil && g != nil {
+				content.Displayname, content.AvatarURL = g.Name, g.AvatarMXC
+			}
+		}
+		out[h.FormatGhostMXID(m.UserID)] = content
 	}
 	return out, nil
 }
@@ -350,7 +357,11 @@ func (i *intent) CreateRoom(ctx context.Context, req *mautrix.ReqCreateRoom) (id
 	if req.MeowRoomID != "" {
 		roomID = req.MeowRoomID
 	}
-	for _, uid := range append(slices.Clone(req.BeeperInitialMembers), req.Invite...) {
+	initial := req.BeeperInitialMembers
+	if len(initial) == 0 {
+		initial = req.Invite
+	}
+	for _, uid := range initial {
 		if user, ok := i.h.ParseGhostMXID(uid); ok {
 			if err := i.h.rec.SetMembership(ctx, roomID, user, event.MembershipJoin); err != nil {
 				return "", err

@@ -152,7 +152,8 @@ type threadView struct {
 	LastMessageAt  int64  `json:"last_message_at_ms,omitempty"`
 	LastCursor     int64  `json:"last_cursor,omitempty"`
 	Buffered       int64  `json:"buffered_messages"`
-	// MemberCount is absent until the bridge has seen the chat's member list.
+	// MemberCount is absent until the bridge knows someone in the chat other
+	// than the account: a list holding only the account is not a member list.
 	MemberCount int `json:"member_count,omitempty"`
 }
 
@@ -218,12 +219,23 @@ func (a *API) threadView(ctx context.Context, names map[networkid.UserID]string,
 	return threadView{
 		ID: string(p.ID), Name: a.threadName(ctx, names, p), Type: roomType(p.RoomType), Encrypted: encrypted(p),
 		MessageRequest: p.MessageRequest, LastMessageAt: act.LastTS, LastCursor: act.LastSeq, Buffered: act.Count,
-		MemberCount: len(members),
+		MemberCount: a.knownMemberCount(members),
 	}
 }
 
-// memberViews names each member and marks the account's own; sorted by name
-// with the account last, so the people come first.
+func (a *API) knownMemberCount(members []MemberState) int {
+	me := a.rec.ownerID()
+	for _, m := range members {
+		if m.UserID != me {
+			return len(members)
+		}
+	}
+	return 0
+}
+
+// memberViews names each member and marks the account's own; sorted by name,
+// a member Meta has sent no name for after the named ones, and the account
+// last, so the people come first.
 func (a *API) memberViews(ctx context.Context, names map[networkid.UserID]string, members []MemberState) []memberView {
 	me := a.rec.ownerID()
 	out := make([]memberView, 0, len(members))
@@ -237,12 +249,18 @@ func (a *API) memberViews(ctx context.Context, names map[networkid.UserID]string
 			}
 			return -1
 		}
+		if (x.Name == "") != (y.Name == "") {
+			if x.Name == "" {
+				return 1
+			}
+			return -1
+		}
 		return cmp.Or(strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name)), strings.Compare(x.ID, y.ID))
 	})
 	return out
 }
 
-// matchesQuery: the thread's name, or any member's name (the account's own
+// matchesQuery: the thread's name, or one member's name (the account's own
 // excepted — it is in every chat), contains every word of q, ignoring case.
 func matchesQuery(q []string, threadName string, memberNames []string) bool {
 	if len(q) == 0 {
@@ -343,9 +361,11 @@ func (a *API) thread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	names := map[networkid.UserID]string{}
+	tv := a.threadView(ctx, names, p, activity[room], members[room])
 	writeJSON(w, map[string]any{
-		"thread":  a.threadView(ctx, names, p, activity[room], members[room]),
-		"members": a.memberViews(ctx, names, members[room]),
+		"thread":        tv,
+		"members":       a.memberViews(ctx, names, members[room]),
+		"members_known": tv.MemberCount > 0,
 	})
 }
 

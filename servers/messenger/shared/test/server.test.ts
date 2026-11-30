@@ -274,8 +274,13 @@ describe("reading", () => {
     expect(got.structuredContent!.thread).not.toHaveProperty("last_message_at_ms");
     expect(got.structuredContent!.thread).not.toHaveProperty("last_cursor");
 
-    // A thread whose member list the bridge has not seen says so.
+    // A thread whose member list the bridge has not seen says so — and so does
+    // one where it knows only the account itself.
     expect((await call("messenger_get_thread", { thread_id: "7001" })).structuredContent).toMatchObject({ members: [], members_known: false });
+    await thread({ id: "7103", name: "Only Me So Far", type: "group", encrypted: false, members: [{ id: "100001", name: "Test Owner", is_me: true }] });
+    const selfOnly = await call("messenger_get_thread", { thread_id: "7103" });
+    expect(selfOnly.structuredContent).toMatchObject({ members_known: false });
+    expect(selfOnly.structuredContent!.thread).not.toHaveProperty("member_count");
     expect((await call("messenger_get_thread", { thread_id: "nope" })).isError).toBe(true);
     expect((await call("messenger_get_thread", {})).content[0]!.text).toContain("`thread_id` is required");
 

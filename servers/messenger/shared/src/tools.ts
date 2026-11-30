@@ -223,7 +223,7 @@ function listThreadsTool(bridge: BridgeFactory): ToolDefinition {
       "buffered message's time, how many messages are buffered, and `member_count` — absent " +
       "until the bridge has seen the chat's member list from Meta. A thread appears once the " +
       "bridge has seen it — at login (the most recent chats) or when a message arrives.\n\n" +
-      "`query` finds chats by name or by who is in them: a thread matches when its name, or any " +
+      "`query` finds chats by name or by who is in them: a thread matches when its name, or one " +
       "member's name other than the account's own, contains every word of the query (any case). " +
       "It searches members, not message senders, so it finds a group someone is in even if they " +
       "never wrote there.\n\n" +
@@ -278,7 +278,8 @@ function getThreadTool(bridge: BridgeFactory): ToolDefinition {
       "account's own entry, which is listed last. Covers end-to-end encrypted chats too.\n\n" +
       "`members_known: false` means the bridge has not yet seen this chat's member list from " +
       "Meta (it arrives when Meta next syncs the chat: at connect for the most recent chats, or " +
-      "when the chat has activity); `members` is then empty, not a claim that nobody is there.\n\n" +
+      "when the chat has activity); `members` is then empty or only the account itself, not a " +
+      "claim that nobody else is there.\n\n" +
       'Example: {"thread_id":"7001"} → {"thread":{"id":"7001","name":"Weekend Plans","type":"group",' +
       '"member_count":3,…},"members":[{"id":"201","name":"Jordan Lee"},{"id":"202","name":"Sam Rivera"},' +
       '{"id":"100","name":"Your Name","is_me":true}],"members_known":true}\n\n' +
@@ -298,9 +299,9 @@ function getThreadTool(bridge: BridgeFactory): ToolDefinition {
         const res = await (await (await bridge()).client()).request<{
           thread: Record<string, unknown>;
           members: Array<Record<string, unknown>> | null;
+          members_known: boolean;
         }>("GET", `/thread?${new URLSearchParams({ id })}`);
-        const members = res.members ?? [];
-        return ok({ thread: threadOut(res.thread), members, members_known: members.length > 0 });
+        return ok({ thread: threadOut(res.thread), members: res.members ?? [], members_known: res.members_known === true });
       }),
   };
 }

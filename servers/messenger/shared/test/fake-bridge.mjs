@@ -109,7 +109,7 @@ const server = createServer(async (req, res) => {
       return json(res, 200, {
         threads: threads
           .filter((t) => t.last_message_at_ms >= after && matches(t))
-          .map(({ members, ...t }) => (members?.length ? { ...t, member_count: members.length } : t)),
+          .map(({ members, ...t }) => ((members ?? []).some((m) => !m.is_me) ? { ...t, member_count: members.length } : t)),
         has_more: false,
       });
     }
@@ -117,11 +117,13 @@ const server = createServer(async (req, res) => {
       const t = state.threads[url.searchParams.get("id")];
       if (!t) return json(res, 404, { error: "no thread with that id: list them with messenger_list_threads" });
       const { members, ...rest } = t;
+      const known = (members ?? []).some((m) => !m.is_me);
       const msgs = state.messages.filter((m) => m.thread_id === t.id);
       const last = msgs.reduce((a, m) => Math.max(a, m.timestamp_ms), 0);
       return json(res, 200, {
-        thread: { ...rest, last_message_at_ms: last, last_cursor: 0, buffered_messages: msgs.length, ...(members?.length ? { member_count: members.length } : {}) },
+        thread: { ...rest, last_message_at_ms: last, last_cursor: 0, buffered_messages: msgs.length, ...(known ? { member_count: members.length } : {}) },
         members: members ?? [],
+        members_known: known,
       });
     }
     case "GET /messages": {

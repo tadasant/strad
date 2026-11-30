@@ -4747,8 +4747,8 @@ run headless in a separate AGPL-3.0 process. What that costs:
   Messages that cannot be decrypted arrive as placeholders.
 - **Read-only.** There is no send tool.
 - **A member list arrives with Meta's next sync of the chat.** Members are kept
-  as Meta reports them, so a chat bridged before the bridge kept members has
-  none until Meta syncs it again (at connect for recent chats, or on activity);
+  as Meta reports them, so a chat Meta has not synced since the bridge began
+  keeping members has none until Meta syncs it again (at connect for recent chats, or on activity);
   `messenger_get_thread` says `members_known: false` until then.
 - **A patched mautrix-meta.** The phone-app login's authenticator-code step
   needed a Bloks function mautrix-meta does not implement, and mautrix-meta

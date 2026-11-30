@@ -7763,8 +7763,10 @@ homeserver keeps strad's no-database, one-component shape.
   members at room creation, each `m.room.member` after, and `GetMembers`
   answers from it so a full member list from Meta takes out whoever it no
   longer has. Only contacts (ghosts) are kept, the account as its own ghost.
-  A chat bridged before the table existed has no rows until Meta next syncs it,
-  and `messenger_get_thread` says `members_known: false` rather than "nobody".
+  A chat Meta has not synced since the bridge began keeping members has no rows
+  until it does, and `messenger_get_thread` says `members_known: false` rather
+  than "nobody". Rows are not pruned with the 30-day buffer; they last as long
+  as the chat.
 - A `replace` in mautrix-meta's `go.mod` (Beeper's fork of `req`) does not carry
   over to a dependent module, so `bridge/go.mod` repeats it and must move with
   the mautrix-meta pin.

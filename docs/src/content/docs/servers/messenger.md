@@ -199,11 +199,18 @@ file as everything else): the initial members when a chat is first bridged, then
 each join and leave as Meta reports it. A full member list from Meta also takes
 out anyone it no longer has.
 
-A chat the bridge bridged before the member table existed has no members until
+A chat Meta has not synced since the bridge began keeping members has none until
 Meta next syncs it — at connect for the most recent chats, or when the chat has
-activity. Until then `member_count` is absent and `messenger_get_thread` says
-`members_known: false` rather than an empty list that reads as "nobody". A name
-is empty when Meta has not sent the bridge one.
+activity. Until then, and while the bridge knows only the account itself,
+`member_count` is absent and `messenger_get_thread` says `members_known: false`
+rather than a list that reads as "nobody else". A name is empty when Meta has
+not sent the bridge one. A match is within one member's name: `query` does not
+find a chat holding two people by naming both.
+
+Member lists are not part of the 30-day buffer: they last as long as the chat,
+and go with a deleted chat or a `messenger_logout`, like bridgev2's own record
+of chats and contacts. A message's `sender_name`, and each reaction's, is the
+same display name.
 
 ### The sweep's cursor
 

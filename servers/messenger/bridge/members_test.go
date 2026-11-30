@@ -182,8 +182,9 @@ func (h *harness) get(path string, out any) int {
 }
 
 type threadResponse struct {
-	Thread  threadView   `json:"thread"`
-	Members []memberView `json:"members"`
+	Thread       threadView   `json:"thread"`
+	Members      []memberView `json:"members"`
+	MembersKnown bool         `json:"members_known"`
 }
 
 func (h *harness) members(threadID string) []memberView {
@@ -192,7 +193,7 @@ func (h *harness) members(threadID string) []memberView {
 	if code := h.get("/thread?id="+threadID, &got); code != 200 {
 		h.t.Fatalf("/thread %s: %d", threadID, code)
 	}
-	if got.Thread.MemberCount != len(got.Members) {
+	if !got.MembersKnown || got.Thread.MemberCount != len(got.Members) {
 		h.t.Fatalf("member_count %d but %d members", got.Thread.MemberCount, len(got.Members))
 	}
 	return got.Members
@@ -345,5 +346,54 @@ func TestMemberTableHeadless(t *testing.T) {
 	}
 	if got, _ = h.GetMembers(ctx, room); len(got) != 0 {
 		t.Fatalf("a forgotten room keeps members: %+v", got)
+	}
+}
+
+// A group whose resync carried no participants (mautrix-meta's minimal chat
+// info) holds only the account. That is not a member list, and must not read
+// as "nobody else is here".
+func TestSelfOnlyGroupIsNotAMemberList(t *testing.T) {
+	h := newHarness(t)
+	h.create("7004", "Just Created", database.RoomTypeGroupDM, memberList(false,
+		member("100", "Owner Example", true, event.MembershipJoin),
+	))
+	var got threadResponse
+	h.get("/thread?id=7004", &got)
+	if got.MembersKnown || got.Thread.MemberCount != 0 || len(got.Members) != 1 || !got.Members[0].IsMe {
+		t.Fatalf("self-only group: %+v", got)
+	}
+}
+
+// A leave for someone the table does not hold is dropped, and leaves the rest.
+func TestLeaveForAnAbsentMemberIsHarmless(t *testing.T) {
+	h := newHarness(t)
+	p := h.create("7005", "Hikers", database.RoomTypeGroupDM, memberList(true,
+		member("100", "Owner Example", true, event.MembershipJoin),
+		member("201", "Cleo Sample", false, event.MembershipJoin),
+	))
+	leave := bridgev2.ChatMember{EventSender: bridgev2.EventSender{Sender: "299"}, Membership: event.MembershipLeave, PrevMembership: event.MembershipJoin}
+	p.ProcessChatInfoChange(h.ctx, bridgev2.EventSender{}, h.login, &bridgev2.ChatInfoChange{
+		MemberChanges: memberList(false, leave),
+	}, time.Now())
+	if want := []string{"Cleo Sample", "Owner Example"}; !slices.Equal(names(h.members("7005")), want) {
+		t.Fatalf("after an absent member's leave: %v, want %v", names(h.members("7005")), want)
+	}
+}
+
+// GetMembers carries the ghost's profile, as a homeserver would, so bridgev2
+// sees no drift to re-push.
+func TestGetMembersCarriesTheGhostProfile(t *testing.T) {
+	h := newHarness(t)
+	p := h.create("7006", "Profiles", database.RoomTypeGroupDM, memberList(true,
+		member("100", "Owner Example", true, event.MembershipJoin),
+		member("201", "Cleo Sample", false, event.MembershipJoin),
+	))
+	got, err := h.br.Matrix.GetMembers(h.ctx, p.MXID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghost := got[h.br.Matrix.(*Headless).FormatGhostMXID("201")]
+	if ghost == nil || ghost.Displayname != "Cleo Sample" || ghost.Membership != event.MembershipJoin {
+		t.Fatalf("member content: %+v", ghost)
 	}
 }
