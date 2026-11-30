@@ -5406,6 +5406,14 @@ its own. It is the first flow-through source on the public bundle image.
   writer adds for up to 15 minutes.** A warm read takes only the rows below the
   last one it saw. The server's own writes are never hidden, and editing rows in
   place and appending are fine.
+- **The food database is a grant the whole bundle holds too.** Every mount on
+  `bundle` can call the four `nutrition-facts` reads it reaches, and FatSecret's
+  answers spend that server's shared daily budget. Every estimate asks
+  FatSecret; a search asks only when "more results" is tapped.
+- **No FatSecret value is stored, by rule, not by proof.** FatSecret rows come
+  back marked unloggable, a FatSecret id is refused, and a store refuses any row
+  whose id, `ref_id` or `source` names FatSecret. A number a person reads off a
+  FatSecret row and types into Quick add is theirs, saved as `manual`.
 - **The app has met only the dev harness.** It is built to the console's bridge
   and frame policy, and a harness that copies them, but has not been opened on
   the console itself.

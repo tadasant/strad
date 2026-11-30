@@ -111,6 +111,16 @@
   #toast { position: fixed; left: 12px; right: 12px; bottom: 74px; max-width: 536px; margin: 0 auto; background: var(--ink); color: var(--bg); border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; z-index: 20; box-shadow: var(--shadow); }
   #toast .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #toast button { color: var(--accent); font-weight: 700; padding: 4px 6px; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 650; letter-spacing: .02em; padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var(--ink-2); margin-right: 4px; }
+  .fs { border: 1px dashed var(--line); border-radius: 12px; padding: 4px 12px 10px; margin-top: 10px; }
+  .fs .row { cursor: default; }
+  .fs .head { font-size: 12.5px; color: var(--ink-2); padding: 8px 0 2px; font-weight: 600; }
+  .fs .note { font-size: 12.5px; color: var(--ink-3); margin-top: 6px; }
+  .attr { color: var(--accent); text-decoration: underline; font-size: 13px; margin-top: 6px; }
+  .card.est { padding: 10px 12px; }
+  .est table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .est td { padding: 4px 0; border-top: 1px solid var(--line); }
+  .est td.n { text-align: right; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -129,7 +139,7 @@
   "use strict";
   /*@@PURE@@*/
   const P = DietPure;
-  const APP = { name: "diet-tracker-app", version: "0.2.0" };
+  const APP = { name: "diet-tracker-app", version: "0.3.0" };
   const $ = (id) => document.getElementById(id);
 
   // ── The host bridge ────────────────────────────────────────────────
@@ -222,6 +232,7 @@
     draft: null,              // the Edit sheet's uncommitted amount change
     toast: null,
     add: { chip: "recent", query: "", count: 0, amountFor: null, custom: false, quick: {}, error: "" },
+    db: null,                 // the database sheet: query, results, FatSecret evidence, the picked food
     goalEdit: null,           // the Goal screen's fields while editing
     goalError: "",
     goalSaving: false,
@@ -400,6 +411,7 @@
   function go(route, opts) {
     commitDraft();
     if (!(route.sheet && route.sheet.type === "goal")) { state.goalEdit = null; state.goalError = ""; }
+    if (!(route.sheet && route.sheet.type === "add")) state.addKeep = false;
     state.route = route;
     if (route.tab === "today") ensureDay(viewDate());
     const h = P.buildRoute(route);
@@ -576,6 +588,7 @@
     $("scrim").hidden = false;
     if (s.type === "add") return renderAdd();
     if (s.type === "entry") return renderEdit();
+    if (s.type === "db") return renderDb();
     if (s.type === "goal") return renderGoal();
   }
   $("scrim").addEventListener("click", () => closeSheet());
@@ -594,8 +607,11 @@
     const sheet = $("sheet");
     // Rebuilt only when the sheet opens: switching its slot keeps the query and the count.
     if (!sheet.querySelector("#add-list")) {
-      state.add = { chip: "recent", query: "", count: 0, amountFor: null, custom: false, quick: {}, error: "" };
+      // Back from the database sheet returns to the Add sheet as it was; only a fresh open resets it.
+      if (state.addKeep) state.addKeep = false;
+      else state.add = { chip: "recent", query: "", count: 0, amountFor: null, custom: false, quick: {}, error: "", rest: { restaurant: "", item: "", size: "" } };
       const search = el("input", { class: "search", id: "add-search", type: "search", placeholder: "Search your foods", autocomplete: "off", enterkeyhint: "search" });
+      search.value = state.add.query;
       search.addEventListener("input", () => { state.add.query = search.value; state.add.amountFor = null; renderAddList(); });
       const status = el("div", { class: "addstatus", id: "add-status" });
       sheet.replaceChildren(...sheetFrame(el("span", { id: "add-title" }), btn("done", "Done", () => closeSheet(), { id: "add-done" }),
@@ -635,6 +651,13 @@
       list.replaceChildren(...rows);
       return;
     }
+    if (a.chip === "restaurant") {
+      list.replaceChildren(...renderRestaurant(), ...(() => {
+        const saved = P.filterLibrary(state.library, a.query, "restaurant");
+        return saved.length ? [el("h2", {}, "Saved"), el("div", { class: "card" }, saved.slice(0, 40).map(libraryRow))] : [];
+      })());
+      return;
+    }
     if (a.chip === "drinks" && !a.query) {
       for (const d of P.DRINK_PRESETS) {
         const food = P.drinkFood(d);
@@ -669,9 +692,230 @@
     for (const i of items.slice(0, 80)) rows.push(libraryRow(i));
     if (!state.libraryLoaded) rows.push(el("div", { class: "row muted" }, "Loading your foods…"));
     else if (!items.length && a.chip !== "drinks") rows.push(el("div", { class: "row muted" }, a.query ? "Nothing in your library matches." : a.chip === "recipes" ? "No recipes yet." : "Nothing logged yet. Try Quick add."));
-    rows.push(el("div", { class: "row disabled", id: "db-search" }, el("div", { class: "grow" },
-      el("div", {}, `Search the nutrition database${a.query ? ` for "${a.query}"` : ""} →`), el("div", { class: "sub" }, "Coming soon"))));
+    const db = btn("row", null, () => openDb(a.query), { id: "db-search" });
+    db.append(el("div", { class: "grow", style: "text-align:left" },
+      el("div", {}, `Search the nutrition database${a.query ? ` for "${a.query}"` : ""} →`), el("div", { class: "sub" }, "USDA foods and chain menus")));
+    rows.push(db);
     list.replaceChildren(el("div", { class: "card" }, rows));
+  }
+
+  // ── The food database ──────────────────────────────────────────────
+  // search_food_database and estimate_food, both reads; the only writes are
+  // the save_food + log_entries an Add makes, through logEntries like every
+  // other log. FatSecret's rows are drawn as evidence with no button that
+  // logs them, and always with its attribution link.
+  const openLink = (url) => bridge.request("ui/open-link", { url }).catch(() => {});
+  function attribution() {
+    return btn("attr", P.FATSECRET.text, () => openLink(P.FATSECRET.url), { "data-fatsecret-attribution": "", title: P.FATSECRET.url });
+  }
+  /** FatSecret's block: read-only rows, the reason they cannot be logged, and the attribution. */
+  function fatSecretBlock(fs) {
+    if (!fs) return null;
+    const results = fs.results || [];
+    const box = el("div", { class: "fs", "data-fatsecret": "" }, el("div", { class: "head" }, "FatSecret · read-only"));
+    if (!results.length) {
+      box.append(el("div", { class: "note" }, fs.status === "unavailable" ? `FatSecret is unavailable${fs.detail ? `: ${fs.detail}` : "."}` : "FatSecret has no match."));
+      return box;
+    }
+    for (const r of results.slice(0, 8)) {
+      const m = r.macros || r;
+      box.append(el("div", { class: "row" }, el("div", { class: "grow" }, el("div", {}, r.name),
+        el("div", { class: "sub" }, [r.restaurant, r.brand, r.per ? `per ${r.per}` : r.grams_basis].filter(Boolean).join(" · "))),
+        el("span", { class: "emac" }, m && m.protein_g !== undefined ? P.macroLine(m) : "")));
+    }
+    box.append(el("div", { class: "note" }, "FatSecret's terms let its numbers be kept for a day at most, so these cannot be logged. To keep one, type it into Quick add."), attribution());
+    return box;
+  }
+
+  function openDb(query) {
+    state.db = { query: query || "", loading: false, error: "", result: null, fs: null, fsLoading: false, fsError: "", pick: null };
+    const slot = addSlot();
+    // The database sheet takes the Add sheet's place in history, and Back puts it back, so the host's Back leaves both.
+    go({ ...state.route, sheet: { type: "db", slot } }, { replace: true });
+    if (state.db.query) runDbSearch();
+  }
+  async function runDbSearch() {
+    const d = state.db;
+    if (!d.query.trim()) return;
+    const q = d.query.trim();
+    const seq = (d.seq = (d.seq || 0) + 1);
+    Object.assign(d, { loading: true, error: "", result: null, fs: null, fsError: "", pick: null });
+    renderDbList();
+    let r = null, err = "";
+    try { r = await callTool("search_food_database", { query: q }); } catch (e) { err = e.message; }
+    // Only the latest search's answer is drawn; an older one finishing late is dropped.
+    if (state.db !== d || d.seq !== seq) return;
+    Object.assign(d, { loading: false, result: r, error: err });
+    renderDbList();
+  }
+  async function runFatSecret() {
+    const d = state.db;
+    // The query the listed results are for, not whatever is in the box now.
+    const q = d.result && d.result.query;
+    if (!q) return;
+    Object.assign(d, { fsLoading: true, fsError: "" });
+    renderDbList();
+    try {
+      const r = await callTool("search_food_database", { query: q, include_fatsecret: true });
+      if (state.db === d) d.fs = r.fatsecret;
+    } catch (e) { d.fsError = e.message; }
+    d.fsLoading = false;
+    if (state.db === d) renderDbList();
+  }
+  async function pickDb(hit) {
+    const d = state.db;
+    if (d.pick && d.pick.id === hit.id) { d.pick = null; return renderDbList(); }
+    const pick = { id: hit.id, loading: true, error: "", food: null, unit: null, amount: 1 };
+    d.pick = pick;
+    renderDbList();
+    try {
+      const r = await callTool("estimate_food", { food_id: hit.id });
+      pick.food = r.food;
+      Object.assign(pick, P.dbStart(r.food));
+    } catch (e) { pick.error = e.message; }
+    pick.loading = false;
+    if (state.db === d) renderDbList();
+  }
+  function addDb() {
+    const pick = state.db && state.db.pick;
+    const plan = pick && P.dbPlan(pick.food, pick.amount, pick.unit);
+    if (!plan) { if (pick) { pick.error = "That amount cannot be logged."; renderDbList(); } return; }
+    logPlan(plan);
+    closeSheet();
+  }
+  /** Save a food and log it, as ONE op: the library lists the food at once, and a picked food replaces its older copy. */
+  function logPlan(plan) {
+    const item = P.foodAsItem(plan.save);
+    state.library = state.library.filter((i) => i.id !== item.id);
+    return logEntries(viewDate(), addSlot(), [{ src: item, amount: plan.amount, unit: plan.unit }], [{ name: "save_food", arguments: plan.save }], [item]);
+  }
+
+  function renderDb() {
+    const sheet = $("sheet");
+    if (!state.db) state.db = { query: "", loading: false, error: "", result: null, fs: null, fsLoading: false, fsError: "", pick: null };
+    if (!sheet.querySelector("#db-list")) {
+      const input = el("input", { class: "search", id: "db-query", type: "search", placeholder: "Search USDA and chain menus", autocomplete: "off", enterkeyhint: "search" });
+      input.value = state.db.query;
+      input.addEventListener("input", () => { state.db.query = input.value; });
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); input.blur(); runDbSearch(); } });
+      sheet.replaceChildren(...sheetFrame(el("span", { id: "db-title" }), btn("done", "‹ Back", () => { state.addKeep = true; go({ ...state.route, sheet: { type: "add", slot: addSlot() } }, { replace: true }); }, { id: "db-back" }),
+        [el("div", { style: "display:flex;gap:8px" }, input, btn("chip", "Search", () => runDbSearch(), { id: "db-go" })), el("div", { id: "db-list", style: "margin-top:8px" })]));
+      if (!state.db.query) requestAnimationFrame(() => input.focus());
+    }
+    $("db-title").textContent = `Add to ${P.SLOT_LABEL[addSlot()]}`;
+    renderDbList();
+  }
+
+  function renderDbList() {
+    const list = $("db-list");
+    if (!list) return;
+    const d = state.db;
+    const out = [];
+    if (d.loading) out.push(el("div", { class: "center muted" }, "Searching…"));
+    else if (d.error) out.push(el("div", { class: "err" }, d.error), btn("chip", "Try again", runDbSearch));
+    else if (!d.result) out.push(el("div", { class: "muted", style: "font-size:13px;padding:8px 2px" }, "USDA covers ingredients and everyday dishes; MenuStat, about a hundred chains' menus. Pick a result, set the amount, Add — it is saved to your library too."));
+    else {
+      const hits = d.result.results || [];
+      out.push(el("div", { class: "card" }, hits.length ? hits.map(dbRow) : el("div", { class: "row muted" }, `No USDA or MenuStat match for "${d.result.query}".`)));
+      if (d.fs) out.push(fatSecretBlock(d.fs));
+      else if (d.fsLoading) out.push(el("div", { class: "center muted" }, "Asking FatSecret…"));
+      else {
+        if (d.fsError) out.push(el("div", { class: "err" }, d.fsError));
+        out.push(btn("big secondary", "More results from FatSecret (read-only)", runFatSecret, { id: "db-fatsecret" }));
+      }
+    }
+    list.replaceChildren(...out);
+  }
+
+  function dbRow(hit) {
+    const d = state.db;
+    const wrap = el("div", { "data-hit": hit.id });
+    const row = btn("row", null, () => pickDb(hit), { style: "width:100%;text-align:left" });
+    row.append(el("div", { class: "grow" }, el("div", {}, hit.name),
+      el("div", { class: "sub" }, el("span", { class: "badge" }, P.SOURCE_LABEL[hit.source] || hit.source), [hit.restaurant, hit.brand, hit.data_year].filter(Boolean).join(" · "))),
+      el("span", { class: "emac" }, hit.macros ? `${P.macroLine(hit.macros)}${hit.per ? ` / ${hit.per}` : ""}` : ""));
+    wrap.append(row);
+    const pick = d.pick && d.pick.id === hit.id ? d.pick : null;
+    if (!pick) return wrap;
+    if (pick.loading) { wrap.append(el("div", { class: "muted", style: "padding:6px 0 10px" }, "Loading portions…")); return wrap; }
+    if (pick.error && !pick.food) { wrap.append(el("div", { class: "err" }, pick.error)); return wrap; }
+    const food = pick.food;
+    const scaled = P.dbScale(food, pick.amount, pick.unit);
+    const label = pick.unit === "g" ? `${P.round1(pick.amount)} g` : `${P.round2(pick.amount)} × ${pick.unit}`;
+    wrap.append(el("div", { style: "padding:4px 0 10px", id: "db-editor" },
+      el("div", { class: "seg", style: "flex-wrap:wrap" }, P.dbUnits(food).map((u) => btn(`chip${pick.unit === u ? " on" : ""}`, u === "g" ? "grams" : u, () => {
+        if (u === pick.unit) return;
+        pick.amount = u === "g" ? (scaled && scaled.grams ? P.round1(scaled.grams) : 100) : 1;
+        pick.unit = u;
+        renderDbList();
+      }, { "data-unit": u }))),
+      el("div", { class: "stepper" },
+        btn("step", "−", () => { pick.amount = P.dbStep(pick.amount, pick.unit, -1); renderDbList(); }, { "aria-label": "Less" }),
+        el("div", { class: "val", id: "db-amount" }, label),
+        btn("step", "+", () => { pick.amount = P.dbStep(pick.amount, pick.unit, 1); renderDbList(); }, { "aria-label": "More", id: "db-more" })),
+      el("div", { class: "macros-sum", id: "db-macros" }, scaled ? `${P.macroLine(scaled.macros)} · ${scaled.macros.kcal} kcal${scaled.grams ? ` · ${P.round1(scaled.grams)} g` : ""}` : ""),
+      pick.error ? el("div", { class: "err" }, pick.error) : null,
+      btn("big", `Add ${label}`, addDb, { id: "db-add" })));
+    return wrap;
+  }
+
+  // The Restaurant chip: a chain (or any restaurant), an item, an optional
+  // size word, and an estimate from MenuStat — or USDA's generic dish when no
+  // chain item matches — with its low–high range. Add saves it as a
+  // restaurant food and logs one.
+  function renderRestaurant() {
+    const a = state.add;
+    const r = a.rest || (a.rest = { restaurant: "", item: "", size: "" });
+    const box = el("div", { class: "card", style: "padding:4px 12px 12px" });
+    for (const [k, lab] of [["restaurant", "Restaurant, e.g. Chipotle"], ["item", "Item, e.g. chicken burrito"], ["size", "Size (optional), e.g. large"]]) {
+      const input = el("input", { type: "text", class: "search", placeholder: lab, "data-rest": k, autocomplete: "off", style: "margin-top:8px" });
+      input.value = r[k] || "";
+      input.addEventListener("input", () => { r[k] = input.value; });
+      box.append(input);
+    }
+    box.append(btn("big", r.loading ? "Estimating…" : "Estimate", runRestaurant, { id: "rest-go", disabled: !!r.loading }));
+    const out = [box];
+    if (r.error) out.push(el("div", { class: "err" }, r.error));
+    const res = r.result;
+    if (res) {
+      const est = res.estimate;
+      if (est) {
+        const from = est.expected_from;
+        const rows = [["Protein", "protein_g"], ["Carbs", "carbs_g"], ["Fat", "fat_g"]].map(([lab, k]) =>
+          el("tr", {}, el("td", {}, lab), el("td", { class: "n" }, `${Math.round(est.expected[k])} g`), el("td", { class: "n muted" }, P.rangeText(est.range[k]) ? `range ${P.rangeText(est.range[k])}` : "")));
+        const flags = est.flags || [];
+        out.push(el("div", { class: "card est", id: "rest-result" },
+          el("div", { style: "font-weight:600" }, from.restaurant ? `${from.restaurant} — ${from.name}` : from.name),
+          el("div", { class: "sub" }, el("span", { class: "badge" }, P.SOURCE_LABEL[from.source] || from.source), [from.data_year, from.match && `${from.match} match`].filter(Boolean).join(" · ")),
+          el("table", {}, rows, el("tr", {}, el("td", {}, "kcal"), el("td", { class: "n" }, String(est.expected.kcal)), el("td", { class: "n muted" }, P.rangeText(est.range.kcal) ? `range ${P.rangeText(est.range.kcal)}` : ""))),
+          flags.includes("independent_restaurant_estimate") ? el("div", { class: "muted", style: "font-size:12.5px" }, "No chain menu item matched, so this is USDA's generic dish.") : null,
+          flags.includes("low_confidence_match") ? el("div", { class: "err" }, "Weak match: check the name before you log it.") : null,
+          btn("big", "Add 1 item", () => {
+            const plan = P.restaurantPlan(res);
+            if (!plan) return;
+            if (logPlan(plan)) state.add.count += 1;
+            r.result = null;
+            renderAdd();
+          }, { id: "rest-add" })));
+      } else out.push(el("div", { class: "card", style: "padding:10px 12px" }, el("div", { class: "muted" }, res.note || "No estimate.")));
+      if (res.fatsecret && res.fatsecret.results && res.fatsecret.results.length) out.push(fatSecretBlock(res.fatsecret));
+    }
+    return out;
+  }
+  async function runRestaurant() {
+    const r = state.add.rest;
+    const restaurant = (r.restaurant || "").trim(), item = (r.item || "").trim(), size = (r.size || "").trim();
+    if (!restaurant || !item) { r.error = "Give a restaurant and an item."; return renderAddList(true); }
+    Object.assign(r, { loading: true, error: "", result: null });
+    renderAddList(true);
+    try { r.result = await callTool("estimate_food", { restaurant, item, ...(size ? { size } : {}) }); }
+    catch (e) { r.error = e.message; }
+    r.loading = false;
+    if (!(state.route.sheet && state.route.sheet.type === "add")) return;
+    // Typing in a field again meanwhile: draw the answer when it is left, so the keyboard stays up.
+    const typing = document.activeElement && document.activeElement.matches && document.activeElement.matches("[data-rest]");
+    if (typing) document.activeElement.addEventListener("blur", () => renderAddList(true), { once: true });
+    else renderAddList(true);
   }
 
   function libraryRow(i) {

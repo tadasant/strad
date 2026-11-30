@@ -121,7 +121,9 @@ failure:
     one: the fold (rev wins, tombstones, retried appends), tail reads and the
     TTL, schema-ensure, goal-in-force, the suggestion ranking, a fixture week
     through `get_log`, and the real reach client against a loopback stand-in for
-    core.
+    core. The food database runs against a fake `nutrition-facts` with
+    distinctive FatSecret numbers, and every write path is driven with them in
+    play, on the memory store and on the sheet, to show none is ever stored.
   - **`x-twitter`** — tests: timeline, search, lookups and private bookmarks. The
     functional suites read no credentials, so they run here like the rest; only
     `test:e2e`, which CI does not run, resolves X API keys.

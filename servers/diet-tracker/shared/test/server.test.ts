@@ -1,5 +1,5 @@
 /**
- * The seven tools end to end, through a real MCP client over an in-memory
+ * The tools end to end, through a real MCP client over an in-memory
  * transport: once on the memory store, and once on the sheet store over the
  * fake reach client.
  */
@@ -50,23 +50,28 @@ function memory(store: Store = new MemoryStore()) {
 }
 
 describe("tools/list", () => {
-  it("lists exactly the seven phase-1 tools, reads marked read-only", async () => {
+  it("lists exactly the nine tools, reads marked read-only, the database tools app-only", async () => {
     const { client } = await memory();
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ["get_day", "get_log", "log_entries", "save_food", "search_library", "set_goal", "update_entry"].sort(),
+      ["estimate_food", "get_day", "get_log", "log_entries", "save_food", "search_food_database", "search_library", "set_goal", "update_entry"].sort(),
     );
-    expect(TOOL_NAMES).toHaveLength(7);
+    expect(TOOL_NAMES).toHaveLength(9);
     const ro = Object.fromEntries(tools.map((t) => [t.name, t.annotations?.readOnlyHint]));
     expect(ro).toEqual({
       get_day: true, get_log: true, search_library: true,
       log_entries: false, update_entry: false, save_food: false, set_goal: false,
+      search_food_database: true, estimate_food: true,
     });
+    const visibility = Object.fromEntries(tools.map((t) => [t.name, (t._meta as any)?.ui?.visibility ?? null]));
+    expect(visibility.search_food_database).toEqual(["app"]);
+    expect(visibility.estimate_food).toEqual(["app"]);
+    expect(visibility.get_day).toBeNull();
   });
 
   it("lists with no configuration at all, and every call names what is missing", async () => {
     const { client, call, created } = await connect({ version: "t", env: {} });
-    expect((await client.listTools()).tools).toHaveLength(7);
+    expect((await client.listTools()).tools).toHaveLength(9);
     expect(created.missing).toEqual(["DIET_TRACKER_SPREADSHEET_ID", "STRAD_CORE_URL", "STRAD_INTERNAL_TOKEN"]);
     expect((await call("get_day")).error).toMatch(/DIET_TRACKER_SPREADSHEET_ID is not set/);
   });
@@ -180,6 +185,13 @@ describe("the diary on the memory store", () => {
     await call("save_food", { id: "rice", serving_grams: 150 });
     const u = await call("update_entry", { id: "r", unit: "g", amount: 150 });
     expect(u.entry).toMatchObject({ amount: 150, unit: "g", grams: 150, carbs_g: 45 });
+  });
+
+  it("save_food clears a serving size with null", async () => {
+    const { call } = await memory();
+    await call("save_food", { id: "x", name: "X", serving_grams: 100, protein_g: 1, carbs_g: 1, fat_g: 1 });
+    const r = await call("save_food", { id: "x", serving_grams: null });
+    expect(r.food.serving_grams).toBeNull();
   });
 
   it("refuses to save a FatSecret value", async () => {

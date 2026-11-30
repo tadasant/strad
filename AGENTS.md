@@ -530,6 +530,8 @@ slop behind when you fix a stale fact.
   is staging's store, and is not durable. Its MCP App, `ui://diet-tracker/app`
   (`shared/ui/`, named by `get_day`), is the phone UI at `/apps/diet-tracker`:
   every write optimistic, carrying a client id so a retry never duplicates.
+  Its food database is a second reach grant, onto `nutrition-facts` (USDA and
+  MenuStat; FatSecret only as unloggable, attributed evidence, never stored).
   `HACKS.md` #177.
 - `servers/ssh/` — strad's own SSH server: break-glass `ssh_execute` and SFTP
   on ONE host per slug, each a store-served instance at `/_instance/ssh/{slug}`

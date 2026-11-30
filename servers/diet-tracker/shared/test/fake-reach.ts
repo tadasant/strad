@@ -65,7 +65,10 @@ export interface Call {
   args: Record<string, unknown>;
 }
 
-export function fakeReach(opts: { tabs?: Record<string, Cell[][]> } = {}) {
+type Extra = (name: string, args: Record<string, unknown>) => Promise<{ content: { type: string; text: string }[]; isError?: boolean } | null>;
+
+/** `extra` answers tools of another target (the fake nutrition-facts) before the sheet's rules apply. */
+export function fakeReach(opts: { tabs?: Record<string, Cell[][]>; extra?: Extra } = {}) {
   const state = {
     tabs: Object.fromEntries(Object.entries(opts.tabs ?? {}).map(([k, v]) => [k, v.map((r) => [...r])])) as Record<string, Cell[][]>,
     calls: [] as Call[],
@@ -77,6 +80,8 @@ export function fakeReach(opts: { tabs?: Record<string, Cell[][]> } = {}) {
   });
 
   async function callTool(name: string, args: Record<string, unknown>) {
+    const other = opts.extra ? await opts.extra(name, args) : null;
+    if (other) return other;
     state.calls.push({ name, args: JSON.parse(JSON.stringify(args)) });
     const declared = DECLARED[name];
     if (!declared) return { ...text(`tool ${name} is not granted`), isError: true };

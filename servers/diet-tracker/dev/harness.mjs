@@ -10,7 +10,10 @@
  * `initialized`, forwards arrow keys as `x-strad/key`, and mirrors
  * `x-strad/hash` onto its own URL (an entry for `push: true`), handing Back /
  * Forward's hash down. Tool calls run the REAL server (the built `shared/`)
- * on a MemoryStore seeded with a week of diary.
+ * on a MemoryStore seeded with a week of diary. The food database is the
+ * tests' fake nutrition-facts (`shared/test/fake-nutrition.ts`, loaded with
+ * Node's type stripping): it knows "rice" and Chipotle's "burrito", and
+ * always has a FatSecret row, so the read-only block and its attribution show.
  *
  *   cd servers/diet-tracker && npm run build && node dev/harness.mjs
  *
@@ -31,10 +34,11 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 
 import { MemoryStore, appHtml, createMCPServer } from "../shared/build/index.js";
+import { fakeNutrition } from "../shared/test/fake-nutrition.ts";
 
 const PORT = Number(process.env.PORT ?? 8795);
 
-const created = createMCPServer({ version: "harness", env: { DIET_TRACKER_STORE: "memory", DIET_TRACKER_TZ: Intl.DateTimeFormat().resolvedOptions().timeZone }, store: new MemoryStore() });
+const created = createMCPServer({ version: "harness", env: { DIET_TRACKER_STORE: "memory", DIET_TRACKER_TZ: Intl.DateTimeFormat().resolvedOptions().timeZone }, store: new MemoryStore(), reach: fakeNutrition().factory });
 const server = new Server({ name: "strad-diet-tracker", version: "harness" }, { capabilities: { tools: {}, resources: {} } });
 await created.registerHandlers(server);
 const [a, b] = InMemoryTransport.createLinkedPair();

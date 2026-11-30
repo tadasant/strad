@@ -175,6 +175,15 @@ chain itself — FNDDS lists "Big Mac (McDonalds)", and the parenthetical names
 the matched MenuStat chain — which is the same item and enters the range beside
 the menu's.
 
+## Called by diet-tracker
+
+[Diet tracker](/servers/diet-tracker/) reaches this slug through
+[flow-through](/servers/flow-through/) for its food database, with all four
+tools. Its grant is declared on `diet-tracker` and consented to here with
+`reachableFrom: [diet-tracker]`. It logs USDA and MenuStat numbers only, and
+shows FatSecret's as read-only evidence with the attribution below, never
+storing them.
+
 ## Configuration
 
 Every variable is optional.

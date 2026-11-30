@@ -24,9 +24,13 @@ spreadsheet. See [limitations](/limitations/) #177.
 It ships its own phone-first [app](#the-app), which a person opens at
 `/apps/diet-tracker` on the console. Agents use the same tools the app does.
 
+A food that is not in the library yet comes from the [food database](#the-food-database):
+[nutrition-facts](/servers/nutrition-facts/), reached the same way, through a
+second flow-through grant.
+
 ## Tools
 
-Four reads and three writes. Every write is an **append**: nothing rewrites a row
+Five reads and four writes. Every write is an **append**: nothing rewrites a row
 in place.
 
 | Tool             | Kind  | What it does                                                                                                                                                  |
@@ -38,10 +42,56 @@ in place.
 | `update_entry`   | write | Change an entry's amount, unit, slot, date, macros or note; delete it, or undo a delete. Each change is a new revision.                                       |
 | `save_food`      | write | Add a food, drink or restaurant item, or edit one by `id`. Macros are per serving; `serving_grams` lets it be logged by weight. `archived` hides it.           |
 | `set_goal`       | write | Set the daily goal in grams from a date onward. Earlier days keep the goal they had. Alcohol is a ceiling.                                                    |
+| `search_food_database` | read, app | USDA and MenuStat hits for a query, in the four macros on the source's own basis. `include_fatsecret` adds FatSecret's, read-only. |
+| `estimate_food` | read, app | A database food's portions (`food_id`), or an estimate for a named food (`name`) or a menu item (`restaurant`, `item`, `size`). Writes nothing. |
 
-`search_library` searches only what the diary has saved. Finding a new food is a
-nutrition database's job: look it up with [nutrition-facts](/servers/nutrition-facts/)
-and add it with `save_food`.
+`search_library` searches only what the diary has saved. The two database tools
+carry `_meta.ui.visibility: ["app"]`: they are the app's way into
+nutrition-facts. strad's `/mcp` still lists them, and they only read, but an
+agent does better with nutrition-facts itself and its full evidence, then
+`save_food`.
+
+## The food database
+
+`search_food_database` and `estimate_food` call the `nutrition-facts` slug
+through core's flow-through endpoint, as this server, with four of its read
+tools: `search_foods`, `get_food`, `estimate_components` and
+`estimate_restaurant_item`. Each call is one reach call, and nothing is cached.
+nutrition-facts reports no alcohol, so its macros always have `alcohol_g: 0`;
+drinks come from the presets.
+
+- **Search.** USDA and MenuStat hits, best match first, each with protein,
+  carbs and fat on the source's own basis (`per`: "100 g", "1 item").
+- **Pick.** `estimate_food {food_id}` returns the food's portions, each with its
+  grams and macros, "100 g" first when the source publishes a weight. A MenuStat
+  item usually has no weight, so it is its own portion.
+- **Estimate.** `{name, quantity, unit}` or `{restaurant, item, size}`. The
+  `expected` macros are the best USDA or MenuStat candidate's, preferring the
+  chain's own menu for a restaurant. The low–high range spans the USDA and
+  MenuStat candidates in range, with nutrition-facts' kitchen buffer on fat's
+  high. nutrition-facts gives one candidate per source, so the range is often a
+  single number, and the app shows a range only where there is one. When no
+  chain item matches, or only FatSecret's does, the estimate is USDA's generic
+  dish, flagged `independent_restaurant_estimate`. A database error (an unknown
+  id, say) comes back as "The food database said: …", not as a missing grant.
+
+### FatSecret is evidence, never data
+
+FatSecret's terms let its values be kept for 24 hours at most, and a diary
+keeps everything. So:
+
+- FatSecret results come back in their own `fatsecret` block, marked
+  `loggable: false`, with the attribution its Basic tier requires: "Powered by
+  fatsecret Platform API", linking to `https://platform.fatsecret.com`. The app
+  shows that link under every FatSecret row.
+- `estimate_food` refuses a FatSecret id, and works out an estimate from USDA
+  and MenuStat candidates only — never from nutrition-facts' own range, which
+  may include FatSecret's numbers.
+- Every row a store is asked to append is refused if its id, `ref_id` or
+  `source` names FatSecret, whichever tool built it. `save_food` says so first.
+
+A person can still read a FatSecret number and type it into Quick add. That is
+their entry, saved as `manual`.
 
 ### Suggestions
 
@@ -89,16 +139,29 @@ can do nothing the tools cannot.
   last week) and up to six **usuals**, from `get_day`'s suggestions, and a
   **+ Add** chip. `‹ ›`, a swipe, or the arrow keys change the day.
 - **Add sheet.** Opens with the search field focused. Chips: **Recent** (what
-  has been logged before), **Recipes**, **Drinks**, **Quick add**. The library
+  has been logged before), **Recipes**, **Drinks**, **Restaurant**, **Quick add**. The library
   comes once with `get_day`'s `include_library` and is filtered on the phone, in
   the server's frecency order. Tapping a row logs it at its last amount and keeps
   the sheet open ("Added 2 · Done"). Tapping its amount pill opens a stepper
   first. Drinks has the three standard drinks — beer 12 oz 5% (14.0 g alcohol,
   13 g carbs), wine 5 oz 13% (15.2 g, 4 g), spirit 1.5 oz 40% (14.0 g, 0 g) —
   saved to the library under fixed ids the first time, so they become usuals like
-  any food, and a custom drink from volume, ABV and carbs. Quick add takes the
-  four grams; given a name, it is saved as a food first. The last row, "Search
-  the nutrition database", says "coming soon".
+  any food, and a custom drink from volume, ABV and carbs. **Restaurant** takes
+  a restaurant, an item and an optional size word, shows the expected protein,
+  carbs, fat and kcal with their range and where they came from, and **Add 1
+  item** saves it as a restaurant food and logs it. The food is named from the
+  menu when MenuStat matched ("McDonald's — Big Mac" for "mcd big mac") and
+  keeps the menu item's id, so estimating it again updates one food. Saved
+  restaurant items are listed below. Quick add takes the four grams;
+  given a name, it is saved as a food first. The last row is **Search the
+  nutrition database**.
+- **Database sheet.** The query carries over from the Add sheet. Results show a
+  USDA or MenuStat badge and their macros. Tapping one loads its portions:
+  chips for each portion and for grams, a stepper, and **Add**, which saves the
+  food to the library under the source's own id (`usda:169756`), at the chosen
+  portion, and logs it. From then on it is a library food, so the next time it
+  is a usual: one tap. **More results from FatSecret** shows FatSecret's matches
+  as read-only rows with the attribution link, and no button that logs them.
 - **Edit sheet.** Tap an entry: a stepper (a quarter serving, or 10 g or ml), a
   switch between servings and weight when the weight is known, the slot, the
   date, and Delete. Stepper presses are drawn at once and written as one
@@ -110,8 +173,10 @@ can do nothing the tools cannot.
 
 Taps on the common paths: glancing at today, 0; re-logging a usual, 1;
 repeating yesterday's meal, 1; re-logging at a different amount, 3 (the chip,
-the entry, the stepper); a standard drink, 3 (+ Add, Drinks, Beer); the goal,
-Library → Goal → Edit → Save.
+the entry, the stepper); a standard drink, 3 (+ Add, Drinks, Beer); a new food
+from the database, 4 and typing (+ Add, Search the nutrition database, the
+result, Add); a restaurant item, 4 and typing (+ Add, Restaurant, Estimate,
+Add); the goal, Library → Goal → Edit → Save.
 
 ### Writes
 
@@ -208,11 +273,13 @@ for 24 hours at most, so `save_food` refuses a `source` that names FatSecret.
 | `DIET_TRACKER_SPREADSHEET_ID` | —                                 | the **bare** spreadsheet id, never a URL: the grant pins `spreadsheet_id` to exactly this string |
 | `DIET_TRACKER_SHEETS_SLUG`    | `google-sheets-tadas-tadasant-rw` | the slug the grant reaches                                                                         |
 | `DIET_TRACKER_TZ`             | `America/Los_Angeles`             | the time zone "today" and the current slot are worked out in, when a call gives no date            |
+| `DIET_TRACKER_NUTRITION_SLUG` | `nutrition-facts`                 | the slug the food-database grant reaches                                                           |
 
 `STRAD_CORE_URL` and `STRAD_INTERNAL_TOKEN` are not configured by hand: core
 puts both on every bundle container, and the bundle host passes them through to
 this mount. With the sheet store and any of the three missing, the mount is
-degraded, its tools still list, and every call names the missing variable.
+degraded, its tools still list, and every call names the missing variable. The
+memory store needs neither for the diary; the two database tools still do.
 
 The slug, with the grant that makes the sheet store work:
 
@@ -230,11 +297,20 @@ The slug, with the grant that makes the sheet store work:
     - slug: google-sheets-you-rw
       tools: [get_sheet_values, append_sheet_rows, update_sheet_values, add_sheet]
       pin: { spreadsheet_id: "<bare id>" }
+    - slug: nutrition-facts
+      tools: [search_foods, get_food, estimate_components, estimate_restaurant_item]
 
 - slug: google-sheets-you-rw
   # …its usual fields…
   reachableFrom: [diet-tracker]
+
+- slug: nutrition-facts
+  # …its usual fields…
+  reachableFrom: [diet-tracker]
 ```
+
+Staging has the `nutrition-facts` grant and no sheet: a real food database over
+a memory diary.
 
 `update_sheet_values` writes header rows only, and `add_sheet` creates the six
 tabs on first use. Both are in the grant because the server sets up its own
@@ -253,4 +329,7 @@ See [limitations](/limitations/) #177:
   code;
 - staging's diary is in memory and is not durable;
 - the sheet path has met only a fake of core's reach endpoint;
+- the food-database grant is held by the whole `bundle` too, and spends
+  FatSecret's shared daily budget: a search only when FatSecret is asked for,
+  an estimate always, since nutrition-facts' estimate tools cannot leave it out;
 - the app has met only the dev harness, not the console.
