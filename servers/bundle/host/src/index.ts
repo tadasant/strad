@@ -1865,13 +1865,13 @@ async function loadWhatsApp(): Promise<Mount> {
 /**
  * messenger — strad's own Facebook Messenger server, read-only: a supervised
  * Go child (strad-messenger-bridge, mautrix-meta run headless) logged in as a
- * device of one account, behind four read tools and four admin tools.
+ * device of one account, behind five read tools and four admin tools.
  *
  * MOUNTED IN EVERY CONTAINER, RUNNING IN AT MOST ONE, for whatsapp's reason:
  * the tree spawns its child only when its four variables are present, and a
  * component's environment is its own servers' `env:` maps — so the container a
  * `path: /messenger` slug is bundled onto runs the bridge, and every other one
- * lists the eight tools degraded and never starts a process. One Messenger
+ * lists the nine tools degraded and never starts a process. One Messenger
  * device is one connection, which is why the component that holds it must run
  * one instance (the renderer refuses more — SINGLE_SOCKET_PATHS).
  *

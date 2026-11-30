@@ -1531,7 +1531,7 @@ declares forty-nine server slugs:
 - `messenger-tadas` and `messenger-tadas-admin` — the last two, on their own
   bundle, `bundle-messenger`, at one instance, for the same reason: one
   [Messenger](/servers/messenger/) device connection. The read slug's allow-list
-  is the four read tools; the admin slug has no policy. Both ship
+  is the five read tools; the admin slug has no policy. Both ship
   `enabled: false` until `MESSENGER_STATE_ENCRYPTION_KEY` is seeded.
 
 Roles are `admin: ["*"]`, a deliberately narrow `echo-only: [echo]` — which

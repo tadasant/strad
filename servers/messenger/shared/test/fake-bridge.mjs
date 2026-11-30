@@ -4,8 +4,8 @@
 // state is one JSON document at $MESSENGER_BRIDGE_DATA_DIR/bridge.db, so a
 // restore the TypeScript side performs is visible to it at boot.
 //
-// Test-only route: POST /_test/message appends a message, the way a message
-// arriving from Meta would.
+// Test-only routes: POST /_test/message appends a message, the way a message
+// arriving from Meta would; POST /_test/thread sets a thread and its members.
 //
 // Nothing here talks to Meta. Every identifier is invented.
 import { createServer } from "node:http";
@@ -102,7 +102,27 @@ const server = createServer(async (req, res) => {
         const last = msgs.reduce((a, m) => Math.max(a, m.timestamp_ms), 0);
         return { ...t, last_message_at_ms: last, last_cursor: 0, buffered_messages: msgs.length };
       });
-      return json(res, 200, { threads: threads.filter((t) => t.last_message_at_ms >= after), has_more: false });
+      const words = (url.searchParams.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+      const hit = (n) => words.every((w) => (n ?? "").toLowerCase().includes(w));
+      const matches = (t) =>
+        !words.length || hit(t.name) || (t.members ?? []).some((m) => !m.is_me && hit(m.name));
+      return json(res, 200, {
+        threads: threads
+          .filter((t) => t.last_message_at_ms >= after && matches(t))
+          .map(({ members, ...t }) => (members?.length ? { ...t, member_count: members.length } : t)),
+        has_more: false,
+      });
+    }
+    case "GET /thread": {
+      const t = state.threads[url.searchParams.get("id")];
+      if (!t) return json(res, 404, { error: "no thread with that id: list them with messenger_list_threads" });
+      const { members, ...rest } = t;
+      const msgs = state.messages.filter((m) => m.thread_id === t.id);
+      const last = msgs.reduce((a, m) => Math.max(a, m.timestamp_ms), 0);
+      return json(res, 200, {
+        thread: { ...rest, last_message_at_ms: last, last_cursor: 0, buffered_messages: msgs.length, ...(members?.length ? { member_count: members.length } : {}) },
+        members: members ?? [],
+      });
     }
     case "GET /messages": {
       const cursor = Number(url.searchParams.get("cursor") ?? 0);
@@ -183,6 +203,14 @@ const server = createServer(async (req, res) => {
       state.messages.push({ seq: state.seq, id: `$e${state.seq}`, sender_id: "200", from_me: false, type: "text", ...m });
       persist();
       return json(res, 200, { seq: state.seq });
+    }
+    // Test-only: a thread and its member list, the way Meta's participant sync
+    // would leave it.
+    case "POST /_test/thread": {
+      const t = await body(req);
+      state.threads[t.id] = { ...state.threads[t.id], ...t };
+      persist();
+      return json(res, 200, {});
     }
     case "POST /_test/slow_pin":
       slowPin = true;

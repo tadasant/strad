@@ -1,14 +1,14 @@
 /**
  * The tools, and the two groups they fall in.
  *
- * - `readonly`  is it healthy, which threads, what was said, what was attached
+ * - `readonly`  is it healthy, which threads, who is in one, what was said, what was attached
  * - `admin`     + log in, cancel a login, log out
  *
  * There is NO send tool, and no group that has one: this server reads.
  *
  * IN STRAD, THESE GROUPS ARE NOT THE ENFORCEMENT: the bundle runs every server
  * at full capability and the gateway's per-slug `tools:` policy decides what a
- * slug may call (`messenger-tadas` allows the four readonly names;
+ * slug may call (`messenger-tadas` allows the readonly names;
  * `messenger-tadas-admin` has no policy). They exist for running this server
  * outside strad, and so the policy's allow-list can be derived from something.
  */
@@ -218,11 +218,17 @@ function listThreadsTool(bridge: BridgeFactory): ToolDefinition {
     name: "messenger_list_threads",
     description:
       "List the Messenger chats (\"threads\") the bridge knows, most recently active first: " +
-      "id (pass to messenger_get_messages), name, type (`dm` or `group`), whether it is " +
-      "end-to-end encrypted, the newest buffered message's time, and how many messages are " +
-      "buffered. A thread appears once the bridge has seen it — at login (the most recent " +
-      "chats) or when a message arrives.\n\n" +
-      'Example: {"updated_after":"2026-11-16T00:00:00Z"} → the threads with a message since then.\n\n' +
+      "id (pass to messenger_get_thread for who is in it, or messenger_get_messages for what was " +
+      "said), name, type (`dm` or `group`), whether it is end-to-end encrypted, the newest " +
+      "buffered message's time, how many messages are buffered, and `member_count` — absent " +
+      "until the bridge has seen the chat's member list from Meta. A thread appears once the " +
+      "bridge has seen it — at login (the most recent chats) or when a message arrives.\n\n" +
+      "`query` finds chats by name or by who is in them: a thread matches when its name, or any " +
+      "member's name other than the account's own, contains every word of the query (any case). " +
+      "It searches members, not message senders, so it finds a group someone is in even if they " +
+      "never wrote there.\n\n" +
+      'Examples: {"updated_after":"2026-11-16T00:00:00Z"} → the threads with a message since then. ' +
+      '{"query":"jordan lee"} → the DM with Jordan Lee and every group they are in.\n\n' +
       UNOFFICIAL,
     inputSchema: {
       type: "object",
@@ -230,6 +236,10 @@ function listThreadsTool(bridge: BridgeFactory): ToolDefinition {
         updated_after: {
           type: "string",
           description: "ISO 8601. Only threads whose newest buffered message is at or after this time.",
+        },
+        query: {
+          type: "string",
+          description: "Words to find in the thread's name or a member's name, e.g. \"jordan\". Case-insensitive.",
         },
         limit: { type: "integer", minimum: 1, maximum: 500, description: "Default 100." },
       },
@@ -241,15 +251,56 @@ function listThreadsTool(bridge: BridgeFactory): ToolDefinition {
         const params = new URLSearchParams({ limit: String(boundedInt(args, "limit", 100, 500)) });
         const after = optionalTime(args, "updated_after");
         if (after !== undefined) params.set("updated_after_ms", String(after));
+        const query = optionalString(args, "query")?.trim();
+        if (query) params.set("q", query);
         const res = await (await (await bridge()).client()).request<{
           threads: Array<Record<string, unknown>> | null;
           has_more: boolean;
         }>("GET", `/threads?${params}`);
-        const threads = (res.threads ?? []).map((t) => {
-          const { last_message_at_ms, last_cursor: _drop, ...rest } = t;
-          return { ...rest, last_message_at: iso(last_message_at_ms) ?? null };
-        });
-        return ok({ threads, has_more: res.has_more });
+        return ok({ threads: (res.threads ?? []).map(threadOut), has_more: res.has_more });
+      }),
+  };
+}
+
+function threadOut(t: Record<string, unknown>): Record<string, unknown> {
+  const { last_message_at_ms, last_cursor: _drop, ...rest } = t;
+  return { ...rest, last_message_at: iso(last_message_at_ms) ?? null };
+}
+
+function getThreadTool(bridge: BridgeFactory): ToolDefinition {
+  return {
+    name: "messenger_get_thread",
+    description:
+      "One Messenger chat and everyone in it — every member of a DM or group, whether or not " +
+      "they have ever written there. Returns the thread (as messenger_list_threads does) and " +
+      "`members`: each member's `id` (the same id messenger_get_messages puts in `sender_id`), " +
+      "display `name` (empty if Meta has not told the bridge one), and `is_me: true` on the " +
+      "account's own entry, which is listed last. Covers end-to-end encrypted chats too.\n\n" +
+      "`members_known: false` means the bridge has not yet seen this chat's member list from " +
+      "Meta (it arrives when Meta next syncs the chat: at connect for the most recent chats, or " +
+      "when the chat has activity); `members` is then empty, not a claim that nobody is there.\n\n" +
+      'Example: {"thread_id":"7001"} → {"thread":{"id":"7001","name":"Weekend Plans","type":"group",' +
+      '"member_count":3,…},"members":[{"id":"201","name":"Jordan Lee"},{"id":"202","name":"Sam Rivera"},' +
+      '{"id":"100","name":"Your Name","is_me":true}],"members_known":true}\n\n' +
+      UNOFFICIAL,
+    inputSchema: {
+      type: "object",
+      properties: {
+        thread_id: { type: "string", description: "The thread's `id`, from messenger_list_threads." },
+      },
+      required: ["thread_id"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    handler: (args) =>
+      guard(async () => {
+        const id = requiredString(args, "thread_id");
+        const res = await (await (await bridge()).client()).request<{
+          thread: Record<string, unknown>;
+          members: Array<Record<string, unknown>> | null;
+        }>("GET", `/thread?${new URLSearchParams({ id })}`);
+        const members = res.members ?? [];
+        return ok({ thread: threadOut(res.thread), members, members_known: members.length > 0 });
       }),
   };
 }
@@ -265,8 +316,10 @@ function getMessagesTool(bridge: BridgeFactory): ToolDefinition {
       "the bridge backfilled late, whose `timestamp` is older than the sweep. Loop while " +
       "`has_more` is true. A cursor from a call filtered by `thread_id` or `since` is only " +
       "valid for the same filter: an every-thread sweep keeps its own. The buffer keeps the last MESSENGER_BUFFER_MAX_AGE_DAYS days (30 by " +
-      "default). `from_me` marks the account's own messages. A message with an `attachment` " +
-      "can be fetched with messenger_get_attachment.\n\n" +
+      "default). `from_me` marks the account's own messages; `sender_name` (a reaction's too) " +
+      "is the display name. Who is in a chat — members who never wrote included — is " +
+      "messenger_get_thread, not the senders here. A message with an `attachment` can be " +
+      "fetched with messenger_get_attachment.\n\n" +
       'Example: {"cursor":1234,"limit":200}\n\n' +
       UNOFFICIAL,
     inputSchema: {
@@ -540,6 +593,7 @@ function logoutTool(bridge: BridgeFactory): ToolDefinition {
 const ENTRIES: Array<{ factory: (b: BridgeFactory) => ToolDefinition; groups: ToolGroup[] }> = [
   { factory: statusTool, groups: ["readonly", "admin"] },
   { factory: listThreadsTool, groups: ["readonly", "admin"] },
+  { factory: getThreadTool, groups: ["readonly", "admin"] },
   { factory: getMessagesTool, groups: ["readonly", "admin"] },
   { factory: getAttachmentTool, groups: ["readonly", "admin"] },
   { factory: loginStartTool, groups: ["admin"] },

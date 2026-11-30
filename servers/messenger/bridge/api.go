@@ -66,6 +66,7 @@ func (a *API) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", a.status)
 	mux.HandleFunc("GET /threads", a.threads)
+	mux.HandleFunc("GET /thread", a.thread)
 	mux.HandleFunc("GET /messages", a.messages)
 	mux.HandleFunc("GET /attachment", a.attachment)
 	mux.HandleFunc("POST /login/start", a.loginStart)
@@ -151,6 +152,14 @@ type threadView struct {
 	LastMessageAt  int64  `json:"last_message_at_ms,omitempty"`
 	LastCursor     int64  `json:"last_cursor,omitempty"`
 	Buffered       int64  `json:"buffered_messages"`
+	// MemberCount is absent until the bridge has seen the chat's member list.
+	MemberCount int `json:"member_count,omitempty"`
+}
+
+type memberView struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	IsMe bool   `json:"is_me,omitempty"`
 }
 
 func roomType(t database.RoomType) string {
@@ -198,10 +207,72 @@ func (a *API) portalsByRoom(ctx context.Context) (map[id.RoomID]*database.Portal
 	return out, nil
 }
 
+func (a *API) threadName(ctx context.Context, names map[networkid.UserID]string, p *database.Portal) string {
+	if p.Name == "" && p.OtherUserID != "" {
+		return a.ghostName(ctx, names, p.OtherUserID)
+	}
+	return p.Name
+}
+
+func (a *API) threadView(ctx context.Context, names map[networkid.UserID]string, p *database.Portal, act RoomActivity, members []MemberState) threadView {
+	return threadView{
+		ID: string(p.ID), Name: a.threadName(ctx, names, p), Type: roomType(p.RoomType), Encrypted: encrypted(p),
+		MessageRequest: p.MessageRequest, LastMessageAt: act.LastTS, LastCursor: act.LastSeq, Buffered: act.Count,
+		MemberCount: len(members),
+	}
+}
+
+// memberViews names each member and marks the account's own; sorted by name
+// with the account last, so the people come first.
+func (a *API) memberViews(ctx context.Context, names map[networkid.UserID]string, members []MemberState) []memberView {
+	me := a.rec.ownerID()
+	out := make([]memberView, 0, len(members))
+	for _, m := range members {
+		out = append(out, memberView{ID: string(m.UserID), Name: a.ghostName(ctx, names, m.UserID), IsMe: me != "" && m.UserID == me})
+	}
+	slices.SortFunc(out, func(x, y memberView) int {
+		if x.IsMe != y.IsMe {
+			if x.IsMe {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Or(strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name)), strings.Compare(x.ID, y.ID))
+	})
+	return out
+}
+
+// matchesQuery: the thread's name, or any member's name (the account's own
+// excepted — it is in every chat), contains every word of q, ignoring case.
+func matchesQuery(q []string, threadName string, memberNames []string) bool {
+	if len(q) == 0 {
+		return true
+	}
+	hay := func(s string) bool {
+		s = strings.ToLower(s)
+		for _, w := range q {
+			if !strings.Contains(s, w) {
+				return false
+			}
+		}
+		return true
+	}
+	if hay(threadName) {
+		return true
+	}
+	for _, n := range memberNames {
+		if hay(n) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *API) threads(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	updatedAfter, _ := strconv.ParseInt(r.URL.Query().Get("updated_after_ms"), 10, 64)
 	limit := clampInt(r.URL.Query().Get("limit"), 100, 1, 500)
+	query := strings.Fields(strings.ToLower(r.URL.Query().Get("q")))
 	portals, err := a.portalsByRoom(ctx)
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -212,6 +283,12 @@ func (a *API) threads(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	members, err := a.rec.Members(ctx, "")
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	me := a.rec.ownerID()
 	names := map[networkid.UserID]string{}
 	var out []threadView
 	for room, p := range portals {
@@ -219,14 +296,19 @@ func (a *API) threads(w http.ResponseWriter, r *http.Request) {
 		if updatedAfter > 0 && act.LastTS < updatedAfter {
 			continue
 		}
-		name := p.Name
-		if name == "" && p.OtherUserID != "" {
-			name = a.ghostName(ctx, names, p.OtherUserID)
+		tv := a.threadView(ctx, names, p, act, members[room])
+		if len(query) > 0 {
+			var memberNames []string
+			for _, m := range members[room] {
+				if m.UserID != me {
+					memberNames = append(memberNames, a.ghostName(ctx, names, m.UserID))
+				}
+			}
+			if !matchesQuery(query, tv.Name, memberNames) {
+				continue
+			}
 		}
-		out = append(out, threadView{
-			ID: string(p.ID), Name: name, Type: roomType(p.RoomType), Encrypted: encrypted(p),
-			MessageRequest: p.MessageRequest, LastMessageAt: act.LastTS, LastCursor: act.LastSeq, Buffered: act.Count,
-		})
+		out = append(out, tv)
 	}
 	// Most recent first, chats with nothing buffered last.
 	sortThreads(out)
@@ -235,6 +317,48 @@ func (a *API) threads(w http.ResponseWriter, r *http.Request) {
 		out = out[:limit]
 	}
 	writeJSON(w, map[string]any{"threads": out, "has_more": more})
+}
+
+// thread is one chat and everyone in it, whether or not they have written.
+func (a *API) thread(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	portals, err := a.portalsByRoom(ctx)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	room, p := findThread(portals, r.URL.Query().Get("id"))
+	if p == nil {
+		writeErr(w, 404, "no thread with that id: list them with messenger_list_threads")
+		return
+	}
+	activity, err := a.rec.Activity(ctx)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	members, err := a.rec.Members(ctx, room)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	names := map[networkid.UserID]string{}
+	writeJSON(w, map[string]any{
+		"thread":  a.threadView(ctx, names, p, activity[room], members[room]),
+		"members": a.memberViews(ctx, names, members[room]),
+	})
+}
+
+func findThread(portals map[id.RoomID]*database.Portal, thread string) (id.RoomID, *database.Portal) {
+	if thread == "" {
+		return "", nil
+	}
+	for room, p := range portals {
+		if string(p.ID) == thread {
+			return room, p
+		}
+	}
+	return "", nil
 }
 
 // ---- messages ---------------------------------------------------------------
@@ -246,8 +370,9 @@ type attachmentView struct {
 }
 
 type reactionView struct {
-	SenderID string `json:"sender_id"`
-	Emoji    string `json:"emoji"`
+	SenderID   string `json:"sender_id"`
+	SenderName string `json:"sender_name,omitempty"`
+	Emoji      string `json:"emoji"`
 }
 
 type messageView struct {
@@ -271,12 +396,7 @@ func (a *API) messages(w http.ResponseWriter, r *http.Request) {
 	query.AfterSeq, _ = strconv.ParseInt(q.Get("cursor"), 10, 64)
 	query.SinceTS, _ = strconv.ParseInt(q.Get("since_ms"), 10, 64)
 	if thread := q.Get("thread_id"); thread != "" {
-		for room, p := range portals {
-			if string(p.ID) == thread {
-				query.RoomID = room
-				break
-			}
-		}
+		query.RoomID, _ = findThread(portals, thread)
 		if query.RoomID == "" {
 			writeErr(w, 404, "no thread with that id: list them with messenger_list_threads")
 			return
@@ -300,15 +420,14 @@ func (a *API) messages(w http.ResponseWriter, r *http.Request) {
 		}
 		mv := messageView{Row: row, SenderName: a.ghostName(ctx, names, networkid.UserID(row.SenderID))}
 		mv.ThreadID = string(p.ID)
-		mv.ThreadName = p.Name
-		if mv.ThreadName == "" && p.OtherUserID != "" {
-			mv.ThreadName = a.ghostName(ctx, names, p.OtherUserID)
-		}
+		mv.ThreadName = a.threadName(ctx, names, p)
 		if row.MediaURI != "" && !strings.Contains(row.MediaURI, "/dropped_") {
 			mv.Attachment = &attachmentView{Name: row.MediaName, MimeType: row.MediaMime, Size: row.MediaSize}
 		}
 		for sender, re := range row.Reactions {
-			mv.Reactions = append(mv.Reactions, reactionView{SenderID: sender, Emoji: re.Key})
+			mv.Reactions = append(mv.Reactions, reactionView{
+				SenderID: sender, SenderName: a.ghostName(ctx, names, networkid.UserID(sender)), Emoji: re.Key,
+			})
 		}
 		slices.SortFunc(mv.Reactions, func(x, y reactionView) int { return strings.Compare(x.SenderID, y.SenderID) })
 		out = append(out, mv)
