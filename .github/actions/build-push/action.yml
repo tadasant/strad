@@ -32,7 +32,7 @@ description: >-
 #   - The BUILD failed. buildkit does not cache a failed layer, so that layer
 #     and everything after it run again on every attempt. A `Dockerfile` that is
 #     genuinely broken is therefore built three times, and for the bundle —
-#     thirty dependency trees — that is minutes, not seconds, before it is red.
+#     thirty-one dependency trees — that is minutes, not seconds, before it is red.
 #
 # See HACKS.md #51: this also hides a persistent ghcr permission change behind
 # three identical 403s, so read the attempt warnings before believing "flake".

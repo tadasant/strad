@@ -3763,7 +3763,7 @@ behaviour, which is the pre-change one.
 a listed parameter current in a supplementary container's `process.env` without a
 redeploy. What it cannot do is make the MCP server inside that container LOOK at
 the new value. That is a property of the upstream, and this image runs
-forty-one of them, most written by other people.
+forty-two of them, most written by other people.
 
 The split is real and it is not subtle:
 
@@ -9029,7 +9029,11 @@ interface if the sheet turns out too slow.
   of two MCP hops per call.
 - **The tail read trusts row positions.** A warm call reads only the `Entries`
   rows below the last one it folded. A person DELETING rows in the middle of the
-  tab shifts that boundary and hides new rows until the 15-minute full re-read.
+  tab shifts that boundary, and a row a person CLEARS ends the table Sheets
+  appends to, so another writer's rows land above the boundary. Either hides
+  those rows from this server until the 15-minute full re-read; its own writes
+  are applied to its cache directly and are never hidden. Every tie in the fold
+  is decided by a timestamp rather than row order for the same reason.
   Appending, and editing in place, are fine.
 
 **Undo.** Move the store to `GcsStore` on the state store, or the slug to its own

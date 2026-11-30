@@ -94,7 +94,7 @@ export function fakeReach(opts: { tabs?: Record<string, Cell[][]> } = {}) {
       let out: Cell[][];
       if (a.kind === "tab") out = trimRows(v);
       else if (a.kind === "tail") out = trimRows(v.slice(a.row - 1).map((r) => r.slice(a.from, a.to + 1)));
-      else throw new Error(`fake reach: unexpected read shape ${args.range}`);
+      else out = trimRows([(v[a.row - 1] ?? []).slice(a.from, a.to + 1)]);
       return text({ range: args.range, majorDimension: "ROWS", ...(out.length ? { values: out } : {}) });
     }
     if (name === `${SHEETS}__update_sheet_values`) {
@@ -117,10 +117,20 @@ export function fakeReach(opts: { tabs?: Record<string, Cell[][]> } = {}) {
       if (!v) return { ...text(`Bad request: Unable to parse range: ${args.range}`), isError: true };
       if (a.kind !== "row") throw new Error(`fake reach: append must name the tab and its header row, not ${args.range}`);
       if (args.value_input_option !== "RAW") throw new Error("fake reach: appends must be RAW");
-      // Sheets appends after the last non-empty row of the table.
-      const end = trimRows(v).length;
-      v.length = end;
-      for (const row of args.values as Cell[][]) v.push([...row]);
+      // Sheets finds the TABLE at the named range — the header and the rows
+      // below it down to the first fully blank row — and inserts after it. So a
+      // blank row in the middle (a person clearing a row) makes later appends
+      // land ABOVE the rows beneath the gap, as the real API does.
+      const isBlank = (r: Cell[] | undefined) => !r || r.every((c) => c === "" || c === undefined || c === null);
+      let at = 1;
+      while (at < v.length && !isBlank(v[at])) at++;
+      const rows = (args.values as Cell[][]).map((r) => [...r]);
+      if (at >= trimRows(v).length) {
+        v.length = Math.min(v.length, at);
+        v.push(...rows);
+      } else {
+        v.splice(at, 0, ...rows);
+      }
       return text(`Appended ${(args.values as Cell[][]).length} row(s).`);
     }
     if (name === `${SHEETS}__add_sheet`) {

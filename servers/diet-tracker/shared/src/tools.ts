@@ -413,9 +413,25 @@ function buildEntry(
         `search_library lists the library's ids.`,
     );
   }
+  // No amount: the last amount, in its unit (or 1 serving). An amount with no
+  // unit is servings — never "whatever unit it was last logged in".
   const last = used.get(refId);
-  const amount = item.amount ?? (item.unit === undefined || item.unit === last?.unit ? last?.amount : undefined) ?? 1;
-  const unit = item.unit ?? last?.unit ?? "serving";
+  let amount: number;
+  let unit: Unit;
+  if (item.amount !== undefined) {
+    amount = item.amount;
+    unit = item.unit ?? "serving";
+  } else if (last && (item.unit === undefined || item.unit === last.unit)) {
+    amount = last.amount;
+    unit = last.unit;
+  } else {
+    amount = 1;
+    unit = item.unit ?? "serving";
+    if (unit !== "serving") throw new InputError(`items[${i}]: give an amount in ${unit}.`);
+  }
+  if (unit === "ml" && found.kind !== "drink") {
+    throw new InputError(`items[${i}]: ml is for drinks; log "${found.name}" in servings or g.`);
+  }
   if (found.kind === "recipe" && unit !== "serving") {
     throw new InputError(`items[${i}]: a recipe is logged in servings.`);
   }
@@ -486,7 +502,8 @@ const logEntries: ToolDefinition = {
     required: ["slot"],
     additionalProperties: false,
   },
-  annotations: { title: "Log entries", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Idempotent only for items that carry an `id`, so not declared idempotent.
+  annotations: { title: "Log entries", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   handler: async (args, ctx) => {
     const now = today(ctx);
     const date = optDate(args, "date") ?? now.date;
@@ -610,23 +627,29 @@ const updateEntry: ToolDefinition = {
           throw new InputError("A quick add has no weight; change its amount (as servings) or its macros.");
         }
         let factor: number;
+        let newGrams: number | null;
         if (newUnit === current.unit) {
           factor = newAmount / current.amount;
+          newGrams = current.grams === null ? null : round1(current.grams * factor);
         } else {
-          // Across units, the entry's recorded weight is the bridge, and a
-          // serving's weight comes from the entry itself or its food.
+          // Across units, the entry's weight is the bridge, and a serving's
+          // weight comes from the entry itself or its food.
+          const foodServing = findItem(ledger, current.ref_id)?.serving_grams ?? null;
           const gramsPerServing =
-            current.unit === "serving" && current.grams
-              ? current.grams / current.amount
-              : (findItem(ledger, current.ref_id)?.serving_grams ?? null);
-          if (!current.grams || (newUnit === "serving" && !gramsPerServing)) {
+            current.unit === "serving" && current.grams ? current.grams / current.amount : foodServing;
+          const currentGrams =
+            current.grams ?? (current.unit === "serving" && foodServing ? current.amount * foodServing : null);
+          if ((newUnit === "ml") !== (current.unit === "ml") && current.kind !== "drink") {
+            throw new InputError("ml is for drinks; use serving or g.");
+          }
+          if (!currentGrams || (newUnit === "serving" && !gramsPerServing)) {
             throw new InputError(
               `This entry's weight per serving is not known, so it cannot change from ${current.unit} to ` +
                 `${newUnit}. Change its amount in ${current.unit}, or set its macros.`,
             );
           }
-          const newGrams = newUnit === "serving" ? newAmount * gramsPerServing! : newAmount;
-          factor = newGrams / current.grams;
+          newGrams = round1(newUnit === "serving" ? newAmount * gramsPerServing! : newAmount);
+          factor = newGrams / currentGrams;
         }
         const scaled = {
           protein_g: round1(current.protein_g * factor),
@@ -637,7 +660,7 @@ const updateEntry: ToolDefinition = {
         Object.assign(next, scaled, {
           amount: newAmount,
           unit: newUnit,
-          grams: current.grams ? round1(current.grams * factor) : null,
+          grams: newGrams,
         });
       }
       if (macros) Object.assign(next, macros);
@@ -675,7 +698,8 @@ const saveFood: ToolDefinition = {
     },
     additionalProperties: false,
   },
-  annotations: { title: "Save a food", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // A call without an `id` adds a new food each time.
+  annotations: { title: "Save a food", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   handler: async (args, ctx) => {
     const id = optString(args, "id");
     const name = optString(args, "name");

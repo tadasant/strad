@@ -172,3 +172,41 @@ describe("appends", () => {
     expect(t.fake.state.tabs.Entries).toHaveLength(3);
   });
 });
+
+describe("a sheet a person has edited", () => {
+  it("a cleared row makes appends land ABOVE older rows, and the fold still keeps the latest edit", async () => {
+    const t = setup({});
+    const s = t.store.session();
+    await s.load();
+    await s.appendFoods([food({ id: "f", name: "Old", updated_at: "2026-11-01T00:00:00Z" })]);
+    await s.appendFoods([food({ id: "g", name: "Other", updated_at: "2026-11-01T00:00:01Z" })]);
+    // A person clears a row's contents: here, a blank row right under the header.
+    const foods = t.fake.state.tabs.Foods;
+    foods.splice(1, 0, foods[0].map(() => "") as never);
+    await s.appendFoods([food({ id: "f", name: "New", updated_at: "2026-11-02T00:00:00Z" })]);
+    await s.close();
+    // The edit was inserted at the gap, above the original row…
+    const names = foods.slice(1).map((r) => r[COLUMNS.Foods.indexOf("name")]);
+    expect(names.indexOf("New")).toBeLessThan(names.indexOf("Old"));
+    // …and a full re-read still folds to it.
+    const ledger = await t.load(true);
+    expect(ledger.foods.get("f")?.name).toBe("New");
+  });
+
+  it("an append after a person reorders the columns follows the NEW order, not the cached one", async () => {
+    const t = setup({});
+    await t.load();
+    // Swap two Entries columns by hand, after the full read.
+    const tab = t.fake.state.tabs.Entries;
+    const [i, j] = [H.indexOf("protein_g"), H.indexOf("fat_g")];
+    [tab[0][i], tab[0][j]] = [tab[0][j], tab[0][i]];
+    const s = t.store.session();
+    await s.appendEntries([entry({ id: "x", date: "2026-11-30", slot: "lunch", protein_g: 30, fat_g: 5 })]);
+    await s.close();
+    expect(tab[1][i]).toBe(5); // under the header now reading fat_g
+    expect(tab[1][j]).toBe(30);
+    const ledger = await t.load(true);
+    expect(ledger.entries.get("x")).toMatchObject({ protein_g: 30, fat_g: 5 });
+  });
+});
+

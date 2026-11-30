@@ -43,7 +43,7 @@ export function totalsOf(entries: readonly Entry[]): MacrosOut {
   return withKcal(entries.reduce<Macros>((acc, e) => addMacros(acc, e), zeroMacros()));
 }
 
-/** Live entries on one date, in the order they were first written. */
+/** Live entries on one date, in the order of their latest write. */
 export function entriesOn(ledger: Ledger, date: string): Entry[] {
   return ledger
     .live()
@@ -163,9 +163,13 @@ export function scaleItem(item: LibraryItem, amount: number, unit: Unit): { macr
 // ---------------------------------------------------------------------------
 // Suggestions
 
+/**
+ * One item to re-log. A library item carries its `ref_id`; a quick add carries
+ * none, and is re-logged by passing its `macros` and `name` as `quick`.
+ */
 export interface SuggestedItem {
-  ref_id: string;
-  kind: LibraryItem["kind"];
+  ref_id: string | null;
+  kind: LibraryItem["kind"] | "quick";
   name: string;
   amount: number;
   unit: Unit;
@@ -173,13 +177,21 @@ export interface SuggestedItem {
 }
 
 export interface SlotSuggestions {
-  /** The most recent day in the last week with this slot logged: one tap re-logs all of it. */
+  /**
+   * The most recent day in the last week with this slot logged: one tap re-logs
+   * all of it. `totals` is the sum of `items`, so it is what re-logging adds.
+   */
   repeat: { date: string; items: SuggestedItem[]; totals: MacrosOut } | null;
   /** Items logged in this slot over the last eight weeks, best first, minus what is already logged today. */
   usuals: SuggestedItem[];
 }
 
-/** Re-log an entry as it was: the same amount, scaled from what it recorded. */
+/** A quick add, re-logged as the macros it recorded. */
+function quickSuggestion(e: Entry): SuggestedItem {
+  return { ref_id: null, kind: "quick", name: e.name, amount: 1, unit: "serving", macros: withKcal(pickMacros(e)) };
+}
+
+/** Re-log an entry as it was: the same amount, at today's library values. Null when its item is gone or archived. */
 function asSuggestion(ledger: Ledger, e: Entry): SuggestedItem | null {
   if (!e.ref_id) return null;
   const item = findItem(ledger, e.ref_id);
@@ -215,8 +227,12 @@ export function suggestionsFor(ledger: Ledger, date: string, slot: Slot): SlotSu
     const entries = live
       .filter((e) => e.date === repeatDay)
       .sort((a, b) => a.written_at.localeCompare(b.written_at) || a.id.localeCompare(b.id));
-    const items = entries.map((e) => asSuggestion(ledger, e)).filter((x): x is SuggestedItem => x !== null);
-    repeat = { date: repeatDay, items, totals: totalsOf(entries) };
+    // Quick adds are part of the meal; an item since archived or removed is not.
+    const items = entries
+      .map((e) => (e.ref_id ? asSuggestion(ledger, e) : quickSuggestion(e)))
+      .filter((x): x is SuggestedItem => x !== null);
+    const sum = items.reduce<Macros>((acc, i) => addMacros(acc, i.macros), zeroMacros());
+    if (items.length > 0) repeat = { date: repeatDay, items, totals: withKcal(sum) };
   }
 
   // Usuals: frecency, Σ 0.5^(age / half-life), over the window.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Ledger, dateCell, entryFromRecord, goalOn, kcalOf, slotAt } from "../src/index.js";
-import { entry, goal } from "./helpers.js";
+import { entry, food, goal } from "./helpers.js";
 
 describe("the Entries fold", () => {
   it("the highest rev wins, whatever order the rows are in", () => {
@@ -37,6 +37,24 @@ describe("the Entries fold", () => {
     l.applyEntry(e);
     l.applyEntry(e);
     expect([...l.entries.values()]).toEqual([e]);
+  });
+});
+
+describe("ties are decided by timestamps, not row order", () => {
+  it("a same-rev duplicate folds to the later written_at, whichever row comes first", () => {
+    const l = new Ledger();
+    l.applyEntry(entry({ id: "a", rev: 1, date: "2026-11-01", slot: "lunch", note: "new", written_at: "2026-11-01T02:00:00Z" }));
+    l.applyEntry(entry({ id: "a", rev: 1, date: "2026-11-01", slot: "lunch", note: "old", written_at: "2026-11-01T01:00:00Z" }));
+    expect(l.entries.get("a")?.note).toBe("new");
+  });
+  it("a food edit and a goal re-set win by updated_at / set_at even when stored above the original", () => {
+    const l = new Ledger();
+    l.applyFood(food({ id: "f", name: "New", updated_at: "2026-11-02T00:00:00Z" }));
+    l.applyFood(food({ id: "f", name: "Old", updated_at: "2026-11-01T00:00:00Z" }));
+    expect(l.foods.get("f")?.name).toBe("New");
+    l.applyGoal(goal("2026-11-01", 170, 200, 70, 14, "2026-11-02T00:00:00Z"));
+    l.applyGoal(goal("2026-11-01", 150, 200, 70, 14, "2026-11-01T00:00:00Z"));
+    expect(l.goals()[0].protein_g).toBe(170);
   });
 });
 

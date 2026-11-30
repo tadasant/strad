@@ -7,8 +7,8 @@
  * THE RULES
  *
  *   1. A column is found by its HEADER TEXT, at read time, never by letter. A
- *      person may reorder or add columns; appends are written in the order the
- *      sheet's own header row has.
+ *      person may reorder or add columns: every append re-reads the header row
+ *      first and is written in the order the sheet has at that moment.
  *   2. Nothing is rewritten in place. Every write is one `append_sheet_rows`
  *      (`model.ts` has the fold that makes that enough).
  *   3. Reads are BOUNDED. The folded state is cached in process memory. A call
@@ -54,6 +54,9 @@ import type { Store, StoreSession } from "./store.js";
 
 /** How long a cached whole-sheet read stands before the next call re-reads it all. */
 export const TTL_MS = 15 * 60 * 1000;
+
+/** Columns read past the known header when re-reading it, for any a person added. */
+const HEADER_SLACK = 20;
 
 /** 0 -> "A", 25 -> "Z", 26 -> "AA". */
 export function columnLetter(index: number): string {
@@ -236,7 +239,22 @@ export class SheetStore implements Store {
       created = true;
     }
 
-    const headers = (rows[0] ?? []).map((h) => (h === null || h === undefined ? "" : String(h).trim()));
+    const headers = await this.completeHeader(reach, tab, rows[0] ?? []);
+    if (rows.length === 0) rows = [headers];
+    else rows[0] = headers;
+
+    if (created && tab === "Meta") {
+      await this.append(reach, "Meta", [{ key: "schema_version", value: SCHEMA_VERSION }]);
+    }
+    return rows;
+  }
+
+  /**
+   * The header row as the sheet has it, with any column this server writes and
+   * the sheet lacks added at the right-hand end. Remembered for parsing reads.
+   */
+  private async completeHeader(reach: ReachClient, tab: TabName, row: readonly Cell[]): Promise<string[]> {
+    const headers = row.map((h) => (h === null || h === undefined ? "" : String(h).trim()));
     const missing = COLUMNS[tab].filter((c) => !headers.includes(c));
     if (missing.length > 0) {
       const from = headers.length;
@@ -248,15 +266,9 @@ export class SheetStore implements Store {
         value_input_option: "RAW",
       });
       headers.push(...missing);
-      if (rows.length === 0) rows = [headers];
-      else rows[0] = headers;
     }
     this.tabs.set(tab, { headers });
-
-    if (created && tab === "Meta") {
-      await this.append(reach, "Meta", [{ key: "schema_version", value: SCHEMA_VERSION }]);
-    }
-    return rows;
+    return headers;
   }
 
   // -------------------------------------------------------------------------
@@ -268,7 +280,12 @@ export class SheetStore implements Store {
 
   private async append(reach: ReachClient, tab: TabName, records: Record<string, unknown>[]): Promise<void> {
     if (records.length === 0) return;
-    const headers = this.tabs.get(tab)!.headers;
+    // The header as it is NOW, not as it was at the last full read: a column a
+    // person moved since then would otherwise take every value written below it.
+    const known = this.tabs.get(tab)!.headers;
+    const width = Math.max(known.length, COLUMNS[tab].length) + HEADER_SLACK;
+    const current = await this.read(reach, `${quoteTab(tab)}!A1:${columnLetter(width - 1)}1`);
+    const headers = await this.completeHeader(reach, tab, current[0] ?? []);
     const last = columnLetter(headers.length - 1);
     await callOrThrow(reach, this.tool("append_sheet_rows"), {
       spreadsheet_id: this.targets.spreadsheetId,

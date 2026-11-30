@@ -12,11 +12,17 @@
  *   - `Entries`: an id's HIGHEST `rev` wins. A delete is a tombstone row
  *     (`deleted` true) at a higher rev, and undoing it is another row above
  *     that. Two rows with the same id AND rev — a retried append — fold to the
- *     later one, which is the same row twice.
- *   - `Foods`, `Recipes`: the LAST row for an id wins. One writer, and an
- *     append lands after everything before it.
+ *     one with the later `written_at`.
+ *   - `Foods`: the row with the latest `updated_at` for an id wins.
  *   - `Goals`: dated. The goal for a day is the latest `effective_from` at or
- *     before it; two rows for one `effective_from` resolve to the later one.
+ *     before it; two rows for one `effective_from` resolve to the later `set_at`.
+ *   - `Recipes`: the last row for an id wins (nothing writes it yet).
+ *
+ * TIMESTAMPS, NOT ROW ORDER, decide every tie. A row's position is not
+ * trustworthy: Sheets appends after the table it detects from the header, and a
+ * person clearing a row's contents ends that table, so a later append can land
+ * ABOVE older rows. Equal timestamps (a hand-added row with none) fall back to
+ * the later row.
  */
 
 export const SLOTS = ["breakfast", "lunch", "dinner", "snack"] as const;
@@ -356,12 +362,14 @@ export class Ledger {
 
   applyEntry(e: Entry): void {
     const current = this.entries.get(e.id);
-    // `>=`: a later row at the same rev is a retried append of the same write.
-    if (!current || e.rev >= current.rev) this.entries.set(e.id, e);
+    if (!current || e.rev > current.rev || (e.rev === current.rev && e.written_at >= current.written_at)) {
+      this.entries.set(e.id, e);
+    }
   }
 
   applyFood(f: Food): void {
-    this.foods.set(f.id, f);
+    const current = this.foods.get(f.id);
+    if (!current || f.updated_at >= current.updated_at) this.foods.set(f.id, f);
   }
 
   applyRecipe(r: Recipe): void {
@@ -369,7 +377,8 @@ export class Ledger {
   }
 
   applyGoal(g: Goal): void {
-    this.goalsByDate.set(g.effective_from, g);
+    const current = this.goalsByDate.get(g.effective_from);
+    if (!current || g.set_at >= current.set_at) this.goalsByDate.set(g.effective_from, g);
   }
 
   /** Goals, oldest `effective_from` first. */

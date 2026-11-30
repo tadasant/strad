@@ -75,6 +75,11 @@ describe("tools/list", () => {
     const { call } = await connect({ version: "t", env: { DIET_TRACKER_SPREADSHEET_ID: "abc" } });
     expect((await call("get_day")).error).toMatch(/STRAD_CORE_URL and STRAD_INTERNAL_TOKEN are not set/);
     expect(missingConfig({ DIET_TRACKER_STORE: "memory" })).toEqual([]);
+    // Present but unusable counts as missing, so the mount reports degraded.
+    expect(missingConfig({ DIET_TRACKER_STORE: "memory", DIET_TRACKER_TZ: "Mars/Olympus" })).toEqual(["DIET_TRACKER_TZ"]);
+    expect(
+      missingConfig({ DIET_TRACKER_SPREADSHEET_ID: "https://docs.google.com/spreadsheets/d/x/edit", STRAD_CORE_URL: "u", STRAD_INTERNAL_TOKEN: "t" }),
+    ).toEqual(["DIET_TRACKER_SPREADSHEET_ID"]);
   });
 });
 
@@ -155,6 +160,26 @@ describe("the diary on the memory store", () => {
 
     u = await call("update_entry", { id: "r", macros: { protein_g: 1, carbs_g: 2, fat_g: 3, alcohol_g: 0 } });
     expect(u.entry).toMatchObject({ protein_g: 1, carbs_g: 2, fat_g: 3, kcal: 39, rev: 7 });
+  });
+
+  it("an amount with no unit means servings, not the last-used unit; ml is for drinks", async () => {
+    const { call } = await memory();
+    await call("save_food", { id: "oats", name: "Oats", serving_grams: 40, protein_g: 5, carbs_g: 27, fat_g: 3 });
+    await call("log_entries", { slot: "breakfast", items: [{ food_id: "oats", amount: 80, unit: "g" }] });
+    const r = await call("log_entries", { slot: "breakfast", items: [{ food_id: "oats", amount: 2 }] });
+    expect(r.logged[0]).toMatchObject({ amount: 2, unit: "serving", grams: 80, protein_g: 10 });
+    expect((await call("log_entries", { slot: "breakfast", items: [{ food_id: "oats", amount: 100, unit: "ml" }] })).error).toMatch(/ml is for drinks/);
+  });
+
+  it("update_entry converts servings to grams through the food when the entry recorded no weight", async () => {
+    const store = new MemoryStore();
+    const { call } = await memory(store);
+    await call("save_food", { id: "rice", name: "Rice", protein_g: 4, carbs_g: 45, fat_g: 0.5 });
+    await call("log_entries", { slot: "dinner", items: [{ id: "r", food_id: "rice", amount: 2 }] });
+    // The food learns its serving size after the entry was logged.
+    await call("save_food", { id: "rice", serving_grams: 150 });
+    const u = await call("update_entry", { id: "r", unit: "g", amount: 150 });
+    expect(u.entry).toMatchObject({ amount: 150, unit: "g", grams: 150, carbs_g: 45 });
   });
 
   it("refuses to save a FatSecret value", async () => {

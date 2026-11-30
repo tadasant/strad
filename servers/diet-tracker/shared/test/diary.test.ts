@@ -24,7 +24,25 @@ describe("per-slot suggestions", () => {
     const s = suggestionsFor(l, D, "lunch");
     expect(s.repeat?.date).toBe("2026-11-28");
     expect(s.repeat?.items.map((i) => i.ref_id)).toEqual(["yog", "rice"]);
-    expect(s.repeat?.totals.protein_g).toBe(27);
+    // Totals are the sum of the items as they would be re-logged: today's library values (10 g each).
+    expect(s.repeat?.totals.protein_g).toBe(20);
+  });
+
+  it("repeat includes a quick add, as its recorded macros, and its totals match its items", () => {
+    const l = ledgerWith((l) => {
+      l.applyFood(food({ id: "rice", name: "Rice bowl", protein_g: 10 }));
+      l.applyFood(food({ id: "gone", name: "Gone", archived: true }));
+      l.applyEntry(entry({ date: "2026-11-29", slot: "lunch", ref_id: "rice" }));
+      l.applyEntry(entry({ date: "2026-11-29", slot: "lunch", name: "Burrito", protein_g: 40, carbs_g: 80, fat_g: 20 }));
+      l.applyEntry(entry({ date: "2026-11-29", slot: "lunch", ref_id: "gone", protein_g: 99 }));
+    });
+    const r = suggestionsFor(l, D, "lunch").repeat!;
+    expect(r.items.map((i) => [i.kind, i.ref_id, i.name])).toEqual([
+      ["food", "rice", "Rice bowl"],
+      ["quick", null, "Burrito"],
+    ]);
+    expect(r.totals.protein_g).toBe(50);
+    expect(r.totals.kcal).toBe(r.items.reduce((a, i) => a + i.macros.kcal, 0));
   });
 
   it("repeat looks back seven days and no further", () => {

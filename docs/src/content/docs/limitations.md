@@ -1011,7 +1011,7 @@ a store-wide read.
 keeps a listed parameter current in a supplementary container's environment
 without a redeploy. It cannot make the MCP server inside that container **look**
 at the new value — that is a property of the upstream, and the bundle image runs
-forty-one of them, most written by other people.
+forty-two of them, most written by other people.
 
 `strad-fetch` builds its scraping clients inside a factory the host invokes per
 request, so a rotated key is used by the next tool call; that is the case the
@@ -5391,8 +5391,9 @@ its own. It is the first flow-through source on the public bundle image.
   every result says `durable: false`.
 - **The sheet path has met only fakes.** Its tests run against a fake of core's
   reach endpoint. Production is its first real sheet.
-- **Deleting rows from the middle of `Entries` hides new rows for up to 15
-  minutes.** A warm read takes only the rows below the last one it saw. Editing
-  rows in place and appending are fine.
+- **Deleting or clearing rows in the middle of `Entries` can hide rows another
+  writer adds for up to 15 minutes.** A warm read takes only the rows below the
+  last one it saw. The server's own writes are never hidden, and editing rows in
+  place and appending are fine.
 
 See `HACKS.md` #176.

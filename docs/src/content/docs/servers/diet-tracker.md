@@ -77,7 +77,8 @@ Two stores behind one interface, picked by `DIET_TRACKER_STORE`:
 Six tabs. The server creates any that are missing, writes a missing header, and
 adds a missing column at the right-hand end of a header. It never moves or
 renames a column, and it finds every column by its header text, so a person can
-reorder them.
+reorder them: every append re-reads the header row first and writes in the
+order the sheet has then.
 
 | Tab                 | Holds                                                                                          |
 | ------------------- | ---------------------------------------------------------------------------------------------- |
@@ -90,10 +91,13 @@ reorder them.
 
 **The fold.** In `Entries`, an id's highest `rev` wins. A delete is a row with
 `deleted` true at a higher rev, and an undo is a row above that. Two rows with
-the same id and rev — a retried append — fold to one. In `Foods` and `Recipes`
-the last row for an id wins, and in `Goals` the last row for an
-`effective_from` wins. An entry's macros are a snapshot taken when it was
-logged, so editing a food never changes the past.
+the same id and rev — a retried append — fold to one, the later `written_at`.
+In `Foods` the latest `updated_at` for an id wins, and in `Goals` the latest
+`set_at` for an `effective_from`. Ties go by timestamp rather than row order
+because row order is not reliable: Sheets appends after the table it finds
+under the header, and a row a person has cleared ends that table, so a later
+append can land above older rows. An entry's macros are a snapshot taken when
+it was logged, so editing a food never changes the past.
 
 **Reads are bounded.** The folded state is cached in process memory. A call
 reads only the `Entries` rows below the last one it has seen. The whole sheet is

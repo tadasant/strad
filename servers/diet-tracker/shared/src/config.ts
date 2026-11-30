@@ -132,6 +132,20 @@ export function missingConfig(env: Env): string[] {
   } catch {
     return [ENV.store];
   }
-  if (kind === "memory") return [];
-  return [ENV.spreadsheetId, ENV.coreUrl, ENV.token].filter((n) => !read(env, n));
+  // A value that is present but unusable is as missing as an absent one.
+  const bad = (name: string, check: () => unknown) => {
+    try {
+      check();
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const out: string[] = [];
+  if (kind === "sheet") {
+    out.push(...[ENV.spreadsheetId, ENV.coreUrl, ENV.token].filter((n) => !read(env, n)));
+    if (read(env, ENV.spreadsheetId) && bad(ENV.spreadsheetId, () => loadSheetTargets(env))) out.push(ENV.spreadsheetId);
+  }
+  if (bad(ENV.timeZone, () => timeZone(env))) out.push(ENV.timeZone);
+  return out;
 }
