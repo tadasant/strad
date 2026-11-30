@@ -99,7 +99,8 @@ async function main(): Promise<void> {
   // A bundle asks for strictly less than core — see hydrate.ts.
   //
   // A read that FAILS is retried with backoff; one that finds nothing is not.
-  // Every line here goes to stdout only — telemetry is not up yet, because one
+  // Every line here reaches the process's own stdout/stderr and nothing else —
+  // telemetry is not up yet, because one
   // of the names being read is its header — so these are the lines that are in
   // the platform's runtime log when the exporter is the thing that broke.
   // Names only, never a value.
@@ -125,8 +126,8 @@ async function main(): Promise<void> {
   });
 
   // Fail CLOSED on the two names a gateway cannot function without. Coming up
-  // without them is coming up healthy and useless: `/healthz` 200, `/mcp`
-  // refusing everyone, or core unable to authenticate to a single bundle — and
+  // without them is coming up healthy and useless: `/healthz` 200, core unable
+  // to authenticate to a single bundle, `/mcp` refusing everyone — and
   // nothing restarts a process that looks healthy. Exiting fails a deploy's
   // health check, so the old pod keeps serving, and a restarted container
   // reads the store again. The retry above is what keeps one bad answer from

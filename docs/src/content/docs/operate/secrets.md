@@ -1238,9 +1238,10 @@ If a read is still failing after that, what happens depends on the name:
 
 - **`STRAD_TOKENS` or `STRAD_INTERNAL_TOKEN`** (`REQUIRED_BOOT_ENV_KEYS`): core
   **refuses to start** and exits non-zero. Without them it would answer
-  `/healthz` with 200 and serve nothing — `/mcp` refusing every request, or every
-  bundle-hosted slug `unreachable` because core cannot authenticate to its own
-  bundles — and nothing restarts a process that looks healthy. That is how prod
+  `/healthz` with 200 and serve nothing: every bundle-hosted slug `unreachable`
+  because core cannot authenticate to its own bundles, and, under
+  `auth.staticTokens.store: env`, `/mcp` refusing every request. Nothing
+  restarts a process that looks healthy, so it stays that way. That is how prod
   core stayed degraded after a routine deploy until someone restarted it
   ([tadasant-internal#3828](https://github.com/tadasant/tadasant-internal/issues/3828)).
   Exiting instead fails a deploy's health check, so App Platform keeps the old

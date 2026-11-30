@@ -180,7 +180,11 @@ export function bootEnvNames(mode: "core" | "bundle"): readonly string[] {
  *   - `hydrated` — read from the provider and set.
  *   - `absent`   — the provider ANSWERED, and has no such name (`null`). A
  *                  config fact: the deploy preflight is what holds the line
- *                  on a required one (src/deploy/preflight.ts).
+ *                  on a required one (src/deploy/preflight.ts). A parameter
+ *                  that exists but holds no usable value (an undereferenced
+ *                  `__REF__`, an empty payload) lands here too: the store's
+ *                  `400` for a broken reference is a settled answer, and
+ *                  retrying it would not change it.
  *   - `failed`   — the provider could NOT be read for it, after every retry.
  *                  An outage fact, and the one this report exists to surface.
  */
@@ -259,11 +263,15 @@ export interface HydrateOptions {
  * That split is the answer to the crash-loop argument. A store blip turned into
  * a crash-loop is worse than a degraded gateway ONLY when the gateway is still
  * useful degraded, and without `STRAD_TOKENS` or `STRAD_INTERNAL_TOKEN` it is
- * not: `/mcp` refuses every request, or core cannot authenticate to a single
- * bundle, while `/healthz` answers 200 and the deploy reports success. A core
- * that exits instead fails its deploy's health check, so App Platform keeps the
- * old pod serving; on a restart it is restarted, and the next boot reads the
- * store again — which is the self-healing the silent version lacked. An
+ * not: core cannot authenticate to a single bundle without the internal-token
+ * root, and under `auth.staticTokens.store: env` `/mcp` refuses every request
+ * without the token store, while `/healthz` answers 200 and the deploy reports
+ * success. (Under `store: parameter-store` the token store reads
+ * `STRAD_TOKENS` live, but both names come from the same namespace read, so
+ * they fail together.) A core that exits instead fails its deploy's health
+ * check, so App Platform keeps the old pod serving; on a restart it is
+ * restarted, and the next boot reads the store again, which a degraded process
+ * that stays up never does. An
  * optional name (the OTLP header, the console's OAuth client) leaves a gateway
  * that serves, so a missing one is a degradation to report, not a reason to
  * stop.

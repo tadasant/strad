@@ -5437,8 +5437,9 @@ See `HACKS.md` #177.
 ### 178. A store that stays down at boot restarts core in a loop
 
 Core reads `STRAD_TOKENS` and `STRAD_INTERNAL_TOKEN` from the store once, at
-startup. If the store cannot be read for either of them, core retries for up to
-45 seconds and then exits non-zero rather than come up healthy and useless
+startup. If the store cannot be read for either of them, core retries (no retry
+starts more than 45 seconds in, so a boot can spend about a minute) and then
+exits non-zero rather than come up healthy and useless
 ([When the store does not answer at boot](/operate/secrets/#when-the-store-does-not-answer-at-boot)).
 
 - **On a deploy, the old pod keeps serving.** The new one never passes its health
