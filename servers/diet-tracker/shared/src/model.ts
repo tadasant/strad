@@ -16,7 +16,10 @@
  *   - `Foods`: the row with the latest `updated_at` for an id wins.
  *   - `Goals`: dated. The goal for a day is the latest `effective_from` at or
  *     before it; two rows for one `effective_from` resolve to the later `set_at`.
- *   - `Recipes`: the last row for an id wins (nothing writes it yet).
+ *   - `Recipes`: the row with the latest `updated_at` for an id wins.
+ *   - `RecipeIngredients`: a recipe's ingredients are the rows of its LATEST
+ *     `computed_at`; every compute appends a whole new set, so a recompute
+ *     never edits a row and a stale set simply stops being the latest.
  *
  * TIMESTAMPS, NOT ROW ORDER, decide every tie. A row's position is not
  * trustworthy: Sheets appends after the table it detects from the header, and a
@@ -81,15 +84,62 @@ export interface Food extends Macros {
   updated_at: string;
 }
 
-/** Phase 1 reads recipes for the library; computing them is a later phase. */
+/**
+ * A recipe, computed from its ingredient lines (`recipes.ts`). The four macros
+ * and kcal are PER SERVING; `totals` is the whole recipe.
+ */
 export interface Recipe extends Macros {
   id: string;
   name: string;
+  /** Where it came from: the Cooking Journal (`journal`) or `save_recipe` alone (`manual`). */
+  origin: "journal" | "manual";
+  /** The journal page it was read from; empty for a manual recipe. */
+  notion_ref: string;
+  /** SHA-256 of the normalised ingredient lines the macros were COMPUTED from. */
+  content_hash: string;
   servings: number | null;
-  /** Per-serving kcal. The four macros above are per serving too. */
+  /** False until a person confirms the servings once; the recipe is `needs_review` until then. */
+  servings_confirmed: boolean;
+  /** Per-serving kcal. */
   kcal: number;
+  totals: Macros & { kcal: number };
+  /** ok, partial (an ingredient unresolved), needs_review (servings unconfirmed). */
   status: string;
+  computed_at: string;
+  synced_at: string;
   archived: boolean;
+  updated_at: string;
+}
+
+/** A person's fix for one ingredient line, kept across recomputes by the line's text. */
+export interface IngredientOverride {
+  /** The amount, in grams, in place of what the line says. */
+  grams?: number;
+  /** A USDA id to use in place of the best match. */
+  matched_id?: string;
+  /** The macros outright: no lookup. */
+  macros?: Macros;
+}
+
+/** One ingredient line of a recipe, as last computed. Macros are for the line's whole amount. */
+export interface RecipeIngredient extends Macros {
+  recipe_id: string;
+  idx: number;
+  /** The line as the journal has it. */
+  line: string;
+  name: string;
+  quantity: number | null;
+  unit: string;
+  grams: number | null;
+  matched_id: string;
+  matched_name: string;
+  source: string;
+  good_eggs_url: string;
+  /** unresolved, no_quantity, to_taste, low_confidence_match, overridden… */
+  flags: string[];
+  override: IngredientOverride | null;
+  excluded: boolean;
+  computed_at: string;
 }
 
 export interface Goal extends Macros {
@@ -111,12 +161,13 @@ export const COLUMNS = {
   Recipes: [
     "id", "name", "notion_ref", "content_hash", "servings", "protein_g", "carbs_g", "fat_g",
     "alcohol_g", "kcal", "total_protein_g", "total_carbs_g", "total_fat_g", "total_alcohol_g",
-    "total_kcal", "status", "computed_at", "synced_at", "archived",
+    "total_kcal", "status", "computed_at", "synced_at", "archived", "origin",
+    "servings_confirmed", "updated_at",
   ],
   RecipeIngredients: [
     "recipe_id", "idx", "line", "name", "quantity", "unit", "grams", "matched_id", "matched_name",
     "source", "good_eggs_url", "protein_g", "carbs_g", "fat_g", "alcohol_g", "flags", "override",
-    "excluded",
+    "excluded", "computed_at",
   ],
   Goals: ["effective_from", "protein_g", "carbs_g", "fat_g", "alcohol_g", "set_at"],
   Meta: ["key", "value"],
@@ -327,14 +378,86 @@ export function recipeFromRecord(r: Record<string, Cell>): Recipe | null {
   const name = str(r.name);
   if (!id || !name) return null;
   const m = macrosFrom(r);
+  const t = {
+    protein_g: num(r.total_protein_g) ?? 0,
+    carbs_g: num(r.total_carbs_g) ?? 0,
+    fat_g: num(r.total_fat_g) ?? 0,
+    alcohol_g: num(r.total_alcohol_g) ?? 0,
+  };
   return {
     id,
     name,
+    origin: str(r.origin) === "manual" ? "manual" : "journal",
+    notion_ref: str(r.notion_ref),
+    content_hash: str(r.content_hash),
     servings: num(r.servings),
+    servings_confirmed: bool(r.servings_confirmed),
     ...m,
     kcal: kcalOf(m),
+    totals: { ...t, kcal: kcalOf(t) },
     status: str(r.status),
+    computed_at: str(r.computed_at),
+    synced_at: str(r.synced_at),
     archived: bool(r.archived),
+    updated_at: str(r.updated_at),
+  };
+}
+
+function jsonCell<T>(v: Cell): T | null {
+  const s = str(v);
+  if (!s) return null;
+  try {
+    const parsed = JSON.parse(s);
+    return parsed && typeof parsed === "object" ? (parsed as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function ingredientFromRecord(r: Record<string, Cell>): RecipeIngredient | null {
+  const recipe_id = str(r.recipe_id);
+  const idx = num(r.idx);
+  if (!recipe_id || idx === null) return null;
+  return {
+    recipe_id,
+    idx,
+    line: str(r.line),
+    name: str(r.name),
+    quantity: num(r.quantity),
+    unit: str(r.unit),
+    grams: num(r.grams),
+    matched_id: str(r.matched_id),
+    matched_name: str(r.matched_name),
+    source: str(r.source),
+    good_eggs_url: str(r.good_eggs_url),
+    ...macrosFrom(r),
+    flags: str(r.flags).split(/[,\s]+/).filter(Boolean),
+    override: jsonCell<IngredientOverride>(r.override),
+    excluded: bool(r.excluded),
+    computed_at: str(r.computed_at),
+  };
+}
+
+export function recipeRecord(x: Recipe): Record<string, unknown> {
+  const { totals, ...rest } = x;
+  return {
+    ...rest,
+    total_protein_g: totals.protein_g,
+    total_carbs_g: totals.carbs_g,
+    total_fat_g: totals.fat_g,
+    total_alcohol_g: totals.alcohol_g,
+    total_kcal: totals.kcal,
+    servings: x.servings ?? "",
+  };
+}
+
+export function ingredientRecord(i: RecipeIngredient): Record<string, unknown> {
+  return {
+    ...i,
+    quantity: i.quantity ?? "",
+    grams: i.grams ?? "",
+    flags: i.flags.join(","),
+    override: i.override ? JSON.stringify(i.override) : "",
   };
 }
 
@@ -358,6 +481,8 @@ export class Ledger {
   readonly entries = new Map<string, Entry>();
   readonly foods = new Map<string, Food>();
   readonly recipes = new Map<string, Recipe>();
+  /** Each recipe's ingredient lines from its latest compute. */
+  readonly ingredients = new Map<string, { computed_at: string; rows: Map<number, RecipeIngredient> }>();
   private readonly goalsByDate = new Map<string, Goal>();
 
   applyEntry(e: Entry): void {
@@ -373,7 +498,22 @@ export class Ledger {
   }
 
   applyRecipe(r: Recipe): void {
-    this.recipes.set(r.id, r);
+    const current = this.recipes.get(r.id);
+    if (!current || r.updated_at >= current.updated_at) this.recipes.set(r.id, r);
+  }
+
+  applyIngredient(i: RecipeIngredient): void {
+    const current = this.ingredients.get(i.recipe_id);
+    if (!current || i.computed_at > current.computed_at) {
+      this.ingredients.set(i.recipe_id, { computed_at: i.computed_at, rows: new Map([[i.idx, i]]) });
+    } else if (i.computed_at === current.computed_at) {
+      current.rows.set(i.idx, i);
+    }
+  }
+
+  /** A recipe's ingredient lines, in journal order. */
+  ingredientsOf(recipeId: string): RecipeIngredient[] {
+    return [...(this.ingredients.get(recipeId)?.rows.values() ?? [])].sort((a, b) => a.idx - b.idx);
   }
 
   applyGoal(g: Goal): void {

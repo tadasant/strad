@@ -356,3 +356,32 @@ describe("the food database", () => {
     expect(P.rangeText({ low: 58, high: 58 })).toBe("");
   });
 });
+
+describe("recipes", () => {
+  it("routes to a recipe under the Library", () => {
+    expect(P.parseRoute("#library/recipe/rcp_ab12")).toEqual({ tab: "library", date: null, sheet: { type: "recipe", id: "rcp_ab12" } });
+    expect(P.buildRoute({ tab: "library", date: null, sheet: { type: "recipe", id: "rcp_ab12" } })).toBe("library/recipe/rcp_ab12");
+    expect(P.parseRoute("#library/recipe/not%20an%20id").sheet).toBeNull();
+  });
+
+  it("badges a recipe by status, from the library item's source", () => {
+    expect(P.recipeStatus({ source: "recipe:partial" })).toBe("partial");
+    expect(P.recipeBadge("partial", 2)).toBe("2 unresolved");
+    expect(P.recipeBadge("needs_review")).toBe("check servings");
+    expect(P.recipeBadge("ok")).toBe("");
+  });
+
+  it("says what an ingredient line matched, or that it counts as zero", () => {
+    const m = { protein_g: 16, carbs_g: 32, fat_g: 8, alcohol_g: 0, kcal: 264 };
+    expect(P.ingredientSub({ matched_name: "Lentils, raw", grams: 192, macros: m, flags: [] })).toBe("Lentils, raw · 192 g · 16P 32C 8F");
+    expect(P.ingredientSub({ matched_name: "", grams: null, macros: m, flags: ["unresolved"] })).toBe("no match: counted as 0");
+    expect(P.ingredientSub({ matched_name: "", grams: null, macros: m, flags: ["to_taste"] })).toBe("to taste");
+    expect(P.ingredientSub({ excluded: true, flags: ["excluded"], macros: m })).toBe("left out");
+  });
+
+  it("sums up a sync that took several calls", () => {
+    expect(P.syncSummary([{ computed: [{ was: "new" }, { was: "new" }], remaining: 1 }, { computed: [{ was: "changed" }], remaining: 0 }])).toBe("2 new, 1 changed");
+    expect(P.syncSummary([{ computed: [], remaining: 0 }])).toBe("no changes");
+    expect(P.syncSummary([{ computed: [{ was: "new" }], remaining: 3 }])).toBe("1 new, 3 to go");
+  });
+});

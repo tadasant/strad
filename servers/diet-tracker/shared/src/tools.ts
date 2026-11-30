@@ -1,5 +1,5 @@
 /**
- * The tools: five reads and four writes, on one slug.
+ * The tools: six reads and six writes, on one slug.
  *
  *   get_day          a day: entries by slot, the goal in force, totals,
  *                    what is left, and per-slot one-tap suggestions
@@ -16,6 +16,9 @@
  *                    FatSecret as read-only evidence (app-visible only)
  *   estimate_food    one database food's portions, or an estimate for a
  *                    named food or a restaurant item (app-visible only)
+ *   get_recipe       a recipe, its ingredient lines and their flags
+ *   sync_recipes     read the Cooking Journal and compute what changed
+ *   save_recipe      servings, per-line fixes, a recipe by hand, archive
  *
  * Every write is an append (see `model.ts`). Every result carries `store`,
  * and `durable: false` when the diary is in memory.
@@ -75,6 +78,22 @@ import {
   sourcesOf,
 } from "./nutrition.js";
 import type { ReachClient } from "./reach.js";
+import {
+  JournalClient,
+  MAX_COMPUTE_PER_CALL,
+  computeRecipe,
+  ingredientOut,
+  journalSource,
+  journalUrl,
+  manualRecipeId,
+  overridesOf,
+  planSync,
+  recipeOut,
+  reviseRecipe,
+  type RecipeSource,
+} from "./recipes.js";
+import { normalise } from "./journal.js";
+import type { IngredientOverride } from "./model.js";
 import { appToolMeta, appOnlyMeta } from "./resources.js";
 import type { Store, StoreSession } from "./store.js";
 
@@ -91,6 +110,11 @@ export interface ToolContext {
   reach: () => ReachClient;
   /** The nutrition-facts slug the database tools reach. */
   nutritionSlug: () => string;
+  /** The Notion slug, and the journal page, the recipe sync reads. */
+  notionSlug: () => string;
+  journalPageId: () => string;
+  /** When this process last synced the journal; null before the first. Not stored: a sync with no change writes nothing. */
+  lastRecipeSync: { at: string | null };
 }
 
 export interface ToolDefinition {
@@ -208,6 +232,11 @@ function guarded(session: StoreSession): StoreSession {
       return session.appendFoods(rows);
     },
     appendGoals: (rows) => session.appendGoals(rows),
+    appendRecipes: async (recipes, ingredients) => {
+      assertNoFatSecret(recipes);
+      assertNoFatSecret(ingredients.map((i) => ({ id: i.matched_id, source: i.source, ref_id: i.override?.matched_id })));
+      return session.appendRecipes(recipes, ingredients);
+    },
     close: () => session.close(),
   };
 }
@@ -998,6 +1027,268 @@ const estimateFood: ToolDefinition = {
   },
 };
 
+// ---------------------------------------------------------------------------
+// Recipes (`recipes.ts`): the Cooking Journal, computed through nutrition-facts.
+
+function recipeOrThrow(ledger: Ledger, id: string) {
+  const r = ledger.recipes.get(id);
+  if (!r) throw new InputError(`No recipe with id ${JSON.stringify(id)}. search_library with kind "recipe" lists them.`);
+  return r;
+}
+
+function recipeView(ctx: ToolContext, ledger: Ledger, id: string) {
+  const r = recipeOrThrow(ledger, id);
+  const rows = ledger.ingredientsOf(id);
+  let url: string | null = null;
+  if (r.origin === "journal" && r.notion_ref) url = journalUrl(r.notion_ref);
+  return { recipe: recipeOut(r, rows), ingredients: rows.map(ingredientOut), journal_url: url };
+}
+
+const getRecipe: ToolDefinition = {
+  name: "get_recipe",
+  description:
+    "One recipe: per-serving and total macros, servings (and whether a person has confirmed them), its " +
+    "status (ok; partial — an ingredient is unresolved and counted as zero; needs_review — servings not " +
+    "confirmed), and every ingredient line with the USDA food it matched, the grams assumed, its macros, " +
+    "its flags (unresolved, to_taste, low_confidence_match, overridden, excluded) and any override. Fix a " +
+    "line with save_recipe.",
+  inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
+  annotations: { title: "Get a recipe", readOnlyHint: true, openWorldHint: false },
+  handler: async (args, ctx) => {
+    const id = optString(args, "id");
+    if (!id) throw new InputError("id is required.");
+    return withSession(ctx, async (s) => recipeView(ctx, await s.load(), id));
+  },
+};
+
+/**
+ * One reach connection for an invocation that may read the journal and
+ * compute, opened only if something needs it — a recipe change that needs no
+ * lookup makes no reach call at all.
+ */
+async function withReach<T>(ctx: ToolContext, fn: (reach: () => ReachClient, nutrition: () => NutritionClient) => Promise<T>): Promise<T> {
+  let reach: ReachClient | undefined;
+  const get = () => (reach ??= ctx.reach());
+  let n: NutritionClient | undefined;
+  try {
+    return await fn(get, () => (n ??= new NutritionClient(get(), ctx.nutritionSlug())));
+  } finally {
+    if (reach) await reach.close();
+  }
+}
+
+const syncRecipes: ToolDefinition = {
+  name: "sync_recipes",
+  description:
+    "Read the Cooking Journal (one Notion fetch) and bring the recipe library up to date. A recipe whose " +
+    "ingredient lines are unchanged since it was last computed costs nothing more, so a sync with no journal " +
+    "change is that one fetch. A new or changed recipe is computed through nutrition-facts — one estimate " +
+    `call per recipe, USDA matches only — at most ${MAX_COMPUTE_PER_CALL} per call; \`remaining\` says how many ` +
+    "still wait, so call again until it is 0. `recompute` forces some: \"partial\" (every recipe with an " +
+    "unresolved line) or a list of ids. Overrides made with save_recipe survive a recompute while the line " +
+    "reads the same. A recipe the journal no longer has is reported, not removed.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      recompute: {
+        description: '"partial", or an array of recipe ids.',
+        oneOf: [{ type: "string", enum: ["partial"] }, { type: "array", items: { type: "string" }, maxItems: 50 }],
+      },
+    },
+    additionalProperties: false,
+  },
+  annotations: { title: "Sync recipes from the journal", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  handler: async (args, ctx) => {
+    const r = args.recompute;
+    let partial = false;
+    const ids = new Set<string>();
+    if (r === "partial") partial = true;
+    else if (Array.isArray(r)) for (const x of r) if (typeof x === "string") ids.add(x);
+    else if (r !== undefined && r !== null) throw new InputError('recompute must be "partial" or an array of recipe ids.');
+    const pageId = ctx.journalPageId();
+    return withSession(ctx, async (s) =>
+      withReach(ctx, async (reach, nutrition) => {
+        const ledger = await s.load();
+        const text = await new JournalClient(reach(), ctx.notionSlug(), pageId).fetch();
+        const plan = planSync(ledger, text, { partial, ids });
+        const now = nowIso(ctx);
+        ctx.lastRecipeSync.at = now;
+        const computed = [];
+        for (const jr of plan.pending.slice(0, MAX_COMPUTE_PER_CALL)) {
+          const existing = ledger.recipes.get(jr.id);
+          const c = await computeRecipe(nutrition, journalSource(jr, pageId), {
+            existing,
+            overrides: overridesOf(ledger.ingredientsOf(jr.id)),
+            now,
+          });
+          await s.appendRecipes([c.recipe], c.ingredients);
+          computed.push({ ...recipeOut(c.recipe, c.ingredients), was: existing ? "changed" : "new" });
+        }
+        return {
+          synced_at: now,
+          journal_url: journalUrl(pageId),
+          in_journal: plan.parsed.recipes.length,
+          unchanged: plan.unchanged.length,
+          computed,
+          remaining: Math.max(0, plan.pending.length - computed.length),
+          ...(plan.parsed.skipped.length ? { skipped: plan.parsed.skipped.map((n) => `${n}: no ingredient list found`) } : {}),
+          ...(plan.missing.length ? { not_in_journal: plan.missing.map((x) => ({ id: x.id, name: x.name })) } : {}),
+        };
+      }),
+    );
+  },
+};
+
+function readOverride(raw: unknown, i: number): { line: string; override: IngredientOverride | null; excluded?: boolean; clear: boolean } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new InputError(`overrides[${i}] must be an object.`);
+  const a = raw as Args;
+  const line = optString(a, "line");
+  if (!line) throw new InputError(`overrides[${i}].line is required: the ingredient line as get_recipe shows it.`);
+  const clear = optBool(a, "clear") ?? false;
+  const grams = optNumber(a, "grams");
+  if (grams !== undefined && !(grams > 0)) throw new InputError(`overrides[${i}].grams must be greater than 0.`);
+  const matched = optString(a, "matched_id");
+  if (matched !== undefined) {
+    if (namesFatSecret(matched)) throw new InputError("A FatSecret food cannot be matched: its values can be kept for 24 hours at most.");
+    if (!/^usda:[A-Za-z0-9_.-]{1,40}$/.test(matched)) throw new InputError(`overrides[${i}].matched_id must be a USDA id, like "usda:169756".`);
+  }
+  let macros: Macros | undefined;
+  if (a.macros !== undefined && a.macros !== null) {
+    if (typeof a.macros !== "object" || Array.isArray(a.macros)) throw new InputError(`overrides[${i}].macros must be an object.`);
+    const m = macrosArg(a.macros as Args, `overrides[${i}].macros.`, true);
+    macros = { protein_g: m.protein_g!, carbs_g: m.carbs_g!, fat_g: m.fat_g!, alcohol_g: m.alcohol_g ?? 0 };
+  }
+  const o: IngredientOverride = {
+    ...(grams !== undefined ? { grams } : {}),
+    ...(matched !== undefined ? { matched_id: matched } : {}),
+    ...(macros ? { macros } : {}),
+  };
+  return { line, override: Object.keys(o).length ? o : null, excluded: optBool(a, "excluded"), clear };
+}
+
+const saveRecipe: ToolDefinition = {
+  name: "save_recipe",
+  description:
+    "Change a recipe, or add one by hand. With `id`: `servings` (also confirms them, which ends " +
+    "needs_review), `name`, `archived`, and `overrides` — per ingredient LINE (as get_recipe shows it): " +
+    "`grams` (the amount, in place of what the line says), `matched_id` (a USDA id to use instead of the " +
+    "best match), `macros` (the line's protein, carbs, fat and alcohol outright, e.g. for wine in a sauce), " +
+    "`excluded` (leave the line out), or `clear: true` to drop the line's override. Overrides recompute the " +
+    "recipe (one nutrition-facts call) and are kept across later syncs while the line reads the same. " +
+    "Without `id`: a recipe that is not in the journal, from `name`, `ingredients` (lines like \"200 g rice\") " +
+    "and optional `servings`. FatSecret matches are refused.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string" },
+      name: { type: "string" },
+      ingredients: { type: "array", items: { type: "string" }, maxItems: 100, description: "A new recipe's lines." },
+      servings: { type: "number", exclusiveMinimum: 0, maximum: 100 },
+      archived: { type: "boolean" },
+      overrides: {
+        type: "array",
+        maxItems: 100,
+        items: {
+          type: "object",
+          properties: {
+            line: { type: "string" },
+            grams: { type: "number", exclusiveMinimum: 0 },
+            matched_id: { type: "string" },
+            macros: { type: "object", properties: MACRO_PROPS },
+            excluded: { type: "boolean" },
+            clear: { type: "boolean" },
+          },
+          required: ["line"],
+        },
+      },
+    },
+    additionalProperties: false,
+  },
+  annotations: { title: "Save a recipe", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  handler: async (args, ctx) => {
+    const id = optString(args, "id");
+    const name = optString(args, "name");
+    const servings = optNumber(args, "servings");
+    if (servings !== undefined && !(servings > 0 && servings <= 100)) throw new InputError("servings must be between 0 and 100.");
+    const archived = optBool(args, "archived");
+    const rawOverrides = args.overrides;
+    if (rawOverrides !== undefined && rawOverrides !== null && !Array.isArray(rawOverrides)) throw new InputError("overrides must be an array.");
+    const overrides = (Array.isArray(rawOverrides) ? rawOverrides : []).map(readOverride);
+    const rawLines = args.ingredients;
+    if (rawLines !== undefined && rawLines !== null && (!Array.isArray(rawLines) || rawLines.some((l) => typeof l !== "string"))) {
+      throw new InputError("ingredients must be an array of lines.");
+    }
+    const lines = Array.isArray(rawLines) ? (rawLines as string[]).map((l) => l.trim()).filter(Boolean) : undefined;
+
+    return withSession(ctx, async (s) => {
+      const ledger = await s.load();
+      const now = nowIso(ctx);
+
+      if (!id) {
+        if (!name || !lines?.length) throw new InputError("A new recipe needs a name and its ingredients (lines like \"200 g rice\").");
+        const rid = manualRecipeId(name);
+        if (ledger.recipes.has(rid)) throw new InputError(`A recipe named ${JSON.stringify(name)} exists (${rid}); pass its id to change it.`);
+        const src: RecipeSource = { id: rid, name, origin: "manual", notion_ref: "", lines, servings_hint: servings ?? null };
+        const c = await withReach(ctx, (_r, nutrition) =>
+          computeRecipe(nutrition, src, { overrides: new Map(), now, existing: undefined }),
+        );
+        const recipe = servings !== undefined ? reviseRecipe(c.recipe, c.ingredients, { servings }, now) : c.recipe;
+        await s.appendRecipes([recipe], c.ingredients);
+        return { created: true, ...recipeView(ctx, ledger, rid) };
+      }
+
+      const current = recipeOrThrow(ledger, id);
+      const rows = ledger.ingredientsOf(id);
+      if (lines && current.origin === "journal") {
+        throw new InputError("A journal recipe's ingredients come from the journal: edit them there and sync, or override a line.");
+      }
+      const recompute = overrides.length > 0 || lines !== undefined;
+      if (!recompute) {
+        if (servings === undefined && archived === undefined && name === undefined) {
+          throw new InputError("Nothing to change: pass servings, name, archived, overrides or (for a manual recipe) ingredients.");
+        }
+        const next = reviseRecipe(current, rows, { servings, archived, name }, now);
+        await s.appendRecipes([next], []);
+        return { created: false, ...recipeView(ctx, ledger, id) };
+      }
+
+      const map = overridesOf(rows);
+      const known = new Set(rows.map((r) => normalise(r.line)));
+      for (const [i, o] of overrides.entries()) {
+        const key = normalise(o.line);
+        if (!known.has(key) && !lines) throw new InputError(`overrides[${i}].line matches no ingredient line of this recipe; get_recipe lists them.`);
+        if (o.clear) {
+          map.delete(key);
+          continue;
+        }
+        const prev = map.get(key);
+        map.set(key, {
+          override: o.override ? { ...(prev?.override ?? {}), ...o.override } : prev?.override ?? null,
+          excluded: o.excluded ?? prev?.excluded ?? false,
+        });
+      }
+      const src: RecipeSource = {
+        id,
+        name: name ?? current.name,
+        origin: current.origin,
+        notion_ref: current.notion_ref,
+        lines: lines ?? rows.map((r) => r.line),
+        servings_hint: null,
+      };
+      const c = await withReach(ctx, (_r, nutrition) => computeRecipe(nutrition, src, { existing: current, overrides: map, now }));
+      // A recompute from the stored lines keeps the hash the journal last had, so the next sync does not redo it.
+      const recipe = reviseRecipe(
+        { ...c.recipe, content_hash: lines ? c.recipe.content_hash : current.content_hash, synced_at: current.synced_at },
+        c.ingredients,
+        { ...(servings !== undefined ? { servings } : {}), ...(archived !== undefined ? { archived } : {}) },
+        now,
+      );
+      await s.appendRecipes([recipe], c.ingredients);
+      return { created: false, ...recipeView(ctx, ledger, id) };
+    });
+  },
+};
+
 export const TOOLS: ToolDefinition[] = [
   getDay,
   getLog,
@@ -1008,6 +1299,9 @@ export const TOOLS: ToolDefinition[] = [
   setGoal,
   searchFoodDatabase,
   estimateFood,
+  getRecipe,
+  syncRecipes,
+  saveRecipe,
 ];
 export const TOOL_NAMES = TOOLS.map((t) => t.name);
 

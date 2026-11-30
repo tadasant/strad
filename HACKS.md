@@ -9061,6 +9061,22 @@ interface if the sheet turns out too slow.
   asked to append is refused if its id, `ref_id` or `source` names FatSecret.
   What no code can stop is a person reading a FatSecret number and typing it
   into Quick add, which the app invites; that is their entry, under `manual`.
+- **Recipes are parsed from a journal this server has never read.** The
+  Cooking Journal is a Notion page fetched through a third grant (`notion-fetch`,
+  the page id pinned), and nothing here had access to Notion when the parser
+  was written. `servers/diet-tracker/shared/test/fixtures/cooking-journal.notion-fetch.json`
+  is REPRESENTATIVE: Notion's documented notion-flavored Markdown (`<details>`
+  toggles, `{toggle="true"}` headings, tab-indented children) with invented
+  recipes. The parser takes both toggle shapes, and its rules for names, people
+  prefixes and the "Ingredients" line are guesses at the journal's habits. The
+  first real sync is the test. If the real page nests its recipes deeper,
+  truncates a long page, or has no "Ingredients" lines, the sync reports every
+  toggle as skipped and computes nothing, so a wrong guess shows up as zero
+  recipes rather than wrong numbers. That Notion grant is also held by the whole
+  `bundle` component, read-only on the one pinned page.
+- **The last sync time is not stored.** A sync with no change writes nothing,
+  so "Synced 17:40" is the app's own clock for this page load, and
+  `sync_recipes` reports `synced_at` without keeping it.
 - **The app has met only the dev harness.** `ui://diet-tracker/app` is built to
   the console's bridge, frame CSP and `x-strad/` extensions, and
   `servers/diet-tracker/dev/harness.mjs` copies them, but the console itself has
