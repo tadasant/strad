@@ -52,6 +52,29 @@ describe("parseJournal", () => {
     expect(recipeName("Soup: the green one")).toBe("Soup: the green one");
   });
 
+  it("keeps names a looser rule would eat: words that start like months, and names joined by 'and'", () => {
+    expect(recipeName("Octopus 2 ways")).toBe("Octopus 2 ways");
+    expect(recipeName("Marinara 3 ways")).toBe("Marinara 3 ways");
+    expect(recipeName("Sandwich: club sandwich")).toBe("Sandwich: club sandwich");
+    expect(recipeName("Brandade - salt cod")).toBe("Brandade - salt cod");
+    expect(recipeName("Rice and Beans: weeknight version")).toBe("Rice and Beans: weeknight version");
+    // A prefix of names with no "me"/"us" stays: a wrong name is cheaper than a lost one.
+    expect(recipeName("Sam & Alex: Tacos")).toBe("Sam & Alex: Tacos");
+    expect(recipeName("me and Alex - Tacos")).toBe("Tacos");
+    expect(recipeName("October 3, 2026 — Tacos")).toBe("Tacos");
+  });
+
+  it("ends the ingredients where numbered steps start, and reads past a bold sub-heading", () => {
+    const page = (body: string) => parseJournal(`<details>\n<summary>Stew</summary>\n${body}\n</details>`).recipes[0];
+    const steps = page("\tIngredients\n\t- 1 cup lentils\n\t- 2 carrots\n\t1. Simmer everything.\n\t2. Makes 2 cups of broth.");
+    expect(steps.lines).toEqual(["1 cup lentils", "2 carrots"]);
+    expect(steps.servings).toBeNull();
+    const sub = page("\tIngredients:\n\t- 1 cup lentils\n\t**For the sauce:**\n\t- 2 tbsp butter\n\tSteps");
+    expect(sub.lines).toEqual(["1 cup lentils", "2 tbsp butter"]);
+    // A numbered ingredient list is fine on its own.
+    expect(page("\tIngredients\n\t1. 1 cup lentils\n\t2. 2 carrots").lines).toEqual(["1 cup lentils", "2 carrots"]);
+  });
+
   it("accepts the page text bare, not only wrapped in JSON", () => {
     expect(parseJournal(fetchText(FIXTURE)).recipes).toHaveLength(3);
   });
@@ -75,9 +98,29 @@ describe("parseLine", () => {
     expect(parseLine(line)).toEqual({ quantity, unit, name, flags: [] });
   });
 
+  it.each([
+    ["2 Tbsp olive oil", 2, "tbsp", "olive oil"],
+    ["1 TBSP honey", 1, "tbsp", "honey"],
+    ["1 T sugar", 1, "tbsp", "sugar"],
+    ["1 t salt", 1, "tsp", "salt"],
+    ["1 lb. ground beef", 1, "lb", "ground beef"],
+    ["1 tbsp. sugar", 1, "tbsp", "sugar"],
+    ["2 cups (480 ml) stock", 2, "cup", "stock"],
+    ["4 tortillas, for serving", 4, "serving", "tortillas"],
+    ["1 large onion, for garnish", 1, "large", "onion"],
+  ])("%s", (line, quantity, unit, name) => {
+    expect(parseLine(line)).toEqual({ quantity, unit, name, flags: [] });
+  });
+
+  it("never sends nutrition-facts an amount it would refuse", () => {
+    expect(parseLine("1/0 cup flour")).toMatchObject({ quantity: null, flags: ["no_quantity"] });
+    expect(parseLine(`1 cup ${"x".repeat(300)}`).name).toHaveLength(200);
+  });
+
   it("flags a line it cannot measure, and one that is to taste", () => {
     expect(parseLine("A handful of cilantro").flags).toEqual(["no_quantity"]);
     expect(parseLine("Black pepper to taste")).toMatchObject({ quantity: null, name: "Black pepper", flags: ["to_taste"] });
     expect(parseLine("a pinch of salt").flags).toEqual(["to_taste"]);
+    expect(parseLine("olive oil for frying").flags).toEqual(["to_taste"]);
   });
 });

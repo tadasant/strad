@@ -87,18 +87,25 @@ export function contentHash(lines: readonly string[]): string {
   return hash(lines.map(normalise).join("\n"));
 }
 
-const MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec";
+/** Whole month names and their abbreviations, and nothing longer: "Octopus 2 ways" is not October. */
+const MONTHS =
+  "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 const DATE_PREFIX = new RegExp(
-  `^\\s*(?:\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|(?:${MONTHS})[a-z]*\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?)\\s*[-–—:|·]?\\s*`,
+  `^\\s*(?:\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|(?:${MONTHS})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?\\b(?:,?\\s+\\d{4})?)\\s*[-–—:|·]?\\s*`,
   "i",
 );
 /**
- * "Sam & me:", "w/ Alex -", "Sam and Alex —": PEOPLE, so either "w/" or two
- * or three words joined by &, and, + or a comma, before a colon or a dash. A
- * single word before a colon ("Soup: the green one") is part of the name.
+ * "Sam & me:", "me and Alex -", "w/ Alex —": PEOPLE. Stripped only when it
+ * says so — "w/", or a "me"/"us" among names joined by &, and, + or a comma
+ * — because a guess any looser eats real names ("Rice and Beans: weeknight
+ * version", "Sandwich: club"). "Sam & Alex: Tacos" keeps its prefix; a wrong
+ * name is cheaper than a lost one.
  */
-const PEOPLE_PREFIX =
-  /^\s*(?:w\/\s*[A-Za-z][\w'’]*(?:\s*(?:&|and|,|\+)\s*[A-Za-z][\w'’]*){0,2}|[A-Z][\w'’]*(?:\s*(?:&|and|,|\+)\s*[A-Za-z][\w'’]*){1,2})\s*[:\-–—]\s+/;
+const NAME = "[A-Z][a-z'’]+|me|us";
+const JOIN = "\\s*,\\s*|\\s+(?:&|and|\\+)\\s+";
+const PEOPLE_PREFIX = new RegExp(
+  `^\\s*(?:w\\/\\s*(?:${NAME})(?:(?:${JOIN})(?:${NAME})){0,2}|(?=[^:\\-–—]*\\b(?:me|us)\\b)(?:${NAME})(?:(?:${JOIN})(?:${NAME})){1,2})\\s*[:\\-–—]\\s+`,
+);
 
 export function recipeName(title: string): string {
   let s = title.replace(/\{[^}]*\}\s*$/, "").replace(/[*_`]/g, "").trim();
@@ -109,7 +116,8 @@ export function recipeName(title: string): string {
   return s.trim();
 }
 
-const SERVINGS = /\b(?:serves|recipe\s+for|feeds|makes)\s+(\d{1,2})\b|\b(\d{1,2})\s+(?:servings|portions)\b/i;
+/** "Serves 4", "Recipe for 6", "feeds 8", "makes 8 servings" — never a bare "makes 2 cups". */
+const SERVINGS = /\b(?:serves|recipe\s+for|feeds)\s+(\d{1,2})\b|\b(\d{1,2})\s+(?:servings|portions)\b/i;
 
 interface Line {
   depth: number;
@@ -128,6 +136,7 @@ function lines(block: string): Line[] {
 }
 
 const LIST_ITEM = /^(?:[-*+•]|\d+[.)]|\[[ x]\])\s+(?:\[[ x]\]\s+)?/i;
+const NUMBERED = /^\d+[.)]\s+/;
 /** "Ingredients", "**Ingredients:**", "### Ingredients" — once heading marks and emphasis are stripped. */
 const INGREDIENTS_HEAD = /^ingredients?\s*:?$/i;
 
@@ -139,33 +148,43 @@ function readRecipe(title: string, body: Line[]): JournalRecipe | null {
   let servings: number | null = null;
   let inIngredients = false;
   let listDepth = -1;
+  /** Whether the list is numbered: a switch from bullets to numbers is the steps starting. */
+  let numbered: boolean | null = null;
   const sm = SERVINGS.exec(title);
   if (sm) servings = Number(sm[1] ?? sm[2]);
   for (const l of body) {
     const text = l.text.replace(/<\/?[a-z][^>]*>/gi, "").trim();
+    const plain = text.replace(/^#{1,6}\s*/, "").replace(/[*_]/g, "").trim();
+    if (INGREDIENTS_HEAD.test(plain)) {
+      inIngredients = true;
+      listDepth = -1;
+      numbered = null;
+      continue;
+    }
+    if (inIngredients && LIST_ITEM.test(text)) {
+      if (listDepth < 0) listDepth = l.depth;
+      const isNumbered = NUMBERED.test(text);
+      if (l.depth < listDepth || (l.depth === listDepth && numbered !== null && isNumbered !== numbered)) {
+        inIngredients = false;
+      } else {
+        if (l.depth === listDepth) numbered ??= isNumbered;
+        const item = text.replace(LIST_ITEM, "").replace(/[*_`]/g, "").trim();
+        // A sub-heading inside the list ("For the sauce:") is not an ingredient.
+        if (item && !/:\s*$/.test(item)) out.push(item);
+        continue;
+      }
+    } else if (inIngredients && /:\s*$/.test(plain) && !INGREDIENTS_HEAD.test(plain) && plain.split(/\s+/).length <= 5) {
+      // "**For the sauce:**" between list items: a sub-heading; the list goes on.
+      continue;
+    } else if (inIngredients) {
+      // Any other line that is not a list item ends the ingredients.
+      inIngredients = false;
+    }
+    // Servings are read outside the ingredient list, so "makes 2 cups" in a line never counts.
     if (servings === null) {
       const m = SERVINGS.exec(text);
       if (m) servings = Number(m[1] ?? m[2]);
     }
-    if (INGREDIENTS_HEAD.test(text.replace(/^#{1,6}\s*/, "").replace(/[*_]/g, "").trim())) {
-      inIngredients = true;
-      listDepth = -1;
-      continue;
-    }
-    if (!inIngredients) continue;
-    if (LIST_ITEM.test(text)) {
-      if (listDepth < 0) listDepth = l.depth;
-      if (l.depth < listDepth) {
-        inIngredients = false;
-        continue;
-      }
-      const item = text.replace(LIST_ITEM, "").replace(/[*_`]/g, "").trim();
-      // A sub-heading inside the list ("For the sauce:") is not an ingredient.
-      if (item && !/:\s*$/.test(item)) out.push(item);
-      continue;
-    }
-    // The first line that is not a list item ends the ingredients.
-    inIngredients = false;
   }
   if (out.length === 0) return null;
   return { id: recipeId(name), name, title, lines: out, servings, content_hash: contentHash(out) };
@@ -255,8 +274,11 @@ const UNITS: Array<[RegExp, string]> = [
   [/^(?:ml|milliliter|milliliters|millilitre|millilitres)$/i, "ml"],
   [/^(?:l|liter|liters|litre|litres)$/i, "l"],
   [/^(?:c|cup|cups)$/i, "cup"],
-  [/^(?:tbsp|tbs|tbl|tablespoon|tablespoons|T)$/, "tbsp"],
-  [/^(?:tsp|teaspoon|teaspoons|t)$/, "tsp"],
+  // "T" and "t" are the only case-sensitive ones: tablespoon and teaspoon.
+  [/^(?:tbsp|tbs|tbl|tablespoon|tablespoons)$/i, "tbsp"],
+  [/^T$/, "tbsp"],
+  [/^(?:tsp|teaspoon|teaspoons)$/i, "tsp"],
+  [/^t$/, "tsp"],
   [/^(?:clove|cloves)$/i, "clove"],
   [/^(?:slice|slices)$/i, "slice"],
   [/^(?:can|cans|tin|tins)$/i, "can"],
@@ -290,23 +312,35 @@ function amount(s: string): number | null {
 
 const AMOUNT = "(\\d+\\s+\\d+/\\d+|\\d+/\\d+|\\d+(?:\\.\\d+)?\\s*[-–]\\s*\\d+(?:\\.\\d+)?|\\d*\\s*[½⅓⅔¼¾⅛⅜⅝⅞]|\\d+(?:\\.\\d+)?)";
 
+/** The longest name nutrition-facts takes for a component. */
+const MAX_NAME = 200;
+
 export function parseLine(line: string): ParsedLine {
-  let s = line.replace(/\([^)]*\)/g, (m) => (/\d\s*(?:oz|g|ml)\b/i.test(m) ? m : " ")).replace(/\s+/g, " ").trim();
-  // "Salt to taste", "a pinch of pepper", "olive oil for frying"
-  if (/\b(?:to taste|as needed|for (?:frying|serving|garnish)|pinch|dash|splash)\b/i.test(s) && !new RegExp(`^${AMOUNT}\\s*(?:g|kg|oz|lb|ml|cup|cups|tbsp|tsp)\\b`, "i").test(s)) {
+  let s = line.replace(/\s+/g, " ").trim();
+  const leads = new RegExp(`^${AMOUNT}`).test(s);
+  // "olive oil for frying", "4 tortillas, for serving": the use is not the food.
+  s = s.replace(/,?\s*\bfor (?:frying|serving|garnish)\b/gi, "").trim();
+  // "Salt to taste", "a pinch of pepper": nothing to measure. A line that
+  // starts with an amount is measured, whatever else it says.
+  if (!leads && /\b(?:to taste|as needed|pinch|dash|splash)\b/i.test(s)) {
     return { quantity: null, unit: "", name: cleanName(s.replace(/\b(?:to taste|as needed)\b/gi, "")), flags: ["to_taste"] };
   }
   const m = new RegExp(`^${AMOUNT}\\s*(.*)$`).exec(s);
-  if (!m) return { quantity: null, unit: "", name: cleanName(s), flags: ["no_quantity"] };
+  if (!m) {
+    const flags = /\b(?:pinch|dash|splash|for frying|for serving)\b/i.test(line) ? ["to_taste"] : ["no_quantity"];
+    return { quantity: null, unit: "", name: cleanName(s.replace(/\([^)]*\)/g, " ")), flags };
+  }
   let quantity = amount(m[1]);
   let rest = m[2].trim();
   // "1 (14 oz) can tomatoes": the can's weight is the amount.
   const can = /^\((\d+(?:\.\d+)?)\s*(oz|g|ml)\)\s*(?:can|cans|tin|tins|jar|jars|package|packages|pkg)?\s*(.*)$/i.exec(rest);
   if (can && quantity !== null) {
-    return { quantity: quantity * Number(can[1]), unit: can[2].toLowerCase(), name: cleanName(can[3]), flags: [] };
+    return finish(quantity * Number(can[1]), can[2].toLowerCase(), can[3]);
   }
-  // "200g pasta" splits as "200" + "g pasta"
-  const word = /^([A-Za-z]+)\.?\b\s*(?:of\s+)?(.*)$/.exec(rest);
+  // Any other parenthesis — "2 cups (480 ml) stock", "(optional)" — is not the food.
+  rest = rest.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+  // "200g pasta" splits as "200" + "g pasta"; "1 lb. beef" keeps its dot out of the name.
+  const word = /^([A-Za-z]+)\.?(?=\s|$)\s*(?:of\s+)?(.*)$/.exec(rest);
   let unit = "serving";
   if (word) {
     const hit = UNITS.find(([re]) => re.test(word[1]));
@@ -317,8 +351,13 @@ export function parseLine(line: string): ParsedLine {
   }
   if (unit === "kg") { unit = "g"; quantity = quantity === null ? null : quantity * 1000; }
   if (unit === "l") { unit = "ml"; quantity = quantity === null ? null : quantity * 1000; }
-  const name = cleanName(rest);
-  if (quantity === null || !(quantity > 0)) return { quantity: null, unit: "", name, flags: ["no_quantity"] };
+  return finish(quantity, unit, rest);
+}
+
+function finish(quantity: number | null, unit: string, rest: string): ParsedLine {
+  const name = cleanName(rest).slice(0, MAX_NAME);
+  // "1/0 cup" is Infinity: no amount, not an error at nutrition-facts.
+  if (quantity === null || !Number.isFinite(quantity) || !(quantity > 0)) return { quantity: null, unit: "", name, flags: ["no_quantity"] };
   return { quantity: Math.round(quantity * 1000) / 1000, unit, name, flags: [] };
 }
 

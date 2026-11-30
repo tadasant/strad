@@ -271,10 +271,19 @@ function buildRecipe(
   };
 }
 
-/** A new recipe row for a change that needs no lookup: servings, a name, archived. */
-export function reviseRecipe(r: Recipe, rows: readonly RecipeIngredient[], patch: { servings?: number; archived?: boolean; name?: string }, now: string): Recipe {
+/**
+ * A new recipe row for a change that needs no lookup: servings, a name,
+ * archived. Servings a person gives confirm them; servings the journal
+ * changed (`confirm: false`) do not.
+ */
+export function reviseRecipe(
+  r: Recipe,
+  rows: readonly RecipeIngredient[],
+  patch: { servings?: number; archived?: boolean; name?: string; confirm?: boolean },
+  now: string,
+): Recipe {
   const servings = patch.servings ?? r.servings ?? DEFAULT_SERVINGS;
-  const confirmed = patch.servings !== undefined ? true : r.servings_confirmed;
+  const confirmed = patch.servings !== undefined ? (patch.confirm ?? true) || r.servings_confirmed : r.servings_confirmed;
   const per = perServing(r.totals, servings);
   return {
     ...r,
@@ -297,8 +306,12 @@ export interface SyncPlan {
   /** Journal recipes whose lines differ from what was last computed (or never computed). */
   pending: JournalRecipe[];
   unchanged: JournalRecipe[];
+  /** Unchanged recipes whose servings the journal changed while no person had confirmed them. */
+  reserve: JournalRecipe[];
   /** Journal recipes in the library that the journal no longer has. */
   missing: Recipe[];
+  /** `recompute` ids no journal recipe has (a manual recipe, a typo). */
+  unknownIds: string[];
 }
 
 export function planSync(ledger: Ledger, journalText: string, recompute: { partial: boolean; ids: Set<string> }): SyncPlan {
@@ -313,7 +326,11 @@ export function planSync(ledger: Ledger, journalText: string, recompute: { parti
   }
   const inJournal = new Set(parsed.recipes.map((r) => r.id));
   const missing = [...ledger.recipes.values()].filter((r) => r.origin === "journal" && !r.archived && !inJournal.has(r.id));
-  return { parsed, pending, unchanged, missing };
+  const reserve = unchanged.filter((r) => {
+    const have = ledger.recipes.get(r.id)!;
+    return !have.servings_confirmed && r.servings !== null && r.servings !== have.servings;
+  });
+  return { parsed, pending, unchanged, reserve, missing, unknownIds: [...recompute.ids].filter((id) => !inJournal.has(id)) };
 }
 
 export function journalSource(r: JournalRecipe, pageId: string): RecipeSource {

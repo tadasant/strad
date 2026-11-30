@@ -106,15 +106,20 @@ page id pinned, and parses it by rule (`servers/diet-tracker/shared/src/journal.
 
 - **A recipe is a top-level toggle**, a `<details>` block or a toggle heading.
   Its name is the toggle's title with a leading date ("2026-10-12", "Nov 2",
-  "11/20/26") and a leading people prefix stripped. The people rule is a guess:
-  names joined by `&`, `and`, `+` or a comma, or `w/`, before a colon or a dash.
-  A single word before a colon stays part of the name. A toggle with no
-  ingredient list is skipped and reported.
+  "11/20/26") and a leading people prefix stripped. The people rule is narrow
+  on purpose: `w/ Alex -`, or names joined by `&`, `and`, `+` or a comma that
+  include "me" or "us" ("Sam & me:"). "Sam & Alex: Tacos" keeps its prefix, and
+  "Rice and Beans: weeknight version" stays whole. A toggle with no ingredient
+  list is skipped and reported.
 - **Its ingredients** are the list after a line reading "Ingredients" (bold, a
-  heading, a colon or not), sub-lists included, up to the first line that is
-  not a list item.
-- **Servings** come from "Serves 6", "Recipe for 4" or "8 servings", else 4.
-  The recipe stays `needs_review` until a person confirms them once.
+  heading, a colon or not), sub-lists included. A short line ending in a colon
+  between items ("**For the sauce:**") is a sub-heading and the list goes on.
+  The list ends at the first other line, or where bullets give way to numbered
+  steps.
+- **Servings** come from "Serves 6", "Recipe for 4", "feeds 8" or "8 servings"
+  outside the ingredient list, else 4. The recipe stays `needs_review` until a
+  person confirms them once. While it is unconfirmed, a servings change in the
+  journal is taken on the next sync with no lookup.
 - **Its id is a hash of its name.** Renaming a recipe in the journal makes a new
   one; the old one stays in the library, and the sync reports it under
   `not_in_journal` until it is archived.
@@ -123,14 +128,17 @@ page id pinned, and parses it by rule (`servers/diet-tracker/shared/src/journal.
 ingredient lines as last computed. A recipe whose lines hash the same costs
 nothing, so a sync with no change to any ingredient list is the one fetch, and
 an edit to the steps or notes computes nothing. A changed line recomputes that
-recipe only. At most five recipes compute per call.
+recipe only. At most five recipes compute per call. A recipe nutrition-facts
+refuses is reported under `failed` and skipped, so the others still compute,
+and the next sync tries it again.
 
 **Computing a recipe** is one `estimate_components` call (25 lines per call) with
 every line that can be measured, `kind: "ingredient"`. Each line takes its best
 **USDA** candidate. MenuStat is a chain's menu, not an ingredient, and
 FatSecret's values cannot be kept. Lines are parsed by rule ("1 (14 oz) can
 crushed tomatoes" is 14 oz; "1 1/2 tbsp", "½ cup", "2-3 carrots" and "1 kg" all
-read).
+read, and so do "2 Tbsp", "1 lb." and "2 cups (480 ml) stock". "4 tortillas,
+for serving" is four tortillas.)
 
 - A line nutrition-facts has no USDA match for, or a line with no amount ("a
   handful of cilantro"), is flagged **`unresolved`**, counts as zero, and makes
@@ -147,8 +155,13 @@ no longer applies. An override recomputes that recipe from its stored lines, one
 call, without fetching the journal. A servings change makes no call at all.
 
 Logging a recipe portion reads the per-serving macros from the library, so it
-calls nothing. Good Eggs products are not used yet: Good Eggs publishes
-nutrition only for its own kitchen's products.
+calls nothing. Good Eggs products are not used: Good Eggs publishes nutrition
+only for its own kitchen's products.
+
+**FatSecret's budget.** nutrition-facts' `estimate_components` always asks
+FatSecret too, and this server throws FatSecret's answer away. A first sync of a
+large journal spends that shared daily budget: roughly two FatSecret calls per
+ingredient line, cached for 23 hours.
 
 ### Suggestions
 
@@ -414,7 +427,10 @@ See [limitations](/limitations/) #177:
   FatSecret's shared daily budget: a search only when FatSecret is asked for,
   an estimate always, since nutrition-facts' estimate tools cannot leave it out;
 - the journal parser has met only a representative fixture of `notion-fetch`'s
-  output, not the real Cooking Journal; the first real sync is its test;
+  output, not the real Cooking Journal; the first real sync is its test, and a
+  line it reads wrong gives a wrong amount, so check a recipe's lines once;
+- every recipe compute spends FatSecret's shared daily budget, for answers it
+  discards;
 - the Notion grant is held by the whole `bundle` as well, read-only on one
   pinned page;
 - the app has met only the dev harness, not the console.

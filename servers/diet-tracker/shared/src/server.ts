@@ -72,7 +72,6 @@ export function createMCPServer(options: CreateMCPServerOptions) {
     nutritionSlug: () => nutritionSlug(env),
     notionSlug: () => notionSlug(env),
     journalPageId: () => journalPageId(env),
-    lastRecipeSync: { at: null },
   };
 
   const call = async (name: string, args: Record<string, unknown>) => {

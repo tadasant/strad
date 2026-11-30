@@ -5416,9 +5416,13 @@ its own. It is the first flow-through source on the public bundle image.
   FatSecret row and types into Quick add is theirs, saved as `manual`.
 - **The recipe parser has met only a representative journal.** Nothing had
   Notion access when it was written, so it is built to Notion's documented
-  page format with invented recipes. A wrong guess about the real page shows up
-  as recipes skipped, not as wrong numbers. The Notion grant, read-only on one
-  pinned page, is held by the whole bundle too.
+  page format with invented recipes. A page laid out differently skips
+  recipes; a line written differently can get a wrong amount, with no flag, so
+  check each recipe's lines once. The Notion grant, read-only on one pinned
+  page, is held by the whole bundle too.
+- **Recipes spend FatSecret's daily budget.** nutrition-facts' estimates
+  always ask FatSecret, roughly two calls per ingredient line, and the diary
+  discards those answers.
 - **The app has met only the dev harness.** It is built to the console's bridge
   and frame policy, and a harness that copies them, but has not been opened on
   the console itself.

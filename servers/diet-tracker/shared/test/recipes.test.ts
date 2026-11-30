@@ -179,6 +179,51 @@ describe("sync_recipes", () => {
     expect((await call("search_library", { kind: "recipe" })).items).toHaveLength(4);
   });
 
+  it("refuses a recompute it does not understand, and reports ids the journal does not have", async () => {
+    const { call } = await memory();
+    expect((await call("sync_recipes", { recompute: "all" })).error).toMatch(/must be "partial" or an array/);
+    expect((await call("sync_recipes", { recompute: [1] })).error).toMatch(/must be strings/);
+    expect((await call("sync_recipes", { recompute: ["rcp_nope"] })).unknown_ids).toEqual(["rcp_nope"]);
+  });
+
+  it("one recipe that fails is reported and skipped, and the rest still compute", async () => {
+    const world = fakeWorld();
+    const calls = world.factory;
+    // nutrition-facts refuses the carbonara's call (it is the first estimate).
+    let n = 0;
+    const failing = () => {
+      const c = calls();
+      return {
+        ...c,
+        callTool: async (name: string, args: Record<string, unknown>) =>
+          name.endsWith("estimate_components") && n++ === 0
+            ? { content: [{ type: "text", text: "`components.0.name`: String must contain at most 200 character(s)" }], isError: true }
+            : c.callTool(name, args),
+      };
+    };
+    const c2 = await connect({ version: "t", env: ENV, store: new MemoryStore(), reach: failing, now: clock });
+    const s = await c2("sync_recipes");
+    expect(s.failed).toEqual([{ id: expect.any(String), name: "Farro Carbonara", error: expect.stringMatching(/^The food database said: .*200 character/) }]);
+    expect(s.computed.map((r: any) => r.name)).toEqual(["Chicken Tikka Masala", "Lemon Lentil Soup"]);
+    expect(s.remaining).toBe(0);
+    // The next sync tries it again.
+    const again = await c2("sync_recipes");
+    expect(again.computed.map((r: any) => r.name)).toEqual(["Farro Carbonara"]);
+  });
+
+  it("a servings change in the journal updates an unconfirmed recipe with no lookup", async () => {
+    const { call, world } = await memory();
+    await call("sync_recipes");
+    world.journal.text = FIXTURE.replace("Serves 6", "Serves 8");
+    world.calls.length = 0;
+    const s = await call("sync_recipes");
+    expect(s.computed).toEqual([]);
+    expect(s.servings_updated).toEqual([{ id: expect.any(String), name: "Chicken Tikka Masala", servings: 8 }]);
+    expect(world.calls.map((c) => c.name)).toEqual(["notion-t3s-marketing__notion-fetch"]);
+    const r = await call("get_recipe", { id: s.servings_updated[0].id });
+    expect(r.recipe).toMatchObject({ servings: 8, servings_confirmed: false, status: "partial" });
+  });
+
   it("says what is missing when the journal is not configured, and which grant failed", async () => {
     const world = fakeWorld();
     const unconfigured = await connect({ version: "t", env: { DIET_TRACKER_STORE: "memory" }, store: new MemoryStore(), reach: world.factory });
@@ -244,6 +289,22 @@ describe("save_recipe overrides", () => {
     expect(byName(s, "Lemon Lentil Soup")).toMatchObject({ servings: 3, servings_confirmed: true });
   });
 
+  it("a new fix replaces the kind it competes with, and brings an excluded line back", async () => {
+    const { call, soup } = await synced();
+    const line = "2 tbsp olive oil";
+    const at = (r: any) => r.ingredients.find((i: any) => i.line === line);
+    let r = await call("save_recipe", { id: soup.id, overrides: [{ line, macros: { protein_g: 0, carbs_g: 0, fat_g: 28 } }] });
+    expect(at(r)).toMatchObject({ override: { macros: { fat_g: 28 } }, macros: { fat_g: 28 } });
+    // Grams after macros: the macros go, so the grams take effect.
+    r = await call("save_recipe", { id: soup.id, overrides: [{ line, grams: 20 }] });
+    expect(at(r).override).toEqual({ grams: 20 });
+    expect(at(r).grams).toBe(20);
+    // Excluded, then a grams fix: back in.
+    await call("save_recipe", { id: soup.id, overrides: [{ line, excluded: true }] });
+    r = await call("save_recipe", { id: soup.id, overrides: [{ line, grams: 30 }] });
+    expect(at(r)).toMatchObject({ excluded: false, grams: 30 });
+  });
+
   it("clear drops an override; a line that is not in the recipe, and a FatSecret match, are refused", async () => {
     const { call, soup } = await synced();
     await call("save_recipe", { id: soup.id, overrides: [{ line: "2 tbsp olive oil", grams: 20 }] });
@@ -267,6 +328,7 @@ describe("save_recipe overrides", () => {
     const r = await call("save_recipe", { name: "Overnight oats", ingredients: ["80 g oats", "200 ml milk", "1 tbsp chia seeds"], servings: 2 });
     expect(r).toMatchObject({ created: true, recipe: { origin: "manual", servings: 2, servings_confirmed: true, status: "ok", ingredient_count: 3 }, journal_url: null });
     expect((await call("save_recipe", { name: "Overnight oats", ingredients: ["1 g x"] })).error).toMatch(/exists/);
+    expect((await call("save_recipe", { id: r.recipe.id, ingredients: [] })).error).toMatch(/at least one line/);
     world.calls.length = 0;
     const s = await call("sync_recipes");
     expect(s.not_in_journal).toBeUndefined();

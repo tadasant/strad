@@ -413,6 +413,8 @@
     commitDraft();
     if (!(route.sheet && route.sheet.type === "goal")) { state.goalEdit = null; state.goalError = ""; }
     if (!(route.sheet && route.sheet.type === "add")) state.addKeep = false;
+    // Leaving a recipe forgets it: reopening reads it again, after a failed load too.
+    if (!(route.sheet && route.sheet.type === "recipe")) recipes.id = null;
     state.route = route;
     if (route.tab === "today") ensureDay(viewDate());
     const h = P.buildRoute(route);
@@ -627,22 +629,29 @@
     await loadDay(today(), { library: true });
   }
 
+  // Every await below checks the sheet is still on the recipe it started with:
+  // an answer for a recipe the person has left is dropped.
+  const onRecipe = (id) => state.route.sheet && state.route.sheet.type === "recipe" && recipes.id === id;
   async function loadRecipe(id) {
     Object.assign(recipes, { open: null, loading: true, error: "", line: null, match: null, servings: null });
     renderSheet();
-    try { recipes.open = await callTool("get_recipe", { id }); }
-    catch (e) { recipes.error = e.message; }
-    recipes.loading = false;
-    renderSheet();
+    let open = null, error = "";
+    try { open = await callTool("get_recipe", { id }); } catch (e) { error = e.message; }
+    if (recipes.id !== id) return;
+    Object.assign(recipes, { open, error, loading: false });
+    if (onRecipe(id)) renderSheet();
   }
   async function saveRecipe(args, keepLine) {
     const open = recipes.open;
     if (!open || recipes.busy) return;
+    const id = open.recipe.id;
     recipes.busy = true;
     recipes.error = "";
     renderSheet();
     try {
-      const r = await callTool("save_recipe", { id: open.recipe.id, ...args });
+      const r = await callTool("save_recipe", { id, ...args });
+      // The write landed either way; the library is re-read below. Only the sheet's view is dropped.
+      if (recipes.id !== id) { recipes.busy = false; state.libraryLoaded = false; ensureLibrary(); return; }
       recipes.open = r;
       recipes.servings = null;
       if (!keepLine) recipes.line = null;
@@ -654,20 +663,20 @@
     renderSheet();
   }
   async function matchLine(i) {
-    recipes.match = { idx: i.idx, loading: true, hits: [], error: "" };
+    const m = (recipes.match = { idx: i.idx, loading: true, hits: [], error: "" });
     renderSheet();
     try {
       const r = await callTool("search_food_database", { query: i.name || i.line });
-      recipes.match.hits = (r.results || []).filter((h) => h.source === "usda").slice(0, 6);
-    } catch (e) { recipes.match.error = e.message; }
-    recipes.match.loading = false;
-    renderSheet();
+      m.hits = (r.results || []).filter((h) => h.source === "usda").slice(0, 6);
+    } catch (e) { m.error = e.message; }
+    m.loading = false;
+    if (recipes.match === m) renderSheet();
   }
 
   function renderRecipe() {
     const id = state.route.sheet.id;
     const sheet = $("sheet");
-    // Another recipe (or this one after a sync): start over.
+    // Another recipe, this one after a sync, or this one reopened: start over.
     if (recipes.id !== id) Object.assign(recipes, { id, open: null, loading: false, error: "", line: null, match: null, servings: null });
     if (!recipes.open && !recipes.loading && !recipes.error) { loadRecipe(id); return; }
     // A background render must not rebuild a grams field being typed in.
@@ -687,7 +696,7 @@
       el("div", { class: "stepper" },
         btn("step", "−", () => { recipes.servings = Math.max(1, servings - 1); renderSheet(); }, { "aria-label": "Fewer servings" }),
         el("div", { class: "val", id: "recipe-servings" }, `${servings} serving${servings === 1 ? "" : "s"}`),
-        btn("step", "+", () => { recipes.servings = servings + 1; renderSheet(); }, { "aria-label": "More servings", id: "servings-up" })),
+        btn("step", "+", () => { recipes.servings = Math.min(100, servings + 1); renderSheet(); }, { "aria-label": "More servings", id: "servings-up" })),
       recipes.servings !== null || !r.servings_confirmed
         ? btn("big", recipes.busy ? "Saving…" : r.servings_confirmed ? `Save ${servings} servings` : `Confirm ${servings} servings`, () => saveRecipe({ servings }), { id: "recipe-servings-save", disabled: recipes.busy })
         : null,

@@ -113,8 +113,6 @@ export interface ToolContext {
   /** The Notion slug, and the journal page, the recipe sync reads. */
   notionSlug: () => string;
   journalPageId: () => string;
-  /** When this process last synced the journal; null before the first. Not stored: a sync with no change writes nothing. */
-  lastRecipeSync: { at: string | null };
 }
 
 export interface ToolDefinition {
@@ -1102,9 +1100,16 @@ const syncRecipes: ToolDefinition = {
     const r = args.recompute;
     let partial = false;
     const ids = new Set<string>();
-    if (r === "partial") partial = true;
-    else if (Array.isArray(r)) for (const x of r) if (typeof x === "string") ids.add(x);
-    else if (r !== undefined && r !== null) throw new InputError('recompute must be "partial" or an array of recipe ids.');
+    if (r === "partial") {
+      partial = true;
+    } else if (Array.isArray(r)) {
+      for (const x of r) {
+        if (typeof x !== "string") throw new InputError("recompute's ids must be strings.");
+        ids.add(x);
+      }
+    } else if (r !== undefined && r !== null) {
+      throw new InputError('recompute must be "partial" or an array of recipe ids.');
+    }
     const pageId = ctx.journalPageId();
     return withSession(ctx, async (s) =>
       withReach(ctx, async (reach, nutrition) => {
@@ -1112,25 +1117,43 @@ const syncRecipes: ToolDefinition = {
         const text = await new JournalClient(reach(), ctx.notionSlug(), pageId).fetch();
         const plan = planSync(ledger, text, { partial, ids });
         const now = nowIso(ctx);
-        ctx.lastRecipeSync.at = now;
+        // Servings changed in the journal and not yet confirmed: a new row, no lookup.
+        const reserved = plan.reserve.map((jr) => {
+          const have = ledger.recipes.get(jr.id)!;
+          return reviseRecipe(have, ledger.ingredientsOf(jr.id), { servings: jr.servings!, confirm: false }, now);
+        });
+        if (reserved.length) await s.appendRecipes(reserved, []);
         const computed = [];
-        for (const jr of plan.pending.slice(0, MAX_COMPUTE_PER_CALL)) {
+        const failed = [];
+        // A recipe that fails is reported and skipped, never a wall in front of the rest:
+        // the batch takes the next pending ones up to the limit.
+        for (const jr of plan.pending) {
+          if (computed.length >= MAX_COMPUTE_PER_CALL) break;
           const existing = ledger.recipes.get(jr.id);
-          const c = await computeRecipe(nutrition, journalSource(jr, pageId), {
-            existing,
-            overrides: overridesOf(ledger.ingredientsOf(jr.id)),
-            now,
-          });
-          await s.appendRecipes([c.recipe], c.ingredients);
-          computed.push({ ...recipeOut(c.recipe, c.ingredients), was: existing ? "changed" : "new" });
+          try {
+            const c = await computeRecipe(nutrition, journalSource(jr, pageId), {
+              existing,
+              overrides: overridesOf(ledger.ingredientsOf(jr.id)),
+              now,
+            });
+            await s.appendRecipes([c.recipe], c.ingredients);
+            computed.push({ ...recipeOut(c.recipe, c.ingredients), was: existing ? "changed" : "new" });
+          } catch (e) {
+            if (e instanceof FatSecretWriteError) throw e;
+            failed.push({ id: jr.id, name: jr.name, error: e instanceof Error ? e.message : String(e) });
+          }
         }
+        const attempted = computed.length + failed.length;
         return {
           synced_at: now,
           journal_url: journalUrl(pageId),
           in_journal: plan.parsed.recipes.length,
           unchanged: plan.unchanged.length,
           computed,
-          remaining: Math.max(0, plan.pending.length - computed.length),
+          ...(failed.length ? { failed } : {}),
+          ...(reserved.length ? { servings_updated: reserved.map((x) => ({ id: x.id, name: x.name, servings: x.servings })) } : {}),
+          remaining: Math.max(0, plan.pending.length - attempted),
+          ...(plan.unknownIds.length ? { unknown_ids: plan.unknownIds } : {}),
           ...(plan.parsed.skipped.length ? { skipped: plan.parsed.skipped.map((n) => `${n}: no ingredient list found`) } : {}),
           ...(plan.missing.length ? { not_in_journal: plan.missing.map((x) => ({ id: x.id, name: x.name })) } : {}),
         };
@@ -1219,6 +1242,7 @@ const saveRecipe: ToolDefinition = {
       throw new InputError("ingredients must be an array of lines.");
     }
     const lines = Array.isArray(rawLines) ? (rawLines as string[]).map((l) => l.trim()).filter(Boolean) : undefined;
+    if (lines !== undefined && lines.length === 0) throw new InputError("ingredients must have at least one line.");
 
     return withSession(ctx, async (s) => {
       const ledger = await s.load();
@@ -1262,10 +1286,20 @@ const saveRecipe: ToolDefinition = {
           continue;
         }
         const prev = map.get(key);
-        map.set(key, {
-          override: o.override ? { ...(prev?.override ?? {}), ...o.override } : prev?.override ?? null,
-          excluded: o.excluded ?? prev?.excluded ?? false,
-        });
+        // A new fix REPLACES the kind it competes with: macros outright beat any
+        // lookup, so new grams or a new match drop old macros, and new macros drop
+        // old grams and match. A fix also brings an excluded line back unless it
+        // says otherwise.
+        let override = prev?.override ?? null;
+        if (o.override) {
+          const base = { ...(override ?? {}) };
+          if (o.override.macros) {
+            delete base.grams;
+            delete base.matched_id;
+          } else delete base.macros;
+          override = { ...base, ...o.override };
+        }
+        map.set(key, { override, excluded: o.excluded ?? (o.override ? false : prev?.excluded ?? false) });
       }
       const src: RecipeSource = {
         id,
