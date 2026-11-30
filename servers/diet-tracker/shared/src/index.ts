@@ -18,4 +18,5 @@ export { SheetStore, TTL_MS, columnLetter, quoteTab } from "./sheet.js";
 export * from "./model.js";
 export * from "./diary.js";
 export { InputError, TOOLS, TOOL_NAMES, type ToolContext, type ToolDefinition } from "./tools.js";
+export { APP_LIST_ENTRY, APP_TOOL, APP_URI, MCP_APP_MIME, appHtml, appToolMeta, readApp } from "./resources.js";
 export { buildStore, createMCPServer, type CreateMCPServerOptions } from "./server.js";

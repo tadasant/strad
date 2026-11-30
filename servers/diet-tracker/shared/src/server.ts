@@ -1,13 +1,20 @@
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolRequestSchema,
+  ListResourcesRequestSchema,
+  ListToolsRequestSchema,
+  ReadResourceRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 
 import { ConfigError, loadReachConfig, loadSheetTargets, missingConfig, storeKind, timeZone } from "./config.js";
+import { APP_LIST_ENTRY, readApp } from "./resources.js";
 import { ReachError, HttpReachClient, type ReachFactory } from "./reach.js";
 import { SheetStore } from "./sheet.js";
 import { MemoryStore, type Store } from "./store.js";
 import { InputError, TOOLS, defaultNewId, type ToolContext } from "./tools.js";
 
 /**
- * The mount: seven tools over one diary.
+ * The mount: seven tools over one diary, and the app (`resources.ts`) that
+ * `get_day` names. The mount must declare the `resources` capability.
  *
  * The STORE IS BUILT ON FIRST USE and kept for the life of the process — the
  * sheet store's cache is the point of it. Configuration is read then, not at
@@ -90,8 +97,15 @@ export function createMCPServer(options: CreateMCPServerOptions) {
           description: t.description,
           inputSchema: t.inputSchema,
           annotations: t.annotations,
+          ...(t._meta ? { _meta: t._meta } : {}),
         })),
       }));
+      s.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [APP_LIST_ENTRY] }));
+      s.setRequestHandler(ReadResourceRequestSchema, async (request: { params: { uri: string } }) => {
+        const read = readApp(request.params.uri);
+        if (!read) throw new Error(`Unknown resource: ${request.params.uri}. This server serves ${APP_LIST_ENTRY.uri}.`);
+        return read;
+      });
       s.setRequestHandler(CallToolRequestSchema, async (request: { params: { name: string; arguments?: Record<string, unknown> } }) =>
         call(request.params.name, request.params.arguments ?? {}),
       );

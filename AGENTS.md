@@ -527,7 +527,10 @@ slop behind when you fix a stale fact.
   the first flow-through source in the public bundle, which means every mount
   on `bundle` shares that grant. Every tab is an append-only log: an entry's
   highest `rev` wins and a delete is a tombstone. `DIET_TRACKER_STORE=memory`
-  is staging's store, and is not durable. `HACKS.md` #177.
+  is staging's store, and is not durable. Its MCP App, `ui://diet-tracker/app`
+  (`shared/ui/`, named by `get_day`), is the phone UI at `/apps/diet-tracker`:
+  every write optimistic, carrying a client id so a retry never duplicates.
+  `HACKS.md` #177.
 - `servers/ssh/` — strad's own SSH server: break-glass `ssh_execute` and SFTP
   on ONE host per slug, each a store-served instance at `/_instance/ssh/{slug}`
   reading the private key and a PINNED host key from its own namespace. No

@@ -2294,6 +2294,9 @@ async function loadImageTools(): Promise<Mount[]> {
  * DEGRADED, NOT DROPPED, while the sheet is unconfigured: the tools list and
  * every call names the missing variable.
  *
+ * It serves an MCP App, `ui://diet-tracker/app`, named by `get_day`'s
+ * `_meta.ui.resourceUri` — the console renders it at `/apps/diet-tracker`.
+ *
  * ONE MOUNT, built once: the sheet store's folded cache lives in the factory,
  * and a per-request build would re-read the whole sheet on every call.
  */
@@ -2309,7 +2312,8 @@ async function loadDietTracker(): Promise<Mount> {
     slug: "diet-tracker",
     tree: "diet-tracker",
     serverName: "strad-diet-tracker",
-    capabilities: { tools: {} },
+    // `resources`: the app at ui://diet-tracker/app, which get_day names.
+    capabilities: { tools: {}, resources: {} },
     degraded: missingCredentialsDegraded(created.missing),
     register: (s) => created.registerHandlers(s),
   };

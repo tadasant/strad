@@ -21,8 +21,8 @@ third-party servers. Any of them could read or append to the one pinned
 spreadsheet. See [limitations](/limitations/) #177.
 :::
 
-A UI (an MCP App at `ui://diet-tracker/app`) is planned and not built yet. What
-exists is the tool surface it will sit on.
+It ships its own phone-first [app](#the-app), which a person opens at
+`/apps/diet-tracker` on the console. Agents use the same tools the app does.
 
 ## Tools
 
@@ -31,7 +31,7 @@ in place.
 
 | Tool             | Kind  | What it does                                                                                                                                                  |
 | ---------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_day`        | read  | One day: entries by slot, the goal in force, totals, what is left, the current slot, and per-slot suggestions. `include_library` adds the whole library.     |
+| `get_day`        | read  | One day: entries by slot, the goal in force, totals, what is left, the current slot, and per-slot suggestions. `include_library` adds the whole library. Names the app. |
 | `get_log`        | read  | A range of up to 366 days: each day's totals, the goal in force on **that** day, the delta against it, and within-goal per macro; a summary. One call a week. |
 | `search_library` | read  | The diary's own foods, drinks and recipes, by name or brand, ordered by how often and how recently they are logged, each with the amount last used.           |
 | `log_entries`    | write | Log `items` (a `food_id`, a `recipe_id` or a `quick` set of macros) into one slot, or `copy_from` another day's slot. Idempotent on each item's `id`.        |
@@ -62,6 +62,94 @@ Re-logging one is a `log_entries` call with its `ref_id` as the `food_id` or
 within 10% of that day's goal, and on alcohol when it is at or under the
 ceiling. A day with nothing logged is a gap, `logged: false`, with no delta and
 no verdict, and it is left out of the averages.
+
+## The app
+
+`get_day` carries `_meta.ui.resourceUri: ui://diet-tracker/app`, and the server
+serves that resource: one self-contained HTML document
+(`servers/diet-tracker/shared/ui/app.html`, with `ui/pure.js` inlined). The
+console renders it at `/apps/diet-tracker`, behind its Google sign-in, in a
+sandboxed frame with no network ([Apps in the console](/servers/apps/)). On an
+iPhone, open that page in Safari and add it to the home screen. It is built for
+a 390 px wide phone first.
+
+The page loads nothing from the network, keeps no `localStorage` (its frame has
+an opaque origin), and writes every string from the diary with `textContent`.
+Every read and write is a `tools/call` to this server's own tools, so the app
+can do nothing the tools cannot.
+
+### Screens
+
+- **Today.** Four bars are the headline: protein, carbs and fat against the
+  goal, with what is left, and alcohol as a ceiling that turns amber once over.
+  kcal is one derived number above them. Below are the four slots. The slot for
+  the time of day is open (breakfast before 10:30, lunch to 15:00, dinner
+  17:00–21:30, snack otherwise), and on another day, every slot with entries.
+  An open slot has a **Repeat** chip (that slot from the most recent day in the
+  last week) and up to six **usuals**, from `get_day`'s suggestions, and a
+  **+ Add** chip. `‹ ›`, a swipe, or the arrow keys change the day.
+- **Add sheet.** Opens with the search field focused. Chips: **Recent** (what
+  has been logged before), **Recipes**, **Drinks**, **Quick add**. The library
+  comes once with `get_day`'s `include_library` and is filtered on the phone, in
+  the server's frecency order. Tapping a row logs it at its last amount and keeps
+  the sheet open ("Added 2 · Done"). Tapping its amount pill opens a stepper
+  first. Drinks has the three standard drinks — beer 12 oz 5% (14.0 g alcohol,
+  13 g carbs), wine 5 oz 13% (15.2 g, 4 g), spirit 1.5 oz 40% (14.0 g, 0 g) —
+  saved to the library under fixed ids the first time, so they become usuals like
+  any food, and a custom drink from volume, ABV and carbs. Quick add takes the
+  four grams; given a name, it is saved as a food first. The last row, "Search
+  the nutrition database", says "coming soon".
+- **Edit sheet.** Tap an entry: a stepper (a quarter serving, or 10 g or ml), a
+  switch between servings and weight when the weight is known, the slot, the
+  date, and Delete. Stepper presses are drawn at once and written as one
+  `update_entry` after a short pause or when the sheet closes.
+- **Library.** The goal, then foods, drinks and recipes (read-only for now), and
+  "Reload from sheet". **Goal** shows the four grams; Edit, then Save, sets the
+  goal from today with `set_goal`.
+- **Trends** is a placeholder.
+
+Taps on the common paths: glancing at today, 0; re-logging a usual, 1;
+repeating yesterday's meal, 1; re-logging at a different amount, 3 (the chip,
+the entry, the stepper); a standard drink, 3 (+ Add, Drinks, Beer); the goal,
+Library → Goal → Edit → Save.
+
+### Writes
+
+Every write is optimistic: it is drawn before the server answers. Writes go out
+one at a time, in order, so an undo never overtakes what it undoes.
+
+- A log carries **client-generated ids** for its items, and `log_entries` is
+  idempotent on them, so sending it again never logs twice — including when the
+  first attempt landed and only its answer was lost. Repeat logs its items with
+  new ids rather than `copy_from`, which is not idempotent.
+- An edit sends **absolute values** — an amount, a slot, `deleted: true` — so
+  sending it twice lands in the same place.
+- Each write shows a 5-second toast with **Undo**. Undo is itself a write: a
+  delete for a log, the reverse values for an edit.
+- A write that fails leaves its entry on screen as the server last had it, with
+  a red **retry** chip, and a banner counts every failed write on any day with
+  **Retry all**. Retry sends the same call again. Later writes to the same entry
+  wait behind a failed one, so a retry never lands after, and undoes, a newer
+  change; writes to other entries carry on. The Edit sheet's **discard** gives up
+  on an entry's failed writes, for one that will never succeed.
+- Two appends of one client id fold to one entry (the highest `rev` per id wins,
+  and equal revs fold to one), so even a retry racing a slow first attempt costs
+  a spare sheet row, not a second entry.
+
+Once a write lands, the page reads the day again. It keeps drawing the write on
+top until a read that started after it landed has come back.
+
+The page uses the device's own date and clock, and sends the date with every
+call. `DIET_TRACKER_TZ` decides "today" only for a call that gives no date.
+
+### The dev harness
+
+`servers/diet-tracker/dev/harness.mjs` hosts the page the way the console does —
+the same sandbox and CSP, the same bridge and `x-strad/` extensions — over the
+real server on a memory store seeded with a week of diary. It can fail the next
+write before it reaches the server, or after it lands, to show the retry and that
+a retry does not duplicate. `cd servers/diet-tracker && npm run build && node
+dev/harness.mjs`, then open `http://127.0.0.1:8795/` at a 390 px viewport.
 
 ## Storage
 
@@ -164,4 +252,5 @@ See [limitations](/limitations/) #177:
 - the grant is held by the whole `bundle` component, which hosts third-party
   code;
 - staging's diary is in memory and is not durable;
-- the sheet path has met only a fake of core's reach endpoint.
+- the sheet path has met only a fake of core's reach endpoint;
+- the app has met only the dev harness, not the console.

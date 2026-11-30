@@ -9046,5 +9046,12 @@ interface if the sheet turns out too slow.
   is decided by a timestamp rather than row order for the same reason.
   Appending, and editing in place, are fine.
 
+- **The app has met only the dev harness.** `ui://diet-tracker/app` is built to
+  the console's bridge, frame CSP and `x-strad/` extensions, and
+  `servers/diet-tracker/dev/harness.mjs` copies them, but the console itself has
+  not rendered it yet. Undoing a log whose write FAILED forgets it without a
+  delete; if it had landed and only the answer was lost, it reappears on the
+  next read of the day.
+
 **Undo.** Move the store to `GcsStore` on the state store, or the slug to its own
 bundle; both are config and one class, not a redesign.

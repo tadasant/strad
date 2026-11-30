@@ -1,0 +1,961 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Diet tracker</title>
+<!--
+  diet-tracker's MCP App: ONE self-contained document, served as the resource
+  ui://diet-tracker/app (src/resources.ts inlines ui/pure.js at its
+  placeholder). strad's console renders it at /apps/diet-tracker in a sandboxed,
+  opaque-origin frame under `connect-src 'none'`, so:
+
+    - nothing is loaded from the network: no fonts, no images, no scripts;
+    - there is no localStorage: all state is in memory and in the diary;
+    - every read and write is a tools/call over the host bridge, to this
+      server's own tools;
+    - every string from the diary reaches the DOM through textContent, never
+      innerHTML.
+-->
+<style>
+  :root {
+    --bg: #f6f6f3; --card: #ffffff; --ink: #1d211f; --ink-2: #555b57; --ink-3: #8a908c; --line: #e3e4df;
+    --p: #2f7d5b; --c: #3f6fb5; --f: #c08a2b; --a: #8a5cc2; --amber: #d98a00; --red: #c63d3d; --accent: #1d6f50;
+    --chip: #eef1ec; --chip-ink: #24302a; --shadow: 0 6px 30px rgba(0,0,0,.18);
+  }
+  [data-theme="dark"] {
+    --bg: #121413; --card: #1b1e1c; --ink: #e9ece9; --ink-2: #b3b9b5; --ink-3: #7c837f; --line: #2c312e;
+    --p: #4fb387; --c: #6c9be0; --f: #e0ae55; --a: #b48ae6; --amber: #f0a52a; --red: #ef6b6b; --accent: #5ac497;
+    --chip: #252a27; --chip-ink: #dfe6e1; --shadow: 0 6px 30px rgba(0,0,0,.5);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  input { font: inherit; color: inherit; }
+  #main { max-width: 560px; margin: 0 auto; padding: 8px 12px 88px; min-height: 100vh; touch-action: pan-y; }
+  .banner { background: var(--red); color: #fff; border-radius: 10px; padding: 8px 12px; margin: 4px 0 8px; font-size: 13px; }
+  .dayhead { display: flex; align-items: center; gap: 4px; padding: 4px 0 6px; }
+  .dayhead .nav { width: 40px; height: 40px; border-radius: 20px; font-size: 24px; line-height: 40px; color: var(--ink-2); }
+  .dayhead .nav:active { background: var(--chip); }
+  .dayhead .title { flex: 1; font-weight: 600; font-size: 16px; text-align: center; }
+  .kcal { text-align: center; color: var(--ink-2); font-size: 13px; margin-top: -2px; }
+  .kcal b { color: var(--ink); font-size: 20px; font-weight: 650; }
+  .bars { background: var(--card); border-radius: 14px; padding: 10px 12px 8px; margin: 8px 0 12px; }
+  .bar { display: grid; grid-template-columns: 62px 1fr auto; align-items: center; gap: 8px; padding: 5px 0; }
+  .bar .name { font-size: 13px; color: var(--ink-2); }
+  .bar .track { height: 10px; border-radius: 5px; background: var(--chip); overflow: hidden; }
+  .bar .fill { height: 100%; border-radius: 5px; }
+  .bar .nums { font-size: 13px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .bar .nums .note { color: var(--ink-3); margin-left: 6px; }
+  .bar.over .nums .note, .bar.over .name { color: var(--amber); font-weight: 600; }
+  .bar.over .fill { background: var(--amber) !important; }
+  .slot { background: var(--card); border-radius: 14px; margin: 0 0 10px; overflow: hidden; }
+  .slot-head { display: flex; align-items: center; width: 100%; padding: 12px 12px; text-align: left; gap: 8px; }
+  .slot-head .caret { color: var(--ink-3); width: 12px; }
+  .slot-head .sname { font-weight: 600; flex: 1; }
+  .slot-head .stot { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .slot-body { padding: 0 12px 12px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
+  .chip { background: var(--chip); color: var(--chip-ink); border-radius: 16px; padding: 7px 11px; font-size: 13.5px; max-width: 100%; text-align: left; }
+  .chip:active { filter: brightness(.94); }
+  .chip.repeat { background: transparent; border: 1.5px dashed var(--accent); color: var(--accent); width: 100%; }
+  .chip.add { background: var(--accent); color: #fff; font-weight: 600; }
+  .chip.on { background: var(--ink); color: var(--bg); }
+  .chip .dim { opacity: .7; }
+  .entry { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 0; border-top: 1px solid var(--line); text-align: left; }
+  .entry:first-child { border-top: 0; }
+  .entry .ename { flex: 1; min-width: 0; }
+  .entry .ename .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .entry .ename .s { font-size: 12.5px; color: var(--ink-3); }
+  .entry .emac { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .entry.pending { opacity: .6; }
+  .retry { background: var(--red); color: #fff; border-radius: 12px; padding: 3px 9px; font-size: 12px; font-weight: 600; }
+  .tabs { position: fixed; left: 0; right: 0; bottom: 0; display: flex; background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); z-index: 5; }
+  .tabs button { flex: 1; padding: 12px 0 14px; font-size: 13px; color: var(--ink-3); font-weight: 600; }
+  .tabs button.on { color: var(--accent); }
+  .muted { color: var(--ink-3); }
+  .center { text-align: center; padding: 40px 12px; }
+  .card { background: var(--card); border-radius: 14px; padding: 4px 12px; margin: 8px 0 12px; }
+  .row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 11px 0; border-top: 1px solid var(--line); text-align: left; }
+  .row:first-child { border-top: 0; }
+  .row .grow { flex: 1; min-width: 0; }
+  .row .sub { font-size: 12.5px; color: var(--ink-3); }
+  .row.disabled { color: var(--ink-3); cursor: default; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-3); margin: 16px 4px 4px; font-weight: 600; }
+  /* Sheets */
+  #scrim { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 10; }
+  #sheet { position: fixed; left: 0; right: 0; bottom: 0; max-height: 92vh; background: var(--bg); border-radius: 16px 16px 0 0; box-shadow: var(--shadow); z-index: 11; display: flex; flex-direction: column; max-width: 560px; margin: 0 auto; }
+  #sheet .grab { width: 36px; height: 4px; background: var(--line); border-radius: 2px; margin: 8px auto 2px; }
+  #sheet .shead { display: flex; align-items: center; gap: 8px; padding: 6px 14px 8px; }
+  #sheet .shead .stitle { flex: 1; font-weight: 650; font-size: 16px; }
+  #sheet .sbody { overflow-y: auto; padding: 0 14px 18px; -webkit-overflow-scrolling: touch; }
+  .done { color: var(--accent); font-weight: 650; padding: 6px 4px; }
+  .search { width: 100%; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); outline: none; font-size: 16px; }
+  .search:focus { border-color: var(--accent); }
+  .pill { background: var(--chip); border-radius: 14px; padding: 5px 10px; font-size: 13px; white-space: nowrap; }
+  .stepper { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 10px 0; }
+  .stepper .step { width: 48px; height: 48px; border-radius: 24px; background: var(--chip); font-size: 24px; font-weight: 600; }
+  .stepper .val { min-width: 130px; text-align: center; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .seg { display: flex; gap: 6px; justify-content: center; margin: 4px 0 10px; flex-wrap: wrap; }
+  .field { display: grid; grid-template-columns: 1fr 110px; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .field:first-child { border-top: 0; }
+  .field input { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); text-align: right; font-size: 16px; }
+  .field .ro { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .big { width: 100%; padding: 13px; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 650; margin-top: 10px; }
+  .big.secondary { background: var(--chip); color: var(--ink); }
+  .big.danger { background: transparent; color: var(--red); border: 1.5px solid var(--red); }
+  .err { color: var(--red); font-size: 13px; margin: 6px 0; }
+  .addstatus { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+  .macros-sum { text-align: center; color: var(--ink-2); font-size: 13px; }
+  /* Toast */
+  #toast { position: fixed; left: 12px; right: 12px; bottom: 74px; max-width: 536px; margin: 0 auto; background: var(--ink); color: var(--bg); border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; z-index: 20; box-shadow: var(--shadow); }
+  #toast .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #toast button { color: var(--accent); font-weight: 700; padding: 4px 6px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="main" aria-live="polite"></div>
+<nav class="tabs" id="tabs">
+  <button type="button" data-tab="today">Today</button>
+  <button type="button" data-tab="trends">Trends</button>
+  <button type="button" data-tab="library">Library</button>
+</nav>
+<div id="scrim" hidden></div>
+<section id="sheet" hidden role="dialog" aria-modal="true"></section>
+<div id="toast" hidden><span class="msg"></span><button type="button" class="undo">Undo</button></div>
+<script>
+(() => {
+  "use strict";
+  /*@@PURE@@*/
+  const P = DietPure;
+  const APP = { name: "diet-tracker-app", version: "0.2.0" };
+  const $ = (id) => document.getElementById(id);
+
+  // ── The host bridge ────────────────────────────────────────────────
+  // JSON-RPC 2.0 over postMessage, to and from our own parent frame only. The
+  // target origin is "*" because an opaque-origin frame cannot know its
+  // parent's origin; the source check is what identifies the host.
+  const bridge = (() => {
+    let nextId = 1;
+    const pending = new Map();
+    const handlers = new Map();
+    window.addEventListener("message", (event) => {
+      if (event.source !== window.parent) return;
+      const m = event.data;
+      if (!m || typeof m !== "object" || m.jsonrpc !== "2.0") return;
+      if (m.id !== undefined && m.id !== null && ("result" in m || "error" in m)) {
+        const p = pending.get(m.id);
+        if (!p) return;
+        pending.delete(m.id);
+        clearTimeout(p.timer);
+        if (m.error) p.reject(new Error(m.error.message || "The host reported an error."));
+        else p.resolve(m.result);
+        return;
+      }
+      if (typeof m.method === "string") {
+        const h = handlers.get(m.method);
+        let result = {};
+        try { if (h) result = h(m.params || {}) || {}; } catch (e) { /* a handler must never break the bridge */ }
+        if (m.id !== undefined && m.id !== null) window.parent.postMessage({ jsonrpc: "2.0", id: m.id, result }, "*");
+      }
+    });
+    return {
+      request(method, params, timeoutMs = 60000) {
+        const id = nextId++;
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            pending.delete(id);
+            reject(new Error(`${method} got no answer in ${Math.round(timeoutMs / 1000)}s.`));
+          }, timeoutMs);
+          pending.set(id, { resolve, reject, timer });
+          window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+        });
+      },
+      notify(method, params) { window.parent.postMessage({ jsonrpc: "2.0", method, params }, "*"); },
+      on(method, fn) { handlers.set(method, fn); },
+    };
+  })();
+
+  async function callTool(name, args) {
+    const res = await bridge.request("tools/call", { name, arguments: args || {} });
+    if (!res || res.isError) {
+      const text = ((res && res.content) || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+      throw new Error(text || `${name} failed with no message.`);
+    }
+    if (res.structuredContent) return res.structuredContent;
+    const text = ((res.content || []).find((c) => c.type === "text") || {}).text;
+    return text ? JSON.parse(text) : {};
+  }
+
+  // ── DOM helper: textContent only ───────────────────────────────────
+  function el(tag, attrs, ...kids) {
+    const n = document.createElement(tag);
+    if (attrs) for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === "class") n.className = v;
+      else if (k === "text") n.textContent = v;
+      else if (k === "style") n.setAttribute("style", v);
+      else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? "" : String(v));
+    }
+    for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) n.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    return n;
+  }
+  const btn = (cls, text, onclick, extra) => el("button", { type: "button", class: cls, onclick, ...(extra || {}) }, text);
+
+  // ── State ──────────────────────────────────────────────────────────
+  const clock = () => P.localNow(new Date());
+  const state = {
+    route: P.parseRoute(location.hash),
+    days: new Map(),          // date -> the server's get_day result
+    loading: new Set(),       // dates being read
+    errors: new Map(),        // date -> a read's error
+    library: [],              // the library, in the server's frecency order
+    libraryLoaded: false,
+    durable: true,
+    ops: [],                  // writes since the last read of their dates (pure.js)
+    tick: 0,                  // orders reads against writes (P.settle)
+    readAt: {},               // date -> the tick its latest read started at
+    seq: 0,
+    expanded: new Map(),      // date -> the slots the person opened or closed
+    draft: null,              // the Edit sheet's uncommitted amount change
+    toast: null,
+    add: { chip: "recent", query: "", count: 0, amountFor: null, custom: false, quick: {}, error: "" },
+    goalEdit: null,           // the Goal screen's fields while editing
+    goalError: "",
+    goalSaving: false,
+  };
+  const newId = () => P.makeId(crypto.getRandomValues(new Uint8Array(16)));
+  const today = () => clock().date;
+  const viewDate = () => state.route.date || today();
+
+  // ── Reads ──────────────────────────────────────────────────────────
+  async function loadDay(date, opts) {
+    const withLibrary = !!(opts && opts.library);
+    const started = ++state.tick;
+    state.loading.add(date);
+    try {
+      const day = await callTool("get_day", { date, ...(withLibrary ? { include_library: true } : {}), ...(opts && opts.reload ? { reload: true } : {}) });
+      ingestDay(day, started);
+      state.errors.delete(date);
+    } catch (e) {
+      state.errors.set(date, e.message);
+    } finally {
+      state.loading.delete(date);
+      render();
+    }
+  }
+  function ingestDay(day, started) {
+    if (!day || !P.isDate(day.date)) return;
+    state.days.set(day.date, day);
+    state.durable = day.durable !== false;
+    if (Array.isArray(day.library)) {
+      // Foods saved optimistically and not yet read back stay in the list.
+      const fromServer = new Set(day.library.map((i) => i.id));
+      const pending = state.library.filter((i) => !fromServer.has(i.id) && state.ops.some((o) => o.status !== "done" && o.foods && o.foods.includes(i.id)));
+      state.library = [...pending, ...day.library];
+      state.serverLibrary = fromServer;
+      state.libraryLoaded = true;
+    }
+    if (started !== undefined) {
+      state.readAt[day.date] = Math.max(state.readAt[day.date] || 0, started);
+      state.ops = P.settle(state.ops, state.readAt);
+    }
+  }
+  function ensureDay(date) {
+    if (!state.days.has(date) && !state.loading.has(date) && !state.errors.has(date)) loadDay(date);
+  }
+  let libraryLoading = false;
+  /** The library, read once with a day. Its own flag: a plain read of the day does not bring it. */
+  async function ensureLibrary() {
+    if (state.libraryLoaded || libraryLoading) return;
+    libraryLoading = true;
+    try { await loadDay(today(), { library: true }); } finally { libraryLoading = false; }
+  }
+
+  // ── Writes ─────────────────────────────────────────────────────────
+  // ONE write at a time, in the order they were made, so an undo never
+  // overtakes the write it undoes. A failed write stays in the list with
+  // status "failed": its entry shows a red retry chip, and a retry sends the
+  // SAME calls again — the same client ids, the same absolute values. Later
+  // writes to the SAME entries wait behind a failed one (P.nextOp), so a
+  // retry can never land after, and undo, a newer write.
+  let draining = false;
+  const refreshDue = new Set();
+  function enqueue(...ops) {
+    for (const op of ops) state.ops.push(op);
+    render();
+    drain();
+  }
+  async function drain() {
+    if (draining) return;
+    draining = true;
+    try {
+      for (;;) {
+        const op = P.nextOp(state.ops);
+        if (!op) break;
+        try {
+          for (const c of op.calls) await callTool(c.name, c.arguments);
+          op.status = "done";
+          op.doneAt = ++state.tick;
+          op.error = "";
+          for (const d of P.opDates(op)) refreshDue.add(d);
+        } catch (e) {
+          op.status = "failed";
+          op.error = e.message;
+        }
+        render();
+      }
+    } finally {
+      draining = false;
+    }
+    // Re-read what changed once the queue is empty: it brings back the
+    // server's totals and suggestions, and lets the landed ops go.
+    const dates = [...refreshDue];
+    refreshDue.clear();
+    for (const d of dates) if (state.days.has(d)) loadDay(d);
+  }
+  function retry(id) {
+    for (const op of state.ops) if (op.status === "failed" && (id === null || P.opIds(op).includes(id))) op.status = "pending";
+    render();
+    drain();
+  }
+  /**
+   * Give up on an entry's failed writes, and the writes waiting behind them:
+   * the entry goes back to what the server last said. A write that keeps
+   * failing (a food since deleted, say) would otherwise hold its chip forever.
+   */
+  function discard(id) {
+    const drop = new Set();
+    for (const op of state.ops) {
+      if (op.status === "done") continue;
+      if (op.status === "failed" && P.opIds(op).includes(id)) drop.add(op);
+      else if (op.status === "pending" && P.opIds(op).includes(id) && [...drop].length) drop.add(op);
+    }
+    state.ops = state.ops.filter((o) => !drop.has(o));
+    render();
+    drain();
+  }
+  const nextSeq = () => ++state.seq;
+
+  function logEntries(date, slot, sources, extraCalls, libraryAdds) {
+    const entries = sources.map((s) => P.entryFor(newId(), date, slot, s.src, s.amount, s.unit)).filter(Boolean);
+    if (!entries.length) return null;
+    // `libraryAdds` are library ITEMS, the same objects as their sources, so last_used lands on the listed one.
+    for (const item of libraryAdds || []) if (!state.library.some((i) => i.id === item.id)) state.library.unshift(item);
+    for (const s of sources) if (s.src.per_serving) s.src.last_used = { amount: s.amount, unit: s.unit };
+    const op = P.logOp(nextSeq(), date, slot, entries, extraCalls);
+    op.foods = (libraryAdds || []).map((i) => i.id);
+    enqueue(op);
+    showToast(P.opMessage(op), op);
+    return op;
+  }
+  function updateEntry(from, to, quiet) {
+    const op = P.updateOp(nextSeq(), from, to);
+    if (!P.updateChanges(op)) return null;
+    enqueue(op);
+    if (!quiet) showToast(P.opMessage(op), op);
+    return op;
+  }
+  function undo(op) {
+    hideToast();
+    if (op.kind === "goal") return undoGoal(op);
+    if (op.status === "failed") {
+      // A failed write is forgotten. A failed LOG never needs more: if it did
+      // land after all, the next read shows it. A failed UPDATE may have
+      // landed, so its reverse is still sent — it writes absolute values, so
+      // it is harmless if the update never arrived.
+      state.ops = state.ops.filter((o) => o !== op);
+      if (op.kind === "log") return render();
+    }
+    const ops = P.undoOp(nextSeq(), op);
+    state.seq += ops.length;
+    enqueue(...ops);
+  }
+
+  // ── Toast ──────────────────────────────────────────────────────────
+  let toastTimer = null;
+  function showToast(text, op) {
+    state.toast = { text, op };
+    const t = $("toast");
+    t.querySelector(".msg").textContent = text;
+    t.querySelector(".undo").hidden = !op;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, 5000);
+  }
+  function hideToast() {
+    clearTimeout(toastTimer);
+    state.toast = null;
+    $("toast").hidden = true;
+  }
+  $("toast").querySelector(".undo").addEventListener("click", () => { const op = state.toast && state.toast.op; if (op) undo(op); });
+
+  // ── Routes ─────────────────────────────────────────────────────────
+  // The frame cannot keep history of its own (the console closes a frame that
+  // reloads), so a step the person takes asks the host for an entry with
+  // push: true, and the host hands Back / Forward's hash down as x-strad/hash.
+  // Paging a day replaces the entry rather than adding one.
+  function go(route, opts) {
+    commitDraft();
+    if (!(route.sheet && route.sheet.type === "goal")) { state.goalEdit = null; state.goalError = ""; }
+    state.route = route;
+    if (route.tab === "today") ensureDay(viewDate());
+    const h = P.buildRoute(route);
+    try { history.replaceState(null, "", location.href.split("#")[0] + (h ? "#" + h : "")); } catch (e) { /* opaque origins may refuse */ }
+    bridge.notify("x-strad/hash", { hash: h, push: !(opts && opts.replace) });
+    render();
+  }
+  bridge.on("x-strad/hash", (p) => {
+    const h = String((p && p.hash) || "").replace(/^#/, "");
+    try { history.replaceState(null, "", location.href.split("#")[0] + (h ? "#" + h : "")); } catch (e) {}
+    commitDraft();
+    state.route = P.parseRoute(h);
+    if (state.route.tab === "today") ensureDay(viewDate());
+    render();
+    bridge.notify("x-strad/hash", { hash: P.buildRoute(state.route), push: false });
+  });
+  window.addEventListener("hashchange", () => {
+    const r = P.parseRoute(location.hash);
+    if (P.buildRoute(r) === P.buildRoute(state.route)) return;
+    commitDraft();
+    state.route = r;
+    if (r.tab === "today") ensureDay(viewDate());
+    render();
+  });
+  function setDay(date) {
+    const t = today();
+    go({ tab: "today", date: date === t ? null : date, sheet: null }, { replace: true });
+  }
+  const pageDay = (n) => setDay(P.addDays(viewDate(), n));
+  const openSheet = (sheet) => go({ ...state.route, sheet });
+  // Closing replaces the entry rather than pushing one, so Back after Done does not reopen the sheet.
+  const closeSheet = () => go({ ...state.route, sheet: null }, { replace: true });
+
+  // ── Render ─────────────────────────────────────────────────────────
+  function render() {
+    for (const b of $("tabs").querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === state.route.tab);
+    const main = $("main");
+    main.replaceChildren(...(state.route.tab === "library" ? renderLibrary() : state.route.tab === "trends" ? renderTrends() : renderToday()));
+    renderSheet();
+  }
+
+  function model(date) {
+    const day = state.days.get(date);
+    if (!day) return null;
+    const ops = state.draft ? [...state.ops, state.draft.op] : state.ops;
+    const now = clock();
+    const m = P.dayModel(day, ops, { today: now.date, minutes: now.minutes });
+    const toggled = state.expanded.get(date);
+    if (toggled) m.expanded = [...toggled];
+    return m;
+  }
+
+  function renderToday() {
+    const date = viewDate();
+    const t = today();
+    const out = [];
+    if (!state.durable) out.push(el("div", { class: "banner" }, "Not durable: this diary is in process memory, and a restart or a deploy empties it."));
+    // Every failed write, on ANY day — one on a day not on screen has no row to carry its chip.
+    const failed = state.ops.filter((o) => o.status === "failed").length;
+    if (failed) out.push(el("div", { class: "banner", id: "failed-banner" }, `${failed} write${failed === 1 ? "" : "s"} did not save. `, btn("retry", "Retry all", () => retry(null), { id: "retry-all" })));
+    out.push(el("div", { class: "dayhead" },
+      btn("nav", "‹", () => pageDay(-1), { "aria-label": "Previous day", id: "prev-day" }),
+      el("div", { class: "title", id: "day-title" }, P.dayTitle(date, t)),
+      btn("nav", "›", () => pageDay(1), { "aria-label": "Next day", id: "next-day" })));
+    const m = model(date);
+    if (!m) {
+      const err = state.errors.get(date);
+      if (err) out.push(el("div", { class: "center" }, el("div", { class: "err" }, err), btn("chip", "Try again", () => { state.errors.delete(date); loadDay(date, { library: !state.libraryLoaded }); })));
+      else {
+        out.push(el("div", { class: "center muted" }, "Loading…"));
+        ensureDay(date);
+      }
+      return out;
+    }
+    const kcalGoal = m.goal ? m.goal.kcal : null;
+    out.push(el("div", { class: "kcal", id: "kcal" }, el("b", {}, m.totals.kcal.toLocaleString("en-US")), kcalGoal !== null ? ` / ${kcalGoal.toLocaleString("en-US")} kcal` : " kcal"));
+    const colour = { protein_g: "var(--p)", carbs_g: "var(--c)", fat_g: "var(--f)", alcohol_g: "var(--a)" };
+    out.push(el("div", { class: "bars", id: "bars" }, m.bars.map((b) =>
+      el("div", { class: `bar${b.tone === "over" ? " over" : ""}`, "data-macro": b.key },
+        el("div", { class: "name" }, b.label),
+        el("div", { class: "track" }, el("div", { class: "fill", style: `width:${b.pct}%;background:${colour[b.key]}` })),
+        el("div", { class: "nums" }, b.goal === null ? `${b.total} g` : `${b.total} / ${b.goal} g`, el("span", { class: "note" }, b.note))))));
+    if (!m.goal) out.push(el("div", { class: "muted", style: "text-align:center;margin:-4px 0 10px;font-size:13px" }, "No goal yet. ", btn("chip", "Set one", () => go({ tab: "library", date: null, sheet: { type: "goal" } }))));
+    for (const slot of P.SLOTS) out.push(renderSlot(m, slot));
+    return out;
+  }
+
+  function renderSlot(m, slot) {
+    const s = m.slots[slot];
+    const open = m.expanded.includes(slot);
+    const toggle = () => {
+      const set = new Set(m.expanded);
+      if (open) set.delete(slot); else set.add(slot);
+      state.expanded.set(m.date, set);
+      render();
+    };
+    const head = btn("slot-head", null, toggle, { "data-slot-head": slot, "aria-expanded": open ? "true" : "false" });
+    head.append(el("span", { class: "caret" }, open ? "▾" : "▸"), el("span", { class: "sname" }, P.SLOT_LABEL[slot]),
+      el("span", { class: "stot" }, s.entries.length ? `${P.macroLine(s.totals)}${open ? "" : ` · ${s.entries.length}`}` : "—"));
+    const card = el("section", { class: "slot", "data-slot": slot }, head);
+    if (!open) return card;
+    const body = el("div", { class: "slot-body" });
+    for (const e of s.entries) body.append(renderEntry(e));
+    const chips = el("div", { class: "chips" });
+    if (s.repeat) {
+      const r = s.repeat;
+      chips.append(btn("chip repeat", null, () => logEntries(m.date, slot, r.items.map((i) => ({ src: i, amount: i.amount, unit: i.unit }))), { "data-repeat": slot }));
+      chips.lastChild.append("↻ ", P.repeatLabel(r.date, m.date, slot), el("span", { class: "dim" }, ` · ${r.items.length} item${r.items.length === 1 ? "" : "s"} · ${P.macroLine(r.totals)}`));
+    }
+    for (const u of s.usuals) {
+      const c = btn("chip", null, () => logEntries(m.date, slot, [{ src: u, amount: u.amount, unit: u.unit }]), { "data-usual": u.ref_id || u.name });
+      c.append(u.name, el("span", { class: "dim" }, ` · ${P.shortAmount(u.amount, u.unit)}`));
+      chips.append(c);
+    }
+    chips.append(btn("chip add", "+ Add", () => openSheet({ type: "add", slot }), { "data-add": slot }));
+    body.append(chips);
+    card.append(body);
+    return card;
+  }
+
+  function renderEntry(e) {
+    const row = el("div", { class: `entry${e.status === "pending" ? " pending" : ""}`, "data-entry": e.id });
+    const main = btn("ename", null, () => openSheet({ type: "entry", id: e.id }), { style: "text-align:left" });
+    main.append(el("div", { class: "t" }, e.name), el("div", { class: "s" }, P.amountLabel(e.amount, e.unit)));
+    row.append(main);
+    if (e.status === "failed") row.append(btn("retry", "retry", () => retry(e.id), { "data-retry": e.id, title: failedError(e.id) }));
+    row.append(el("span", { class: "emac" }, P.macroLine(e)));
+    return row;
+  }
+  const failedError = (id) => ((state.ops.find((o) => o.status === "failed" && P.opIds(o).includes(id)) || {}).error || "");
+
+  function renderTrends() {
+    return [el("div", { class: "center muted" }, el("div", { style: "font-weight:600;color:var(--ink)" }, "Trends"), "Averages and a day-by-day chart arrive in a later release. The get_log tool already answers a week in one call.")];
+  }
+
+  function renderLibrary() {
+    const out = [];
+    const t = today();
+    const day = state.days.get(t);
+    const goal = day ? day.goal : null;
+    out.push(el("h2", {}, "Goal"));
+    const goalRow = btn("row", null, () => go({ tab: "library", date: null, sheet: { type: "goal" } }), { id: "goal-row" });
+    goalRow.append(el("div", { class: "grow" },
+      el("div", {}, goal ? `${Math.round(goal.protein_g)}P ${Math.round(goal.carbs_g)}C ${Math.round(goal.fat_g)}F · ≤${Math.round(goal.alcohol_g)} g alcohol` : "No goal set"),
+      el("div", { class: "sub" }, goal ? `${P.goalSummary(goal)} · since ${goal.effective_from}` : "Set the daily grams to judge each day against")), el("span", { class: "muted" }, "›"));
+    out.push(el("div", { class: "card" }, goalRow));
+    if (!state.libraryLoaded) {
+      const err = state.errors.get(t);
+      if (err) out.push(el("div", { class: "center" }, el("div", { class: "err" }, err), btn("chip", "Try again", () => { state.errors.delete(t); loadDay(t, { library: true }); })));
+      else {
+        out.push(el("div", { class: "center muted" }, "Loading the library…"));
+        if (!state.loading.has(t)) loadDay(t, { library: true });
+      }
+      return out;
+    }
+    const groups = [["Foods", (i) => i.kind === "food" || i.kind === "restaurant"], ["Drinks", (i) => i.kind === "drink"], ["Recipes", (i) => i.kind === "recipe"]];
+    for (const [label, test] of groups) {
+      const items = state.library.filter(test);
+      out.push(el("h2", {}, `${label} · ${items.length}`));
+      out.push(el("div", { class: "card" }, items.length ? items.map((i) => el("div", { class: "row" },
+        el("div", { class: "grow" }, el("div", {}, i.name), el("div", { class: "sub" }, [i.brand, i.serving_label].filter(Boolean).join(" · ") || "1 serving")),
+        el("span", { class: "emac" }, P.macroLine(i.per_serving)))) : el("div", { class: "row muted" }, label === "Recipes" ? "Recipes sync from the journal in a later release." : "Nothing yet.")));
+    }
+    out.push(btn("big secondary", "Reload from sheet", () => { state.libraryLoaded = false; state.days.clear(); loadDay(t, { library: true, reload: true }); }, { style: "margin-top:16px" }));
+    return out;
+  }
+
+  // ── Sheets ─────────────────────────────────────────────────────────
+  function renderSheet() {
+    const s = state.route.sheet;
+    const sheet = $("sheet");
+    if (!s) { sheet.hidden = true; $("scrim").hidden = true; sheet.replaceChildren(); return; }
+    sheet.hidden = false;
+    $("scrim").hidden = false;
+    if (s.type === "add") return renderAdd();
+    if (s.type === "entry") return renderEdit();
+    if (s.type === "goal") return renderGoal();
+  }
+  $("scrim").addEventListener("click", () => closeSheet());
+
+  function sheetFrame(title, right, body) {
+    return [el("div", { class: "grab" }), el("div", { class: "shead" }, el("div", { class: "stitle" }, title), right), el("div", { class: "sbody" }, body)];
+  }
+
+  // The Add sheet. Built once when it opens, so the search field keeps its
+  // focus and caret; typing re-renders only the list below it.
+  function addSlot() {
+    const s = state.route.sheet;
+    return (s && s.slot) || (viewDate() === today() ? P.slotAt(clock().minutes) : "snack");
+  }
+  function renderAdd() {
+    const sheet = $("sheet");
+    // Rebuilt only when the sheet opens: switching its slot keeps the query and the count.
+    if (!sheet.querySelector("#add-list")) {
+      state.add = { chip: "recent", query: "", count: 0, amountFor: null, custom: false, quick: {}, error: "" };
+      const search = el("input", { class: "search", id: "add-search", type: "search", placeholder: "Search your foods", autocomplete: "off", enterkeyhint: "search" });
+      search.addEventListener("input", () => { state.add.query = search.value; state.add.amountFor = null; renderAddList(); });
+      const status = el("div", { class: "addstatus", id: "add-status" });
+      sheet.replaceChildren(...sheetFrame(el("span", { id: "add-title" }), btn("done", "Done", () => closeSheet(), { id: "add-done" }),
+        [el("div", { class: "seg", id: "add-slots", style: "justify-content:flex-start" }), search,
+          el("div", { class: "chips", id: "add-chips", style: "margin-top:8px" }), status, el("div", { id: "add-list" })]));
+      ensureLibrary();
+      requestAnimationFrame(() => search.focus());
+    }
+    $("add-title").textContent = `Add to ${P.SLOT_LABEL[addSlot()]}`;
+    $("add-slots").replaceChildren(...P.SLOTS.map((s) => btn(`chip${s === addSlot() ? " on" : ""}`, P.SLOT_LABEL[s], () => go({ ...state.route, sheet: { type: "add", slot: s } }, { replace: true }))));
+    $("add-chips").replaceChildren(...P.CHIPS.map((c) => btn(`chip${state.add.chip === c ? " on" : ""}`, P.CHIP_LABEL[c], () => {
+      state.add.chip = c; state.add.amountFor = null; state.add.error = ""; renderAdd();
+    }, { "data-chip": c })));
+    const st = $("add-status");
+    st.replaceChildren(...(state.add.count ? [el("span", {}, `Added ${state.add.count}`), btn("done", "· Done", () => closeSheet())] : []));
+    renderAddList();
+  }
+
+  function addOne(item, amount, unit) {
+    const op = logEntries(viewDate(), addSlot(), [{ src: item, amount, unit }]);
+    if (op) { state.add.count += op.entries.length; state.add.amountFor = null; renderAdd(); }
+  }
+
+  function renderAddList(force) {
+    const list = $("add-list");
+    if (!list) return;
+    // A background render (a write landing, a read) must not rebuild a form being typed in: the phone's keyboard would close.
+    if (!force && list.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
+    const a = state.add;
+    const rows = [];
+    if (a.chip === "quick") {
+      rows.push(macroForm("quick", [["protein_g", "Protein (g)"], ["carbs_g", "Carbs (g)"], ["fat_g", "Fat (g)"], ["alcohol_g", "Alcohol (g)"]], "Log it", (fields) => {
+        const q = P.parseQuick(fields);
+        if (q.error) return q.error;
+        logCustom(q.name, q.macros, null);
+      }));
+      list.replaceChildren(...rows);
+      return;
+    }
+    if (a.chip === "drinks" && !a.query) {
+      for (const d of P.DRINK_PRESETS) {
+        const food = P.drinkFood(d);
+        const r = btn("row", null, () => {
+          // "Known" means the SERVER has it: a preset saved optimistically by a
+          // write that then failed or was undone is saved again, not assumed.
+          // Disabled until the library is in, so a preset never overwrites a
+          // drink of the same id the person has customised.
+          const listed = state.library.find((i) => i.id === d.id);
+          const known = listed && state.serverLibrary && state.serverLibrary.has(d.id);
+          const item = listed || P.foodAsItem(food);
+          const op = logEntries(viewDate(), addSlot(), [{ src: item, amount: 1, unit: "serving" }], known ? [] : [{ name: "save_food", arguments: food }], known ? [] : [item]);
+          if (op) { a.count += 1; renderAdd(); }
+        }, { "data-preset": d.id, disabled: !state.libraryLoaded });
+        r.append(el("div", { class: "grow" }, el("div", {}, d.name), el("div", { class: "sub" }, d.serving_label)), el("span", { class: "emac" }, `${food.alcohol_g} g alcohol · ${d.carbs_g}C`));
+        rows.push(r);
+      }
+      if (a.custom) {
+        rows.push(macroForm("drink", [["ml", "Volume (ml)"], ["abv", "ABV (%)"], ["carbs_g", "Carbs (g)"]], "Log drink", (fields) => {
+          const ml = Number(fields.ml), abv = Number(fields.abv);
+          if (!(ml > 0) || !(abv >= 0 && abv <= 100)) return "Give a volume in ml and an ABV between 0 and 100.";
+          const q = P.parseQuick({ protein_g: 0, carbs_g: fields.carbs_g || 0, fat_g: 0, alcohol_g: P.alcoholGrams(ml, abv), name: fields.name });
+          if (q.error) return q.error;
+          logCustom(q.name, q.macros, { kind: "drink", serving_label: `${ml} ml, ${abv}%`, serving_grams: ml });
+        }));
+      } else rows.push(btn("row", null, () => { a.custom = true; renderAddList(); }, { "data-preset": "custom" }));
+      if (!a.custom) rows[rows.length - 1].append(el("div", { class: "grow" }, el("div", {}, "Custom drink…"), el("div", { class: "sub" }, "Volume, ABV and carbs; name it to keep it")));
+    }
+    // Under Drinks with nothing typed, a preset already in the library is its preset row above.
+    const presets = new Set(P.DRINK_PRESETS.map((d) => d.id));
+    const items = P.filterLibrary(state.library, a.query, a.chip).filter((i) => a.query || a.chip !== "drinks" || !presets.has(i.id));
+    for (const i of items.slice(0, 80)) rows.push(libraryRow(i));
+    if (!state.libraryLoaded) rows.push(el("div", { class: "row muted" }, "Loading your foods…"));
+    else if (!items.length && a.chip !== "drinks") rows.push(el("div", { class: "row muted" }, a.query ? "Nothing in your library matches." : a.chip === "recipes" ? "No recipes yet." : "Nothing logged yet. Try Quick add."));
+    rows.push(el("div", { class: "row disabled", id: "db-search" }, el("div", { class: "grow" },
+      el("div", {}, `Search the nutrition database${a.query ? ` for "${a.query}"` : ""} →`), el("div", { class: "sub" }, "Coming soon"))));
+    list.replaceChildren(el("div", { class: "card" }, rows));
+  }
+
+  function libraryRow(i) {
+    const a = state.add;
+    const def = P.defaultAmount(i);
+    const wrap = el("div", {});
+    const row = el("div", { class: "row", "data-item": i.id });
+    const main = btn("grow", null, () => addOne(i, def.amount, def.unit), { style: "text-align:left" });
+    main.append(el("div", {}, i.name), el("div", { class: "sub" }, [i.brand, P.macroLine(P.scaleItem(i, def.amount, def.unit)?.macros || i.per_serving)].filter(Boolean).join(" · ")));
+    row.append(main, btn("pill", P.amountLabel(def.amount, def.unit), () => { a.amountFor = a.amountFor && a.amountFor.id === i.id ? null : { id: i.id, ...def }; renderAddList(); }, { "data-pill": i.id }));
+    wrap.append(row);
+    if (a.amountFor && a.amountFor.id === i.id) {
+      const af = a.amountFor;
+      const scaled = P.scaleItem(i, af.amount, af.unit);
+      const units = ["serving"].concat(i.serving_grams && i.kind !== "recipe" ? [i.kind === "drink" ? "ml" : "g"] : []);
+      wrap.append(el("div", { style: "padding:4px 0 10px" },
+        el("div", { class: "stepper" },
+          btn("step", "−", () => { af.amount = P.stepAmount(af.amount, af.unit, -1); renderAddList(); }),
+          el("div", { class: "val" }, P.amountLabel(af.amount, af.unit)),
+          btn("step", "+", () => { af.amount = P.stepAmount(af.amount, af.unit, 1); renderAddList(); })),
+        units.length > 1 ? el("div", { class: "seg" }, units.map((u) => btn(`chip${af.unit === u ? " on" : ""}`, u === "serving" ? "servings" : u, () => {
+          if (u === af.unit) return;
+          af.amount = u === "serving" ? 1 : P.round1(i.serving_grams); af.unit = u; renderAddList();
+        }))) : null,
+        el("div", { class: "macros-sum" }, scaled ? `${P.macroLine(scaled.macros)} · ${P.kcalOf(scaled.macros)} kcal` : ""),
+        btn("big", `Add ${P.amountLabel(af.amount, af.unit)}`, () => addOne(i, af.amount, af.unit), { "data-add-amount": i.id })));
+    }
+    return wrap;
+  }
+
+  /** A small form: each field a number input, plus a name. `submit` returns an error string or nothing. */
+  function macroForm(key, fields, label, submit) {
+    const a = state.add;
+    const vals = a.quick[key] || (a.quick[key] = {});
+    const box = el("div", { style: "padding:6px 0" });
+    for (const [k, lab] of [...fields, ["name", "Name (optional — named means saved)"]]) {
+      const input = el("input", { type: k === "name" ? "text" : "number", inputmode: k === "name" ? "text" : "decimal", min: k === "name" ? null : "0", step: "any", "data-field": `${key}.${k}` });
+      input.value = vals[k] || "";
+      input.addEventListener("input", () => { vals[k] = input.value; });
+      if (k === "name") { input.style.textAlign = "left"; box.append(el("div", { class: "field", style: "grid-template-columns:1fr" }, input)); input.placeholder = lab; }
+      else box.append(el("label", { class: "field" }, el("span", {}, lab), input));
+    }
+    if (a.error) box.append(el("div", { class: "err" }, a.error));
+    box.append(btn("big", label, () => {
+      const err = submit({ ...vals });
+      a.error = err || "";
+      if (!err) a.quick[key] = {};
+      renderAddList(true);
+    }, { "data-submit": key }));
+    return box;
+  }
+
+  /** A quick add or a custom drink. Named, it is saved to the library as a food first; unnamed, it is a quick entry. */
+  function logCustom(name, macros, foodExtra) {
+    const a = state.add;
+    if (name) {
+      const food = { id: newId().replace(/^a_/, "f_"), name, kind: (foodExtra && foodExtra.kind) || "food", serving_label: (foodExtra && foodExtra.serving_label) || "1 serving", ...(foodExtra && foodExtra.serving_grams ? { serving_grams: foodExtra.serving_grams } : {}), ...macros, source: "manual" };
+      const item = P.foodAsItem(food);
+      const op = logEntries(viewDate(), addSlot(), [{ src: item, amount: 1, unit: "serving" }], [{ name: "save_food", arguments: food }], [item]);
+      if (op) a.count += 1;
+    } else {
+      const op = logEntries(viewDate(), addSlot(), [{ src: { kind: "quick", name: foodExtra && foodExtra.kind === "drink" ? "Drink" : "Quick add", macros }, amount: 1, unit: "serving" }]);
+      if (op) a.count += 1;
+    }
+    a.custom = false;
+    renderAdd();
+  }
+
+  // The Edit sheet. Stepper presses change a DRAFT that is drawn at once and
+  // written as ONE update_entry after a short pause (or when the sheet
+  // closes), so three presses are one write and one Undo.
+  let draftTimer = null;
+  function currentEntry(id) {
+    const m = model(viewDate());
+    if (!m) return null;
+    for (const s of P.SLOTS) { const e = m.slots[s].entries.find((x) => x.id === id); if (e) return e; }
+    return null;
+  }
+  function setDraft(entry, to) {
+    const base = state.draft ? state.draft.from : entry;
+    state.draft = { from: base, op: { ...P.updateOp(0, base, to), status: "pending" } };
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(commitDraft, 900);
+    render();
+  }
+  function commitDraft() {
+    clearTimeout(draftTimer);
+    const d = state.draft;
+    if (!d) return;
+    state.draft = null;
+    updateEntry(d.from, d.op.to);
+  }
+  function renderEdit() {
+    const id = state.route.sheet.id;
+    const e = currentEntry(id);
+    const sheet = $("sheet");
+    if (!e) {
+      sheet.replaceChildren(...sheetFrame("Entry", btn("done", "Close", () => closeSheet()), [el("div", { class: "center muted" }, state.days.has(viewDate()) ? "That entry is not on this day." : "Loading…")]));
+      return;
+    }
+    const food = state.library.find((i) => i.id === e.ref_id);
+    const servingGrams = food ? food.serving_grams : null;
+    const wu = P.weightUnit(e, servingGrams);
+    // Rescale from the entry as it was BEFORE this draft, as the one update_entry the draft becomes will, so the numbers do not drift.
+    const change = (amount, unit) => {
+      const base = state.draft && state.draft.from.id === e.id ? state.draft.from : e;
+      const next = P.rescaleEntry(base, amount, unit, servingGrams);
+      if (next) setDraft(e, next);
+    };
+    const body = [
+      el("div", { class: "macros-sum", id: "edit-macros" }, `${P.macroLine(e)} · ${P.kcalOf(e)} kcal`),
+      el("div", { class: "stepper" },
+        btn("step", "−", () => change(P.stepAmount(e.amount, e.unit, -1), e.unit), { id: "step-down", "aria-label": "Less" }),
+        el("div", { class: "val", id: "edit-amount" }, P.amountLabel(e.amount, e.unit)),
+        btn("step", "+", () => change(P.stepAmount(e.amount, e.unit, 1), e.unit), { id: "step-up", "aria-label": "More" })),
+      wu ? el("div", { class: "seg" }, ["serving", wu].map((u) => btn(`chip${e.unit === u ? " on" : ""}`, u === "serving" ? "servings" : u, () => {
+        if (u === e.unit) return;
+        const grams = e.grams || (e.unit === "serving" && servingGrams ? e.amount * servingGrams : null);
+        if (u === "serving") change(P.round2(grams / (e.grams && e.unit === "serving" ? e.grams / e.amount : servingGrams)), "serving");
+        else change(P.round1(grams), u);
+      }, { "data-unit": u }))) : null,
+      el("h2", {}, "Slot"),
+      el("div", { class: "seg", style: "justify-content:flex-start" }, P.SLOTS.map((s) => btn(`chip${e.slot === s ? " on" : ""}`, P.SLOT_LABEL[s], () => {
+        commitDraft();
+        const cur = currentEntry(id) || e;
+        updateEntry(cur, { ...cur, slot: s });
+        render();
+      }, { "data-move-slot": s }))),
+      el("h2", {}, "Date"),
+      (() => {
+        const input = el("input", { type: "date", class: "search", value: e.date, id: "edit-date" });
+        input.addEventListener("change", () => {
+          if (!P.isDate(input.value) || input.value === e.date) return;
+          commitDraft();
+          const cur = currentEntry(id) || e;
+          updateEntry(cur, { ...cur, date: input.value });
+          ensureDay(input.value);
+          closeSheet();
+        });
+        return input;
+      })(),
+      btn("big danger", "Delete", () => {
+        commitDraft();
+        const cur = currentEntry(id) || e;
+        updateEntry(cur, { ...cur, deleted: true });
+        closeSheet();
+      }, { id: "edit-delete", style: "margin-top:18px" }),
+    ];
+    if (e.status === "failed") {
+      body.unshift(el("div", { class: "err", id: "edit-failed" }, `Not saved: ${failedError(e.id)} `,
+        btn("retry", "retry", () => retry(e.id)), " ",
+        btn("retry", "discard", () => { discard(e.id); closeSheet(); }, { id: "edit-discard", style: "background:var(--ink-3)" })));
+    }
+    sheet.replaceChildren(...sheetFrame(e.name, btn("done", "Done", () => closeSheet(), { id: "edit-done" }), body));
+  }
+
+  // The Goal screen (Library → Goal): read-only until Edit, then four gram
+  // fields with the kcal they add up to, and Save. A goal is dated from today.
+  function renderGoal() {
+    const t = today();
+    const day = state.days.get(t);
+    if (!day) ensureDay(t);
+    const goal = day ? day.goal : null;
+    const editing = state.goalEdit;
+    const sheet = $("sheet");
+    // A background render must not rebuild the fields being typed in.
+    if (editing && sheet.querySelector("[data-goal]") && sheet.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+    const rows = P.MACROS.map((k) => {
+      if (!editing) return el("div", { class: "field" }, el("span", {}, `${P.MACRO_LABEL[k]}${k === "alcohol_g" ? " (ceiling)" : ""}`), el("span", { class: "ro" }, goal ? `${P.round1(goal[k])} g` : "—"));
+      const input = el("input", { type: "number", inputmode: "decimal", min: "0", step: "any", "data-goal": k });
+      input.value = editing[k];
+      input.addEventListener("input", () => { editing[k] = input.value; const g = P.parseGoal(editing); $("goal-sum").textContent = g.goal ? P.goalSummary(g.goal) : ""; });
+      return el("label", { class: "field" }, el("span", {}, `${P.MACRO_LABEL[k]}${k === "alcohol_g" ? " (ceiling)" : ""} g`), input);
+    });
+    const parsed = editing ? P.parseGoal(editing) : null;
+    const body = [
+      el("div", { class: "card" }, rows),
+      el("div", { class: "macros-sum", id: "goal-sum" }, editing ? (parsed.goal ? P.goalSummary(parsed.goal) : "") : goal ? `${P.goalSummary(goal)} · since ${goal.effective_from}` : "No goal yet."),
+      state.goalError ? el("div", { class: "err" }, state.goalError) : null,
+      editing
+        ? [btn("big", state.goalSaving ? "Saving…" : "Save", saveGoal, { id: "goal-save", disabled: state.goalSaving }), btn("big secondary", "Cancel", () => { state.goalEdit = null; state.goalError = ""; render(); })]
+        : btn("big", goal ? "Edit" : "Set a goal", () => {
+          state.goalEdit = Object.fromEntries(P.MACROS.map((k) => [k, goal ? String(P.round1(goal[k])) : ""]));
+          state.goalError = "";
+          render();
+          const first = sheet.querySelector("input"); if (first) first.focus();
+        }, { id: "goal-edit" }),
+      el("div", { class: "muted", style: "font-size:12.5px;margin-top:10px" }, "A goal starts today. Earlier days keep the goal they had. kcal is worked out from the grams."),
+    ];
+    sheet.replaceChildren(...sheetFrame("Daily goal", btn("done", "Close", () => { state.goalEdit = null; closeSheet(); }), body));
+  }
+  async function saveGoal() {
+    const parsed = P.parseGoal(state.goalEdit || {});
+    if (parsed.error) { state.goalError = parsed.error; return render(); }
+    const t = today();
+    const prev = state.days.get(t) && state.days.get(t).goal;
+    state.goalSaving = true;
+    state.goalError = "";
+    render();
+    try {
+      await callTool("set_goal", { ...parsed.goal, effective_from: t });
+      state.goalEdit = null;
+      for (const [d, day] of state.days) if (d >= t) day.goal = { ...parsed.goal, kcal: P.kcalOf(parsed.goal), effective_from: t };
+      showToast("Goal saved", prev ? { kind: "goal", prev, date: t } : null);
+      for (const d of [...state.days.keys()]) if (d >= t) loadDay(d);
+    } catch (e) {
+      state.goalError = `Not saved: ${e.message} Tap Save to retry.`;
+    } finally {
+      state.goalSaving = false;
+      render();
+    }
+  }
+  async function undoGoal(op) {
+    try {
+      await callTool("set_goal", { protein_g: op.prev.protein_g, carbs_g: op.prev.carbs_g, fat_g: op.prev.fat_g, alcohol_g: op.prev.alcohol_g, effective_from: op.date });
+      for (const d of [...state.days.keys()]) if (d >= op.date) loadDay(d);
+      showToast("Goal restored", null);
+    } catch (e) {
+      showToast(`Undo failed: ${e.message}`, null);
+    }
+  }
+
+  // ── Input: tabs, keys, swipe ───────────────────────────────────────
+  for (const b of $("tabs").querySelectorAll("button")) b.addEventListener("click", () => go({ tab: b.dataset.tab, date: null, sheet: null }));
+  const isField = (t) => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+  function handleKey(key, target) {
+    if (key === "Escape" && state.route.sheet) { closeSheet(); return true; }
+    if (state.route.sheet || state.route.tab !== "today" || isField(target)) return false;
+    if (key === "ArrowLeft") { pageDay(-1); return true; }
+    if (key === "ArrowRight") { pageDay(1); return true; }
+    return false;
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (handleKey(e.key, e.target)) e.preventDefault();
+  });
+  bridge.on("x-strad/key", (p) => { if (p && typeof p.key === "string") handleKey(p.key, document.activeElement); });
+  let touch = null;
+  $("main").addEventListener("touchstart", (e) => { if (e.touches.length === 1) touch = { x: e.touches[0].clientX, y: e.touches[0].clientY }; }, { passive: true });
+  $("main").addEventListener("touchend", (e) => {
+    if (!touch || state.route.tab !== "today" || state.route.sheet) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - touch.x, dy = t.clientY - touch.y;
+    touch = null;
+    if (Math.abs(dx) > 60 && Math.abs(dy) < 40) pageDay(dx < 0 ? 1 : -1);
+  }, { passive: true });
+
+  // ── Theme ──────────────────────────────────────────────────────────
+  function applyTheme(ctx) {
+    const theme = ctx && ctx.theme;
+    if (theme === "dark" || theme === "light") document.documentElement.setAttribute("data-theme", theme);
+  }
+  try { if (window.matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.setAttribute("data-theme", "dark"); } catch (e) {}
+  bridge.on("ui/notifications/host-context-changed", (p) => applyTheme(p));
+
+  // ── Startup (SEP-1865) ─────────────────────────────────────────────
+  // The host calls get_day itself — it carries _meta.ui.resourceUri — and
+  // pushes the result once we say `initialized`. That paints at once when it
+  // is for the device's today (the server's "today" is in DIET_TRACKER_TZ,
+  // which can differ). Either way we then read the day we are on WITH the
+  // library, which the Add sheet filters locally.
+  bridge.on("ui/notifications/tool-result", (p) => {
+    const day = p && !p.isError && p.structuredContent;
+    if (!day || !P.isDate(day.date)) return;
+    if (day.date === viewDate() && !state.days.has(day.date)) { ingestDay(day); render(); }
+  });
+  // A home-screen app left open overnight: coming back to it re-reads "today".
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) render(); });
+  async function boot() {
+    render();
+    try {
+      const init = await bridge.request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: APP, appCapabilities: {} }, 20000);
+      applyTheme(init && init.hostContext);
+      bridge.notify("ui/notifications/initialized", {});
+    } catch (e) {
+      $("main").replaceChildren(el("div", { class: "center" }, el("div", { class: "err" }, `The host did not answer: ${e.message}. This page runs inside an MCP Apps host such as the strad console.`), btn("chip", "Try again", boot)));
+      return;
+    }
+    bridge.notify("x-strad/hash", { hash: P.buildRoute(state.route), push: false });
+    render();
+    await loadDay(state.route.tab === "today" ? viewDate() : today(), { library: true });
+  }
+  boot();
+})();
+</script>
+</body>
+</html>

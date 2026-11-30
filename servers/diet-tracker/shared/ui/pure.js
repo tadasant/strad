@@ -1,0 +1,570 @@
+/*
+ * The diet-tracker app's PURE pieces — no DOM, no bridge, no clock, no
+ * randomness of their own. `src/resources.ts` inlines this file into app.html
+ * at its PURE placeholder, so the served page stays one self-contained
+ * document; the unit tests (test/pure.test.ts) load the same file the same
+ * way. Nothing here may touch `document`, `window`, storage or the network.
+ *
+ * The page keeps two things: the SERVER's view of each day it has loaded (a
+ * `get_day` result), and a list of WRITES (ops) it has made since. What is
+ * drawn is always `dayModel(serverDay, ops)`: the server's day with every op
+ * that touches it applied on top. That is what makes every write optimistic,
+ * and what lets a failed write stay on screen with a retry chip until it lands.
+ */
+const DietPure = (() => {
+  "use strict";
+
+  const SLOTS = ["breakfast", "lunch", "dinner", "snack"];
+  const SLOT_LABEL = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snack" };
+  const MACROS = ["protein_g", "carbs_g", "fat_g", "alcohol_g"];
+  const MACRO_LABEL = { protein_g: "Protein", carbs_g: "Carbs", fat_g: "Fat", alcohol_g: "Alcohol" };
+  const MACRO_SHORT = { protein_g: "P", carbs_g: "C", fat_g: "F", alcohol_g: "A" };
+
+  const round1 = (n) => Math.round(n * 10) / 10;
+  /** Amounts step in quarters of a serving, so they keep two decimals. */
+  const round2 = (n) => Math.round(n * 100) / 100;
+  /** kcal is derived, never an input: 4 P + 4 C + 9 F + 7 A. The server's rule (`model.ts` kcalOf). */
+  const kcalOf = (m) => Math.round(4 * m.protein_g + 4 * m.carbs_g + 9 * m.fat_g + 7 * (m.alcohol_g || 0));
+  const zero = () => ({ protein_g: 0, carbs_g: 0, fat_g: 0, alcohol_g: 0 });
+  const pick = (m) => ({ protein_g: +m.protein_g || 0, carbs_g: +m.carbs_g || 0, fat_g: +m.fat_g || 0, alcohol_g: +m.alcohol_g || 0 });
+  const add = (a, b) => ({
+    protein_g: a.protein_g + b.protein_g,
+    carbs_g: a.carbs_g + b.carbs_g,
+    fat_g: a.fat_g + b.fat_g,
+    alcohol_g: a.alcohol_g + b.alcohol_g,
+  });
+  const scale = (m, f) => ({
+    protein_g: round1(m.protein_g * f),
+    carbs_g: round1(m.carbs_g * f),
+    fat_g: round1(m.fat_g * f),
+    alcohol_g: round1(m.alcohol_g * f),
+  });
+  const withKcal = (m) => {
+    const r = { protein_g: round1(m.protein_g), carbs_g: round1(m.carbs_g), fat_g: round1(m.fat_g), alcohol_g: round1(m.alcohol_g) };
+    return { ...r, kcal: kcalOf(r) };
+  };
+  const totalsOf = (entries) => withKcal(entries.reduce((acc, e) => add(acc, pick(e)), zero()));
+
+  // ── Dates ─────────────────────────────────────────────────────────────
+  const DATE = /^\d{4}-\d{2}-\d{2}$/;
+  function isDate(s) {
+    if (typeof s !== "string" || !DATE.test(s)) return false;
+    const d = new Date(`${s}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+  }
+  function addDays(date, n) {
+    const d = new Date(`${date}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  }
+  /** The DEVICE's local calendar date and minutes past midnight. The page passes `new Date()`. */
+  function localNow(now) {
+    const p = (n) => String(n).padStart(2, "0");
+    return {
+      date: `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`,
+      minutes: now.getHours() * 60 + now.getMinutes(),
+    };
+  }
+  /** The server's rule (`model.ts` slotAt): breakfast before 10:30, lunch to 15:00, dinner 17:00–21:30, snack otherwise. */
+  function slotAt(minutes) {
+    if (minutes < 10 * 60 + 30) return "breakfast";
+    if (minutes < 15 * 60) return "lunch";
+    if (minutes >= 17 * 60 && minutes < 21 * 60 + 30) return "dinner";
+    return "snack";
+  }
+  const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  /** "Mon Nov 30" — with "Today" / "Yesterday" / "Tomorrow" in front when it is one. */
+  function dayTitle(date, today) {
+    const d = new Date(`${date}T00:00:00Z`);
+    const base = `${WEEKDAY[d.getUTCDay()]} ${MONTH[d.getUTCMonth()]} ${d.getUTCDate()}`;
+    const rel = relativeDay(date, today);
+    return rel ? `${rel} · ${base}` : base;
+  }
+  function relativeDay(date, today) {
+    if (date === today) return "Today";
+    if (date === addDays(today, -1)) return "Yesterday";
+    if (date === addDays(today, 1)) return "Tomorrow";
+    return "";
+  }
+  /** "Yesterday's lunch", "Sat's lunch" — the label on a Repeat chip. */
+  function repeatLabel(fromDate, onDate, slot) {
+    const name = SLOT_LABEL[slot].toLowerCase();
+    if (fromDate === addDays(onDate, -1)) return `Yesterday's ${name}`;
+    const d = new Date(`${fromDate}T00:00:00Z`);
+    return `${WEEKDAY[d.getUTCDay()]}'s ${name}`;
+  }
+
+  // ── Routes ────────────────────────────────────────────────────────────
+  // The hash is the whole route, so a refresh or Back lands where it was:
+  //   ""                       today
+  //   day/2026-11-29           another day
+  //   …/add/lunch              the Add sheet over a day, for a slot
+  //   …/entry/<id>             the Edit sheet for an entry
+  //   library · library/goal   the Library tab, and its goal editor
+  //   trends                   the Trends tab
+  // A route is `{tab, date, sheet}`; `date` is null for "today".
+  const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
+  function parseRoute(hash) {
+    const h = String(hash || "").replace(/^#/, "");
+    let parts;
+    try { parts = h.split("/").map(decodeURIComponent); } catch (e) { parts = []; }
+    if (parts[0] === "library") return { tab: "library", date: null, sheet: parts[1] === "goal" ? { type: "goal" } : null };
+    if (parts[0] === "trends") return { tab: "trends", date: null, sheet: null };
+    let date = null;
+    let rest = parts;
+    if (parts[0] === "day" && isDate(parts[1])) {
+      date = parts[1];
+      rest = parts.slice(2);
+    }
+    let sheet = null;
+    if (rest[0] === "add") sheet = { type: "add", slot: SLOTS.includes(rest[1]) ? rest[1] : null };
+    else if (rest[0] === "entry" && ID.test(rest[1] || "")) sheet = { type: "entry", id: rest[1] };
+    return { tab: "today", date, sheet };
+  }
+  function buildRoute(route) {
+    if (route.tab === "library") return route.sheet && route.sheet.type === "goal" ? "library/goal" : "library";
+    if (route.tab === "trends") return "trends";
+    const parts = route.date ? ["day", route.date] : [];
+    const s = route.sheet;
+    if (s && s.type === "add") parts.push("add", ...(s.slot ? [s.slot] : []));
+    else if (s && s.type === "entry") parts.push("entry", encodeURIComponent(s.id));
+    return parts.join("/");
+  }
+
+  // ── Amounts ───────────────────────────────────────────────────────────
+  /** "1 serving", "1.5 servings", "170 g", "355 ml". */
+  function amountLabel(amount, unit) {
+    const n = unit === "serving" ? round2(amount) : round1(amount);
+    if (unit === "g") return `${n} g`;
+    if (unit === "ml") return `${n} ml`;
+    return `${n} serving${n === 1 ? "" : "s"}`;
+  }
+  /** A chip's short amount: "1", "170 g". */
+  function shortAmount(amount, unit) {
+    return unit === "serving" ? String(round2(amount)) : amountLabel(amount, unit);
+  }
+  /** One stepper press: ±0.25 of a serving, ±10 g or ml. Never below one step. */
+  function stepAmount(amount, unit, dir) {
+    const step = unit === "serving" ? 0.25 : 10;
+    const next = Math.round((amount + dir * step) / step) * step;
+    return Math.max(step, round2(next));
+  }
+  function macroLine(m) {
+    const parts = [`${Math.round(m.protein_g)}P`, `${Math.round(m.carbs_g)}C`, `${Math.round(m.fat_g)}F`];
+    if (m.alcohol_g > 0) parts.push(`${Math.round(m.alcohol_g)}A`);
+    return parts.join(" ");
+  }
+
+  /**
+   * Macros for `amount` `unit` of a library item — the server's `scaleItem`,
+   * so the optimistic entry matches what the server will write. Null when the
+   * item cannot be logged that way (grams for an item with no serving size).
+   */
+  function scaleItem(item, amount, unit) {
+    if (!(amount > 0)) return null;
+    const per = pick(item.per_serving);
+    if (unit === "serving") {
+      return { macros: scale(per, amount), grams: item.serving_grams ? round1(item.serving_grams * amount) : null };
+    }
+    if (!item.serving_grams) return null;
+    return { macros: scale(per, amount / item.serving_grams), grams: round1(amount) };
+  }
+
+  /**
+   * An entry at a new amount and unit — the server's `update_entry` rule:
+   * same unit scales by the ratio; across units the entry's weight is the
+   * bridge. Null when it cannot convert.
+   */
+  function rescaleEntry(entry, amount, unit, foodServingGrams) {
+    if (!(amount > 0)) return null;
+    let factor;
+    let grams;
+    if (unit === entry.unit) {
+      factor = amount / entry.amount;
+      grams = entry.grams === null || entry.grams === undefined ? null : round1(entry.grams * factor);
+    } else {
+      if (entry.kind === "quick") return null;
+      const perServing = entry.unit === "serving" && entry.grams ? entry.grams / entry.amount : foodServingGrams || null;
+      const current = entry.grams || (entry.unit === "serving" && foodServingGrams ? entry.amount * foodServingGrams : null);
+      if (!current || (unit === "serving" && !perServing)) return null;
+      grams = round1(unit === "serving" ? amount * perServing : amount);
+      factor = grams / current;
+    }
+    return { ...entry, ...scale(pick(entry), factor), amount, unit, grams };
+  }
+  /** The weight unit an entry can switch to: g for food, ml for a drink, or null. */
+  function weightUnit(entry, foodServingGrams) {
+    if (entry.kind === "quick" || entry.kind === "recipe") return null;
+    const knows = entry.grams || foodServingGrams;
+    if (!knows) return null;
+    return entry.kind === "drink" ? "ml" : "g";
+  }
+
+  // ── Drinks ────────────────────────────────────────────────────────────
+  /** Grams of ethanol: ml × ABV × 0.789 (ethanol's density). */
+  const alcoholGrams = (ml, abvPercent) => round1(ml * (abvPercent / 100) * 0.789);
+  /**
+   * The three standard drinks, as library foods with FIXED ids, so logging one
+   * twice is one food, and it becomes a usual like anything else.
+   * Beer 12 oz 5% → 14.0 g, wine 5 oz 13% → 15.2 g, spirit 1.5 oz 40% → 14.0 g.
+   */
+  const DRINK_PRESETS = [
+    { id: "drink_beer", name: "Beer", serving_label: "12 oz (355 ml), 5%", ml: 355, abv: 5, carbs_g: 13 },
+    { id: "drink_wine", name: "Wine", serving_label: "5 oz (148 ml), 13%", ml: 148, abv: 13, carbs_g: 4 },
+    { id: "drink_spirit", name: "Spirit", serving_label: "1.5 oz (44 ml), 40%", ml: 44.4, abv: 40, carbs_g: 0 },
+  ];
+  /** A drink as `save_food` arguments. */
+  function drinkFood(d) {
+    return {
+      id: d.id,
+      name: d.name,
+      kind: "drink",
+      serving_label: d.serving_label,
+      serving_grams: d.ml,
+      protein_g: 0,
+      carbs_g: d.carbs_g,
+      fat_g: 0,
+      alcohol_g: alcoholGrams(d.ml, d.abv),
+      source: "preset",
+    };
+  }
+  /** A `save_food` argument set as the library item it becomes. */
+  function foodAsItem(f) {
+    return {
+      id: f.id,
+      kind: f.kind || "food",
+      name: f.name,
+      brand: f.brand || null,
+      serving_label: f.serving_label || null,
+      serving_grams: f.serving_grams || null,
+      per_serving: withKcal(pick(f)),
+      source: f.source || "manual",
+    };
+  }
+
+  // ── The Add sheet's list ──────────────────────────────────────────────
+  const CHIPS = ["recent", "recipes", "drinks", "quick"];
+  const CHIP_LABEL = { recent: "Recent", recipes: "Recipes", drinks: "Drinks", quick: "Quick add" };
+  /**
+   * The library filtered locally: every word of the query must match the name
+   * or brand. `library` arrives from the server already in frecency order,
+   * which is kept. `recent` keeps only what has been logged before (when
+   * nothing is typed); `recipes` and `drinks` keep their kind.
+   */
+  function filterLibrary(library, query, chip) {
+    const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    return library.filter((i) => {
+      if (chip === "recipes" && i.kind !== "recipe") return false;
+      if (chip === "drinks" && i.kind !== "drink") return false;
+      if (chip === "recent" && tokens.length === 0 && !i.last_used) return false;
+      const hay = `${i.name} ${i.brand || ""}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
+  }
+  /** What tapping a row logs: its last amount, else 1 serving. */
+  function defaultAmount(item) {
+    const u = item.last_used;
+    if (u && u.amount > 0 && (u.unit !== "ml" || item.kind === "drink") && (u.unit === "serving" || item.serving_grams)) {
+      return { amount: u.amount, unit: u.unit };
+    }
+    return { amount: 1, unit: "serving" };
+  }
+
+  // ── Writes (ops) and the day the page draws ───────────────────────────
+  //
+  // An op is one tool call the page made, kept until a fresh `get_day` for its
+  // date has come back AFTER it landed. Shapes:
+  //
+  //   {kind: "log",    seq, date, slot, entries: [optimistic entry…], call}
+  //   {kind: "update", seq, id, from: entry, to: entry, call}
+  //
+  // and `status`: "pending" | "done" | "failed". A log's entries carry the
+  // CLIENT-GENERATED ids it sends, so a retry is the same call and the server
+  // logs nothing twice (`log_entries` is idempotent on an item id). An update
+  // sends absolute values — an amount, a slot, `deleted: true` — so sending it
+  // twice lands in the same place.
+
+  /** The dates an op touches: a move to another day touches both. */
+  function opDates(op) {
+    if (op.kind === "log") return [op.date];
+    return op.from.date === op.to.date ? [op.to.date] : [op.from.date, op.to.date];
+  }
+  /** The entry ids an op touches. */
+  function opIds(op) {
+    return op.kind === "log" ? op.entries.map((e) => e.id) : [op.id];
+  }
+
+  /**
+   * The day as drawn: the server's entries for `date`, with every op applied
+   * in order. Each entry carries `status` — "ok", "pending" or "failed" — the
+   * worst of the ops that touched it, which is what puts the retry chip on it.
+   */
+  function applyOps(serverEntries, ops, date) {
+    const byId = new Map();
+    for (const e of serverEntries || []) byId.set(e.id, { ...e, status: "ok" });
+    const worse = (a, b) => (a === "failed" || b === "failed" ? "failed" : a === "pending" || b === "pending" ? "pending" : "ok");
+    const stOf = (op) => (op.status === "done" ? "ok" : op.status);
+    for (const op of ops) {
+      if (op.kind === "log") {
+        for (const e of op.entries) {
+          const cur = byId.get(e.id);
+          // A landed log whose entry the server already returned is the server's.
+          if (cur) { cur.status = worse(cur.status, stOf(op)); continue; }
+          if (e.date === date) byId.set(e.id, { ...e, status: stOf(op) });
+        }
+      } else if (op.kind === "update") {
+        const cur = byId.get(op.id);
+        const base = cur || (op.from.date === date || op.to.date === date ? { ...op.from, status: "ok" } : null);
+        if (!base) continue;
+        // A FAILED update is not drawn: the entry stays as it was, with the
+        // retry chip. Drawing it would hide a failed delete or move — the one
+        // row that has to carry the chip.
+        const next = op.status === "failed" ? { ...base, status: "failed" } : { ...base, ...op.to, status: worse(base.status, stOf(op)) };
+        byId.set(op.id, next);
+      }
+    }
+    return [...byId.values()].filter((e) => !e.deleted && e.date === date);
+  }
+
+  /**
+   * The next write to send: the first pending op that touches no entry an
+   * EARLIER op failed on. A failed write is a barrier for later writes to the
+   * same entries, so a retry never lands after — and undoes — a newer write.
+   * Writes to other entries carry on.
+   */
+  function nextOp(ops) {
+    const blocked = new Set();
+    for (const op of ops) {
+      const ids = opIds(op);
+      if (op.status === "failed") { for (const id of ids) blocked.add(id); continue; }
+      if (op.status !== "pending") continue;
+      if (ids.some((id) => blocked.has(id))) { for (const id of ids) blocked.add(id); continue; }
+      return op;
+    }
+    return null;
+  }
+
+  /**
+   * Everything the Today screen draws for one day, from the server's
+   * `get_day` result and the ops: per-slot entries and totals, the day's
+   * totals and what is left, and each slot's chips with what is already
+   * logged taken out of the usuals.
+   */
+  function dayModel(serverDay, ops, opts) {
+    const date = serverDay.date;
+    const serverEntries = SLOTS.flatMap((s) => ((serverDay.slots && serverDay.slots[s] && serverDay.slots[s].entries) || []));
+    const mine = ops.filter((op) => opDates(op).includes(date));
+    const entries = applyOps(serverEntries, mine, date);
+    const goal = serverDay.goal || null;
+    const totals = totalsOf(entries);
+    const slots = {};
+    for (const s of SLOTS) {
+      const inSlot = entries.filter((e) => e.slot === s);
+      const sugg = (serverDay.slots && serverDay.slots[s] && serverDay.slots[s].suggestions) || { repeat: null, usuals: [] };
+      const logged = new Set(inSlot.map((e) => e.ref_id).filter(Boolean));
+      const repeat = sugg.repeat && sugg.repeat.items && sugg.repeat.items.length ? sugg.repeat : null;
+      // Once every library item of the repeated meal is logged here, the chip goes: a second tap would log it twice.
+      const repeated = repeat && repeat.items.some((i) => i.ref_id) && repeat.items.every((i) => !i.ref_id || logged.has(i.ref_id));
+      slots[s] = {
+        entries: inSlot,
+        totals: totalsOf(inSlot),
+        repeat: repeated ? null : repeat,
+        usuals: (sugg.usuals || []).filter((u) => !u.ref_id || !logged.has(u.ref_id)).slice(0, 6),
+      };
+    }
+    const today = opts && opts.today;
+    const expanded = (opts && opts.expanded) || defaultExpanded(date, today, opts && opts.minutes, slots);
+    return { date, goal, totals, remaining: remainingOf(totals, goal), bars: bars(totals, goal), slots, expanded };
+  }
+
+  /** Which slots start open: on today, the one for the time; on another day, every slot with entries (or breakfast). */
+  function defaultExpanded(date, today, minutes, slots) {
+    if (date === today && typeof minutes === "number") return [slotAt(minutes)];
+    const withEntries = SLOTS.filter((s) => slots[s].entries.length > 0);
+    return withEntries.length ? withEntries : [];
+  }
+
+  function remainingOf(totals, goal) {
+    if (!goal) return null;
+    const out = {};
+    for (const k of MACROS) out[k] = round1(goal[k] - totals[k]);
+    out.kcal = kcalOf(goal) - totals.kcal;
+    return out;
+  }
+
+  /**
+   * The four headline bars. Protein, carbs and fat fill toward their goal and
+   * say what is left ("62 to go") or how far over; alcohol is a CEILING, its
+   * bar fills toward the ceiling and turns amber once over it.
+   */
+  function bars(totals, goal) {
+    return MACROS.map((k) => {
+      const t = round1(totals[k]);
+      const g = goal ? round1(goal[k]) : null;
+      const ceiling = k === "alcohol_g";
+      let pct = 0;
+      if (g && g > 0) pct = Math.min(100, Math.round((t / g) * 100));
+      else if (g === 0 && ceiling) pct = t > 0 ? 100 : 0;
+      let note = "";
+      let tone = "ok";
+      if (g === null) note = "no goal";
+      else if (ceiling) {
+        if (t > g) { tone = "over"; note = `${round1(t - g)} g over`; }
+        else note = "ceiling";
+      } else if (t > g) { tone = "over-goal"; note = `${round1(t - g)} over`; }
+      else note = `${round1(g - t)} to go`;
+      return { key: k, label: MACRO_LABEL[k], total: t, goal: g, pct, note, tone, ceiling };
+    });
+  }
+
+  /**
+   * Drop the ops the server's days already reflect: a landed op is dropped
+   * once EVERY date it touches has been read by a `get_day` that STARTED after
+   * it landed (a read that started earlier may not have seen it). `readAt`
+   * maps a date to the tick its latest completed read started at; `doneAt` is
+   * the tick an op landed at. The page counts ticks, so they never tie.
+   */
+  function settle(ops, readAt) {
+    return ops.filter((op) => !(op.status === "done" && opDates(op).every((d) => readAt[d] !== undefined && readAt[d] > op.doneAt)));
+  }
+
+  // ── Building ops ──────────────────────────────────────────────────────
+
+  /**
+   * An optimistic entry for logging `item` (a library item or a suggestion)
+   * at an amount. `item.per_serving` is a library item's; a suggestion carries
+   * `macros` already scaled to its amount.
+   */
+  function entryFor(id, date, slot, src, amount, unit) {
+    let macros, grams = null, kind, refId, name;
+    if (src.per_serving) {
+      const s = scaleItem(src, amount, unit);
+      if (!s) return null;
+      macros = s.macros; grams = s.grams;
+      kind = src.kind === "recipe" ? "recipe" : src.kind === "drink" ? "drink" : "food";
+      refId = src.id;
+      name = src.brand ? `${src.name} (${src.brand})` : src.name;
+    } else {
+      // A suggestion: its macros are already for its own amount.
+      macros = pick(src.macros);
+      kind = src.kind === "quick" ? "quick" : src.kind === "recipe" ? "recipe" : src.kind === "drink" ? "drink" : "food";
+      refId = src.ref_id || null;
+      name = src.name;
+    }
+    const m = withKcal(macros);
+    return { id, rev: 1, date, slot, kind, ref_id: refId, name, amount, unit, grams, ...m, deleted: false };
+  }
+
+  /** A `log_entries` item for an optimistic entry. */
+  function logItem(e) {
+    if (e.kind === "quick" || !e.ref_id) {
+      return { id: e.id, quick: { protein_g: e.protein_g, carbs_g: e.carbs_g, fat_g: e.fat_g, alcohol_g: e.alcohol_g, name: e.name } };
+    }
+    const key = e.kind === "recipe" ? "recipe_id" : "food_id";
+    return { id: e.id, [key]: e.ref_id, amount: e.amount, unit: e.unit };
+  }
+
+  /** A log op: entries logged together into one slot of one day, as ONE `log_entries` call. */
+  function logOp(seq, date, slot, entries, extraCalls) {
+    return {
+      kind: "log",
+      seq,
+      date,
+      slot,
+      entries,
+      status: "pending",
+      calls: [
+        ...(extraCalls || []),
+        { name: "log_entries", arguments: { date, slot, items: entries.map(logItem), written_by: "app" } },
+      ],
+    };
+  }
+
+  /** An update op from an entry as it stands to the same entry with `patch` applied. */
+  function updateOp(seq, from, to) {
+    const args = { id: from.id, written_by: "app" };
+    if (to.amount !== from.amount || to.unit !== from.unit) { args.amount = to.amount; args.unit = to.unit; }
+    if (to.slot !== from.slot) args.slot = to.slot;
+    if (to.date !== from.date) args.date = to.date;
+    if (!!to.deleted !== !!from.deleted) args.deleted = !!to.deleted;
+    const strip = ({ status, ...rest }) => rest;
+    return { kind: "update", seq, id: from.id, from: strip(from), to: strip(to), status: "pending", calls: [{ name: "update_entry", arguments: args }] };
+  }
+  /** Whether an update op changes anything. */
+  const updateChanges = (op) => Object.keys(op.calls[0].arguments).some((k) => k !== "id" && k !== "written_by");
+
+  /** The op that undoes a landed (or pending) op, or null. Undo is itself a write. */
+  function undoOp(seq, op) {
+    if (op.kind === "log") {
+      return op.entries.map((e, i) => updateOp(seq + i, { ...e, deleted: false }, { ...e, deleted: true }));
+    }
+    return [updateOp(seq, op.to, { ...op.from })];
+  }
+
+  /** The toast text for an op. */
+  function opMessage(op) {
+    if (op.kind === "log") {
+      return op.entries.length === 1 ? `Logged ${op.entries[0].name}` : `Logged ${op.entries.length} items to ${SLOT_LABEL[op.slot].toLowerCase()}`;
+    }
+    if (op.to.deleted && !op.from.deleted) return `Deleted ${op.to.name}`;
+    if (!op.to.deleted && op.from.deleted) return `Restored ${op.to.name}`;
+    if (op.to.date !== op.from.date) return `Moved ${op.to.name} to ${op.to.date}`;
+    if (op.to.slot !== op.from.slot) return `Moved ${op.to.name} to ${SLOT_LABEL[op.to.slot].toLowerCase()}`;
+    return `${op.to.name}: ${amountLabel(op.to.amount, op.to.unit)}`;
+  }
+
+  // ── Goal ──────────────────────────────────────────────────────────────
+  /** Four gram fields as `set_goal` arguments, or an error string. */
+  function parseGoal(fields) {
+    const out = {};
+    for (const k of MACROS) {
+      const raw = String(fields[k] === undefined || fields[k] === null ? "" : fields[k]).trim();
+      if (raw === "" && k === "alcohol_g") { out[k] = 0; continue; }
+      const n = Number(raw);
+      if (raw === "" || !Number.isFinite(n) || n < 0) return { error: `${MACRO_LABEL[k]} must be a number of grams, 0 or more.` };
+      out[k] = round1(n);
+    }
+    return { goal: out };
+  }
+  /** "2,300 kcal · 28% P 38% C 29% F" — what a goal adds up to. */
+  function goalSummary(g) {
+    const kcal = kcalOf(g);
+    if (!kcal) return "0 kcal";
+    const pct = (n) => Math.round((n / kcal) * 100);
+    const parts = [`${pct(4 * g.protein_g)}% P`, `${pct(4 * g.carbs_g)}% C`, `${pct(9 * g.fat_g)}% F`];
+    if (g.alcohol_g > 0) parts.push(`${pct(7 * g.alcohol_g)}% A`);
+    return `${kcal.toLocaleString("en-US")} kcal · ${parts.join(" ")}`;
+  }
+
+  /** A quick add (or custom drink) form as macros, or an error string. */
+  function parseQuick(fields) {
+    const out = {};
+    for (const k of MACROS) {
+      const raw = String(fields[k] === undefined || fields[k] === null ? "" : fields[k]).trim();
+      if (raw === "") { out[k] = 0; continue; }
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0) return { error: `${MACRO_LABEL[k]} must be a number of grams, 0 or more.` };
+      out[k] = round1(n);
+    }
+    if (!MACROS.some((k) => out[k] > 0)) return { error: "Enter at least one macro." };
+    return { macros: out, name: String(fields.name || "").trim() };
+  }
+
+  /** An id for a write: `a_` and 16 base-36 characters from `rand` (the page passes crypto.getRandomValues). */
+  function makeId(randomBytes) {
+    const chars = "0123456789abcdefghijklmnopqrstuvwxyz";
+    let s = "a_";
+    for (let i = 0; i < 16; i++) s += chars[randomBytes[i] % 36];
+    return s;
+  }
+
+  return {
+    SLOTS, SLOT_LABEL, MACROS, MACRO_LABEL, MACRO_SHORT, CHIPS, CHIP_LABEL, DRINK_PRESETS,
+    round1, round2, kcalOf, withKcal, totalsOf, isDate, addDays, localNow, slotAt, dayTitle, relativeDay, repeatLabel,
+    parseRoute, buildRoute, amountLabel, shortAmount, stepAmount, macroLine, scaleItem, rescaleEntry, weightUnit,
+    alcoholGrams, drinkFood, foodAsItem, filterLibrary, defaultAmount,
+    opDates, opIds, applyOps, nextOp, dayModel, bars, remainingOf, settle,
+    entryFor, logItem, logOp, updateOp, updateChanges, undoOp, opMessage, parseGoal, goalSummary, parseQuick, makeId,
+  };
+})();
