@@ -167,7 +167,7 @@ const EXPECT = {
   // Two estimates and two lookups, all reads. There is no diary or account to
   // write to (spec non-goals), so a fifth tool is a new kind of capability.
   "nutrition-facts": 4,
-  // diet-tracker: four reads and three appends over its own diary, and two
+  // diet-tracker: three reads and four appends over its own diary, and two
   // food-database reads through nutrition-facts — strad's own. CI boots it
   // unconfigured, which still lists all nine.
   "diet-tracker": 9,

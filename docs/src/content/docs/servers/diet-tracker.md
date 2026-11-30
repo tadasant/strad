@@ -30,7 +30,7 @@ second flow-through grant.
 
 ## Tools
 
-Six reads and four writes. Every write is an **append**: nothing rewrites a row
+Five reads and four writes. Every write is an **append**: nothing rewrites a row
 in place.
 
 | Tool             | Kind  | What it does                                                                                                                                                  |
@@ -67,9 +67,13 @@ drinks come from the presets.
   item usually has no weight, so it is its own portion.
 - **Estimate.** `{name, quantity, unit}` or `{restaurant, item, size}`. The
   `expected` macros are the best USDA or MenuStat candidate's, preferring the
-  chain's own menu for a restaurant, and the low–high range spans the USDA and
+  chain's own menu for a restaurant. The low–high range spans the USDA and
   MenuStat candidates in range, with nutrition-facts' kitchen buffer on fat's
-  high. When no chain item matches, it is USDA's generic dish and says so.
+  high. nutrition-facts gives one candidate per source, so the range is often a
+  single number, and the app shows a range only where there is one. When no
+  chain item matches, or only FatSecret's does, the estimate is USDA's generic
+  dish, flagged `independent_restaurant_estimate`. A database error (an unknown
+  id, say) comes back as "The food database said: …", not as a missing grant.
 
 ### FatSecret is evidence, never data
 
@@ -145,8 +149,10 @@ can do nothing the tools cannot.
   any food, and a custom drink from volume, ABV and carbs. **Restaurant** takes
   a restaurant, an item and an optional size word, shows the expected protein,
   carbs, fat and kcal with their range and where they came from, and **Add 1
-  item** saves it as a restaurant food ("Chipotle — Chicken Burrito") and logs
-  it; saved restaurant items are listed below. Quick add takes the four grams;
+  item** saves it as a restaurant food and logs it. The food is named from the
+  menu when MenuStat matched ("McDonald's — Big Mac" for "mcd big mac") and
+  keeps the menu item's id, so estimating it again updates one food. Saved
+  restaurant items are listed below. Quick add takes the four grams;
   given a name, it is saved as a food first. The last row is **Search the
   nutrition database**.
 - **Database sheet.** The query carries over from the Add sheet. Results show a
@@ -324,5 +330,6 @@ See [limitations](/limitations/) #177:
 - staging's diary is in memory and is not durable;
 - the sheet path has met only a fake of core's reach endpoint;
 - the food-database grant is held by the whole `bundle` too, and spends
-  FatSecret's shared daily budget;
+  FatSecret's shared daily budget: a search only when FatSecret is asked for,
+  an estimate always, since nutrition-facts' estimate tools cannot leave it out;
 - the app has met only the dev harness, not the console.

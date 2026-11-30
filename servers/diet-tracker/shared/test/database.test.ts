@@ -164,12 +164,28 @@ describe("estimate_food", () => {
     expect(fake.state.calls[0].args).toEqual({ restaurant: "Chipotle", item: "chicken burrito", quantity: 1 });
   });
 
+  it("when only FatSecret matched the chain, the generic dish beats a weak menu item, and says so", async () => {
+    const { call } = await memory();
+    const r = await call("estimate_food", { restaurant: "Chipotle", item: "secret burrito" });
+    expect(r.estimate.expected_from.id).toBe("usda:2709");
+    expect(r.estimate.flags).toEqual(expect.arrayContaining(["low_confidence_match", "independent_restaurant_estimate"]));
+    expect(r.fatsecret.results).toHaveLength(1);
+  });
+
+  it("the database's own error reads as the database's, not as a missing grant", async () => {
+    const { call } = await memory();
+    const r = await call("estimate_food", { food_id: "usda:999" });
+    expect(r.error).toBe("The food database said: No food usda:999.");
+  });
+
   it("refuses ambiguous or half-given modes", async () => {
     const { call } = await memory();
     expect((await call("estimate_food", {})).error).toMatch(/exactly one/);
     expect((await call("estimate_food", { food_id: "usda:1", name: "x" })).error).toMatch(/exactly one/);
     expect((await call("estimate_food", { restaurant: "Chipotle" })).error).toMatch(/both restaurant and item/);
     expect((await call("estimate_food", { food_id: "https://x" })).error).toMatch(/USDA or MenuStat id/);
+    expect((await call("estimate_food", { food_id: "usda:169756", quantity: 2 })).error).toMatch(/together/);
+    expect((await call("estimate_food", { restaurant: "x", item: "y", quantity: 500 })).error).toMatch(/at most 100/);
   });
 });
 

@@ -295,7 +295,8 @@ const DietPure = (() => {
   }
   /** Where the amount editor starts: one of the food's own default portion. */
   function dbStart(food) {
-    return { unit: food.default_portion || (food.per_100g ? "g" : food.portions[0] && food.portions[0].label), amount: food.default_portion ? 1 : 100 };
+    const unit = food.default_portion || (food.per_100g ? "g" : food.portions[0] && food.portions[0].label);
+    return { unit, amount: unit === "g" ? 100 : 1 };
   }
   /** `amount` of `unit` (a portion label, or "g") of a database food: its grams and macros, or null. */
   function dbScale(food, amount, unit) {
@@ -332,39 +333,58 @@ const DietPure = (() => {
       ...(food.brand ? { brand: food.brand } : {}),
       kind: food.restaurant ? "restaurant" : "food",
       serving_label: grams && portion.label !== "100 g" && !/\d\s*g\b/.test(portion.label) ? `${portion.label} (${round1(grams)} g)` : portion.label,
-      ...(grams ? { serving_grams: grams } : {}),
+      // Absolute, because picking a food again overwrites it: a portion with no
+      // weight clears an older one's, and a pick brings an archived food back.
+      serving_grams: grams,
       ...pick(portion.macros),
       source: food.id,
+      archived: false,
     };
     if (unit === "g" && !grams) return null;
     return { save, amount: unit === "g" ? round1(amount) : round2(amount), unit: unit === "g" ? "g" : "serving" };
   }
-  /** What "Add" does for a restaurant estimate: a restaurant food at the expected macros, named for the chain. */
-  function restaurantPlan(id, result) {
+  /** A slug of words for an id: "Chipotle", "chicken burrito" → "chipotle-chicken-burrito". */
+  const slugOf = (...parts) => parts.filter(Boolean).join(" ").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  /**
+   * What "Add" does for a restaurant estimate: a restaurant food at the
+   * expected macros. Its id is STABLE — the menu item's own id when it came
+   * from MenuStat, else one made from the restaurant, item and size — so
+   * estimating it again updates one food rather than adding another. Its
+   * name is the menu's when MenuStat matched ("McDonald's — Big Mac" for
+   * "mcd big mac"), else what was typed.
+   */
+  function restaurantPlan(result) {
     const est = result && result.estimate;
-    if (!est || !result.loggable || namesFatSecret(est.expected_from && est.expected_from.id)) return null;
+    const from = est && est.expected_from;
+    if (!est || !result.loggable || !from || namesFatSecret(from.id) || namesFatSecret(from.source)) return null;
     const input = result.input || {};
     const rest = String(input.restaurant || "").trim();
     const item = String(input.item || "").trim();
-    const title = (s) => s.replace(/\b\w/g, (c) => c.toUpperCase());
+    // A size with a number in it names no menu item; nutrition-facts ignores it, and so does the label.
+    const size = /\d/.test(String(input.size || "")) ? "" : String(input.size || "").trim();
+    const title = (s) => s.replace(/(^|\s)\S/g, (c) => c.toUpperCase());
+    const menu = from.source === "menustat" && from.restaurant;
+    const id = menu ? from.id : `rest:${slugOf(rest, item, size)}`.slice(0, 64);
     return {
       save: {
         id,
-        name: `${title(rest)} — ${title(item)}${input.size ? ` (${input.size})` : ""}`,
+        name: menu ? `${from.restaurant} — ${from.name}` : `${title(rest)} — ${title(item)}${size ? ` (${size})` : ""}`,
         kind: "restaurant",
-        serving_label: input.size ? `1 ${input.size}` : "1 item",
+        serving_label: size ? `1 ${size}` : "1 item",
+        serving_grams: null,
         ...pick(est.expected),
-        source: est.expected_from.id,
+        source: from.id,
+        archived: false,
       },
       amount: 1,
       unit: "serving",
     };
   }
-  /** "40–46" for a range, or just "40" when it is one number. */
+  /** "40–46" for a range; "" when it is one number, which says nothing a reader needs. */
   function rangeText(r) {
     if (!r) return "";
     const lo = Math.round(r.low), hi = Math.round(r.high);
-    return lo === hi ? String(lo) : `${lo}–${hi}`;
+    return lo === hi ? "" : `${lo}–${hi}`;
   }
 
   // ── Writes (ops) and the day the page draws ───────────────────────────

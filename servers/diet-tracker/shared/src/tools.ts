@@ -1,5 +1,5 @@
 /**
- * The tools: six reads and four writes, on one slug.
+ * The tools: five reads and four writes, on one slug.
  *
  *   get_day          a day: entries by slot, the goal in force, totals,
  *                    what is left, and per-slot one-tap suggestions
@@ -764,7 +764,7 @@ const saveFood: ToolDefinition = {
       brand: { type: "string" },
       kind: { type: "string", enum: [...FOOD_KINDS], description: 'Default "food".' },
       serving_label: { type: "string", description: 'e.g. "1 cup (158 g)".' },
-      serving_grams: { type: "number", exclusiveMinimum: 0 },
+      serving_grams: { type: ["number", "null"], exclusiveMinimum: 0, description: "null clears it." },
       ...MACRO_PROPS,
       source: { type: "string", description: 'Where the numbers came from: "usda:<fdc id>", "menustat:<id>", "manual".' },
       archived: { type: "boolean" },
@@ -779,6 +779,8 @@ const saveFood: ToolDefinition = {
     const brand = optString(args, "brand");
     const kind = optEnum(args, "kind", FOOD_KINDS);
     const servingLabel = optString(args, "serving_label");
+    // `null` clears a serving size the food no longer has (a re-picked portion with no weight).
+    const clearGrams = args.serving_grams === null;
     const servingGrams = optNumber(args, "serving_grams");
     if (servingGrams !== undefined && !(servingGrams > 0)) throw new InputError("serving_grams must be greater than 0.");
     const source = optString(args, "source");
@@ -823,7 +825,7 @@ const saveFood: ToolDefinition = {
         ...(brand !== undefined ? { brand } : {}),
         ...(kind !== undefined ? { kind } : {}),
         ...(servingLabel !== undefined ? { serving_label: servingLabel } : {}),
-        ...(servingGrams !== undefined ? { serving_grams: servingGrams } : {}),
+        ...(servingGrams !== undefined ? { serving_grams: servingGrams } : clearGrams ? { serving_grams: null } : {}),
         ...macros,
         ...(source !== undefined ? { source } : {}),
         ...(archived !== undefined ? { archived } : {}),
@@ -886,7 +888,7 @@ const searchFoodDatabase: ToolDefinition = {
     type: "object",
     properties: {
       query: { type: "string", description: 'Food words: "greek yogurt", "brown rice cooked".' },
-      brand: { type: "string" },
+      brand: { type: "string", description: 'A brand, for a packaged food: "Chobani".' },
       restaurant: { type: "string", description: 'Search one chain\'s menu: "Chipotle".' },
       include_fatsecret: { type: "boolean", description: "Also show FatSecret's matches, read-only. Default false." },
       limit: { type: "number", minimum: 1, maximum: 20, description: "Results per source. Default 8." },
@@ -946,6 +948,9 @@ const estimateFood: ToolDefinition = {
     if (modes !== 1) throw new InputError("Pass exactly one of food_id, name, or restaurant with item.");
 
     if (foodId !== undefined) {
+      if ((quantity === undefined) !== (unit === undefined)) {
+        throw new InputError("With food_id, give quantity and unit together, or neither.");
+      }
       if (namesFatSecret(foodId)) {
         throw new InputError(
           "A FatSecret food cannot be picked: its terms let its values be kept for 24 hours at most. Pick a USDA " +
@@ -970,6 +975,7 @@ const estimateFood: ToolDefinition = {
 
     const isRestaurant = restaurant !== undefined || item !== undefined;
     if (isRestaurant && (!restaurant || !item)) throw new InputError("A restaurant estimate needs both restaurant and item.");
+    if (isRestaurant && quantity !== undefined && quantity > 100) throw new InputError("quantity is at most 100 items.");
     return withNutrition(ctx, async (n) => {
       const raw = isRestaurant
         ? await n.estimateRestaurantItem({ restaurant, item, ...(size ? { size } : {}), quantity: quantity ?? 1 })

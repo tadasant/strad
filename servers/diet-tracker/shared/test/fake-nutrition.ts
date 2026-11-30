@@ -42,7 +42,7 @@ const RICE_FNDDS = { ...RICE, id: "usda:2512381", name: "Rice, white, cooked, no
 const FS_RICE = { id: "fatsecret:4501", name: "FS ONLY White Rice", data_year: 2026, match: "strong", match_score: 0.9, per: "1 cup", calories: 999, protein_g: FS_PROTEIN, carbs_g: 77.7, fat_g: 7.7, portions: ["1 cup"] };
 const BURRITO_MENU = { id: "menustat:73418", name: "Chicken Burrito", restaurant: "Chipotle", data_year: 2018, match: "exact", match_score: 1, per: "1 item", calories: 1055, protein_g: 58, carbs_g: 113, fat_g: 40, portions: ["1 item"] };
 
-const text = (payload: unknown) => ({ content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] });
+const text = (payload: unknown) => ({ content: [{ type: "text", text: typeof payload === "string" ? payload : JSON.stringify(payload, null, 2) }] });
 
 export interface NutritionCall {
   name: string;
@@ -140,6 +140,18 @@ export function nutritionHandler(calls: NutritionCall[]) {
         ],
         totals: {},
         sources: { usda: { status: usda.length ? "answered" : "no_match" }, menustat: { status: "not_queried" }, fatsecret: { status: "answered" } },
+        attribution: ATTRIBUTION,
+      });
+    }
+    if (name === `${NUTRITION}__estimate_restaurant_item` && String(args.item).includes("secret")) {
+      // Only FatSecret matched the chain: nutrition-facts leaves the generic dish
+      // and a weak menu item out of range (estimate.ts, chainMatched).
+      const weakMenu = { id: "menustat:1", source: "menustat", name: "Kids Quesadilla", restaurant: "Chipotle", data_year: 2018, match: "weak", match_score: 0.3, grams_assumed: null, grams_basis: "1 item", nutrients: { calories: 400, protein_g: 20, carbs_g: 40, fat_g: 18 }, in_range: false };
+      const generic = { id: "usda:2709", source: "usda", dataset: "fndds", name: "Burrito with chicken", data_year: 2024, match: "strong", match_score: 0.8, grams_assumed: 400, grams_basis: "1 burrito", nutrients: { calories: 800, protein_g: 40, carbs_g: 90, fat_g: 30 }, in_range: false };
+      return text({
+        components: [{ input: args, expected_from: fsCandidate.id, range: {}, flags: [], candidates: [fsCandidate, weakMenu, generic], alternatives: {}, source_status: {} }],
+        totals: {},
+        sources: { fatsecret: { status: "answered" } },
         attribution: ATTRIBUTION,
       });
     }

@@ -299,6 +299,7 @@ describe("the food database", () => {
     expect(P.dbUnits(rice)).toEqual(["100 g", "1 cup", "g"]);
     expect(P.dbUnits(burrito)).toEqual(["1 item"]);
     expect(P.dbStart(rice)).toEqual({ unit: "1 cup", amount: 1 });
+    expect(P.dbStart({ ...rice, default_portion: null, portions: [] })).toEqual({ unit: "g", amount: 100 });
   });
 
   it("scales by portion or by grams", () => {
@@ -312,31 +313,38 @@ describe("the food database", () => {
   it("plans an Add as save_food under the source's own id, at the chosen portion", () => {
     const plan = P.dbPlan(rice, 1.5, "1 cup");
     expect(plan).toEqual({
-      save: { id: "usda:169756", name: "Rice, white, cooked", kind: "food", serving_label: "1 cup (158 g)", serving_grams: 158, protein_g: 4.3, carbs_g: 44.6, fat_g: 0.5, alcohol_g: 0, source: "usda:169756" },
+      save: { id: "usda:169756", name: "Rice, white, cooked", kind: "food", serving_label: "1 cup (158 g)", serving_grams: 158, protein_g: 4.3, carbs_g: 44.6, fat_g: 0.5, alcohol_g: 0, source: "usda:169756", archived: false },
       amount: 1.5,
       unit: "serving",
     });
     // In grams, the food's serving is its default portion and the log is in g.
     expect(P.dbPlan(rice, 180, "g")).toMatchObject({ save: { serving_label: "1 cup (158 g)", serving_grams: 158 }, amount: 180, unit: "g" });
     expect(P.dbPlan(burrito, 1, "1 item").save).toMatchObject({ name: "Chipotle — Chicken Burrito", kind: "restaurant", serving_label: "1 item", source: "menustat:73418" });
-    expect(P.dbPlan(burrito, 1, "1 item").save.serving_grams).toBeUndefined();
+    // Absolute, so a re-pick with no weight clears an older serving size.
+    expect(P.dbPlan(burrito, 1, "1 item").save.serving_grams).toBeNull();
   });
 
   it("never plans a write for anything FatSecret", () => {
     expect(P.dbPlan({ ...rice, id: "fatsecret:1", source: "fatsecret" }, 1, "1 cup")).toBeNull();
     expect(P.dbPlan({ ...rice, source: "FatSecret" }, 1, "1 cup")).toBeNull();
     const fsRestaurant = { loggable: true, input: { restaurant: "x", item: "y" }, estimate: { expected: { protein_g: 1, carbs_g: 1, fat_g: 1, alcohol_g: 0 }, expected_from: { id: "fatsecret:9" } } };
-    expect(P.restaurantPlan("f_1", fsRestaurant)).toBeNull();
-    expect(P.restaurantPlan("f_1", { loggable: false, estimate: null })).toBeNull();
+    expect(P.restaurantPlan(fsRestaurant)).toBeNull();
+    expect(P.restaurantPlan({ loggable: false, estimate: null })).toBeNull();
   });
 
-  it("plans a restaurant item at its expected macros, named for the chain", () => {
-    const res = { loggable: true, input: { restaurant: "chipotle", item: "chicken burrito", size: "large" }, estimate: { expected: { protein_g: 58, carbs_g: 113, fat_g: 40, alcohol_g: 0, kcal: 1044 }, expected_from: { id: "menustat:73418" } } };
-    expect(P.restaurantPlan("f_1", res)).toEqual({
-      save: { id: "f_1", name: "Chipotle — Chicken Burrito (large)", kind: "restaurant", serving_label: "1 large", protein_g: 58, carbs_g: 113, fat_g: 40, alcohol_g: 0, source: "menustat:73418" },
+  it("plans a restaurant item under a stable id, named by the menu when MenuStat matched", () => {
+    const expected = { protein_g: 58, carbs_g: 113, fat_g: 40, alcohol_g: 0, kcal: 1044 };
+    const menu = { loggable: true, input: { restaurant: "mcd", item: "big mac", size: "large" }, estimate: { expected, expected_from: { id: "menustat:5", source: "menustat", restaurant: "McDonald's", name: "Big Mac" } } };
+    expect(P.restaurantPlan(menu)).toEqual({
+      save: { id: "menustat:5", name: "McDonald's — Big Mac", kind: "restaurant", serving_label: "1 large", serving_grams: null, protein_g: 58, carbs_g: 113, fat_g: 40, alcohol_g: 0, source: "menustat:5", archived: false },
       amount: 1,
       unit: "serving",
     });
+    // A generic dish: the typed words, title-cased without breaking an apostrophe, and an id made from them.
+    const generic = { loggable: true, input: { restaurant: "joe's diner", item: "chicken burrito", size: "16 oz" }, estimate: { expected, expected_from: { id: "usda:2709", source: "usda", name: "Burrito with chicken" } } };
+    const plan = P.restaurantPlan(generic);
+    expect(plan.save).toMatchObject({ id: "rest:joe-s-diner-chicken-burrito", name: "Joe's Diner — Chicken Burrito", serving_label: "1 item", source: "usda:2709" });
+    expect(P.restaurantPlan(generic).save.id).toBe(plan.save.id);
   });
 
   it("carries FatSecret's attribution, and filters the Restaurant chip to restaurant foods", () => {
@@ -345,6 +353,6 @@ describe("the food database", () => {
     const lib = [{ ...bowl }, { ...bowl, id: "r", kind: "restaurant", name: "Chipotle — Bowl" }];
     expect(P.filterLibrary(lib, "", "restaurant").map((i: any) => i.id)).toEqual(["r"]);
     expect(P.rangeText({ low: 40, high: 46 })).toBe("40–46");
-    expect(P.rangeText({ low: 58, high: 58 })).toBe("58");
+    expect(P.rangeText({ low: 58, high: 58 })).toBe("");
   });
 });

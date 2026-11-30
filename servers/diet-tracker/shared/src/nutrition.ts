@@ -28,7 +28,14 @@
 
 import type { MacrosOut } from "./diary.js";
 import { kcalOf, round1 } from "./model.js";
-import { callOrThrow, ReachError, resultText, type ReachClient } from "./reach.js";
+import { ReachError, resultText, type ReachClient } from "./reach.js";
+
+/**
+ * nutrition-facts ANSWERED, with an error of its own ("No food usda:1", an
+ * argument it refused). Not a reach failure: the grant worked. Its message is
+ * shown as the database's.
+ */
+export class DatabaseError extends Error {}
 
 /** The two sources a diary row may come from. */
 export const LOGGABLE_SOURCES = ["usda", "menustat"] as const;
@@ -100,8 +107,15 @@ export class NutritionClient {
 
   private async call(tool: (typeof NUTRITION_TOOLS)[number], args: Json): Promise<Json> {
     const name = `${this.slug}__${tool}`;
-    const result = await callOrThrow(this.reach, name, args);
+    const result = await this.reach.callTool(name, args);
     const text = resultText(result);
+    if (result.isError) {
+      // Core's refusals ("not granted", a pin) arrive as an MCP error or a
+      // transport failure, both thrown by the reach client; an isError
+      // RESULT is the target's own answer.
+      if (/not granted|reach_not_granted|pinned/i.test(text)) throw new ReachError(name, text);
+      throw new DatabaseError(`The food database said: ${text || "an error with no text"}`);
+    }
     try {
       return obj(JSON.parse(text));
     } catch {
@@ -344,7 +358,11 @@ export interface FoodEstimate {
   /** The macros an Add logs: the best USDA or MenuStat candidate's. */
   expected: MacrosOut;
   expected_from: EstimateCandidate;
-  /** Low and high per macro across the USDA and MenuStat candidates in range; fat's high carries the restaurant buffer. */
+  /**
+   * Low and high per macro across the USDA and MenuStat candidates in range.
+   * nutrition-facts gives one candidate per source, so this is often one
+   * number; fat's high carries the restaurant buffer.
+   */
   range: Record<"protein_g" | "carbs_g" | "fat_g", Range> & { kcal: Range };
   candidates: EstimateCandidate[];
   flags: string[];
@@ -392,8 +410,13 @@ export function estimateFrom(
   const flags = arr(component.flags).map(s).filter(Boolean);
   if (ours.length === 0) return { estimate: null, fatsecret };
 
+  // In range first. For a restaurant, the chain's own menu next — unless no
+  // USDA or MenuStat candidate is in range, which happens when only FatSecret
+  // matched the chain: then a weak menu item is worse than the generic dish.
+  const anyInRange = ours.some((c) => c.in_range);
   const rank = (c: EstimateCandidate) =>
-    (c.in_range ? 2 : 0) + (opts.preferRestaurant && c.source === "menustat" ? 1 : 0);
+    (c.in_range ? 2 : 0) +
+    (opts.preferRestaurant && (anyInRange ? c.source === "menustat" : c.source === "usda") ? 1 : 0);
   const best = [...ours].sort((a, b) => rank(b) - rank(a))[0];
   const inRange = ours.filter((c) => c.in_range);
   const pool = inRange.length ? inRange : [best];
@@ -411,6 +434,7 @@ export function estimateFrom(
   }
   const outFlags = [...flags.filter((f) => f !== "sources_disagree")];
   if (!best.in_range) outFlags.push("low_confidence_match");
+  if (opts.preferRestaurant && best.source === "usda") outFlags.push("independent_restaurant_estimate");
   return {
     estimate: {
       expected: best.macros,

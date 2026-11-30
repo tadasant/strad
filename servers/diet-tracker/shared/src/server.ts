@@ -10,6 +10,7 @@ import { APP_LIST_ENTRY, readApp } from "./resources.js";
 import { ReachError, HttpReachClient, type ReachFactory } from "./reach.js";
 import { SheetStore } from "./sheet.js";
 import { MemoryStore, type Store } from "./store.js";
+import { DatabaseError } from "./nutrition.js";
 import { FatSecretWriteError, InputError, TOOLS, defaultNewId, type ToolContext } from "./tools.js";
 
 /**
@@ -78,7 +79,7 @@ export function createMCPServer(options: CreateMCPServerOptions) {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       let text: string;
-      if (error instanceof InputError || error instanceof ConfigError || error instanceof FatSecretWriteError) text = message;
+      if (error instanceof InputError || error instanceof ConfigError || error instanceof FatSecretWriteError || error instanceof DatabaseError) text = message;
       else if (error instanceof ReachError) {
         const what = error.tool.startsWith(`${nutritionSlug(env)}__`) ? "The food database" : "The diary's sheet";
         text =

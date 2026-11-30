@@ -187,6 +187,13 @@ describe("the diary on the memory store", () => {
     expect(u.entry).toMatchObject({ amount: 150, unit: "g", grams: 150, carbs_g: 45 });
   });
 
+  it("save_food clears a serving size with null", async () => {
+    const { call } = await memory();
+    await call("save_food", { id: "x", name: "X", serving_grams: 100, protein_g: 1, carbs_g: 1, fat_g: 1 });
+    const r = await call("save_food", { id: "x", serving_grams: null });
+    expect(r.food.serving_grams).toBeNull();
+  });
+
   it("refuses to save a FatSecret value", async () => {
     const { call } = await memory();
     const r = await call("save_food", { name: "x", protein_g: 1, carbs_g: 1, fat_g: 1, source: "fatsecret:123" });

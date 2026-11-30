@@ -411,6 +411,7 @@
   function go(route, opts) {
     commitDraft();
     if (!(route.sheet && route.sheet.type === "goal")) { state.goalEdit = null; state.goalError = ""; }
+    if (!(route.sheet && route.sheet.type === "add")) state.addKeep = false;
     state.route = route;
     if (route.tab === "today") ensureDay(viewDate());
     const h = P.buildRoute(route);
@@ -606,8 +607,11 @@
     const sheet = $("sheet");
     // Rebuilt only when the sheet opens: switching its slot keeps the query and the count.
     if (!sheet.querySelector("#add-list")) {
-      state.add = { chip: "recent", query: "", count: 0, amountFor: null, custom: false, quick: {}, error: "", rest: { restaurant: "", item: "", size: "" } };
+      // Back from the database sheet returns to the Add sheet as it was; only a fresh open resets it.
+      if (state.addKeep) state.addKeep = false;
+      else state.add = { chip: "recent", query: "", count: 0, amountFor: null, custom: false, quick: {}, error: "", rest: { restaurant: "", item: "", size: "" } };
       const search = el("input", { class: "search", id: "add-search", type: "search", placeholder: "Search your foods", autocomplete: "off", enterkeyhint: "search" });
+      search.value = state.add.query;
       search.addEventListener("input", () => { state.add.query = search.value; state.add.amountFor = null; renderAddList(); });
       const status = el("div", { class: "addstatus", id: "add-status" });
       sheet.replaceChildren(...sheetFrame(el("span", { id: "add-title" }), btn("done", "Done", () => closeSheet(), { id: "add-done" }),
@@ -726,53 +730,56 @@
   function openDb(query) {
     state.db = { query: query || "", loading: false, error: "", result: null, fs: null, fsLoading: false, fsError: "", pick: null };
     const slot = addSlot();
-    go({ ...state.route, sheet: { type: "db", slot } });
+    // The database sheet takes the Add sheet's place in history, and Back puts it back, so the host's Back leaves both.
+    go({ ...state.route, sheet: { type: "db", slot } }, { replace: true });
     if (state.db.query) runDbSearch();
   }
   async function runDbSearch() {
     const d = state.db;
     if (!d.query.trim()) return;
     const q = d.query.trim();
+    const seq = (d.seq = (d.seq || 0) + 1);
     Object.assign(d, { loading: true, error: "", result: null, fs: null, fsError: "", pick: null });
-    renderDbList(true);
-    try {
-      const r = await callTool("search_food_database", { query: q });
-      if (state.db === d && d.query.trim() === q) d.result = r;
-    } catch (e) { d.error = e.message; }
-    d.loading = false;
-    if (state.db === d) renderDbList(true);
+    renderDbList();
+    let r = null, err = "";
+    try { r = await callTool("search_food_database", { query: q }); } catch (e) { err = e.message; }
+    // Only the latest search's answer is drawn; an older one finishing late is dropped.
+    if (state.db !== d || d.seq !== seq) return;
+    Object.assign(d, { loading: false, result: r, error: err });
+    renderDbList();
   }
   async function runFatSecret() {
     const d = state.db;
-    const q = d.query.trim();
+    // The query the listed results are for, not whatever is in the box now.
+    const q = d.result && d.result.query;
     if (!q) return;
     Object.assign(d, { fsLoading: true, fsError: "" });
-    renderDbList(true);
+    renderDbList();
     try {
       const r = await callTool("search_food_database", { query: q, include_fatsecret: true });
       if (state.db === d) d.fs = r.fatsecret;
     } catch (e) { d.fsError = e.message; }
     d.fsLoading = false;
-    if (state.db === d) renderDbList(true);
+    if (state.db === d) renderDbList();
   }
   async function pickDb(hit) {
     const d = state.db;
-    if (d.pick && d.pick.id === hit.id) { d.pick = null; return renderDbList(true); }
+    if (d.pick && d.pick.id === hit.id) { d.pick = null; return renderDbList(); }
     const pick = { id: hit.id, loading: true, error: "", food: null, unit: null, amount: 1 };
     d.pick = pick;
-    renderDbList(true);
+    renderDbList();
     try {
       const r = await callTool("estimate_food", { food_id: hit.id });
       pick.food = r.food;
       Object.assign(pick, P.dbStart(r.food));
     } catch (e) { pick.error = e.message; }
     pick.loading = false;
-    if (state.db === d) renderDbList(true);
+    if (state.db === d) renderDbList();
   }
   function addDb() {
     const pick = state.db && state.db.pick;
     const plan = pick && P.dbPlan(pick.food, pick.amount, pick.unit);
-    if (!plan) { if (pick) { pick.error = "That amount cannot be logged."; renderDbList(true); } return; }
+    if (!plan) { if (pick) { pick.error = "That amount cannot be logged."; renderDbList(); } return; }
     logPlan(plan);
     closeSheet();
   }
@@ -791,7 +798,7 @@
       input.value = state.db.query;
       input.addEventListener("input", () => { state.db.query = input.value; });
       input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); input.blur(); runDbSearch(); } });
-      sheet.replaceChildren(...sheetFrame(el("span", { id: "db-title" }), btn("done", "‹ Back", () => go({ ...state.route, sheet: { type: "add", slot: addSlot() } }, { replace: true }), { id: "db-back" }),
+      sheet.replaceChildren(...sheetFrame(el("span", { id: "db-title" }), btn("done", "‹ Back", () => { state.addKeep = true; go({ ...state.route, sheet: { type: "add", slot: addSlot() } }, { replace: true }); }, { id: "db-back" }),
         [el("div", { style: "display:flex;gap:8px" }, input, btn("chip", "Search", () => runDbSearch(), { id: "db-go" })), el("div", { id: "db-list", style: "margin-top:8px" })]));
       if (!state.db.query) requestAnimationFrame(() => input.focus());
     }
@@ -799,10 +806,9 @@
     renderDbList();
   }
 
-  function renderDbList(force) {
+  function renderDbList() {
     const list = $("db-list");
     if (!list) return;
-    if (!force && list.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
     const d = state.db;
     const out = [];
     if (d.loading) out.push(el("div", { class: "center muted" }, "Searching…"));
@@ -841,12 +847,12 @@
         if (u === pick.unit) return;
         pick.amount = u === "g" ? (scaled && scaled.grams ? P.round1(scaled.grams) : 100) : 1;
         pick.unit = u;
-        renderDbList(true);
+        renderDbList();
       }, { "data-unit": u }))),
       el("div", { class: "stepper" },
-        btn("step", "−", () => { pick.amount = P.dbStep(pick.amount, pick.unit, -1); renderDbList(true); }, { "aria-label": "Less" }),
+        btn("step", "−", () => { pick.amount = P.dbStep(pick.amount, pick.unit, -1); renderDbList(); }, { "aria-label": "Less" }),
         el("div", { class: "val", id: "db-amount" }, label),
-        btn("step", "+", () => { pick.amount = P.dbStep(pick.amount, pick.unit, 1); renderDbList(true); }, { "aria-label": "More", id: "db-more" })),
+        btn("step", "+", () => { pick.amount = P.dbStep(pick.amount, pick.unit, 1); renderDbList(); }, { "aria-label": "More", id: "db-more" })),
       el("div", { class: "macros-sum", id: "db-macros" }, scaled ? `${P.macroLine(scaled.macros)} · ${scaled.macros.kcal} kcal${scaled.grams ? ` · ${P.round1(scaled.grams)} g` : ""}` : ""),
       pick.error ? el("div", { class: "err" }, pick.error) : null,
       btn("big", `Add ${label}`, addDb, { id: "db-add" })));
@@ -876,19 +882,18 @@
       if (est) {
         const from = est.expected_from;
         const rows = [["Protein", "protein_g"], ["Carbs", "carbs_g"], ["Fat", "fat_g"]].map(([lab, k]) =>
-          el("tr", {}, el("td", {}, lab), el("td", { class: "n" }, `${Math.round(est.expected[k])} g`), el("td", { class: "n muted" }, est.range[k] ? `range ${P.rangeText(est.range[k])}` : "")));
+          el("tr", {}, el("td", {}, lab), el("td", { class: "n" }, `${Math.round(est.expected[k])} g`), el("td", { class: "n muted" }, P.rangeText(est.range[k]) ? `range ${P.rangeText(est.range[k])}` : "")));
         const flags = est.flags || [];
         out.push(el("div", { class: "card est", id: "rest-result" },
           el("div", { style: "font-weight:600" }, from.restaurant ? `${from.restaurant} — ${from.name}` : from.name),
           el("div", { class: "sub" }, el("span", { class: "badge" }, P.SOURCE_LABEL[from.source] || from.source), [from.data_year, from.match && `${from.match} match`].filter(Boolean).join(" · ")),
-          el("table", {}, rows, el("tr", {}, el("td", {}, "kcal"), el("td", { class: "n" }, String(est.expected.kcal)), el("td", { class: "n muted" }, `range ${P.rangeText(est.range.kcal)}`))),
+          el("table", {}, rows, el("tr", {}, el("td", {}, "kcal"), el("td", { class: "n" }, String(est.expected.kcal)), el("td", { class: "n muted" }, P.rangeText(est.range.kcal) ? `range ${P.rangeText(est.range.kcal)}` : ""))),
           flags.includes("independent_restaurant_estimate") ? el("div", { class: "muted", style: "font-size:12.5px" }, "No chain menu item matched, so this is USDA's generic dish.") : null,
           flags.includes("low_confidence_match") ? el("div", { class: "err" }, "Weak match: check the name before you log it.") : null,
           btn("big", "Add 1 item", () => {
-            const plan = P.restaurantPlan(newId().replace(/^a_/, "f_"), res);
+            const plan = P.restaurantPlan(res);
             if (!plan) return;
-            logPlan(plan);
-            state.add.count += 1;
+            if (logPlan(plan)) state.add.count += 1;
             r.result = null;
             renderAdd();
           }, { id: "rest-add" })));
@@ -906,7 +911,11 @@
     try { r.result = await callTool("estimate_food", { restaurant, item, ...(size ? { size } : {}) }); }
     catch (e) { r.error = e.message; }
     r.loading = false;
-    if (state.route.sheet && state.route.sheet.type === "add") renderAddList(true);
+    if (!(state.route.sheet && state.route.sheet.type === "add")) return;
+    // Typing in a field again meanwhile: draw the answer when it is left, so the keyboard stays up.
+    const typing = document.activeElement && document.activeElement.matches && document.activeElement.matches("[data-rest]");
+    if (typing) document.activeElement.addEventListener("blur", () => renderAddList(true), { once: true });
+    else renderAddList(true);
   }
 
   function libraryRow(i) {

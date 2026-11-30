@@ -9051,7 +9051,9 @@ interface if the sheet turns out too slow.
   tools, no pin: there is no one resource to pin), so every mount on `bundle`
   can call those through `/_strad/reach/diet-tracker/mcp` too. It is public
   nutrition data and reads only, but FatSecret's answers spend the shared
-  4,500-a-day budget, and a misbehaving mount could spend it.
+  4,500-a-day budget, and a misbehaving mount could spend it. A search asks
+  FatSecret only when the app's "more results" does; an estimate always does,
+  because nutrition-facts' estimate tools have no way to leave it out.
 - **FatSecret is never stored, and the guard is name-based.** FatSecret's terms
   allow keeping its values 24 hours at most, so its results come back in a
   separate block marked `loggable: false`, a FatSecret id is refused, an
