@@ -237,7 +237,7 @@ runs:
     # refuse: nothing left this runner, so a failure here is the `Dockerfile`, the
     # build context or the wiring, every time. Rebuilding it twice more would only
     # spend a pull request's wall clock reaching the same red — and a bundle build
-    # is thirty dependency trees.
+    # is thirty-one dependency trees.
     #
     # Failing here is what stops that: a composite action's steps stop at the
     # first one that exits non-zero, so the two attempts below are unreachable on

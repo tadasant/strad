@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  dietTrackerEnvView,
   dropInheritedNames,
   dropUnpairedCredentials,
   extraSlugs,
@@ -1219,5 +1220,21 @@ describe("hatchboxEnvView", () => {
   it("keeps the conventional mount's bare names when it is the only one, but never another server's READONLY", () => {
     const v = view("hatchbox", false, [], { HATCHBOX_APP_ID: "1", HATCHBOX_DEPLOY_KEY: "k", READONLY: "true" });
     expect(v).toEqual({ HATCHBOX_APP_ID: "1", HATCHBOX_DEPLOY_KEY: "k" });
+  });
+});
+
+describe("dietTrackerEnvView", () => {
+  it("keeps the two variables flow-through needs, and lays the slug's own names over the bare ones", () => {
+    const v = dietTrackerEnvView({
+      STRAD_CORE_URL: "http://core:8080",
+      STRAD_INTERNAL_TOKEN: "component-token",
+      DIET_TRACKER_STORE: "sheet",
+      DIET_TRACKER__DIET_TRACKER_STORE: "memory",
+      DIET_TRACKER__DIET_TRACKER_SPREADSHEET_ID: "abc",
+    });
+    expect(v.STRAD_CORE_URL).toBe("http://core:8080");
+    expect(v.STRAD_INTERNAL_TOKEN).toBe("component-token");
+    expect(v.DIET_TRACKER_STORE).toBe("memory");
+    expect(v.DIET_TRACKER_SPREADSHEET_ID).toBe("abc");
   });
 });

@@ -1,0 +1,100 @@
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+
+import { ConfigError, loadReachConfig, loadSheetTargets, missingConfig, storeKind, timeZone } from "./config.js";
+import { ReachError, HttpReachClient, type ReachFactory } from "./reach.js";
+import { SheetStore } from "./sheet.js";
+import { MemoryStore, type Store } from "./store.js";
+import { InputError, TOOLS, defaultNewId, type ToolContext } from "./tools.js";
+
+/**
+ * The mount: seven tools over one diary.
+ *
+ * The STORE IS BUILT ON FIRST USE and kept for the life of the process — the
+ * sheet store's cache is the point of it. Configuration is read then, not at
+ * boot, so a mount with no spreadsheet id still lists its tools and every call
+ * says which variable is missing.
+ */
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+export interface CreateMCPServerOptions {
+  version: string;
+  /** ONE slug's view of the container environment. */
+  env?: Env;
+  /** Injected in tests; production reaches core over HTTP. */
+  reach?: ReachFactory;
+  /** Injected in tests; production builds one from the environment. */
+  store?: Store;
+  now?: () => Date;
+  newId?: () => string;
+}
+
+interface ServerLike {
+  setRequestHandler: (schema: unknown, handler: (request: never) => unknown) => void;
+}
+
+export function buildStore(env: Env, version: string, reach?: ReachFactory, now?: () => number): Store {
+  if (storeKind(env) === "memory") return new MemoryStore();
+  const targets = loadSheetTargets(env);
+  const factory: ReachFactory = reach ?? (() => new HttpReachClient(loadReachConfig(env), version));
+  return new SheetStore({ targets, reach: factory, now });
+}
+
+export function createMCPServer(options: CreateMCPServerOptions) {
+  const env = options.env ?? process.env;
+  const now = options.now ?? (() => new Date());
+  let store: Store | undefined = options.store;
+
+  const ctx: ToolContext = {
+    store: () => (store ??= buildStore(env, options.version, options.reach, () => now().getTime())),
+    timeZone: () => timeZone(env),
+    now,
+    newId: options.newId ?? defaultNewId,
+  };
+
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const tool = TOOLS.find((t) => t.name === name);
+    if (!tool) {
+      return {
+        content: [{ type: "text" as const, text: `Unknown tool: ${name}. This server offers: ${TOOLS.map((t) => t.name).join(", ")}.` }],
+        isError: true,
+      };
+    }
+    try {
+      const result = await tool.handler(args, ctx);
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+        structuredContent: result as Record<string, unknown>,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      let text: string;
+      if (error instanceof InputError || error instanceof ConfigError) text = message;
+      else if (error instanceof ReachError) {
+        text =
+          `The diary's sheet could not be reached (${error.tool}): ${message}. If this says the tool is ` +
+          `not granted, the slug's reaches: grant or the target's reachableFrom: is missing.`;
+      } else text = `${name} failed: ${message}`;
+      return { content: [{ type: "text" as const, text }], isError: true };
+    }
+  };
+
+  return {
+    /** Which variables are missing; empty when the mount is configured. */
+    missing: missingConfig(env),
+    registerHandlers: async (server: unknown): Promise<void> => {
+      const s = server as ServerLike;
+      s.setRequestHandler(ListToolsRequestSchema, async () => ({
+        tools: TOOLS.map((t) => ({
+          name: t.name,
+          description: t.description,
+          inputSchema: t.inputSchema,
+          annotations: t.annotations,
+        })),
+      }));
+      s.setRequestHandler(CallToolRequestSchema, async (request: { params: { name: string; arguments?: Record<string, unknown> } }) =>
+        call(request.params.name, request.params.arguments ?? {}),
+      );
+    },
+  };
+}

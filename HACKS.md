@@ -392,7 +392,7 @@ one (hack #4).
 **✅ RESOLVED.** Core presents the internal token to every `supplementary-image`
 component, and the `strad-bundle` host refuses a mount request without it.
 
-**What.** The `strad-bundle` container — forty-one mounts, and every upstream
+**What.** The `strad-bundle` container — forty-two mounts, and every upstream
 credential behind them — serves every mount unauthenticated. Its only protection
 is the network boundary: an internal-only App Platform component
 (`internal_ports: [8080]`, no public route), reachable by core over the private
@@ -789,10 +789,10 @@ still what makes prod's read-only variants read-only.
 policies) → confirm → _then_ delete the per-server images, their workflows and the
 toggle plumbing.
 
-## 24. Forty-one servers share one process, and one Chromium
+## 24. Forty-two servers share one process, and one Chromium
 
-The collapsed bundle is one container running forty-one MCP servers and one
-headless Chromium. An OOM there is a forty-one-server outage; it used to be a
+The collapsed bundle is one container running forty-two MCP servers and one
+headless Chromium. An OOM there is a forty-two-server outage; it used to be a
 one-server outage.
 
 Mitigated where it could be:
@@ -2652,7 +2652,7 @@ both `infra/strad.staging.yaml` and `strad.config.example.yaml` — plus the cou
 in `servers/bundle/scripts/smoke.mjs`, `test/staging-config.test.ts` and
 `.github/workflows/ci.yml`.
 
-## 56. Per-slug box names are emitted for every server; eighteen of thirty trees can read one
+## 56. Per-slug box names are emitted for every server; nineteen of thirty-one trees can read one
 
 **What.** Every enabled `supplementary-image` server's resolved `env:` is emitted
 onto its bundle TWICE: under the bare name it always had, and under
@@ -2710,7 +2710,7 @@ DigitalOcean both times.
   `google-drive`, and the per-slug gmail, google-docs and google-calendar mounts),
   `grafana`, `victorialogs`, `bill-spend`, `aws-device-farm`,
   `whatsapp`, `liveoak`, `airtable`, `flightaware`, `digitalocean`, `hetzner`,
-  `glitchtip`, `vendor-billing`, `postgres`, `hatchbox` and `ssh` read an injected env.** The other twelve trees
+  `glitchtip`, `vendor-billing`, `postgres`, `hatchbox`, `diet-tracker` and `ssh` read an injected env.** The other twelve trees
   are vendored upstream code reading `process.env`, often lazily at call time
   (`onepassword` builds its client per call off `OP_SERVICE_ACCOUNT_TOKEN`). A single process cannot overlay `process.env`
   per-request without a race, so each tree needs its own seam and gets it when it
@@ -8987,3 +8987,50 @@ if Google widens the set it is stale until someone edits
 `colorId` and `reminders` are allowed by Google but are not tool arguments.
 
 **Undo.** Not needed while Google keeps the restriction.
+
+## 177. diet-tracker is the first flow-through source in the public bundle, and its sheet path has met only fakes
+
+**What.** `servers/diet-tracker` is strad's own macro diary, mounted at
+`/diet-tracker` in the main bundle image. It keeps its data in a Google Sheet
+that it reads and writes through core's `/_strad/reach/diet-tracker/mcp`, as a
+`reaches:` grant onto a `google-sheets` slug, with the spreadsheet id pinned. It
+holds no credential: the reach call authenticates with the bundle component's
+own `STRAD_INTERNAL_TOKEN`. `DIET_TRACKER_STORE=memory` swaps the sheet for
+process memory.
+
+**Why.** A sheet needs no new credential and no secrets step to ship, a person
+can read and fix it by hand, and its version history is the backup. The housing
+servers in `tadasant-internal` proved the shape. The sealed GCS state store
+(`src/state/store.ts`) is the runner-up and sits behind the same `Store`
+interface if the sheet turns out too slow.
+
+**What it costs.**
+
+- **The grant is held by the `bundle` component, and `bundle` hosts
+  third-party code.** Core can only prove which COMPONENT is calling
+  (`src/config/reach.ts`): every server on one component shares one
+  `process.env`, and so one `STRAD_INTERNAL_TOKEN`. Until now the only
+  flow-through sources ran on `bundle-internal`, which hosts strad's own code
+  alone. On `bundle`, any of the forty-two mounts — most of them vendored
+  upstream code — could call `/_strad/reach/diet-tracker/mcp` and read or append
+  to the one pinned spreadsheet. The grant is narrow (four Sheets tools, one
+  spreadsheet), and the data is a food diary, but it is standing authority that
+  the whole component holds. Moving diet-tracker to a bundle of its own removes
+  it, at the price of a component.
+- **Staging is not durable.** Staging has no `google-sheets` slug to reach, so it
+  runs `DIET_TRACKER_STORE=memory`: a restart or a deploy empties the diary, and
+  every result says `durable: false`. Staging proves the mount, the tools and the
+  round trip through the gateway, not the sheet.
+- **The sheet path has met only fakes.** The suite runs `SheetStore` against a
+  fake reach client that refuses undeclared arguments and an unpinned
+  spreadsheet, and the real reach client against a loopback stand-in for core.
+  Production is the first time it meets real Sheets: Google's real
+  `append_sheet_rows` table detection, `UNFORMATTED_VALUE` reads, and the latency
+  of two MCP hops per call.
+- **The tail read trusts row positions.** A warm call reads only the `Entries`
+  rows below the last one it folded. A person DELETING rows in the middle of the
+  tab shifts that boundary and hides new rows until the 15-minute full re-read.
+  Appending, and editing in place, are fine.
+
+**Undo.** Move the store to `GcsStore` on the state store, or the slug to its own
+bundle; both are config and one class, not a redesign.

@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 #
-# bundle — THE strad supplementary image. Forty-one MCP servers, one container.
+# bundle — THE strad supplementary image. Forty-two MCP servers, one container.
 #
 # BUILD CONTEXT IS THE REPO ROOT (not servers/bundle/), because this image is
-# assembled from thirty existing projects that live in different places:
+# assembled from thirty-one existing projects that live in different places:
 #
 #   servers/bundle-api      slack, serpapi-hotels, tailscale, monarch-money,
 #                           gcs, google-flights
@@ -44,6 +44,8 @@
 #                                                  bitmap to SVG. Inputs are URLs)
 #   servers/nutrition-facts nutrition-facts        (USDA + MenuStat data baked in
 #                                                  at build; FatSecret live)
+#   servers/diet-tracker    diet-tracker           (a macro diary in a Google Sheet,
+#                                                  reached through core; strad's own)
 #   servers/pulse-subregistry  pulse-subregistry
 #   servers/strad-fetch     strad-fetch            (web fetching; strad's own fork)
 #   servers/grafana         grafana                (proxies the pinned mcp-grafana
@@ -53,7 +55,7 @@
 #
 # Each is built in its OWN stage with its OWN lockfile and its OWN node_modules,
 # exactly as its standalone image builds it, and copied into /app/trees/<name>.
-# Nothing is merged. That is on purpose: merging thirty dependency trees is how you
+# Nothing is merged. That is on purpose: merging thirty-one dependency trees is how you
 # discover in production that two of them wanted different Playwright versions.
 # The host (servers/bundle/host) imports across them by path — Node resolves each
 # package's own imports from its own tree — and owns the one thing that MUST be
@@ -372,6 +374,17 @@ COPY servers/nutrition-facts/shared ./shared
 RUN npm run build && npm prune --omit=dev
 COPY --from=data-nutrition-facts /src/data ./data
 
+# ---- diet-tracker --------------------------------------------------------------
+# strad's own macro diary. It holds no credential: its sheet is reached through
+# core's /_strad/reach. Its only dependency is the MCP SDK.
+FROM ${PW} AS build-diet-tracker
+WORKDIR /src
+COPY servers/diet-tracker/package.json servers/diet-tracker/package-lock.json ./
+COPY servers/diet-tracker/shared/package.json ./shared/
+RUN npm ci --no-audit --no-fund
+COPY servers/diet-tracker/shared ./shared
+RUN npm run build && npm prune --omit=dev
+
 # ---- pulse-subregistry -------------------------------------------------------
 FROM ${PW} AS build-pulse-subregistry
 WORKDIR /src
@@ -558,7 +571,7 @@ RUN npm run build && npm prune --omit=dev
 FROM ${PW}
 
 LABEL org.opencontainers.image.source="https://github.com/tadasant/strad"
-LABEL org.opencontainers.image.description="strad's single supplementary image — 41 MCP servers (API, Google, X.com, Telegram, WhatsApp, Messenger, web fetching, Grafana, VictoriaLogs, banking, Airtable, FlightAware, DigitalOcean, Hetzner Cloud, GlitchTip, Postgres, Hatchbox, vendor billing, image diff/tracing, nutrition facts, 1Password, secrets, browser) over streamable-HTTP, one shared Chromium, credential-free."
+LABEL org.opencontainers.image.description="strad's single supplementary image — 42 MCP servers (API, Google, X.com, Telegram, WhatsApp, Messenger, web fetching, Grafana, VictoriaLogs, banking, Airtable, FlightAware, DigitalOcean, Hetzner Cloud, GlitchTip, Postgres, Hatchbox, vendor billing, image diff/tracing, nutrition facts, a macro diary, 1Password, secrets, browser) over streamable-HTTP, one shared Chromium, credential-free."
 LABEL org.opencontainers.image.licenses="MIT"
 
 # --- 1Password CLI (op), pinned ----------------------------------------------
@@ -590,7 +603,7 @@ RUN set -eux; \
 ENV NODE_ENV=production
 WORKDIR /app
 
-# The thirty trees, each with the node_modules it was built against.
+# The thirty-one trees, each with the node_modules it was built against.
 COPY --from=build-api /src /app/trees/bundle-api
 COPY --from=build-google /src /app/trees/bundle-google
 COPY --from=build-op /src /app/trees/onepassword
@@ -620,6 +633,7 @@ COPY --from=build-postgres /src /app/trees/postgres
 COPY --from=build-hatchbox /src /app/trees/hatchbox
 COPY --from=build-image-tools /src /app/trees/image-tools
 COPY --from=build-nutrition-facts /src /app/trees/nutrition-facts
+COPY --from=build-diet-tracker /src /app/trees/diet-tracker
 COPY --from=build-pulse-subregistry /src /app/trees/pulse-subregistry
 COPY --from=build-strad-fetch /src /app/trees/strad-fetch
 COPY --from=build-grafana /src /app/trees/grafana

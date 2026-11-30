@@ -118,4 +118,6 @@ target is only as narrow as its tool list, its pins, and the source's code.
   COMPONENT, and it may only speak for a slug on that component. Every server on
   one component shares a process environment and so the same token, so a grant
   is effectively held by the component. Put a server you do not trust on its
-  own. [Known limitations](/limitations/) carries this.
+  own. [Known limitations](/limitations/) carries this. [Diet tracker](/servers/diet-tracker/)
+  is a source on the shared `bundle`, so every mount there holds its grant
+  (#177).
