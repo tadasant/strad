@@ -53,7 +53,8 @@ import { CONNECTORS_PREFIX } from "./paths.ts";
  */
 
 /** A top-level console destination. The page it names marks itself active. */
-export type NavKey = "gateway" | "connectors" | "playground" | "tokens";
+export type NavKey =
+  "gateway" | "connectors" | "playground" | "apps" | "tokens";
 
 export interface NavDestination {
   key: NavKey;
@@ -88,6 +89,12 @@ export const NAV_DESTINATIONS: readonly NavDestination[] = [
     href: "/playground",
     label: "playground",
     hint: "Open a server by hand: list its tools and call one",
+  },
+  {
+    key: "apps",
+    href: "/apps",
+    label: "apps",
+    hint: "The MCP Apps your servers ship: open one, or add it to a home screen",
   },
   {
     key: "tokens",

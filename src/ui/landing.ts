@@ -142,6 +142,8 @@ const DOOR_BLURB: Record<string, string> = {
     "Every server: what it is scoped to, whether its secrets are seeded, and — where the roster is editable — how to change it.",
   "/playground":
     "A human MCP client, one server at a time. No model is involved, and a call runs for real.",
+  "/apps":
+    "The pages your servers ship as MCP Apps, each one installable to a home screen as its own app.",
   "/tokens":
     "The credentials /mcp accepts: mint one, see which are live, revoke one that should not be.",
 };

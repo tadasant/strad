@@ -1,4 +1,5 @@
 import type { Express, Response } from "express";
+import { SLUG_PATTERN } from "../config/schema.ts";
 import {
   ICON_192_PNG,
   ICON_512_PNG,
@@ -124,6 +125,35 @@ function manifest(): Record<string, unknown> {
   };
 }
 
+/** The cookie the registration script sets inside an installed window. */
+export const STANDALONE_COOKIE = "strad_standalone";
+
+/**
+ * The registration call every installable page carries, plus one marker.
+ *
+ * The marker is a cookie that says "this browser context has run a page as an
+ * installed app" — `display-mode: standalone`, or iOS's own
+ * `navigator.standalone`. It is not a credential and carries no identity: the
+ * console gate reads it for one decision only, whether an unauthenticated
+ * navigation gets an in-scope sign-in page instead of an automatic redirect off
+ * the origin (see `wantsSignInPage` in src/ui/console-auth.ts and HACKS.md #42).
+ * On iOS an installed web app has its own cookie jar, so the marker is seen by
+ * the installed app and not by Safari. On a browser whose installed window
+ * shares the jar, its tabs see it too, and they get one extra tap.
+ */
+const REGISTER_SCRIPT = `<script>
+if ("serviceWorker" in navigator) {
+  addEventListener("load", function () {
+    navigator.serviceWorker.register(${JSON.stringify(SW_PATH)}, { scope: "/" }).catch(function () {});
+  });
+}
+try {
+  if (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches) {
+    document.cookie = "${STANDALONE_COOKIE}=1; path=/; max-age=34560000; samesite=lax" + (location.protocol === "https:" ? "; secure" : "");
+  }
+} catch (_) {}
+</script>`;
+
 /**
  * The `<head>` tags every console page carries, and the registration call.
  *
@@ -146,13 +176,97 @@ export const PWA_HEAD = `<link rel="manifest" href="${MANIFEST_PATH}" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="apple-mobile-web-app-title" content="strad" />
-<script>
-if ("serviceWorker" in navigator) {
-  addEventListener("load", function () {
-    navigator.serviceWorker.register(${JSON.stringify(SW_PATH)}, { scope: "/" }).catch(function () {});
-  });
+${REGISTER_SCRIPT}`;
+
+/**
+ * The host page's background (src/ui/apps.ts). An app page is light, unlike
+ * the console, so its installed window's chrome is too.
+ */
+export const APP_THEME_COLOR = "#f6f5f2";
+
+/** Where one app's manifest lives. */
+export function appManifestPath(slug: string): string {
+  return `/apps/${encodeURIComponent(slug)}/manifest.webmanifest`;
 }
-</script>`;
+
+/**
+ * A name an app page may hand its manifest: printable, collapsed, capped.
+ * Anything else falls back to the slug.
+ */
+export function appDisplayName(raw: unknown, slug: string): string {
+  if (typeof raw !== "string") return slug;
+  const clean = raw
+    .replace(/\s+/g, " ")
+    .replace(/[\p{Cc}<>]/gu, "")
+    .trim()
+    .slice(0, APP_NAME_MAX);
+  return clean || slug;
+}
+
+const APP_NAME_MAX = 60;
+
+/**
+ * One MCP App, as its own installable app.
+ *
+ * `id` differs from the console's `/ui`, so a browser treats each as a separate
+ * install with its own icon. `start_url` opens straight into the app. `scope`
+ * is `/`, the same as the console's, because the sign-in round trip
+ * (`/console/login` → Google → `/console/oauth/callback`) and the bar's link to
+ * `/connectors` have to stay inside the installed window.
+ *
+ * The icons are the strad mark. A server-declared icon is not used — see the
+ * per-app icon note in `docs/servers/apps.md` for why.
+ */
+export function appManifest(
+  slug: string,
+  name: string,
+): Record<string, unknown> {
+  const base = manifest();
+  return {
+    ...base,
+    id: `/apps/${encodeURIComponent(slug)}`,
+    name,
+    short_name: name,
+    description: `${name}, an MCP App served through strad.`,
+    start_url: `/apps/${encodeURIComponent(slug)}`,
+    scope: "/",
+    display: "standalone",
+    background_color: APP_THEME_COLOR,
+    theme_color: APP_THEME_COLOR,
+  };
+}
+
+/**
+ * The `<head>` tags an app's host page carries: `PWA_HEAD`'s, pointed at the
+ * app's own manifest and titled with the app's name.
+ *
+ * The name rides on the manifest URL as `?name=`, because the manifest is
+ * served in front of the gate and looks nothing up (see `mountPwa`). The page
+ * that writes the link is behind the gate, so the name in it came from the
+ * config the signed-in human may read.
+ */
+export function appPwaHead(opts: { slug: string; name: string }): string {
+  const href = `${appManifestPath(opts.slug)}?name=${encodeURIComponent(opts.name)}`;
+  return `<link rel="manifest" href="${escAttr(href)}" />
+<meta name="theme-color" content="${APP_THEME_COLOR}" />
+<link rel="icon" href="/pwa/icon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="/pwa/icon-192.png" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="${escAttr(opts.name)}" />
+<meta name="application-name" content="${escAttr(opts.name)}" />
+${REGISTER_SCRIPT}`;
+}
+
+/** This module stays free of render.ts, so it carries its own attribute escape. */
+function escAttr(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
 
 /**
  * The service worker, verbatim.
@@ -292,6 +406,26 @@ export function mountPwa(app: Express, opts: PwaOptions): void {
     );
   });
 
+  // One app's manifest. In front of the gate for the same reason the console's
+  // is, and it looks NOTHING up: every slug-shaped path gets the same answer,
+  // built from the path and the `?name=` the gated host page wrote. So it says
+  // nothing about which slugs exist, what they are called, or who may open
+  // them — an anonymous caller learns only what it typed.
+  app.get("/apps/:server/manifest.webmanifest", (req, res) => {
+    const slug = req.params.server ?? "";
+    if (!APP_SLUG.test(slug)) {
+      res.status(404).type("text").send("not found");
+      return;
+    }
+    asset(res, "application/manifest+json; charset=utf-8", REVALIDATE).send(
+      JSON.stringify(
+        appManifest(slug, appDisplayName(req.query.name, slug)),
+        null,
+        2,
+      ),
+    );
+  });
+
   app.get(SW_PATH, (_req, res) => {
     asset(res, "text/javascript; charset=utf-8", REVALIDATE).send(
       SERVICE_WORKER_JS,
@@ -337,6 +471,9 @@ const REVALIDATE = "no-cache";
  * are the largest thing served here, and a stale one is a stale logo.
  */
 const KEEP_AN_HOUR = "public, max-age=3600";
+
+/** The slug alphabet. A path outside it names no app, so it gets no manifest. */
+const APP_SLUG = new RegExp(`^${SLUG_PATTERN}$`);
 
 /** Headers shared by the static, ungated assets. */
 function asset(res: Response, type: string, cacheControl: string): Response {

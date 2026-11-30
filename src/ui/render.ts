@@ -108,6 +108,12 @@ export interface LayoutOptions {
    * PRE-ESCAPED HTML, built by this module. Never pass caller-supplied text.
    */
   help?: string;
+  /**
+   * The install tags, when this page should install as something other than
+   * the console — the sign-in page in front of an MCP App (src/ui/pwa.ts's
+   * `appPwaHead`). Defaults to `PWA_HEAD`.
+   */
+  pwaHead?: string;
 }
 
 export function layout(opts: LayoutOptions): string {
@@ -118,7 +124,7 @@ export function layout(opts: LayoutOptions): string {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="robots" content="noindex, nofollow" />
 <title>${esc(opts.title)} · strad</title>
-${PWA_HEAD}
+${opts.pwaHead ?? PWA_HEAD}
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;650&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -1999,6 +2005,42 @@ export function renderSignIn(denial: ConsoleDenial): string {
   <p class="state-detail">${esc(`dev bypass: ${denial.devBypass}`)}</p>
 </div>`;
   return layout({ title: "Sign in", body, nav: false });
+}
+
+/**
+ * The sign-in page an installed app gets instead of an automatic redirect to
+ * Google (HACKS.md #42).
+ *
+ * The gate answers an unauthenticated navigation with this when the request
+ * comes from an installed window or opens an MCP App (`wantsSignInPage` in
+ * src/ui/console-auth.ts). It is IN SCOPE — same origin, under `/` — so it
+ * renders inside the installed window, and the trip to Google starts from the
+ * human's tap on a link to `/console/login` rather than from a server redirect.
+ * That is what keeps the round trip, and the cookie it ends with, in the window
+ * that began it.
+ *
+ * `loginHref` is built by the gate from a sanitized `next`. `pwaHead` is the
+ * app's install tags when the page stands in front of an app, so an install
+ * started here installs the app rather than the console.
+ */
+export function renderSignInPrompt(opts: {
+  loginHref: string;
+  pwaHead?: string;
+}): string {
+  const body = `
+<div class="state state-warn signin">
+  <div class="state-icon">${LOCK_SVG}</div>
+  <p class="state-title">Sign in to continue</p>
+  <p class="state-sub">Your console session has ended. Sign-in goes through your
+    Google Workspace account and comes back to this page.</p>
+  <p><a class="btn" href="${esc(opts.loginHref)}">Sign in with Google</a></p>
+</div>`;
+  return layout({
+    title: "Sign in",
+    body,
+    nav: false,
+    pwaHead: opts.pwaHead,
+  });
 }
 
 /**

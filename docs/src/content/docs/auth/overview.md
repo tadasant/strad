@@ -1228,7 +1228,7 @@ decision, so a row whose playground would refuse does not offer one.
 
 ### What the console serves, and how you get between the pages
 
-Four destinations, and every page draws the same bar naming all four. That bar is
+Five destinations, and every page draws the same bar naming all five. That bar is
 one definition — `NAV_DESTINATIONS` in `src/ui/nav.ts`, rendered by `layout()` —
 so a page cannot disagree with its siblings about what this console can do, and a
 destination added there appears everywhere at once.
@@ -1238,11 +1238,13 @@ destination added there appears everywhere at once.
 | `gateway`    | `/`           | A splash: the `/mcp` endpoint to paste into a client, and the doors into the console.               |
 | `connectors` | `/connectors` | Every server — its scope, whether its secrets are seeded, and the roster editor where there is one. |
 | `playground` | `/playground` | Open a server by hand: list the tools it serves you, and call one.                                  |
+| `apps`       | `/apps`       | The [MCP Apps](/servers/apps/) your servers ship, each one installable to a home screen on its own. |
 | `tokens`     | `/tokens`     | Mint and revoke the credentials `/mcp` accepts.                                                     |
 
-A per-server or per-action route is **not** a fifth destination — it marks the
+A per-server or per-action route is **not** a sixth destination — it marks the
 destination it belongs to. `/ui/slack` and `/ui/slack/connect` both light up
-`connectors`; `/playground/slack` lights up `playground`; `/connectors/slack` and
+`connectors`; `/playground/slack` lights up `playground`; an app's refusal page at
+`/apps/slack` lights up `apps`; `/connectors/slack` and
 `/connectors/new` light up `connectors` too. The bar's mark is a section, not a
 URL, and it is carried by `aria-current="page"` as well as by colour.
 
@@ -1265,7 +1267,7 @@ hunting for controls that were never going to be there.
 The bar is omitted on exactly the pages reached **without** a console session: the
 `401` sign-in refusal, the precached offline page, and the `/mcp` OAuth consent
 and refusal screens. Every link in it is gated, so drawing it there would
-advertise four doors that answer `401`. `/console`, `/console/login` and
+advertise five doors that answer `401`. `/console`, `/console/login` and
 `/console/logout` are not in it either — they are the session endpoints, not
 pages.
 

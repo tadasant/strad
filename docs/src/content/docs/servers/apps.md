@@ -70,6 +70,54 @@ identity. Three layers keep a second document out:
 - If the frame loads a second document anyway (its own frame route again), the
   host removes the frame and the bridge with it.
 
+## The launcher, and installing an app
+
+`GET /apps` lists every app the signed-in human may open: each enabled slug
+they are entitled to with a tool, allowed by the slug's `tools:` policy, whose
+`_meta.ui.resourceUri` names a `ui://` page. It is a destination on the
+console's nav bar, behind the same gate. Finding the apps means listing every
+entitled slug's tools, so it reads the registry's long-lived upstream
+connections in parallel, five seconds each, and keeps each answer for five
+minutes. A tool list does not depend on who asks; the entitlement filter runs
+per request. A slug that did not answer is named under "Did not answer" and
+asked again on the next load, rather than silently missing.
+
+**Each app installs as its own app.** The host page at `/apps/<slug>` links its
+own manifest, `/apps/<slug>/manifest.webmanifest`, and carries
+`apple-mobile-web-app-title` set to the server's `title:` (or its slug). The
+manifest's `id` is `/apps/<slug>`, not the console's `/ui`, so a browser keeps
+it as a separate install with its own icon. `start_url` is `/apps/<slug>`, so
+the icon opens straight into the app. `scope` is `/`, the same as the console's,
+because the sign-in round trip (`/console/login` → Google →
+`/console/oauth/callback`) and the bar's link to `/connectors` have to stay in
+the installed window. To install one on an iPhone: open `/apps/<slug>` in
+Safari, tap Share, then **Add to Home Screen**. The
+[installed console page](/operate/console-pwa/#installing-an-app-on-its-own)
+has the rest.
+
+**The manifest is in front of the gate, and looks nothing up.** A browser
+fetches `<link rel="manifest">` without cookies unless told otherwise, and
+whether iOS sends them is not documented, so a gated manifest risks an app that
+installs with no name or start URL. So it answers every slug-shaped path the
+same way, built from the path and a `?name=` the gated host page writes on the
+link. A slug that does not exist gets a manifest named after itself. An
+anonymous caller learns only what it typed: not which slugs exist, not what
+they are called, not who may open them.
+
+**Per-app icon: the strad mark, for now.** Every app installs with the console's
+icon. MCP lets a server declare `icons` (on the server or a tool), and using
+them was not done, for three reasons:
+
+- An icon fetch is uncredentialed, like the manifest, so a declared icon would
+  need an ungated route that answers per slug. That reveals which slugs ship an
+  icon, and what it looks like, to anyone.
+- A declared icon is usually an `https://` URL, which core would have to fetch:
+  a new outbound path, needing the SSRF guard `strad-fetch` has.
+- An SVG icon has to be rasterised to a PNG for `apple-touch-icon`, which means
+  an image library in core.
+
+The name is what tells two installed apps apart on a home screen.
+
 ## What the page can do
 
 The host answers JSON-RPC over `postMessage` from its own frame and no other
