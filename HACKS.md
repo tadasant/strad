@@ -4085,10 +4085,16 @@ version.
   rotates again or when a human runs `scripts/prune-secret-versions.sh --apply`
   against the project. That is a one-off step run by hand.
 
-A custody deposit into a declared deposit store (`src/secrets/secret-manager-deposit.ts`)
-does not prune. It is create-only unless the entry says `replace: true`, it
-writes a store outside strad's namespaces, and that store's reader owns its
-version lifecycle.
+A custody deposit into a declared deposit store does not prune, in either
+format: `src/http/deposit.ts` passes `keepSuperseded` to `rotate()`, and
+`src/secrets/secret-manager-deposit.ts` never destroys. It is create-only unless
+the entry says `replace: true`, it writes a store outside strad's namespaces,
+and that store's reader owns its version lifecycle.
+
+Each rotate destroys at most `PRUNE_LIMIT_PER_ROTATE` (ten) versions, oldest
+first, because the prune runs inside the write and a bundle's `/_strad/params`
+call has a deadline of a few seconds. A secret with a long backlog clears over
+several rotates.
 
 **Undo.** Make the grants and run the backlog pass once per project. Then this
 entry describes nothing beyond the deposit exception.

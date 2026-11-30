@@ -394,8 +394,10 @@ value is already live. A `403` stops the prune for that secret, logs
 `could not destroy superseded version …` and emits
 `strad.secret_versions_pruned` with `failed` and `status: 403`. The rotate still
 succeeds and the write-back still reports `strad.param_written`. The versions
-pile up as they did before, and the first rotate after the grant clears that
-secret's backlog.
+pile up as they did before. After the grant, each rotate destroys up to ten of
+the oldest, so a rotating secret works through its backlog ten versions at a
+time. The cap is `PRUNE_LIMIT_PER_ROTATE`: the prune runs inside the write, and
+a bundle's `/_strad/params` call gives up after a few seconds.
 
 **The grant.** Where the console runs on the custom role from §1, add the one
 permission to it. `roles/secretmanager.admin` already carries it, so if
@@ -420,11 +422,13 @@ curl -sS -X POST \
   -d '{"permissions":["secretmanager.versions.destroy"]}'
 ```
 
-**The backlog.** A secret that rotates again clears its own backlog. For the
-versions already stored, and for secrets that never rotate again,
+**The backlog.** A secret that keeps rotating clears its own backlog, ten
+versions per rotate. For the versions already stored, and for secrets that
+never rotate again,
 `scripts/prune-secret-versions.sh` does one pass over a project. It keeps the
 newest `ENABLED` version of each secret, destroys every non-`DESTROYED` version
-below it, and skips a secret with no `ENABLED` version. It is a dry run unless
+below it, and skips a secret with no `ENABLED` version and any secret not
+labelled `managed-by=strad` (`--include-unlabelled` widens that). It is a dry run unless
 given `--apply`, and running it twice destroys nothing the second time:
 
 ```bash

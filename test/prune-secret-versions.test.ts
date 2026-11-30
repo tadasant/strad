@@ -41,7 +41,11 @@ done
 [ "$proj" = test-project ] || { echo "stub: wrong project '$proj'" >&2; exit 2; }
 f() { echo "$STUB_STATE/$1.versions"; }
 case "$cmd" in
-  list) for x in "$STUB_STATE"/*.versions; do basename "$x" .versions; done ;;
+  list)
+    for x in "$STUB_STATE"/*.versions; do
+      n=$(basename "$x" .versions)
+      case " \${STUB_UNLABELLED:-} " in *" $n "*) printf '%s\\t\\n' "$n" ;; *) printf '%s\\tstrad\\n' "$n" ;; esac
+    done ;;
   versions)
     case "\${positional[0]}" in
       list)
@@ -187,9 +191,29 @@ describe("prune-secret-versions.sh", () => {
     expect(r.stderr).toContain("rt: could not destroy version 2");
   });
 
-  it("refuses to run without a project", () => {
-    const r = run(STATE, []);
-    expect(r.status).toBe(2);
-    expect(r.destroyed).toEqual([]);
+  it("refuses to run without a project, including a trailing --project with no value", () => {
+    for (const args of [[], ["--project"], ["--apply", "--project"]]) {
+      const r = run(STATE, args);
+      expect(r.status).toBe(2);
+      expect(r.destroyed).toEqual([]);
+    }
+  });
+
+  it("leaves a secret strad did not label alone unless told otherwise", () => {
+    const r = run(STATE, ["--project", "test-project", "--apply"], {
+      STUB_UNLABELLED: "rt",
+    });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("rt: not labelled managed-by=strad; skipped");
+    expect(r.destroyed).not.toContain("rt 1");
+    expect(r.after("rt")).toHaveLength(4);
+    expect(r.after("rt").every(([, st]) => st !== "DESTROYED")).toBe(true);
+
+    const wide = run(
+      STATE,
+      ["--project", "test-project", "--apply", "--include-unlabelled"],
+      { STUB_UNLABELLED: "rt" },
+    );
+    expect(wide.destroyed).toContain("rt 1");
   });
 });

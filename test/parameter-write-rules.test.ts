@@ -3,6 +3,7 @@ import {
   nextVersionId,
   rankVersions,
   supersededSecretVersions,
+  PRUNE_LIMIT_PER_ROTATE,
   versionIdOf,
   withSecretAccessor,
   SECRET_ACCESSOR_ROLE,
@@ -243,5 +244,19 @@ describe("supersededSecretVersions — what a rotate may destroy", () => {
         `${P}/versions/2`,
       ),
     ).toEqual(["1"]);
+  });
+});
+
+describe("supersededSecretVersions — the per-rotate cap", () => {
+  it("returns at most PRUNE_LIMIT_PER_ROTATE, the oldest", () => {
+    const P = "projects/123/secrets/s";
+    const listed = Array.from({ length: 30 }, (_, i) => ({
+      name: `${P}/versions/${30 - i}`,
+      state: "ENABLED",
+    }));
+    const out = supersededSecretVersions(listed, `${P}/versions/30`);
+    expect(out).toHaveLength(PRUNE_LIMIT_PER_ROTATE);
+    expect(out[0]).toBe("1");
+    expect(out.at(-1)).toBe(String(PRUNE_LIMIT_PER_ROTATE));
   });
 });

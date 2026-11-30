@@ -1025,6 +1025,7 @@ export function createGcpParameterStore(
     let destroyed = 0;
     let failed = 0;
     let status: number | undefined;
+    let unlisted = false;
     try {
       const listed: ListedSecretVersion[] = [];
       let pageToken: string | undefined;
@@ -1049,6 +1050,14 @@ export function createGcpParameterStore(
           );
           destroyed++;
         } catch (err) {
+          // A racing rotate destroyed it first: Google answers a second destroy
+          // 400 FAILED_PRECONDITION, and a version it cannot find 404. Either
+          // way the version is gone, which is what this was for.
+          if (
+            err instanceof ParameterStoreError &&
+            (err.status === 400 || err.status === 404)
+          )
+            continue;
           failed++;
           status ??=
             err instanceof ParameterStoreError ? err.status : undefined;
@@ -1063,13 +1072,15 @@ export function createGcpParameterStore(
         }
       }
     } catch (err) {
-      failed++;
+      // `failed` counts versions not destroyed, and none was listed; the
+      // status alone says the listing was refused.
+      unlisted = true;
       status = err instanceof ParameterStoreError ? err.status : undefined;
       console.warn(
         `[strad] could not list the versions of secret ${id} to prune them: ${errorSummary(err)}`,
       );
     }
-    if (destroyed > 0 || failed > 0) {
+    if (destroyed > 0 || failed > 0 || unlisted) {
       event({
         evt: "strad.secret_versions_pruned",
         destroyed,
@@ -1082,6 +1093,7 @@ export function createGcpParameterStore(
   async function rotate(
     path: string,
     value: string,
+    opts: { keepSuperseded?: boolean } = {},
   ): Promise<{ valueVersion?: string }> {
     const id = parameterId(path);
     const cur = await currentEnvelope(id);
@@ -1141,7 +1153,8 @@ export function createGcpParameterStore(
       }
       // Outside the try above, on purpose: the value is live from here, so
       // nothing the prune does may roll the envelope back or fail the rotate.
-      await pruneSupersededSecretVersions(id, name).catch(() => {});
+      if (!opts.keepSuperseded)
+        await pruneSupersededSecretVersions(id, name).catch(() => {});
       const valueVersion = name.slice(name.lastIndexOf("/") + 1);
       return valueVersion ? { valueVersion } : {};
     } else {

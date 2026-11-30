@@ -65,6 +65,7 @@ function stubStore() {
   const secrets = new Map(); // id -> [values]; version n is index n - 1
   const destroyed = new Map(); // id -> Set<n>; a destroyed version keeps its slot
   let destroyStatus = 0; // non-zero: every `:destroy` answers this status
+  let versionsPage = Infinity; // the most versions one list page returns
   const secretPolicies = new Map(); // id -> [{ role, members, condition? }]
   const policyWrites = new Map(); // id -> count; the etag is derived from it
   const etagOf = (id) => `etag-${policyWrites.get(id) ?? 0}`;
@@ -136,11 +137,18 @@ function stubStore() {
       const versions = secrets.get(m[1]);
       if (!versions) return json({ error: "no" }, 404);
       const gone = destroyed.get(m[1]) ?? new Set();
-      return json({
-        versions: versions.map((_, i) => ({
+      // Newest first, as Google lists them, and paged.
+      const all = versions
+        .map((_, i) => ({
           name: `projects/${PROJECT}/secrets/${m[1]}/versions/${i + 1}`,
           state: gone.has(i + 1) ? "DESTROYED" : "ENABLED",
-        })),
+        }))
+        .reverse();
+      const start = Number(u.searchParams.get("pageToken") ?? "0");
+      const end = start + Math.min(Number(u.searchParams.get("pageSize") ?? all.length), versionsPage);
+      return json({
+        versions: all.slice(start, end),
+        ...(end < all.length ? { nextPageToken: String(end) } : {}),
       });
     }
     // `:destroy` — irreversible, and Google refuses a second destroy of one
@@ -274,6 +282,10 @@ function stubStore() {
     /** Make every `:destroy` answer `status` — 403 is a credential without the grant. */
     refuseDestroy: (status) => {
       destroyStatus = status;
+    },
+    /** Page the Secret Manager version list `n` at a time. */
+    pageVersions: (n) => {
+      versionsPage = n;
     },
     /**
      * A second client over the SAME store state whose Secret Manager
@@ -668,3 +680,18 @@ test("a non-secret rotate touches no Secret Manager version", async () => {
   await client.rotate(PATH, "two");
   assert.equal(destroyed.size, 0);
 });
+
+test("the prune follows the version list past its first page", async () => {
+  const { client, destroyed, refuseDestroy, pageVersions } = stubStore();
+  const path = `${NS}demo/static/SECRET_TOKEN`;
+  pageVersions(2);
+  await client.create({ path, secret: true, value: "v1" });
+  refuseDestroy(403);
+  for (let i = 2; i <= 6; i++) await client.rotate(path, `v${i}`);
+  refuseDestroy(0);
+  await client.rotate(path, "v7");
+  // Page one holds only 7 and 6; versions 1–5 are on later pages.
+  assert.deepEqual([...destroyed.get(parameterId(path))].sort(), [1, 2, 3, 4, 5, 6]);
+  assert.equal(await client.readValue(path), "v7");
+});
+

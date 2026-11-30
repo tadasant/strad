@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createFakeGcp,
   PARAMETER_VIEWER_PERMISSIONS,
@@ -737,5 +737,81 @@ describe("parameterId encoding", () => {
     const id = parameterId(keyPath); // long
     expect(id.length).toBeLessThanOrEqual(63);
     expect(id).toMatch(/-[0-9a-f]{8}$/);
+  });
+});
+
+describe("a secret rotate prunes what it superseded (strad#241)", () => {
+  const path = parameterPath("staging", "granola", "GRANOLA_REFRESH_TOKEN");
+  const live = (gcp: ReturnType<typeof createFakeGcp>) => {
+    const id = parameterId(path);
+    const gone = gcp.destroyedVersions.get(id) ?? new Set<number>();
+    return (gcp.secrets.get(id) ?? [])
+      .map((_, i) => i + 1)
+      .filter((n) => !gone.has(n));
+  };
+
+  it("clears a long backlog a slice per rotate, oldest first, across listing pages", async () => {
+    // Three versions to a page, so a client that read only page one would see
+    // the newest three and destroy almost nothing.
+    const gcp = createFakeGcp({ smVersionsPageSize: 3 });
+    await gcp.store.create({ path, secret: true, value: "v-1" });
+    gcp.denied.add("secretmanager.versions.destroy");
+    for (let i = 2; i <= 25; i++) await gcp.store.rotate(path, `v-${i}`);
+    expect(live(gcp)).toHaveLength(25);
+
+    gcp.denied.delete("secretmanager.versions.destroy");
+    await gcp.store.rotate(path, "v-26");
+    // Ten destroyed — the oldest ten — and the newest sixteen left.
+    expect(live(gcp)).toEqual(Array.from({ length: 16 }, (_, i) => i + 11));
+    await gcp.store.rotate(path, "v-27");
+    await gcp.store.rotate(path, "v-28");
+    expect(live(gcp)).toEqual([28]);
+    expect(await gcp.store.reveal(path)).toBe("v-28");
+  });
+
+  it("treats a version a racing rotate already destroyed as gone, not as a failure", async () => {
+    const gcp = createFakeGcp();
+    await gcp.store.create({ path, secret: true, value: "v-1" });
+    gcp.denied.add("secretmanager.versions.destroy");
+    await gcp.store.rotate(path, "v-2");
+    await gcp.store.rotate(path, "v-3");
+    gcp.denied.delete("secretmanager.versions.destroy");
+    // The other writer wins the race for version 1: the listing this prune
+    // read still says ENABLED, and the destroy answers 400 FAILED_PRECONDITION.
+    const store = createGcpParameterStore({
+      projectId: gcp.endpoints.projectId,
+      location: gcp.endpoints.location,
+      account: JSON.parse(gcp.endpoints.keyJson) as {
+        client_email: string;
+        private_key: string;
+      },
+      pmApiBase: gcp.endpoints.pmApiBase,
+      smApiBase: gcp.endpoints.smApiBase,
+      tokenUrl: gcp.endpoints.tokenUrl,
+      fetchImpl: async (input, init) => {
+        if (String(input).endsWith("/versions/1:destroy")) {
+          await gcp.fetchImpl(input, init);
+          return new Response("{}", { status: 400 });
+        }
+        return gcp.fetchImpl(input, init);
+      },
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await store.rotate(path, "v-4");
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+    expect(live(gcp)).toEqual([4]);
+  });
+
+  it("keeps every version when the caller asks it to (a deposit into another system's store)", async () => {
+    const gcp = createFakeGcp();
+    await gcp.store.create({ path, secret: true, value: "v-1" });
+    await gcp.store.rotate(path, "v-2", { keepSuperseded: true });
+    expect(live(gcp)).toEqual([1, 2]);
+    await gcp.store.rotate(path, "v-3");
+    expect(live(gcp)).toEqual([3]);
   });
 });

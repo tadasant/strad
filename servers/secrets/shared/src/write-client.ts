@@ -154,6 +154,12 @@ export function createWriteClient(cfg: WriteClientConfig): ParametersWriter {
         try {
           await sm("POST", `${smParent}/secrets/${id}/versions/${n}:destroy`, {});
         } catch (err) {
+          // Already destroyed by a racing rotate (400), or gone (404).
+          if (
+            err instanceof ParameterManagerError &&
+            (err.status === 400 || err.status === 404)
+          )
+            continue;
           console.error(
             `[secrets] could not destroy superseded version ${n} of ${id}: ${(err as Error).message}`,
           );

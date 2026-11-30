@@ -5,16 +5,23 @@
 #   scripts/prune-secret-versions.sh --project strad-secrets-prod            # dry run
 #   scripts/prune-secret-versions.sh --project strad-secrets-prod --apply    # destroy
 #
+# Only secrets labelled `managed-by=strad` are touched — the label strad's own
+# create() writes. Anything else in the project is listed as skipped, because
+# its reader may pin a numbered version. `--include-unlabelled` widens the pass
+# to every secret in the project, for one created before strad labelled them.
+#
 # Why it exists: a rotate added a version and never destroyed the one it
 # replaced (tadasant/strad#241), and Secret Manager bills every version that is
 # not DESTROYED, disabled ones included. The rotate paths prune after every add
-# now (`supersededSecretVersions` in src/secrets/parameters/write-rules.ts), so a
-# secret that rotates again clears its own backlog. This is for the rest: one
+# now (`supersededSecretVersions` in src/secrets/parameters/write-rules.ts), ten
+# versions per rotate, so a secret that keeps rotating clears its own backlog.
+# This is for the rest: one
 # pass over what had piled up before that, and over secrets that never rotate.
 #
 # The rule is the one the rotate paths apply, from the listing's side: keep the
-# greatest-numbered ENABLED version — the one `versions/latest` serves — and
-# destroy every version numbered BELOW it that is not already DESTROYED. Nothing
+# greatest-numbered ENABLED version and destroy every version numbered BELOW it
+# that is not already DESTROYED. Every strad `__REF__` reads `versions/latest`,
+# the most recently created version, which is never below the keeper. Nothing
 # above it is touched, so a rotate that lands while this runs keeps its version
 # and prunes this run's keeper itself. A secret with no ENABLED version is
 # skipped: somebody disabled it on purpose, and there is no live version to keep.
@@ -29,21 +36,28 @@ set -uo pipefail
 
 project=""
 apply=0
+unlabelled=0
+usage() { echo "usage: $0 --project <gcp-project> [--apply] [--include-unlabelled]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --project) project="${2:-}"; shift 2 ;;
+    --project) [ $# -ge 2 ] || usage; project="$2"; shift 2 ;;
     --project=*) project="${1#--project=}"; shift ;;
     --apply) apply=1; shift ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    --include-unlabelled) unlabelled=1; shift ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-[ -n "$project" ] || { echo "usage: $0 --project <gcp-project> [--apply]" >&2; exit 2; }
+[ -n "$project" ] || usage
 
-if ! secrets=$(gcloud secrets list --project "$project" --format='value(name.basename())'); then
+if ! roster=$(gcloud secrets list --project "$project" \
+    --format='value(name.basename(),labels.managed-by)'); then
   echo "could not list the secrets in $project" >&2
   exit 1
 fi
+secrets=$(printf '%s\n' "$roster" | awk -F'\t' -v all="$unlabelled" 'NF && ($2 == "strad" || all == 1) { print $1 }')
+printf '%s\n' "$roster" | awk -F'\t' -v all="$unlabelled" \
+  'NF && $2 != "strad" && all != 1 { print $1 ": not labelled managed-by=strad; skipped" }'
 
 scanned=0
 superseded=0

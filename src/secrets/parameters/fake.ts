@@ -254,6 +254,12 @@ export interface FakeGcpOptions {
    */
   snapshotTtlMs?: number;
   now?: () => number;
+  /**
+   * The most Secret Manager versions one `versions` list page returns. Unset,
+   * a page holds whatever the caller asked for. A small value is how a test
+   * proves a client follows `nextPageToken` rather than reading page one.
+   */
+  smVersionsPageSize?: number;
 }
 
 export function createFakeGcp(opts: FakeGcpOptions = {}): FakeGcp {
@@ -648,11 +654,21 @@ export function createFakeGcp(opts: FakeGcpOptions = {}): FakeGcp {
       if (!versions) throw new HttpError(404);
       must(caller, "secretmanager.versions.list");
       const gone = destroyedVersions.get(id);
+      const all = versions.map((_, i) => ({
+        name: `${secretsParent}/${id}/versions/${i + 1}`,
+        state: gone?.has(i + 1) ? "DESTROYED" : "ENABLED",
+      }));
+      // Newest first, as Google lists them.
+      all.reverse();
+      const start = Number(q.get("pageToken") ?? "0");
+      const size = Math.min(
+        Number(q.get("pageSize") ?? all.length) || all.length,
+        opts.smVersionsPageSize ?? Infinity,
+      );
+      const end = start + size;
       return json(200, {
-        versions: versions.map((_, i) => ({
-          name: `${secretsParent}/${id}/versions/${i + 1}`,
-          state: gone?.has(i + 1) ? "DESTROYED" : "ENABLED",
-        })),
+        versions: all.slice(start, end),
+        ...(end < all.length ? { nextPageToken: String(end) } : {}),
       });
     }
     // versions/{n}:destroy — irreversible at Google, and modelled that way: the

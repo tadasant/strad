@@ -2923,7 +2923,7 @@ live.
 
 **The backlog stays until something clears it.** Versions stored before the
 prune shipped are destroyed when their secret next rotates, or by one hand-run
-pass of `scripts/prune-secret-versions.sh --apply` per project.
+pass of `scripts/prune-secret-versions.sh --apply` per project. A rotate destroys at most ten versions, the oldest, so a long backlog clears over several rotates.
 
 A custody deposit into a declared deposit store does not prune: it writes a
 store outside strad's namespaces, whose reader owns the lifecycle.

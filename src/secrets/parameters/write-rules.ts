@@ -170,6 +170,17 @@ export function withSecretAccessor(
   return { ...policy, bindings };
 }
 
+/**
+ * The most versions one rotate destroys.
+ *
+ * The prune runs inside the write, and a write has callers with deadlines: a
+ * bundle's `/_strad/params` client gives up after a few seconds and reports a
+ * live value as failed. So a secret with a long backlog is cleared a slice per
+ * rotate, OLDEST first — each rotate adds one version and destroys up to this
+ * many — and `scripts/prune-secret-versions.sh` is the one-off for the rest.
+ */
+export const PRUNE_LIMIT_PER_ROTATE = 10;
+
 /** One Secret Manager version, as a `versions.list` page describes it. */
 export interface ListedSecretVersion {
   name?: string;
@@ -194,7 +205,8 @@ export interface ListedSecretVersion {
  * knowing which version is live, there is no safe line to draw. A listed name
  * that does not parse is skipped, never guessed at. `DISABLED` versions are
  * destroyed too — Secret Manager bills them, and a disable is not a rollback
- * anything here performs.
+ * anything here performs. At most `PRUNE_LIMIT_PER_ROTATE` come back, the
+ * oldest.
  */
 export function supersededSecretVersions(
   listed: ListedSecretVersion[],
@@ -210,5 +222,7 @@ export function supersededSecretVersions(
     if (n === undefined || Number(n) >= below) continue;
     out.push(n);
   }
-  return out.sort((a, b) => Number(a) - Number(b));
+  return out
+    .sort((a, b) => Number(a) - Number(b))
+    .slice(0, PRUNE_LIMIT_PER_ROTATE);
 }
