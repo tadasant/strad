@@ -217,7 +217,9 @@ test("update without either leaves transparency out of the PATCH", async () => {
     summary: "Away (work)",
   });
   expect(result.isError).toBeFalsy();
-  expect(calls[0].body).toEqual({ summary: "Away (work)" });
+  // A title change reads the event's type first (calendar-from-gmail.test.ts).
+  const patch = calls.find((c) => c.method === "PATCH")!;
+  expect(patch.body).toEqual({ summary: "Away (work)" });
   expect(text).toContain("**Show as:** Free (transparent)");
 });
 

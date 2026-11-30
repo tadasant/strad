@@ -5,6 +5,7 @@ import type { CalendarEvent, CalendarEventList } from '../types.js';
 import { logError } from '../logging.js';
 import { buildCalendarEventUrl } from '../utils/calendar-helpers.js';
 import { showAsLine } from '../utils/show-as.js';
+import { eventTypeLine } from '../utils/event-type.js';
 import {
   calendarLabel,
   eventStartMs,
@@ -258,6 +259,7 @@ export function listEventsTool(server: Server, clientFactory: ClientFactory) {
 
           // Show as Free / Busy
           output += showAsLine(event);
+          output += eventTypeLine(event);
 
           // Status
           if (event.status) {

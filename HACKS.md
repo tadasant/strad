@@ -8915,3 +8915,36 @@ the last enumeration of the token's scopes (#59).
 **Undo.** If the mount is ever given a user token with `search:read`, add the
 search tools beside the scan rather than in place of it, since the scan needs
 no user identity.
+
+## 176. A Gmail-created calendar event cannot be retitled, so the update tool refuses before writing
+
+**What.** Google Calendar events that Gmail creates from a booking or
+reservation email (`eventType: "fromGmail"`) accept only `colorId`,
+`reminders`, `visibility`, `transparency`, `status`, `attendees` and the
+extended properties on update, per Google's
+[event-types guide](https://developers.google.com/workspace/calendar/api/guides/event-types).
+This is Google's rule, enforced on every API client. They can be deleted.
+
+**Why it needed a delta.** Google enforces the rule unevenly. A title change is
+a 400. A description change answers 200 and is discarded. The vendored server
+also threw away Google's error body, so an agent saw "Bad request ... Check the
+request parameters", and then a "success" for a description edit that did not
+stick. An agent that tried to mark such an event cancelled ended up asking a
+human to delete it by hand, because the server never said what would work.
+
+**What strad does.** When an update touches `summary`, `description`,
+`location`, a start or end, or `attachments`, `update_calendar_event` reads the
+event first. If the event is `fromGmail`, it refuses without writing, names the
+locked fields, and says what still works: `show_as` / `transparency`,
+`attendees`, `delete_calendar_event`, or create a replacement and delete the
+original. An update that touches none of those fields skips the read. Any 400
+now carries Google's own `error.message`. `get_calendar_event` and
+`list_calendar_events` print a `**Type:**` line for any event that is not a
+`default` one.
+
+**What it costs.** One extra GET on most updates. The refusal list is ours, so
+if Google widens the set it is stale until someone edits
+`images/bundle-google/vendor/google-calendar-shared/src/utils/event-type.ts`.
+`colorId` and `reminders` are allowed by Google but are not tool arguments.
+
+**Undo.** Not needed while Google keeps the restriction.

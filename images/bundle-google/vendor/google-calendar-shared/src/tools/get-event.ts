@@ -2,6 +2,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
 import { logError } from '../logging.js';
+import { eventTypeLine } from '../utils/event-type.js';
 import { buildCalendarEventUrl } from '../utils/calendar-helpers.js';
 import { showAsLine } from '../utils/show-as.js';
 
@@ -53,6 +54,7 @@ export function getEventTool(server: Server, clientFactory: ClientFactory) {
         if (event.status) {
           output += `**Status:** ${event.status}\n`;
         }
+        output += eventTypeLine(event);
 
         // Start time
         if (event.start?.dateTime) {
