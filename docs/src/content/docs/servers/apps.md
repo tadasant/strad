@@ -196,6 +196,17 @@ ignores them still works, and other hosts never send them.
   Back the address bar keeps the app's latest query rather than the older
   entry's.
 
+## On a phone
+
+[strad's iOS app](/operate/ios-app/) is a second host for the same pages. It reads
+a server's app over `/mcp` with its own OAuth token and renders it in a web view
+with no cookies and no origin, under the rules above: the frame's policy, one
+document, `tools/call` for the slug's own app-visible tools, and the declaring
+tool called on load only when it is read-only. It answers `ui/initialize`, `ping`,
+`ui/open-link` and `tools/call`. The console extensions below are browser
+conveniences for the address bar and keyboard, and the phone does not offer them;
+a page that uses them still runs, without them.
+
 ## What it does not do
 
 - **No model.** The console is a deterministic client: it calls the declaring

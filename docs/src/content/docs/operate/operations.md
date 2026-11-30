@@ -445,12 +445,13 @@ reason as the builder rule. See
 
 </aside>
 
-## `hostd-ax.yml` — the one macOS workflow
+## `hostd-ax.yml` — strad-hostd's native helpers, on macOS
 
 strad-hostd's two native helpers — `strad-hostd-ax` behind the computer-use
 servers, `strad-hostd-messages` behind the Messages server — are Swift and
-build only on a Mac. Everything else in this repository runs on
-`ubuntu-latest`, so this is the one workflow on `macos-15` runners, three jobs.
+build only on a Mac. This is one of the three workflows on macOS runners (the
+other two are [the iOS app's](#iosyml-and-testflightyml--the-ios-app)), and the
+only one on `macos-15`: three jobs.
 The repository is public, so those minutes are not billed. It is path-filtered to `hostd/ax/**`, `hostd/messages/**`, the
 daemon's `hostd/src/messages/**` (the Messages smoke test runs its queries),
 both helpers' LaunchAgent plists, the signing script, the installer's launchd
@@ -497,6 +498,47 @@ daemon's own queries, contact-name matching included, run through it. A runner h
 are the image's, so a real `~/Library/Messages` under a grant the owner clicked
 is read only on the owner's Mac; [limitation
 #115](/limitations/) says so.
+
+## `ios.yml` and `testflight.yml` — the iOS app
+
+[The iOS app](/operate/ios-app/) (`ios/`) is set up the way the Zimmer iOS app
+is, and its CI is two workflows on GitHub-hosted `xcode-27` runners, the image
+whose Xcode has the iOS 27 SDK App Store Connect requires.
+
+**`ios.yml`** runs on a pull request and on `main` when `ios/**` or either
+workflow changes, and skips a fork's pull request. The `app` job runs the App
+Store Connect helper's tests, archives the app for a device signed ad hoc and
+checks it is uploadable in shape (`ios/bin/testflight check`), runs the StradKit
+tests against Xcode's Swift (`ios/bin/ci-swift`), then builds the app for the
+simulator and drives it against its in-memory fixture (`ios/bin/ui-test`). The
+`ios-ui-test` artifact keeps the screenshots the tests take (the seeded home
+screen, an app open, the picker, Settings), a video and the result bundle. The
+`swift_linux` job runs the StradKit tests on `ubuntu-24.04` against a pinned
+Swift. Nothing in it signs with an identity or holds a credential.
+
+**`testflight.yml`** signs and uploads a build on every push to `main` that can
+change the app, and on `workflow_dispatch`. It is the one workflow here that holds
+an Apple credential, so it is fenced four ways: only `push` to `main` and
+dispatch start it; the job refuses any ref but `main` and any repository but
+`tadasant/strad`; the App Store Connect key is a secret of the `testflight`
+**environment**, whose deployment-branch policy admits `main` only; and it runs on
+an ephemeral hosted runner. Signing happens at export, with Apple's cloud-managed
+certificate and that one key. The build number is `run_number.run_attempt`, so
+re-upload with a fresh dispatch rather than re-running an old run.
+
+The environment holds:
+
+| Name                              | Kind     | What                                             |
+| --------------------------------- | -------- | ------------------------------------------------ |
+| `APP_STORE_CONNECT_API_KEY_ID`    | secret   | the App Store Connect Team API key's id (Admin)  |
+| `APP_STORE_CONNECT_API_ISSUER_ID` | secret   | its issuer id                                    |
+| `APP_STORE_CONNECT_API_KEY_P8`    | secret   | the `.p8`'s contents                             |
+| `APPLE_TEAM_ID`                   | variable | the developer team                               |
+| `STRAD_IOS_BASE_URL`              | variable | the gateway a build opens on                     |
+| `STRAD_IOS_DEFAULT_APPS`          | variable | the app slugs a fresh install shows, comma-split |
+
+**Until the key is there the upload is skipped with a notice and the run stays
+green.**
 
 ## `release-image.yml` — mint and ship
 

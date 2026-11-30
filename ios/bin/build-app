@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+#
+# Build the iOS app with Xcode, for the simulator. Nothing here signs anything: a simulator
+# build needs no identity, no certificate and no App Store Connect key, which is what lets
+# it run in CI with no credential. The Zimmer app's `ios/bin/build-app`, renamed.
+#
+# Usage:
+#   ios/bin/build-app                                       # Debug, no default gateway
+#   ios/bin/build-app --configuration Staging \
+#                     --base-url https://strad.example.com  # the staging variant
+#   ios/bin/build-app --default-apps a-slug,another         # the tiles a fresh install shows
+#
+# The gateway and the seeded apps are passed in, never written here; they default to
+# $STRAD_IOS_BASE_URL and $STRAD_IOS_DEFAULT_APPS so a CI job sets variables and says nothing.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+configuration=Debug
+base_url="${STRAD_IOS_BASE_URL:-}"
+default_apps="${STRAD_IOS_DEFAULT_APPS:-}"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --configuration) configuration="${2:?--configuration needs a value}"; shift 2 ;;
+    --base-url) base_url="${2:?--base-url needs a value}"; shift 2 ;;
+    --default-apps) default_apps="${2?--default-apps needs a value}"; shift 2 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
+  esac
+done
+
+case "$configuration" in
+  Debug|Release|Staging) ;;
+  *) printf 'unknown configuration: %s (Debug, Release, Staging)\n' "$configuration" >&2; exit 2 ;;
+esac
+
+# https only, the refusal `ServerURL` makes at runtime: a mistyped variable must not point a
+# build at a plaintext host.
+if [ -n "$base_url" ] && [ "${base_url#https://}" = "$base_url" ]; then
+  printf '\n\033[1;31m==> FAILED: --base-url must be https://\033[0m\n' >&2
+  exit 2
+fi
+if [[ ! "$default_apps" =~ ^[a-z0-9,\ -]*$ ]]; then
+  printf '\n\033[1;31m==> FAILED: --default-apps is comma-separated strad slugs\033[0m\n' >&2
+  exit 2
+fi
+
+if ! command -v xcodebuild >/dev/null 2>&1; then
+  if [ -n "${CI:-}" ]; then
+    printf '\n\033[1;31m==> FAILED: no Xcode in CI\033[0m\n'
+    exit 1
+  fi
+  printf '\n\033[1;33m==> SKIPPED: the iOS app (no Xcode)\033[0m\n'
+  printf '    Needs a Mac. CI builds it on a GitHub-hosted macOS runner; see ios/README.md.\n\n'
+  exit 0
+fi
+
+printf '    using %s\n' "$(xcodebuild -version | sed -n 1p)"
+printf '    configuration %s, default gateway %s, default apps %s\n' \
+  "$configuration" "${base_url:-none}" "${default_apps:-none}"
+
+xcodebuild build \
+  -project App/Strad.xcodeproj \
+  -scheme Strad \
+  -configuration "$configuration" \
+  -sdk iphonesimulator \
+  -destination 'generic/platform=iOS Simulator' \
+  STRAD_DEFAULT_BASE_URL="$base_url" \
+  STRAD_DEFAULT_APPS="$default_apps" \
+  CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGNING_REQUIRED=NO

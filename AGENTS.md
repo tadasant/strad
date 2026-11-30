@@ -211,8 +211,9 @@ does not use it.
   helper the computer-use servers and the on-screen banner go through, and
   `hostd/messages/` is `strad-hostd-messages`, the read-only helper that holds
   Full Disk Access for the Messages server. Both build only on macOS, and
-  `.github/workflows/hostd-ax.yml` is the ONE workflow in this repository on
-  macOS runners, path-filtered to them. The Node suite
+  `.github/workflows/hostd-ax.yml` is the workflow that builds them on macOS
+  runners, path-filtered to them (the iOS app's `ios.yml` and `testflight.yml`
+  are the other two on macOS). The Node suite
   runs on Linux against fake helpers, so the macOS halves — the `osascript`
   consent dialog, the real LaunchAgents (the installer's restart paths run on a
   throwaway agent in that workflow's `launchd` job), the installer's `cloudflared`
@@ -238,7 +239,7 @@ not a confession.
 | `src/gateway/elicitation.ts`, `images/bundle-google/src/confirm.ts` — a confirmed tool, the header, the allowlist                    | `servers/confirmations.md`, `auth/overview.md`, `servers/interface.md`, `limitations.md`, **and** `strad.config.example.yaml`                                                                    |
 | `src/gateway/toolPolicy.ts` (the `tools:` allow/deny policy)                                                                         | `intro/architecture.md`, `intro/concepts.md`, `servers/adding.md`                                                                                                                                |
 | `src/config/reach.ts`, `src/http/reach.ts` — a flow-through grant, the `/_strad/reach` route                                         | `servers/flow-through.md`, `intro/architecture.md`, `limitations.md`, `servers/interface.md`, **and** `strad.config.example.yaml`                                                                |
-| `src/ui/apps.ts` — the console as an MCP Apps host, and what an app may do there                                                     | `servers/apps.md`, `intro/architecture.md`, `limitations.md`                                                                                                                                     |
+| `src/ui/apps.ts` — the console as an MCP Apps host, and what an app may do there                                                     | `servers/apps.md`, `intro/architecture.md`, `limitations.md`, and `ios/Sources/StradKit/Apps/` if a host rule moves                                                                              |
 | `src/deploy/tool-surface.ts`, `scripts/check-tool-policy.ts` (the pre-deploy gate)                                                   | `operate/deploy-model.md`, `operate/operations.md`                                                                                                                                               |
 | `src/config/schema.ts` — any field, default, or `superRefine` rule                                                                   | `servers/interface.md` **and** `strad.config.example.yaml`                                                                                                                                       |
 | `src/config/env-name.ts` — the env-var name rule, its `${…}` form, or the length cap                                                 | `servers/interface.md`, `operate/secrets.md`, `limitations.md`, and the three vendored literals `test/env-name.test.ts` greps                                                                    |
@@ -303,6 +304,7 @@ not a confession.
 | `src/telemetry/**`, `telemetry/bundle/instrument.mjs`                                                                                | `operate/telemetry.md`                                                                                                                                                                           |
 | `servers/bundle/**` — a mount added or removed, the Chromium, the `op` CLI                                                           | `intro/architecture.md`, `operate/telemetry.md`, and every count                                                                                                                                 |
 | `infra/strad.staging.yaml`                                                                                                           | `operate/operations.md`, `servers/adding.md`                                                                                                                                                     |
+| `ios/**` — the iOS app: a tile kind, the home screen's stored form, the sign-in, the app host's rules                                | `operate/ios-app.md`, `ios/README.md`, `limitations.md`, and `operate/operations.md` if `ios.yml` or `testflight.yml` moves with it                                                              |
 | `.github/workflows/**`                                                                                                               | `operate/operations.md`                                                                                                                                                                          |
 | `.agent-containers/**`, `scripts/agent-dev.sh`, `strad.config.dev.yaml`                                                              | `start/local.md`, and `.agent-containers/README.md` + `VERIFY.md`                                                                                                                                |
 | custom domains, `gateway.publicUrl`                                                                                                  | `operate/dns.md`                                                                                                                                                                                 |
@@ -548,6 +550,14 @@ slop behind when you fix a stale fact.
   SQLite file, snapshotted sealed to the shared state bucket. The login is a
   human driving Meta's own app-login steps through the admin tools.
   `HACKS.md` #148.
+- `ios/` — strad for iPhone, set up the way the Zimmer iOS app is. A home screen
+  of tiles kept on the phone; an app tile is hosted NATIVELY as an MCP Apps host
+  over `/mcp`, with the token from strad's own OAuth server (registered, signed in
+  through the system sheet, a private-use `com.tadasant.strad:` callback —
+  `HACKS.md` #180), under the console's host rules (`src/ui/apps.ts`); the
+  console tile opens in `SFSafariViewController`. `StradKit` is Foundation-only and
+  tests on Linux; the app builds and runs on `ios.yml`'s hosted macOS runner, and
+  `testflight.yml` uploads it. Not yet run on a device — `HACKS.md` #181.
 - `servers/bill-spend/` — strad's own BILL Spend & Expense server, behind
   `bill-spend-ro` and `bill-spend-rw`. Re-codes card transactions to the right
   chart-of-accounts value, which BILL carries as CUSTOM-FIELD VALUES rather than

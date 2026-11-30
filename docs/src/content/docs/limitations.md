@@ -5414,3 +5414,32 @@ its own. It is the first flow-through source on the public bundle image.
   deleted from there.
 
 See `HACKS.md` #177.
+
+### 180. `/mcp` OAuth admits a private-use redirect scheme
+
+Dynamic registration and metadata documents accept a redirect like
+`com.example.app:/callback`, the RFC 8252 §7.1 form a phone app uses, so
+[strad's iOS app](/operate/ios-app/) can sign in without an
+`apple-app-site-association` file or an Apple team id in strad's config. Only the
+reverse-domain form is admitted: a dotted scheme, `scheme:/path`, no authority.
+So `javascript:`, `data:` and `file:` are refused by shape.
+
+- **The code goes to whichever app claims the scheme.** PKCE makes an
+  intercepted code worthless without the verifier, which never leaves the app
+  that started the flow.
+- **Any app can register under a friendly name.** The consent screen says the
+  name is self-registered and warns that the code goes to an app on the device,
+  as it does for a loopback listener.
+
+See `HACKS.md` #180.
+
+### 181. The iOS app has run on a simulator only
+
+The [iOS app](/operate/ios-app/) is built, archived and driven on a simulator
+against an in-memory fixture on every pull request that touches `ios/`. Nothing
+has run on a phone yet: the Keychain, the sign-in sheet against a real Google
+login, a real server's app page, the console in Safari's in-app view. TestFlight
+uploads are skipped until the repository's `testflight` environment holds an App
+Store Connect key, and placing it is a human's step.
+
+See `HACKS.md` #181.

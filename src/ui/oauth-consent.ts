@@ -48,6 +48,12 @@ export interface ConsentPageOptions {
    * well-known client's URL and listen on its port.
    */
   loopbackRedirect?: boolean;
+  /**
+   * The code goes to an app on the human's device through a private-use URI
+   * scheme (RFC 8252 §7.1). Any app on that device can register the same
+   * scheme, so this warns the way a loopback redirect does.
+   */
+  appRedirect?: boolean;
   /** The Google account that just authenticated. */
   email: string;
   /** The resource the grant is for — the canonical `/mcp` URL. */
@@ -86,6 +92,16 @@ export function renderConsent(opts: ConsentPageOptions): string {
         : ""
     }. Approve only if you started this yourself, just now, from ${whoInline} on this
     computer.
+  </p>`
+    : "";
+  const appWarning = opts.appRedirect
+    ? `
+  <p class="state-detail consent-warning">
+    The code goes to an app on this device, through the
+    <code>${esc(opts.redirectHost)}</code> link scheme, not to a website. Any
+    app installed here could register that scheme and claim to be ${whoInline}.
+    Approve only if you started this yourself, just now, from ${whoInline} on
+    this device.
   </p>`
     : "";
   const slugList = opts.slugs
@@ -133,7 +149,7 @@ export function renderConsent(opts: ConsentPageOptions): string {
       <dt>Delivered to</dt><dd><code>${esc(opts.redirectHost)}</code></dd>
       <dt>Roles</dt><dd>${roles}</dd>
     </dl>
-  </div>${loopbackWarning}
+  </div>${loopbackWarning}${appWarning}
   <p class="state-detail">
     Only approve this if you started it. The token is short-lived and refreshes
     until you revoke strad's access to your Google account.

@@ -48,9 +48,24 @@ import type { Sealer } from "../session.ts";
  * What IS checked is the shape of the redirect URIs, because those are where an
  * authorization code is delivered:
  *
- *   - `https:` only, or `http:` on a loopback host — the RFC 8252 §7.3 rule for
+ *   - `https:`, or `http:` on a loopback host — the RFC 8252 §7.3 rule for
  *     a native client that listens on `127.0.0.1`. Plain `http:` to anywhere
  *     else would put a code on the wire in the clear.
+ *   - Or a PRIVATE-USE URI SCHEME, the RFC 8252 §7.1 rule for a native app
+ *     that cannot listen on loopback — a phone app, whose system sign-in sheet
+ *     (`ASWebAuthenticationSession`) hands the redirect straight back to the
+ *     app that opened it. Only the reverse-domain form that section requires
+ *     (`com.example.app:/callback`: a scheme with a dot in it, no authority),
+ *     which by construction excludes `javascript:`, `data:`, `file:` and every
+ *     other scheme a browser gives a meaning of its own. It widens nothing an
+ *     attacker could not already register: an `https` redirect to a host the
+ *     registrant owns is a better place to receive a stolen code than an app
+ *     the victim would first have to install. What it does change is who can
+ *     RECEIVE the code — whichever app on the device claims the scheme — so it
+ *     is treated like a loopback listener: PKCE makes an intercepted code
+ *     useless without the verifier, and the consent screen says the code goes
+ *     to an app on the device (`isPrivateUseRedirect`). strad's own iOS app
+ *     (`ios/`) is the client this exists for.
  *   - No fragment. A fragment in a redirect URI is a code the client cannot
  *     read and a comparison that can never be exact.
  *   - No userinfo. `https://claude.ai@attacker.example/cb` reads as the first
@@ -308,7 +323,50 @@ export function redirectUriProblem(candidate: string): string | null {
   }
   if (url.protocol === "https:") return null;
   if (url.protocol === "http:" && isLoopback(url.hostname)) return null;
-  return "a redirect_uri must be https, or http on a loopback address";
+  if (url.protocol === "http:") {
+    return "a redirect_uri must be https, http on a loopback address, or a private-use scheme";
+  }
+  return privateUseProblem(url);
+}
+
+/**
+ * A reverse-domain scheme: lowercase, at least one dot, each label starting
+ * with a letter or digit. `com.tadasant.strad` passes; `myapp`, `javascript`
+ * and `data` do not, because they have no dot.
+ */
+const PRIVATE_USE_SCHEME = /^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+$/;
+
+/**
+ * Why this non-http(s) URI is not an acceptable RFC 8252 §7.1 private-use
+ * redirect, or null when it is. The form is `scheme:/path` — a single slash,
+ * "as there is no naming authority" — so a URI with a host is refused rather
+ * than read: `com.example.app://evil.example/cb` would show the consent screen
+ * a host that means nothing to the app receiving it.
+ */
+function privateUseProblem(url: URL): string | null {
+  const scheme = url.protocol.replace(/:$/, "");
+  const shape =
+    "a redirect_uri must be https, http on a loopback address, or a " +
+    "private-use scheme in reverse-domain form (com.example.app:/callback)";
+  if (!PRIVATE_USE_SCHEME.test(scheme)) return shape;
+  if (url.host !== "" || !url.pathname.startsWith("/")) return shape;
+  if (url.href.startsWith(`${scheme}://`)) return shape;
+  return null;
+}
+
+/**
+ * Would a code sent here go to an app on the human's device, through a
+ * private-use scheme, rather than to a website or a loopback listener?
+ */
+export function isPrivateUseRedirect(uri: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(uri);
+  } catch {
+    return false;
+  }
+  if (url.protocol === "https:" || url.protocol === "http:") return false;
+  return privateUseProblem(url) === null;
 }
 
 function isLoopback(hostname: string): boolean {

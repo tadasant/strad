@@ -371,10 +371,24 @@ client that expects to authenticate with a secret would fail at the token
 endpoint instead.
 
 What _is_ checked is the shape of the redirect URIs, because that is where an
-authorization code is delivered: `https:` only, or `http:` on `localhost` /
+authorization code is delivered: `https:`; `http:` on `localhost` /
 `127.0.0.1` / `[::1]` (the [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252)
-§7.3 rule for a native client); no fragment; no userinfo; at most eight, each at
-most 512 characters.
+§7.3 rule for a native client); or a **private-use scheme** in the reverse-domain
+form RFC 8252 §7.1 gives a phone app, `com.example.app:/callback`. No fragment; no
+userinfo; at most eight, each at most 512 characters.
+
+The private-use form is narrow on purpose. The scheme must contain a dot and the
+URI must be `scheme:/path`, with no authority. So `javascript:`, `data:`, `file:`
+and every other scheme a browser gives a meaning of its own are refused by shape,
+and so is `com.example.app://evil.example/cb`, whose host would mean nothing to the
+app receiving it. It is what [strad's iOS app](/operate/ios-app/) registers
+(`com.tadasant.strad:/oauth/callback`), and it is not a wider door than `https:`.
+Open registration already admits an `https` redirect to a host the registrant owns,
+which is a better place to receive a stolen code than an app the victim would
+first have to install. What it changes is who receives the code: whichever app on
+the device claims the scheme. PKCE makes an intercepted code useless without the
+verifier, and the consent screen warns, as it does for loopback. See
+[Known limitations](/limitations/).
 
 There is **no client table**. The `client_id` _is_ the registration: a signed,
 sealed record carrying the name and the redirect URIs. Any replica can validate
@@ -482,7 +496,9 @@ been verified yet. See [Known limitations](/limitations/) for what this costs.
    name. It also says who vouches for the name: "published by
    `claude.ai`" for a metadata-document client, "self-registered" for a
    registered one. When the code is going to a loopback listener it warns that
-   any program on the machine could claim that name.
+   any program on the machine could claim that name. When it is going to a
+   private-use scheme, "Delivered to" names the scheme (`com.tadasant.strad:`) and
+   the screen warns that any app on the device could register it.
 
 5. **`POST /oauth/token`.** The code is single-use, expires in sixty seconds, is
    bound to the client it was issued to, and is only redeemable with the PKCE

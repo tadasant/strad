@@ -1,0 +1,118 @@
+name: ios
+
+# The strad iOS app (`ios/`): its logic tested on Linux, and the app archived, built and run
+# on a simulator on a GitHub-hosted macOS runner. Set up the way the Zimmer app's CI is
+# (tadasant/zimmer `ci.yml`, jobs `ios` and `ios_swift_linux`), as its own path-filtered
+# workflow the way `hostd-ax.yml` is here: macOS runners are the slowest to schedule, so
+# this runs only when the app, its scripts or these two workflows change.
+#
+# NOTHING HERE SIGNS WITH AN IDENTITY, and that is the property to preserve. A simulator
+# build and an ad hoc signed device archive need no certificate, no provisioning profile
+# and no App Store Connect key, so this holds no credential and can run on every PR. Real
+# signing and the TestFlight upload are `testflight.yml`, behind a `main`-only environment;
+# do not add them here.
+#
+# FORK PULL REQUESTS DO NOT RUN IT. Every job carries the guard below, as the Zimmer app's
+# do: a fork's code does not get a macOS runner on this repository's account.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios.yml"
+      - ".github/workflows/testflight.yml"
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios.yml"
+      - ".github/workflows/testflight.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The app, compiled by Xcode, archived for a device, and driven on a simulator.
+  app:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    # The image whose Xcode has the iOS 27 SDK, which `ios/bin/testflight` requires of an
+    # archive (ITMS-90725) and which `testflight.yml` uploads with.
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Report the toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          ls /Applications | grep -i '^Xcode' || true
+
+      - name: Test the App Store Connect helper's export retry
+        # What `testflight.yml` retries and what it never does, against a stand-in
+        # xcodebuild and a stubbed App Store Connect. Stdlib only, no credential.
+        run: python3 -m unittest discover -s ios/tools -v
+
+      - name: Archive the app for a device, signed ad hoc, and check it is uploadable in shape
+        # The credential-free half of `testflight.yml`, by the same script: the Release
+        # configuration, the device SDK, the icon, the Info.plist keys App Store Connect
+        # reads, and that no entitlement is signed in.
+        run: ios/bin/testflight check
+
+      - name: Run the StradKit tests against Apple's toolchain
+        # The same script the Linux job runs; a difference between the two is the finding.
+        # It also builds StradPlatform (the Keychain store) for macOS.
+        run: ios/bin/ci-swift
+
+      - name: Build the app for the simulator and run its UI tests
+        # THE ONLY STEP THAT RUNS THE APP. Against its Debug-only fixture (an in-memory
+        # strad: an agent cannot complete a Google sign-in), in the Staging configuration
+        # with a gateway on a reserved name that can never resolve, so one run also proves
+        # the staging variant reports the build it is. It keeps the screenshots the tests
+        # attach — the seeded home screen, an app open — and a video.
+        run: |
+          ios/bin/ui-test \
+            --configuration Staging \
+            --base-url https://ui-test.invalid \
+            --artifacts "$RUNNER_TEMP/ui-test"
+
+      - name: Keep what the run produced
+        # `always()`: a red run is the one whose video and result bundle somebody needs.
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ui-test
+          path: |
+            ${{ runner.temp }}/ui-test/screenshots/*.png
+            ${{ runner.temp }}/ui-test/run.mp4
+            ${{ runner.temp }}/ui-test/StradUITests.xcresult
+          retention-days: 14
+          if-no-files-found: warn
+
+  # StradKit — the app's Foundation-only logic — built and tested on Linux. It proves the
+  # package stays free of Apple-only imports, and it is the cheap half.
+  swift_linux:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # The pinned toolchain from ios/bin/install-swift-toolchain, about 1 GB, cached and
+      # keyed on the script that pins it.
+      - name: Restore the pinned Swift toolchain
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/swift
+          key: swift-${{ runner.os }}-${{ hashFiles('ios/bin/install-swift-toolchain') }}
+      - name: Install the pinned Swift toolchain
+        run: |
+          set -euo pipefail
+          ios/bin/install-swift-toolchain "${RUNNER_TEMP:?}/swift" >> "$GITHUB_PATH"
+      - name: Build and test StradKit
+        run: ios/bin/ci-swift

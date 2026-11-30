@@ -9055,3 +9055,72 @@ interface if the sheet turns out too slow.
 
 **Undo.** Move the store to `GcsStore` on the state store, or the slug to its own
 bundle; both are config and one class, not a redesign.
+
+## 180. `/mcp` OAuth admits a private-use redirect scheme, so a code can go to whichever app claims it
+
+**What.** Dynamic registration and client id metadata documents accept a redirect
+URI in RFC 8252 §7.1's private-use form, `com.example.app:/callback`, beside
+`https:` and loopback `http:` (`redirectUriProblem` in
+`src/auth/mcp-oauth/clients.ts`). Only that form: the scheme must contain a dot,
+and the URI must be `scheme:/path` with no authority. The consent screen names the
+scheme under "Delivered to" and warns that any app on the device could register it
+(`isPrivateUseRedirect`).
+
+**Why.** strad's iOS app (`ios/`) is a native public client, and a phone app cannot
+listen on loopback. The other way in, an https callback through
+`ASWebAuthenticationSession`, needs strad to serve
+`/.well-known/apple-app-site-association` naming an Apple team id, the Associated
+Domains capability on the App ID, and an entitlement signed into every build. The
+scheme needs none of them, which is also the route the Zimmer iOS app took.
+
+**What it costs.**
+
+- **Who receives the code is whoever claims the scheme.** On iOS,
+  `ASWebAuthenticationSession` hands the callback to the app that opened it. A
+  browser on another platform hands it to whichever app registered the scheme.
+  PKCE is what makes that safe: an intercepted code is worthless without the
+  verifier, which never leaves the app that started the flow.
+- **A malicious app can register itself under a friendly name.** It is the same
+  phishing a loopback client can do and an `https` registrant can do better, and it
+  gets the same answer: the consent screen says the name is self-registered and
+  that the code goes to an app on the device.
+- **The browser leaves strad's page for a non-http URL.** A desktop browser asks
+  before it opens an app. That is the browser's prompt, not strad's.
+- **The open redirect reaches apps too.** An authorization error is delivered to
+  the registered redirect before any consent (the open-redirect cost of open
+  registration, above), so a registrant can bounce a browser from strad's origin
+  into any installed app's reverse-domain scheme, the operating system's own
+  dotted schemes included. The browser's own "open this app?" prompt is what stands
+  in the way, as it does for any link on any site.
+
+**Undo.** If the iOS app moves to an https callback, serve the app-site
+association file from core, give the App ID Associated Domains, and drop the
+private-use branch from `redirectUriProblem`. Registrations already issued with a
+private-use URI stop at `/oauth/authorize` with a page, and re-register.
+
+## 181. The iOS app has run on a simulator only, and part of its Apple setup is a human's
+
+**What.** The iOS app (`ios/`) is built, archived and run on a simulator against
+an in-memory fixture by `.github/workflows/ios.yml`, and uploaded to TestFlight by
+`.github/workflows/testflight.yml`. These have not run:
+
+- **Anything on a device**: the Keychain, the system sign-in sheet against a real
+  Google login, a real server's app page in the web view, the console in
+  `SFSafariViewController`.
+- **Anything signed.** The upload needs an App Store Connect API key in the
+  repository's `testflight` environment, and until it is there the upload step is
+  skipped with a notice.
+- **Xcode on a Mac an agent can reach.** Tadas's Mac has the Command Line Tools and
+  no Xcode. The project has only been read by `xcodebuild` on GitHub's hosted
+  runner.
+
+**Why.** An agent cannot complete a Google sign-in. Placing an App Store Connect
+key, and accepting Apple's agreements, are a human's steps at Apple's own
+boundary: the developer account is a person's.
+
+**What it costs.** The first TestFlight build is the first time the sign-in, a real
+app and the console run on a phone. `ios/README.md` lists what a human does once,
+and the PR that added the app carries an on-phone checklist for that build.
+
+**Undo.** Remove the bullets above as each runs on a device, and this entry when
+the last one has.

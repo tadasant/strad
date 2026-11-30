@@ -7,6 +7,7 @@ import {
   clientFingerprint,
   readClient,
   redirectUriProblem,
+  isPrivateUseRedirect,
   registerClient,
   resolveRedirectUri,
 } from "../src/auth/mcp-oauth/clients.ts";
@@ -157,11 +158,12 @@ async function authorize(params: Record<string, string>): Promise<Response> {
 async function signIn(
   clientId: string,
   challenge: string,
+  redirectUri = CLAUDE_CALLBACK,
 ): Promise<{ consent: Response; cookie: string }> {
   const started = await authorize({
     response_type: "code",
     client_id: clientId,
-    redirect_uri: CLAUDE_CALLBACK,
+    redirect_uri: redirectUri,
     code_challenge: challenge,
     code_challenge_method: "S256",
     state: "s",
@@ -901,6 +903,80 @@ describe("the static door is unchanged", () => {
     await expect(
       authenticateMcp("Bearer strad_oat_anything", store, "test"),
     ).rejects.toBeInstanceOf(Unauthenticated);
+  });
+});
+
+describe("a native app's private-use redirect (RFC 8252 §7.1)", () => {
+  const APP_CALLBACK = "com.tadasant.strad:/oauth/callback";
+
+  it("accepts the reverse-domain form and nothing that merely looks like it", () => {
+    expect(redirectUriProblem(APP_CALLBACK)).toBeNull();
+    expect(redirectUriProblem("com.example.app:/cb?x=1")).toBeNull();
+    // No dot: not reverse-domain, and the browser's own schemes are all here.
+    for (const uri of [
+      "myapp:/cb",
+      "javascript:alert(1)",
+      "data:text/html,hi",
+      "file:///etc/passwd",
+      "vbscript:x",
+      "blob:https://strad.example/x",
+      "about:blank",
+    ]) {
+      expect(redirectUriProblem(uri), uri).toContain("private-use");
+    }
+    // An authority, or no path: not the §7.1 form.
+    expect(redirectUriProblem("com.example.app://evil.example/cb")).toContain(
+      "private-use",
+    );
+    expect(redirectUriProblem("com.example.app:///cb")).toContain(
+      "private-use",
+    );
+    expect(redirectUriProblem("com.example.app:cb")).toContain("private-use");
+    // The rules every redirect obeys still apply.
+    expect(redirectUriProblem("com.example.app:/cb#x")).toContain("fragment");
+    expect(isPrivateUseRedirect(APP_CALLBACK)).toBe(true);
+    expect(isPrivateUseRedirect(CLAUDE_CALLBACK)).toBe(false);
+    expect(isPrivateUseRedirect("http://127.0.0.1:9000/cb")).toBe(false);
+    expect(isPrivateUseRedirect("myapp:/cb")).toBe(false);
+  });
+
+  it("runs the whole flow to the app: consent names the scheme, the code lands, the token works", async () => {
+    const clientId = await newClient([APP_CALLBACK], "strad for iOS");
+    expect(clientId).toBeTruthy();
+    const { verifier, challenge } = pkce();
+    const { consent } = await signIn(clientId, challenge, APP_CALLBACK);
+    expect(consent.status).toBe(200);
+    const html = await consent.text();
+    expect(html).toContain("<code>com.tadasant.strad:</code>");
+    expect(html).toContain("The code goes to an app on this device");
+    expect(html).not.toContain("a program on this computer");
+
+    const approval = /name="approval" value="([^"]+)"/.exec(html)?.[1];
+    const approved = await fetch(`${base}/oauth/approve`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        approval: approval ?? "",
+        decision: "allow",
+      }),
+      redirect: "manual",
+    });
+    expect(approved.status).toBe(302);
+    const location = approved.headers.get("location") ?? "";
+    expect(location.startsWith(`${APP_CALLBACK}?`)).toBe(true);
+    const landed = new URL(location);
+    expect(landed.searchParams.get("state")).toBe("s");
+    expect(landed.searchParams.get("iss")).toBeTruthy();
+
+    const { status, json } = await token({
+      grant_type: "authorization_code",
+      code: landed.searchParams.get("code") ?? "",
+      client_id: clientId,
+      code_verifier: verifier,
+      redirect_uri: APP_CALLBACK,
+    });
+    expect(status).toBe(200);
+    expect(await mcp(json.access_token)).toBe(200);
   });
 });
 
