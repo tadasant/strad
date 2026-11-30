@@ -55,7 +55,7 @@ describe("routes", () => {
     ["day/2026-11-29/entry/a_x1", { tab: "today", date: "2026-11-29", sheet: { type: "entry", id: "a_x1" } }],
     ["library", { tab: "library", date: null, sheet: null }],
     ["library/goal", { tab: "library", date: null, sheet: { type: "goal" } }],
-    ["trends", { tab: "trends", date: null, sheet: null }],
+    ["trends", { tab: "trends", date: null, sheet: null, range: 7 }],
   ];
   it.each(cases)("parses and rebuilds %j", (hash, route) => {
     expect(P.parseRoute(`#${hash}`)).toEqual(route);
@@ -383,5 +383,70 @@ describe("recipes", () => {
     expect(P.syncSummary([{ computed: [{ was: "new" }, { was: "new" }], remaining: 1 }, { computed: [{ was: "changed" }], remaining: 0 }])).toBe("2 new, 1 changed");
     expect(P.syncSummary([{ computed: [], remaining: 0 }])).toBe("no changes");
     expect(P.syncSummary([{ computed: [{ was: "new" }], remaining: 3 }])).toBe("1 new, 3 to go");
+  });
+});
+
+describe("trends", () => {
+  const goalDay = { protein_g: 160, carbs_g: 220, fat_g: 75, alcohol_g: 14, kcal: 2293 };
+  const day = (date: string, logged: boolean, p = 0, c = 0, f = 0, a = 0, g: any = goalDay) => ({
+    date, logged, totals: { protein_g: p, carbs_g: c, fat_g: f, alcohol_g: a, kcal: 4 * p + 4 * c + 9 * f + 7 * a }, goal: g,
+  });
+
+  it("routes to a range, 7 by default", () => {
+    expect(P.parseRoute("#trends")).toMatchObject({ tab: "trends", range: 7 });
+    expect(P.parseRoute("#trends/90")).toMatchObject({ tab: "trends", range: 90 });
+    expect(P.parseRoute("#trends/5").range).toBe(7);
+    expect(P.buildRoute({ tab: "trends", range: 28 })).toBe("trends/28");
+    expect(P.buildRoute({ tab: "trends", range: 7 })).toBe("trends");
+  });
+
+  it("asks for the last N days ending today", () => {
+    expect(P.trendRange("2026-11-30", 7)).toEqual({ from: "2026-11-24", to: "2026-11-30" });
+    expect(P.trendRange("2026-11-30", 90)).toEqual({ from: "2026-09-02", to: "2026-11-30" });
+  });
+
+  it("draws an unlogged day as a gap: no bar, no segments", () => {
+    const c = P.trendChart([day("2026-11-28", true, 100, 200, 50), day("2026-11-29", false), day("2026-11-30", true, 160, 220, 75, 14)], 300, 100);
+    expect(c.bars.map((b: any) => b.gap)).toEqual([false, true, false]);
+    expect(c.bars[1].segments).toEqual([]);
+    // Stacked bottom-up: protein first, and the segments add up to the day's kcal.
+    expect(c.bars[0].segments.map((s: any) => s.key)).toEqual(["protein_g", "carbs_g", "fat_g"]);
+    expect(c.bars[2].kcal).toBe(4 * 160 + 4 * 220 + 9 * 75 + 7 * 14);
+    expect(c.yMax).toBe(3000);
+    const sum = c.bars[2].segments.reduce((a: number, s: any) => a + s.h, 0);
+    expect(sum).toBeCloseTo((c.bars[2].kcal / c.yMax) * 100, 0);
+  });
+
+  it("draws the goal as one line per run of the same goal, broken where there is none", () => {
+    const c = P.trendChart([day("a", true, 1), day("b", true, 1), day("c", true, 1, 0, 0, 0, null), day("d", true, 1, 0, 0, 0, { ...goalDay, protein_g: 100 })], 400, 100);
+    expect(c.goalLines).toHaveLength(2);
+    expect(c.goalLines[0]).toMatchObject({ x1: 0, x2: 200 });
+    expect(c.goalLines[1]).toMatchObject({ x1: 300, x2: 400 });
+  });
+
+  it("lays 90 days across the width, each with its own slot", () => {
+    const days = Array.from({ length: 90 }, (_, i) => day(`d${i}`, i % 3 !== 0, 100, 100, 50));
+    const c = P.trendChart(days, 560, 160);
+    expect(c.bars).toHaveLength(90);
+    expect(c.bars.filter((b: any) => b.gap)).toHaveLength(30);
+    expect(c.bars[89].x + c.bars[89].w).toBeLessThanOrEqual(560);
+  });
+
+  it("rows: the average against the average goal, and days within goal out of the days judged", () => {
+    const rows = P.trendRows({
+      average_per_logged_day: { protein_g: 142.4, carbs_g: 250, fat_g: 70, alcohol_g: 20, kcal: 0 },
+      average_goal_per_judged_day: { protein_g: 160, carbs_g: 220, fat_g: 75, alcohol_g: 14, kcal: 0 },
+      days_judged_against_a_goal: 7,
+      days_within_goal: { protein_g: 5, carbs_g: 2, fat_g: 6, alcohol_g: 4 },
+    });
+    expect(rows.map((r: any) => [r.key, r.average, r.goal, r.pct, r.over])).toEqual([
+      ["protein_g", 142.4, 160, 89, false],
+      ["carbs_g", 250, 220, 114, true],
+      ["fat_g", 70, 75, 93, false],
+      ["alcohol_g", 20, 14, 143, true],
+    ]);
+    expect(rows[0].within).toBe("5 of 7 days within goal");
+    expect(rows[3].within).toBe("4 of 7 days at or under");
+    expect(P.trendRows({ average_per_logged_day: null, average_goal_per_judged_day: null, days_judged_against_a_goal: 0, days_within_goal: { protein_g: 0 } })[0].within).toBe("no goal to judge by");
   });
 });

@@ -126,6 +126,8 @@ failure:
     play, on the memory store and on the sheet, to show none is ever stored.
     Recipes run against a representative `notion-fetch` fixture and count every
     reach call: one for a sync with no change, one estimate per changed recipe.
+    Trends' chart geometry and `get_log`'s summary (gaps out of every average,
+    the streak) are unit tests over fixture days.
   - **`x-twitter`** — tests: timeline, search, lookups and private bookmarks. The
     functional suites read no credentials, so they run here like the rest; only
     `test:e2e`, which CI does not run, resolves X API keys.

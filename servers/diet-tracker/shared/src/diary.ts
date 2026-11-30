@@ -356,6 +356,9 @@ export function logView(ledger: Ledger, from: string, to: string, detail: "days"
   let logged = 0;
   const within = { protein_g: 0, carbs_g: 0, fat_g: 0, alcohol_g: 0 };
   let judged = 0;
+  // Over JUDGED days only (logged, with a goal in force): what was eaten and what the goal was.
+  const judgedTotals = zeroMacros();
+  const judgedGoals = zeroMacros();
   for (let date = from; date <= to; date = addDays(date, 1)) {
     const entries = byDate.get(date) ?? [];
     const goal = goalOn(goals, date);
@@ -365,9 +368,11 @@ export function logView(ledger: Ledger, from: string, to: string, detail: "days"
     if (isLogged) {
       logged += 1;
       Object.assign(sums, addMacros(sums, totals));
-      if (w) {
+      if (w && goal) {
         judged += 1;
         for (const k of MACRO_KEYS) if (w[k]) within[k] += 1;
+        Object.assign(judgedTotals, addMacros(judgedTotals, totals));
+        Object.assign(judgedGoals, addMacros(judgedGoals, goal));
       }
     }
     days.push({
@@ -383,6 +388,19 @@ export function logView(ledger: Ledger, from: string, to: string, detail: "days"
   }
 
   const average = logged ? withKcal(scaleMacros(sums, 1 / logged)) : null;
+  const averageGoal = judged ? withKcal(scaleMacros(judgedGoals, 1 / judged)) : null;
+  const averageJudged = judged ? withKcal(scaleMacros(judgedTotals, 1 / judged)) : null;
+  // The run of logged days ending at `to` — or the day before, when `to` is
+  // today and nothing is logged yet: a day in progress does not break it.
+  let streak = 0;
+  let through: string | null = null;
+  for (let i = days.length - 1; i >= 0; i--) {
+    if (days[i].logged) {
+      streak += 1;
+      through ??= days[i].date;
+    } else if (i === days.length - 1) continue;
+    else break;
+  }
   return {
     from,
     to,
@@ -390,9 +408,18 @@ export function logView(ledger: Ledger, from: string, to: string, detail: "days"
     summary: {
       days_in_range: days.length,
       days_logged: logged,
+      days_unlogged: days.length - logged,
       average_per_logged_day: average,
       days_judged_against_a_goal: judged,
       days_within_goal: within,
+      percent_within_goal: judged
+        ? Object.fromEntries(MACRO_KEYS.map((k) => [k, Math.round((within[k] / judged) * 100)]))
+        : null,
+      // Like for like: the goal averaged over the same judged days, and the
+      // intake over those days against it. Unlogged days are in neither.
+      average_goal_per_judged_day: averageGoal,
+      average_delta_vs_goal: averageGoal && averageJudged ? deltaOf(averageJudged, { ...averageGoal, effective_from: "", set_at: "" }) : null,
+      logging_streak: { days: streak, through },
       within_rule: `protein, carbs and fat within ${WITHIN_TOLERANCE * 100}% of the day's goal; alcohol at or under it`,
     },
     ...(detail === "entries"

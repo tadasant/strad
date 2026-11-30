@@ -49,6 +49,7 @@
   .bar .nums .note { color: var(--ink-3); margin-left: 6px; }
   .bar.over .nums .note, .bar.over .name { color: var(--amber); font-weight: 600; }
   .bar.over .fill { background: var(--amber) !important; }
+  .bnote { font-size: 12px; color: var(--ink-3); margin: -5px 0 3px 70px; }
   .slot { background: var(--card); border-radius: 14px; margin: 0 0 10px; overflow: hidden; }
   .slot-head { display: flex; align-items: center; width: 100%; padding: 12px 12px; text-align: left; gap: 8px; }
   .slot-head .caret { color: var(--ink-3); width: 12px; }
@@ -140,7 +141,7 @@
   "use strict";
   /*@@PURE@@*/
   const P = DietPure;
-  const APP = { name: "diet-tracker-app", version: "0.4.0" };
+  const APP = { name: "diet-tracker-app", version: "0.5.0" };
   const $ = (id) => document.getElementById(id);
 
   // ── The host bridge ────────────────────────────────────────────────
@@ -327,6 +328,7 @@
     const dates = [...refreshDue];
     refreshDue.clear();
     for (const d of dates) if (state.days.has(d)) loadDay(d);
+    if (dates.length) trends.cache.clear();
   }
   function retry(id) {
     for (const op of state.ops) if (op.status === "failed" && (id === null || P.opIds(op).includes(id))) op.status = "pending";
@@ -546,8 +548,91 @@
   }
   const failedError = (id) => ((state.ops.find((o) => o.status === "failed" && P.opIds(o).includes(id)) || {}).error || "");
 
+  // ── Trends ─────────────────────────────────────────────────────────
+  // ONE get_log call per range (7, 28 or 90 days ending today), cached until
+  // a write lands. Four rows — each macro's average per logged day against
+  // the goal — and one stacked bar of kcal per day, with the goal as a line.
+  // An unlogged day is a gap: a faint tick, no bar, in no average. Tapping a
+  // bar opens that day.
+  const trends = { cache: new Map(), loading: new Set(), errors: new Map() };
+  const trendKey = (n) => `${n}|${today()}`;
+  async function loadTrends(n) {
+    const key = trendKey(n);
+    if (trends.loading.has(key)) return;
+    trends.loading.add(key);
+    trends.errors.delete(key);
+    try { trends.cache.set(key, await callTool("get_log", P.trendRange(today(), n))); }
+    catch (e) { trends.errors.set(key, e.message); }
+    trends.loading.delete(key);
+    if (state.route.tab === "trends") render();
+  }
+  const SVG = "http://www.w3.org/2000/svg";
+  function svg(tag, attrs, ...kids) {
+    const n = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs || {})) if (v !== undefined && v !== null) n.setAttribute(k, String(v));
+    for (const kid of kids.flat()) if (kid) n.append(kid);
+    return n;
+  }
+  const MACRO_VAR = { protein_g: "var(--p)", carbs_g: "var(--c)", fat_g: "var(--f)", alcohol_g: "var(--a)" };
+
   function renderTrends() {
-    return [el("div", { class: "center muted" }, el("div", { style: "font-weight:600;color:var(--ink)" }, "Trends"), "Averages and a day-by-day chart arrive in a later release. The get_log tool already answers a week in one call.")];
+    const n = state.route.range || 7;
+    const out = [el("div", { class: "seg", id: "trend-ranges" }, P.TREND_RANGES.map((r) =>
+      btn(`chip${r === n ? " on" : ""}`, `${r} days`, () => go({ tab: "trends", date: null, sheet: null, range: r }, { replace: true }), { "data-range": String(r) })))];
+    const key = trendKey(n);
+    const log = trends.cache.get(key);
+    if (!log) {
+      const err = trends.errors.get(key);
+      if (err) out.push(el("div", { class: "center" }, el("div", { class: "err" }, err), btn("chip", "Try again", () => loadTrends(n))));
+      else { out.push(el("div", { class: "center muted" }, "Loading…")); loadTrends(n); }
+      return out;
+    }
+    const s = log.summary;
+    const streak = s.logging_streak && s.logging_streak.days ? ` · ${s.logging_streak.days}-day streak` : "";
+    out.push(el("div", { class: "muted", style: "text-align:center;font-size:13px", id: "trend-head" },
+      `${P.shortDate(log.from)} – ${P.shortDate(log.to)} · ${s.days_logged} of ${s.days_in_range} days logged${streak}`));
+    if (!s.days_logged) {
+      out.push(el("div", { class: "center muted" }, "Nothing logged in these days."));
+      return out;
+    }
+    // The four rows.
+    // The Today screen's bars, with the averages: the same look, a different question.
+    const rows = P.trendRows(s).map((r) => [
+      el("div", { class: `bar${r.over ? " over" : ""}`, "data-trend": r.key },
+        el("div", { class: "name" }, r.label),
+        el("div", { class: "track" }, el("div", { class: "fill", style: `width:${Math.min(100, r.pct)}%;background:${MACRO_VAR[r.key]}` })),
+        el("div", { class: "nums" }, `${Math.round(r.average)}${r.goal !== null ? ` / ${Math.round(r.goal)}` : ""} g`)),
+      el("div", { class: "bnote" }, r.within)]);
+    out.push(el("div", { class: "bars", id: "trend-rows" }, el("div", { class: "muted", style: "font-size:12px;margin-bottom:2px" }, "Average per logged day, against the goal"), rows));
+    // The chart.
+    const W = 560, H = 160;
+    const chart = P.trendChart(log.days, W, H);
+    const g = svg("svg", { viewBox: `0 0 ${W} ${H + 18}`, width: "100%", role: "img", "aria-label": `kcal per day over ${n} days`, id: "trend-chart", style: "display:block" });
+    g.append(svg("line", { x1: 0, x2: W, y1: H, y2: H, stroke: "var(--line)", "stroke-width": 1 }));
+    for (const b of chart.bars) {
+      const group = svg("g", { "data-day": b.date, style: "cursor:pointer" });
+      // A full-height hit area, so a short bar (or a gap) is still easy to tap.
+      group.append(svg("rect", { x: b.x, y: 0, width: b.w, height: H, fill: "transparent" }));
+      if (b.gap) group.append(svg("rect", { x: b.x, y: H - 2, width: b.w, height: 2, fill: "var(--ink-3)", opacity: 0.5, "data-gap": "" }));
+      for (const seg of b.segments) group.append(svg("rect", { x: b.x, y: seg.y, width: b.w, height: Math.max(0.5, seg.h), fill: MACRO_VAR[seg.key] }));
+      const title = svg("title");
+      title.textContent = b.gap ? `${b.date}: nothing logged` : `${b.date}: ${b.kcal} kcal`;
+      group.append(title);
+      group.addEventListener("click", () => go({ tab: "today", date: b.date === today() ? null : b.date, sheet: null }));
+      g.append(group);
+    }
+    for (const l of chart.goalLines) g.append(svg("line", { x1: l.x1, x2: l.x2, y1: l.y, y2: l.y, stroke: "var(--ink)", "stroke-width": 1.5, "stroke-dasharray": "4 3", "data-goal-line": "" }));
+    const label = (x, anchor, text) => { const t = svg("text", { x, y: H + 14, "text-anchor": anchor, "font-size": 11, fill: "var(--ink-3)" }); t.textContent = text; return t; };
+    g.append(label(0, "start", P.shortDate(log.from)), label(W, "end", P.shortDate(log.to)));
+    const top = svg("text", { x: 2, y: 11, "font-size": 11, fill: "var(--ink-3)" });
+    top.textContent = chart.yMaxLabel;
+    g.append(top);
+    const legend = el("div", { class: "muted", style: "display:flex;gap:12px;justify-content:center;font-size:12px;margin-top:6px" },
+      P.MACROS.map((k) => el("span", {}, el("span", { style: `display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;background:${MACRO_VAR[k]}` }), P.MACRO_LABEL[k])),
+      el("span", {}, "- - goal"));
+    out.push(el("h2", {}, "kcal per day"), el("div", { class: "card", style: "padding:10px" }, g, legend),
+      el("div", { class: "muted", style: "font-size:12.5px;margin-top:8px" }, "A day with nothing logged is a gap, and is in no average. Tap a day to open it."));
+    return out;
   }
 
   function renderLibrary() {

@@ -38,7 +38,7 @@ in place.
 | Tool             | Kind  | What it does                                                                                                                                                  |
 | ---------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_day`        | read  | One day: entries by slot, the goal in force, totals, what is left, the current slot, and per-slot suggestions. `include_library` adds the whole library. Names the app. |
-| `get_log`        | read  | A range of up to 366 days: each day's totals, the goal in force on **that** day, the delta against it, and within-goal per macro; a summary. One call a week. |
+| `get_log`        | read  | A range of up to 366 days: each day's totals, the goal in force on **that** day, the delta against it, and within-goal per macro; a summary (below). One call a week, or 90 days for Trends. |
 | `search_library` | read  | The diary's own foods, drinks and recipes, by name or brand, ordered by how often and how recently they are logged, each with the amount last used.           |
 | `log_entries`    | write | Log `items` (a `food_id`, a `recipe_id` or a `quick` set of macros) into one slot, or `copy_from` another day's slot. Idempotent on each item's `id`.        |
 | `update_entry`   | write | Change an entry's amount, unit, slot, date, macros or note; delete it, or undo a delete. Each change is a new revision.                                       |
@@ -183,6 +183,17 @@ within 10% of that day's goal, and on alcohol when it is at or under the
 ceiling. A day with nothing logged is a gap, `logged: false`, with no delta and
 no verdict, and it is left out of the averages.
 
+Its `summary`:
+
+| Field                         | Is                                                                                                   |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `days_logged`, `days_unlogged` | how many days have an entry, and how many are gaps                                                   |
+| `average_per_logged_day`      | the four macros and kcal, averaged over logged days only                                             |
+| `days_within_goal`, `percent_within_goal` | per macro, over the days judged (logged, with a goal in force)                           |
+| `average_goal_per_judged_day` | the goal averaged over those same judged days, so a goal that changed mid-range is weighed fairly     |
+| `average_delta_vs_goal`       | intake against goal over the judged days: like for like                                              |
+| `logging_streak`              | the run of logged days ending at `to`; a `to` with nothing logged yet (today, in progress) does not break it |
+
 ## The app
 
 `get_day` carries `_meta.ui.resourceUri: ui://diet-tracker/app`, and the server
@@ -247,7 +258,17 @@ can do nothing the tools cannot.
   grams, **Re-match…** (a USDA search on the line's food), **Leave it out**,
   **Clear my fix**. Each is one `save_recipe`. **Open the Cooking Journal** opens
   the page.
-- **Trends** is a placeholder.
+- **Trends** (`#trends`, `#trends/28`, `#trends/90`). A 7, 28 or 90-day toggle,
+  each ONE `get_log` call for the days ending today, kept until a write lands.
+  A line says how many days were logged and the streak. Four rows, in the
+  Today screen's bars, put each macro's average per logged day against the
+  average goal, with "5 of 7 days within goal" (alcohol: "at or under"). Below
+  is one stacked bar per day, kcal by macro, with the goal as a dashed line that
+  breaks where no goal was in force. An unlogged day is a gap, a faint tick at
+  the baseline, and is in no average. Tapping a day opens it. The chart is
+  inline SVG drawn from `ui/pure.js`'s `trendChart`; there is no chart library.
+  Today is in the range as it stands, so a day in progress pulls the averages
+  down until it is logged.
 
 Taps on the common paths: glancing at today, 0; re-logging a usual, 1;
 repeating yesterday's meal, 1; re-logging at a different amount, 3 (the chip,

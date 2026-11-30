@@ -163,6 +163,27 @@ describe("get_log over a fixture week", () => {
     expect(log.summary.days_within_goal).toEqual({ protein_g: 4, carbs_g: 3, fat_g: 3, alcohol_g: 4 });
   });
 
+  it("percent within goal, the average goal and the delta: over the same judged days, gaps excluded", () => {
+    const s = log.summary;
+    expect(s.days_unlogged).toBe(1);
+    expect(s.days_judged_against_a_goal).toBe(6);
+    expect(s.percent_within_goal).toEqual({ protein_g: 67, carbs_g: 50, fat_g: 50, alcohol_g: 67 });
+    // Two days on the old goal (150 P), four on the new (160 P); the gap counts for neither.
+    const goalP = (150 * 2 + 160 * 4) / 6;
+    expect(s.average_goal_per_judged_day?.protein_g).toBe(Math.round(goalP * 10) / 10);
+    const ateP = (150 + 120 + 160 + 150 + 165 + 100) / 6;
+    expect(s.average_delta_vs_goal?.protein_g).toBeCloseTo(ateP - goalP, 0);
+  });
+
+  it("the logging streak ends at `to`, and a `to` with nothing logged yet does not break it", () => {
+    expect(log.summary.logging_streak).toEqual({ days: 4, through: "2026-11-29" });
+    // The 30th is outside this week but logged; a range ending at an unlogged 1 Dec skips it as "in progress".
+    const next = logView(week, "2026-11-26", "2026-12-01", "days");
+    expect(next.summary.logging_streak).toEqual({ days: 5, through: "2026-11-30" });
+    const none = logView(week, "2026-11-25", "2026-11-25", "days");
+    expect(none.summary).toMatchObject({ days_logged: 0, average_per_logged_day: null, percent_within_goal: null, logging_streak: { days: 0, through: null } });
+  });
+
   it("detail: entries lists the live entries in range", () => {
     const withEntries = logView(week, "2026-11-23", "2026-11-29", "entries");
     expect(withEntries.entries).toHaveLength(12);

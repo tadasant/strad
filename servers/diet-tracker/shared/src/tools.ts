@@ -372,8 +372,11 @@ const getLog: ToolDefinition = {
     "the goal in force on THAT day (goals are dated, so a past day is judged against the goal it had), " +
     "the delta against it, and whether each macro was within goal (protein, carbs and fat within 10%; " +
     "alcohol at or under its ceiling). A day with nothing logged is a gap — `logged: false`, no delta — " +
-    "and is left out of the averages. `summary` has the averages over logged days and the count of days " +
-    `within goal per macro. At most ${MAX_LOG_DAYS} days. \`detail: "entries"\` adds every entry.`,
+    "and is left out of the averages. `summary` has the average per logged day, the days within goal per " +
+    "macro (count and percent of the days judged), the average goal and the average delta against it over " +
+    "those same judged days, the number of unlogged days, and the logging streak ending at `to` (a `to` " +
+    `with nothing logged yet, today in progress, does not break it). At most ${MAX_LOG_DAYS} days. ` +
+    '`detail: "entries"` adds every entry.',
   inputSchema: {
     type: "object",
     properties: {
