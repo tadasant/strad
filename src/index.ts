@@ -97,7 +97,53 @@ async function main(): Promise<void> {
   // in scope (the token store, the console's OAuth client, the OTLP header).
   // Under the env provider this finds everything already set and does nothing.
   // A bundle asks for strictly less than core — see hydrate.ts.
-  const hydrated = await hydrateBootEnv(secretProvider, mode, env);
+  //
+  // A read that FAILS is retried with backoff; one that finds nothing is not.
+  // Every line here goes to stdout only — telemetry is not up yet, because one
+  // of the names being read is its header — so these are the lines that are in
+  // the platform's runtime log when the exporter is the thing that broke.
+  // Names only, never a value.
+  const bootEnv = await hydrateBootEnv(secretProvider, mode, env, {
+    onRetry: ({ keys, attempt, delayMs }) =>
+      event({
+        evt: "strad.boot_env_retry",
+        provider: secretProvider.name,
+        keys,
+        attempt,
+        delayMs,
+      }),
+  });
+  event({
+    evt: "strad.boot_env_hydration",
+    provider: secretProvider.name,
+    mode,
+    present: bootEnv.present,
+    hydrated: bootEnv.hydrated,
+    absent: bootEnv.absent,
+    failed: bootEnv.failed,
+    attempts: bootEnv.attempts,
+  });
+
+  // Fail CLOSED on the two names a gateway cannot function without. Coming up
+  // without them is coming up healthy and useless: `/healthz` 200, `/mcp`
+  // refusing everyone, or core unable to authenticate to a single bundle — and
+  // nothing restarts a process that looks healthy. Exiting fails a deploy's
+  // health check, so the old pod keeps serving, and a restarted container
+  // reads the store again. The retry above is what keeps one bad answer from
+  // costing a boot; see `hydrateBootEnv` for the whole argument.
+  if (bootEnv.requiredFailed.length > 0) {
+    event({
+      evt: "strad.boot_env_hydration_failed",
+      provider: secretProvider.name,
+      keys: bootEnv.requiredFailed,
+      attempts: bootEnv.attempts,
+    });
+    throw new Error(
+      `required boot env could not be read from ${secretProvider.name} after ` +
+        `${bootEnv.attempts} attempt(s): ${bootEnv.requiredFailed.join(", ")}. ` +
+        "Refusing to start a gateway that would answer /healthz and serve nothing.",
+    );
+  }
 
   // Telemetry starts before the registry connects to anything and before we
   // listen, so that a slow or failing boot is itself observable. A boot that
@@ -108,8 +154,9 @@ async function main(): Promise<void> {
   // Exactly one thing precedes it: hydration, above, which is what SUPPLIES
   // `OTEL_EXPORTER_OTLP_HEADERS` to a store-backed deployment. The window this
   // opens is bounded rather than open-ended — every store read carries a
-  // deadline (see parameters/gcp.ts) and hydration swallows its own failures —
-  // so a sick store delays this boot by seconds, it does not hang it forever.
+  // deadline (see parameters/gcp.ts) and hydration's retry has a ceiling of its
+  // own — so a sick store delays this boot by tens of seconds, it does not hang
+  // it forever.
   //
   // With no OTEL_EXPORTER_OTLP_ENDPOINT this starts no SDK, logs one line, and
   // returns a handle whose shutdown() is a no-op. It cannot fail the boot: every
@@ -133,11 +180,22 @@ async function main(): Promise<void> {
   // has to run first — it is what SUPPLIES the OTLP headers — so an event
   // emitted there would reach stdout and never the collector, which is the
   // failure mode this whole change is about. Names only, never a value.
-  if (hydrated.length > 0) {
+  if (bootEnv.hydrated.length > 0) {
     event({
       evt: "strad.secrets_hydrated",
       provider: secretProvider.name,
-      keys: hydrated,
+      keys: bootEnv.hydrated,
+    });
+  }
+  // An OPTIONAL boot name the store could not be read for. The gateway serves
+  // without it, so this is not a reason to stop — but it is a reason to say so
+  // where someone will look. If the missing name is the OTLP header this record
+  // never reaches the ingestor, which is why the stdout line above exists.
+  if (bootEnv.failed.length > 0) {
+    event({
+      evt: "strad.boot_env_degraded",
+      provider: secretProvider.name,
+      keys: bootEnv.failed,
     });
   }
 

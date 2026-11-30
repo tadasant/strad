@@ -411,6 +411,13 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
     /** Secrets plumbing, where a silent failure has the same shape as this one. */
     "strad.secrets_hydrated": ["provider", "keys"],
     /**
+     * Boot names the store could not be read for, after hydration's retries —
+     * optional ones only, since a required one stops the boot. `keys` are
+     * names from `CORE_BOOT_ENV_KEYS`, never a value; `provider` is the
+     * provider's own label, built from config.
+     */
+    "strad.boot_env_degraded": ["provider", "keys"],
+    /**
      * A server persisted a rotated credential, or failed to.
      *
      * Both fields come from the CONFIG — `writableTarget` returns the config's
@@ -825,6 +832,20 @@ export const NOT_EXPORTED: Readonly<Record<string, string>> = Object.freeze({
     "BEFORE startTelemetry (src/index.ts), so no log exporter exists yet: " +
     "routed through event() it would find no logger and export nothing. An " +
     "entry on the other table would be a verdict that ships no byte.",
+  "strad.boot_env_hydration":
+    "The per-name outcome of boot hydration, emitted BEFORE startTelemetry " +
+    "(src/index.ts) because hydration is what supplies the OTLP header: no " +
+    "logger exists yet, so it reaches stdout and nothing else. That is the " +
+    "point of it — the platform's runtime log is the one place the outcome is " +
+    "visible when the exporter is a casualty. What ships is its successors, " +
+    "strad.secrets_hydrated and strad.boot_env_degraded.",
+  "strad.boot_env_retry":
+    "A failed boot-env read about to be retried. Pre-telemetry for the same " +
+    "reason as strad.boot_env_hydration, so stdout is the only channel there is.",
+  "strad.boot_env_hydration_failed":
+    "A required boot name could not be read, and the process exits right after " +
+    "it — before startTelemetry, so there is no exporter to carry it. It is on " +
+    "stderr, beside the boot failure that follows it.",
   "errors.start_failed":
     "The same blind spot as telemetry.start_failed, one layer over: exception " +
     "reporting failed to start, and the record saying so can only go to stdout.",

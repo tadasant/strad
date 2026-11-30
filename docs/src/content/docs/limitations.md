@@ -5431,3 +5431,28 @@ its own. It is the first flow-through source on the public bundle image.
   deleted from there.
 
 See `HACKS.md` #177.
+
+---
+
+### 178. A store that stays down at boot restarts core in a loop
+
+Core reads `STRAD_TOKENS` and `STRAD_INTERNAL_TOKEN` from the store once, at
+startup. If the store cannot be read for either of them, core retries for up to
+45 seconds and then exits non-zero rather than come up healthy and useless
+([When the store does not answer at boot](/operate/secrets/#when-the-store-does-not-answer-at-boot)).
+
+- **On a deploy, the old pod keeps serving.** The new one never passes its health
+  check, so the deploy fails instead of shipping a core that cannot authenticate
+  to its bundles.
+- **On a restart, core is down until the store answers.** App Platform restarts
+  it, and each boot spends up to about a minute retrying. A gateway with neither
+  name would refuse every `/mcp` request or reach no bundle-hosted slug anyway,
+  so this trades a silent outage for a visible one that ends on its own.
+- **The console goes down with it.** The console is served by core, so during a
+  long store outage it is unavailable too. It cannot fix a store it cannot read,
+  so little is lost.
+- **Every other boot name stays best-effort.** A missing OTLP header or OAuth
+  client still leaves core up, with `strad.boot_env_degraded` on stderr naming
+  it.
+
+See `HACKS.md` #178.

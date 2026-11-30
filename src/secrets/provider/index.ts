@@ -26,6 +26,10 @@ export {
   bootEnvNames,
   CORE_BOOT_ENV_KEYS,
   BUNDLE_BOOT_ENV_KEYS,
+  DEFAULT_BOOT_ENV_RETRY,
+  type BootEnvReport,
+  type BootEnvRetry,
+  type HydrateOptions,
 } from "./hydrate.ts";
 
 export interface BuildProviderOptions {
