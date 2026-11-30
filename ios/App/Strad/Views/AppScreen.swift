@@ -12,6 +12,8 @@ struct AppScreen: View {
     /// A link the app opened, shown ON TOP of it, so leaving for a page and coming back
     /// keeps the app where it was.
     @State private var link: OpenedLink?
+    /// Automatic reloads after the page's process died, this time the app was opened.
+    @State private var crashReloads = 0
 
     struct OpenedLink: Identifiable {
         let url: URL
@@ -36,7 +38,16 @@ struct AppScreen: View {
                         caller: caller,
                         theme: colorScheme == .dark ? "dark" : "light",
                         openLink: { url in show(url) },
-                        onTerminate: { Task { await load() } }
+                        onTerminate: {
+                            // One automatic reload. A page that kills its process every time it
+                            // loads would otherwise reload, and re-run its opening tool, forever.
+                            if crashReloads < 1 {
+                                crashReloads += 1
+                                Task { await load() }
+                            } else {
+                                state = .failed("\(tile.title) stopped responding. Try again, or open it in the browser.", signIn: false)
+                            }
+                        }
                     )
                     .ignoresSafeArea(edges: .bottom)
                     .accessibilityIdentifier("app-web-view")

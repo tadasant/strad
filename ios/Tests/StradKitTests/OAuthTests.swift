@@ -118,6 +118,30 @@ final class AuthSessionTests: XCTestCase {
         XCTAssertEqual(form(transport.requests[0])["client_id"], "cid")
     }
 
+    func test_a_caller_waiting_on_a_refresh_gets_nothing_once_signed_out() async throws {
+        let store = InMemoryTokenStore()
+        signedIn(store, expiresIn: 10)
+        let gate = Gate()
+        let transport = ScriptedTransport { request in
+            if request.url.path == "/oauth/revoke" { return json(200, "{}") }
+            gate.wait()
+            return json(200, #"{"access_token":"A2","refresh_token":"R2","expires_in":3600}"#)
+        }
+        let session = AuthSession(store: store, transport: transport)
+        let first = Task { try await session.refresh() }
+        while transport.requests.isEmpty { await Task.yield() }
+        let second = Task { try await session.accessToken() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        await session.signOutLocally()
+        gate.open()
+        _ = try? await first.value
+        do {
+            _ = try await second.value
+            XCTFail("a token from the signed-out grant was handed out")
+        } catch {}
+        XCTAssertNil(store.load())
+    }
+
     func test_a_refresh_that_rotates_nothing_keeps_the_refresh_token() async throws {
         let store = InMemoryTokenStore()
         signedIn(store, expiresIn: 10)
@@ -176,4 +200,11 @@ final class ForgetfulStore: TokenStore, @unchecked Sendable {
     private var first: StoredSignIn?
     func load() -> StoredSignIn? { lock.withLock { first } }
     func save(_ signIn: StoredSignIn?) { lock.withLock { if first == nil { first = signIn } } }
+}
+
+/// A one-way latch the scripted transport blocks on.
+final class Gate: @unchecked Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+    func wait() { semaphore.wait() }
+    func open() { semaphore.signal() }
 }

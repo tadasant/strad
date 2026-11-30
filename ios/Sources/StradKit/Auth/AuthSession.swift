@@ -94,7 +94,14 @@ public actor AuthSession {
     /// Refresh now — after a 401 on a token the clock still thought was good.
     @discardableResult
     public func refresh() async throws -> OAuthTokens {
-        if let refreshing { return try await refreshing.value }
+        if let refreshing {
+            // Joined a refresh already under way. If a sign-out or a new sign-in landed while
+            // waiting, its answer belongs to the sign-in that is gone.
+            let joined = generation
+            let tokens = try await refreshing.value
+            guard generation == joined else { throw StradError.unauthorized }
+            return tokens
+        }
         guard let signIn = reloadIfEmpty() else { throw StradError.unauthorized }
         guard let refreshToken = signIn.tokens.refreshToken else {
             signOutLocally()
