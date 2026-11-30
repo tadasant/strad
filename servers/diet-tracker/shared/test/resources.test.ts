@@ -55,7 +55,8 @@ describe("the app resource", () => {
       expect(html, String(banned)).not.toMatch(banned);
     }
     // No URL outside comments but FatSecret's attribution link, which the
-    // page hands the host to open (ui/open-link) and never loads itself.
-    expect(html.match(/https?:\/\/[^\s"'`)]+/g) ?? []).toEqual(["https://platform.fatsecret.com"]);
+    // page hands the host to open (ui/open-link) and never loads itself, and
+    // the SVG namespace, which createElementNS takes as a name, not a fetch.
+    expect((html.match(/https?:\/\/[^\s"'`)]+/g) ?? []).sort()).toEqual(["http://www.w3.org/2000/svg", "https://platform.fatsecret.com"]);
   });
 });

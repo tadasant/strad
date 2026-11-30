@@ -10,7 +10,7 @@
  * `initialized`, forwards arrow keys as `x-strad/key`, and mirrors
  * `x-strad/hash` onto its own URL (an entry for `push: true`), handing Back /
  * Forward's hash down. Tool calls run the REAL server (the built `shared/`)
- * on a MemoryStore seeded with a week of diary. The food database is the
+ * on a MemoryStore seeded with six weeks of diary, with gaps. The food database is the
  * tests' fake nutrition-facts (`shared/test/fake-nutrition.ts`, loaded with
  * Node's type stripping): it knows "rice" and Chipotle's "burrito", and
  * always has a FatSecret row, so the read-only block and its attribution show.
@@ -98,7 +98,9 @@ const WEEK = {
   dinner: [["f_salmon", "f_rice", "f_broccoli"], ["f_bowl"], ["f_salmon", "f_rice", "drink_wine"]],
   snack: [["f_almonds"], ["f_bar"], ["f_apple", "f_almonds"]],
 };
-for (let back = 7; back >= 1; back--) {
+// Six weeks, with a day off every so often, so Trends has gaps to show.
+for (let back = 45; back >= 1; back--) {
+  if (back > 7 && back % 6 === 0) continue;
   for (const [slot, menus] of Object.entries(WEEK)) {
     const menu = menus[back % menus.length];
     await call("log_entries", { date: dayOffset(-back), slot, items: menu.map((id) => ({ food_id: id })) });

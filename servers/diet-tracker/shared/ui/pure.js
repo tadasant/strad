@@ -104,7 +104,7 @@ const DietPure = (() => {
   //   …/db/lunch               the database search, over a day, for a slot
   //   library · library/goal   the Library tab, and its goal editor
   //   library/recipe/<id>      a recipe
-  //   trends                   the Trends tab
+  //   trends · trends/28       the Trends tab, over 7 (the default), 28 or 90 days
   // A route is `{tab, date, sheet}`; `date` is null for "today".
   const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
   function parseRoute(hash) {
@@ -116,7 +116,10 @@ const DietPure = (() => {
       if (parts[1] === "recipe" && ID.test(parts[2] || "")) return { tab: "library", date: null, sheet: { type: "recipe", id: parts[2] } };
       return { tab: "library", date: null, sheet: null };
     }
-    if (parts[0] === "trends") return { tab: "trends", date: null, sheet: null };
+    if (parts[0] === "trends") {
+      const n = Number(parts[1]);
+      return { tab: "trends", date: null, sheet: null, range: TREND_RANGES.includes(n) ? n : 7 };
+    }
     let date = null;
     let rest = parts;
     if (parts[0] === "day" && isDate(parts[1])) {
@@ -135,7 +138,7 @@ const DietPure = (() => {
       if (route.sheet && route.sheet.type === "recipe") return `library/recipe/${encodeURIComponent(route.sheet.id)}`;
       return "library";
     }
-    if (route.tab === "trends") return "trends";
+    if (route.tab === "trends") return route.range && route.range !== 7 ? `trends/${route.range}` : "trends";
     const parts = route.date ? ["day", route.date] : [];
     const s = route.sheet;
     if (s && (s.type === "add" || s.type === "db")) parts.push(s.type, ...(s.slot ? [s.slot] : []));
@@ -429,6 +432,103 @@ const DietPure = (() => {
     if (!parts.length) parts.push("no changes");
     if (last.remaining) parts.push(`${last.remaining} to go`);
     return parts.join(", ");
+  }
+
+  // ── Trends ────────────────────────────────────────────────────────────
+  //
+  // ONE get_log call per view: the last 7, 28 or 90 days ending today. The
+  // server decides every number; these turn its answer into rows and chart
+  // geometry. An unlogged day is a GAP: no bar, and in no average.
+  const TREND_RANGES = [7, 28, 90];
+  /** The get_log arguments for the last `n` days ending `today`. */
+  const trendRange = (today, n) => ({ from: addDays(today, -(n - 1)), to: today });
+
+  /**
+   * One row per macro: intake against goal, LIKE FOR LIKE — both averaged
+   * over the judged days (logged, with a goal in force) — and how many of
+   * those days were within goal. With no goal in the range at all, the
+   * average per logged day, against nothing.
+   */
+  function trendRows(summary) {
+    const goal = summary.average_goal_per_judged_day;
+    const avg = goal ? summary.average_per_judged_day : summary.average_per_logged_day;
+    const judged = summary.days_judged_against_a_goal || 0;
+    return MACROS.map((k) => {
+      const a = avg ? round1(avg[k]) : null;
+      const g = goal ? round1(goal[k]) : null;
+      const ceiling = k === "alcohol_g";
+      let pct = 0;
+      if (a !== null && g) pct = Math.min(150, Math.round((a / g) * 100));
+      else if (a && g === 0) pct = 150;
+      const within = summary.days_within_goal ? summary.days_within_goal[k] : 0;
+      return {
+        key: k,
+        label: MACRO_LABEL[k],
+        average: a,
+        goal: g,
+        pct,
+        ceiling,
+        over: a !== null && g !== null && (ceiling ? a > g : a > g * 1.1),
+        within: judged ? `${within} of ${judged} day${judged === 1 ? "" : "s"} ${ceiling ? "at or under" : "within goal"}` : "no goal to judge by",
+      };
+    });
+  }
+
+  /** kcal from each macro, in stacking order: protein at the bottom. */
+  const KCAL_PER_G = { protein_g: 4, carbs_g: 4, fat_g: 9, alcohol_g: 7 };
+
+  /**
+   * The chart's geometry, in a `width` × `height` box: one slot per day, a bar
+   * stacked by kcal from each macro for a LOGGED day and nothing for a gap (a
+   * `gap: true` slot, drawn as a faint tick), and the goal's kcal as line
+   * segments that break where no goal was in force. Pure numbers; the page
+   * draws them as SVG.
+   */
+  function trendChart(days, width, height, pad) {
+    // Room above the tallest bar for the scale's label.
+    const top0 = pad === undefined ? 14 : pad;
+    const n = Math.max(1, days.length);
+    const step = width / n;
+    const barW = Math.max(1, step * (n > 40 ? 0.8 : 0.66));
+    const kcal = (m) => MACROS.reduce((acc, k) => acc + KCAL_PER_G[k] * (m[k] || 0), 0);
+    let top = 0;
+    for (const d of days) {
+      if (d.logged) top = Math.max(top, kcal(d.totals));
+      if (d.goal) top = Math.max(top, kcal(d.goal));
+    }
+    const yMax = Math.max(500, Math.ceil((top * 1.1) / 500) * 500);
+    const y = (v) => height - (v / yMax) * (height - top0);
+    const bars = days.map((d, i) => {
+      const x = round1(i * step + (step - barW) / 2);
+      if (!d.logged) return { date: d.date, x, w: round1(barW), gap: true, segments: [] };
+      let base = 0;
+      const segments = [];
+      for (const k of MACROS) {
+        const v = KCAL_PER_G[k] * (d.totals[k] || 0);
+        if (v <= 0) continue;
+        segments.push({ key: k, y: round1(y(base + v)), h: round1(y(base) - y(base + v)) });
+        base += v;
+      }
+      // The day's kcal as the server reckoned it, so a tooltip matches the Today screen.
+      return { date: d.date, x, w: round1(barW), gap: false, kcal: d.totals.kcal !== undefined ? d.totals.kcal : Math.round(base), segments };
+    });
+    // The goal: one horizontal segment per day, joined across days with the same goal.
+    const goalLines = [];
+    let run = null;
+    days.forEach((d, i) => {
+      const v = d.goal ? Math.round(kcal(d.goal)) : null;
+      if (v === null) { run = null; return; }
+      if (run && run.kcal === v) { run.x2 = round1((i + 1) * step); return; }
+      run = { kcal: v, x1: round1(i * step), x2: round1((i + 1) * step), y: round1(y(v)) };
+      goalLines.push(run);
+    });
+    return { bars, goalLines, yMax, yMaxLabel: `${yMax.toLocaleString("en-US")} kcal` };
+  }
+
+  /** "Nov 30", for a chart label. */
+  function shortDate(date) {
+    const d = new Date(`${date}T00:00:00Z`);
+    return `${MONTH[d.getUTCMonth()]} ${d.getUTCDate()}`;
   }
 
   // ── Writes (ops) and the day the page draws ───────────────────────────
@@ -725,6 +825,7 @@ const DietPure = (() => {
     parseRoute, buildRoute, amountLabel, shortAmount, stepAmount, macroLine, scaleItem, rescaleEntry, weightUnit,
     alcoholGrams, drinkFood, foodAsItem, filterLibrary, defaultAmount,
     recipeStatus, recipeBadge, ingredientSub, syncSummary,
+    TREND_RANGES, trendRange, trendRows, trendChart, shortDate, KCAL_PER_G,
     FATSECRET, namesFatSecret, SOURCE_LABEL, sourceLine, dbUnits, dbStart, dbScale, dbStep, dbName, dbPlan, restaurantPlan, rangeText,
     opDates, opIds, applyOps, nextOp, dayModel, bars, remainingOf, settle,
     entryFor, logItem, logOp, updateOp, updateChanges, undoOp, opMessage, parseGoal, goalSummary, parseQuick, makeId,

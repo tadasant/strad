@@ -341,7 +341,40 @@ export function dayView(ledger: Ledger, date: string, opts: { currentSlot: Slot 
   };
 }
 
-export function logView(ledger: Ledger, from: string, to: string, detail: "days" | "entries") {
+/** `a - b`, per macro and kcal. */
+function diffMacros(a: MacrosOut, b: MacrosOut): MacrosOut {
+  return {
+    protein_g: round1(a.protein_g - b.protein_g),
+    carbs_g: round1(a.carbs_g - b.carbs_g),
+    fat_g: round1(a.fat_g - b.fat_g),
+    alcohol_g: round1(a.alcohol_g - b.alcohol_g),
+    kcal: a.kcal - b.kcal,
+  };
+}
+
+/** The longest a streak is followed back, so a lookup is bounded. */
+const STREAK_LOOKBACK_DAYS = 3660;
+
+/**
+ * The run of logged days ending at `to`, followed back past the range as far
+ * as it goes. When `to` is `today` and nothing is logged yet, the run ends
+ * the day before: a day in progress does not break it. Any other unlogged
+ * `to` is a streak of 0.
+ */
+export function loggingStreak(ledger: Ledger, to: string, today?: string): { days: number; through: string | null } {
+  const logged = new Set(ledger.live().map((e) => e.date));
+  let date = to;
+  if (!logged.has(date) && date === today) date = addDays(date, -1);
+  let days = 0;
+  const through = logged.has(date) ? date : null;
+  while (logged.has(date) && days < STREAK_LOOKBACK_DAYS) {
+    days += 1;
+    date = addDays(date, -1);
+  }
+  return { days, through };
+}
+
+export function logView(ledger: Ledger, from: string, to: string, detail: "days" | "entries", opts: { today?: string } = {}) {
   const goals = ledger.goals();
   const byDate = new Map<string, Entry[]>();
   for (const e of ledger.live()) {
@@ -356,6 +389,9 @@ export function logView(ledger: Ledger, from: string, to: string, detail: "days"
   let logged = 0;
   const within = { protein_g: 0, carbs_g: 0, fat_g: 0, alcohol_g: 0 };
   let judged = 0;
+  // Over JUDGED days only (logged, with a goal in force): what was eaten and what the goal was.
+  const judgedTotals = zeroMacros();
+  const judgedGoals = zeroMacros();
   for (let date = from; date <= to; date = addDays(date, 1)) {
     const entries = byDate.get(date) ?? [];
     const goal = goalOn(goals, date);
@@ -368,6 +404,8 @@ export function logView(ledger: Ledger, from: string, to: string, detail: "days"
       if (w) {
         judged += 1;
         for (const k of MACRO_KEYS) if (w[k]) within[k] += 1;
+        Object.assign(judgedTotals, addMacros(judgedTotals, totals));
+        Object.assign(judgedGoals, addMacros(judgedGoals, goal!));
       }
     }
     days.push({
@@ -383,6 +421,9 @@ export function logView(ledger: Ledger, from: string, to: string, detail: "days"
   }
 
   const average = logged ? withKcal(scaleMacros(sums, 1 / logged)) : null;
+  const averageGoal = judged ? withKcal(scaleMacros(judgedGoals, 1 / judged)) : null;
+  const averageJudged = judged ? withKcal(scaleMacros(judgedTotals, 1 / judged)) : null;
+  const streak = loggingStreak(ledger, to, opts.today);
   return {
     from,
     to,
@@ -390,9 +431,20 @@ export function logView(ledger: Ledger, from: string, to: string, detail: "days"
     summary: {
       days_in_range: days.length,
       days_logged: logged,
+      days_unlogged: days.length - logged,
       average_per_logged_day: average,
       days_judged_against_a_goal: judged,
       days_within_goal: within,
+      percent_within_goal: judged
+        ? Object.fromEntries(MACRO_KEYS.map((k) => [k, Math.round((within[k] / judged) * 100)]))
+        : null,
+      // Like for like: intake and goal averaged over the SAME judged days
+      // (logged, with a goal in force). Unlogged days are in none of them;
+      // a logged day before any goal is in the per-logged-day average only.
+      average_per_judged_day: averageJudged,
+      average_goal_per_judged_day: averageGoal,
+      average_delta_vs_goal: averageGoal && averageJudged ? diffMacros(averageJudged, averageGoal) : null,
+      logging_streak: streak,
       within_rule: `protein, carbs and fat within ${WITHIN_TOLERANCE * 100}% of the day's goal; alcohol at or under it`,
     },
     ...(detail === "entries"
