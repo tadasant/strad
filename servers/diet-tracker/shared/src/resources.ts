@@ -30,6 +30,16 @@ export function appToolMeta(): Record<string, unknown> {
   return { ui: { resourceUri: APP_URI }, "ui/resourceUri": APP_URI };
 }
 
+/**
+ * `_meta` on a tool only the app calls (`search_food_database`,
+ * `estimate_food`): `visibility: ["app"]`. An MCP Apps host keeps it out of
+ * the model's view; strad's own `/mcp` lists it anyway, and calling it from an
+ * agent is harmless — it only reads.
+ */
+export function appOnlyMeta(): Record<string, unknown> {
+  return { ui: { visibility: ["app"] } };
+}
+
 let html: string | undefined;
 
 export function appHtml(): string {

@@ -7,10 +7,12 @@
  * `${STRAD_CORE_URL}/_strad/reach/diet-tracker/mcp`, authenticated with the
  * component token core already gives every bundle container
  * (`STRAD_INTERNAL_TOKEN`). The grant itself — which tools, which spreadsheet
- * id pinned — is the slug's `reaches:` in the checked-in config.
+ * id pinned — is the slug's `reaches:` in the checked-in config. The food
+ * database is a second grant on the same endpoint, onto the `nutrition-facts`
+ * slug (`DIET_TRACKER_NUTRITION_SLUG`), and works with either store.
  *
  * The two variables core injects are read LAZILY, on the first call that needs
- * the sheet. A container without them still lists its tools; every call then
+ * the sheet or the database. A container without them still lists its tools; every call then
  * fails naming the variable.
  *
  * `DIET_TRACKER_STORE=memory` swaps the sheet for process memory: what staging,
@@ -33,10 +35,13 @@ export class ConfigError extends Error {
  */
 export const SLUG = "diet-tracker";
 
+type Env = Readonly<Record<string, string | undefined>>;
+
 export const ENV = {
   store: "DIET_TRACKER_STORE",
   spreadsheetId: "DIET_TRACKER_SPREADSHEET_ID",
   sheetsSlug: "DIET_TRACKER_SHEETS_SLUG",
+  nutritionSlug: "DIET_TRACKER_NUTRITION_SLUG",
   timeZone: "DIET_TRACKER_TZ",
   coreUrl: "STRAD_CORE_URL",
   token: "STRAD_INTERNAL_TOKEN",
@@ -44,10 +49,14 @@ export const ENV = {
 
 export const DEFAULT_SHEETS_SLUG = "google-sheets-tadas-tadasant-rw";
 export const DEFAULT_TIME_ZONE = "America/Los_Angeles";
+/** The nutrition-facts slug the food-database tools reach (`nutrition.ts`). */
+export const DEFAULT_NUTRITION_SLUG = "nutrition-facts";
+
+export function nutritionSlug(env: Env): string {
+  return read(env, ENV.nutritionSlug) ?? DEFAULT_NUTRITION_SLUG;
+}
 
 export type StoreKind = "sheet" | "memory";
-
-type Env = Readonly<Record<string, string | undefined>>;
 
 function read(env: Env, name: string): string | undefined {
   const v = env[name]?.trim();
@@ -98,7 +107,7 @@ export function loadReachConfig(env: Env): ReachConfig {
   if (missing.length > 0) {
     throw new ConfigError(
       `${missing.join(" and ")} ${missing.length === 1 ? "is" : "are"} not set, so this server ` +
-        `cannot reach its sheet. strad core injects both into every bundle container; their ` +
+        `cannot reach its sheet or the food database. strad core injects both into every bundle container; their ` +
         `absence means this is not running inside a strad deployment. Retrying will not help.`,
     );
   }

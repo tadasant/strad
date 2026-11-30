@@ -9046,6 +9046,19 @@ interface if the sheet turns out too slow.
   is decided by a timestamp rather than row order for the same reason.
   Appending, and editing in place, are fine.
 
+- **The food database is a second grant on the same component.** Its
+  `search_food_database` and `estimate_food` reach `nutrition-facts` (four read
+  tools, no pin: there is no one resource to pin), so every mount on `bundle`
+  can call those through `/_strad/reach/diet-tracker/mcp` too. It is public
+  nutrition data and reads only, but FatSecret's answers spend the shared
+  4,500-a-day budget, and a misbehaving mount could spend it.
+- **FatSecret is never stored, and the guard is name-based.** FatSecret's terms
+  allow keeping its values 24 hours at most, so its results come back in a
+  separate block marked `loggable: false`, a FatSecret id is refused, an
+  estimate's numbers come from USDA and MenuStat only, and every row a store is
+  asked to append is refused if its id, `ref_id` or `source` names FatSecret.
+  What no code can stop is a person reading a FatSecret number and typing it
+  into Quick add, which the app invites; that is their entry, under `manual`.
 - **The app has met only the dev harness.** `ui://diet-tracker/app` is built to
   the console's bridge, frame CSP and `x-strad/` extensions, and
   `servers/diet-tracker/dev/harness.mjs` copies them, but the console itself has

@@ -273,3 +273,78 @@ describe("forms", () => {
     expect(id).toHaveLength(18);
   });
 });
+
+describe("the food database", () => {
+  const rice = {
+    id: "usda:169756", source: "usda", name: "Rice, white, cooked", brand: null, restaurant: null,
+    per_100g: { protein_g: 2.7, carbs_g: 28.2, fat_g: 0.3, alcohol_g: 0, kcal: 126 },
+    portions: [
+      { label: "100 g", grams: 100, macros: { protein_g: 2.7, carbs_g: 28.2, fat_g: 0.3, alcohol_g: 0, kcal: 126 } },
+      { label: "1 cup", grams: 158, macros: { protein_g: 4.3, carbs_g: 44.6, fat_g: 0.5, alcohol_g: 0, kcal: 200 } },
+    ],
+    default_portion: "1 cup",
+  };
+  const burrito = {
+    id: "menustat:73418", source: "menustat", name: "Chicken Burrito", restaurant: "Chipotle", per_100g: null,
+    portions: [{ label: "1 item", grams: null, macros: { protein_g: 58, carbs_g: 113, fat_g: 40, alcohol_g: 0, kcal: 1044 } }],
+    default_portion: "1 item",
+  };
+
+  it("routes to the database sheet over a day, for a slot", () => {
+    expect(P.parseRoute("#day/2026-11-29/db/lunch")).toEqual({ tab: "today", date: "2026-11-29", sheet: { type: "db", slot: "lunch" } });
+    expect(P.buildRoute({ tab: "today", date: null, sheet: { type: "db", slot: "snack" } })).toBe("db/snack");
+  });
+
+  it("offers each portion, then grams when the weight is known, and starts on the default portion", () => {
+    expect(P.dbUnits(rice)).toEqual(["100 g", "1 cup", "g"]);
+    expect(P.dbUnits(burrito)).toEqual(["1 item"]);
+    expect(P.dbStart(rice)).toEqual({ unit: "1 cup", amount: 1 });
+  });
+
+  it("scales by portion or by grams", () => {
+    expect(P.dbScale(rice, 1.5, "1 cup")).toEqual({ grams: 237, macros: { protein_g: 6.5, carbs_g: 66.9, fat_g: 0.8, alcohol_g: 0, kcal: 301 } });
+    expect(P.dbScale(rice, 200, "g").macros.carbs_g).toBe(56.4);
+    expect(P.dbScale(burrito, 100, "g")).toBeNull();
+    expect(P.dbStep(1, "1 cup", 1)).toBe(1.25);
+    expect(P.dbStep(100, "g", -1)).toBe(90);
+  });
+
+  it("plans an Add as save_food under the source's own id, at the chosen portion", () => {
+    const plan = P.dbPlan(rice, 1.5, "1 cup");
+    expect(plan).toEqual({
+      save: { id: "usda:169756", name: "Rice, white, cooked", kind: "food", serving_label: "1 cup (158 g)", serving_grams: 158, protein_g: 4.3, carbs_g: 44.6, fat_g: 0.5, alcohol_g: 0, source: "usda:169756" },
+      amount: 1.5,
+      unit: "serving",
+    });
+    // In grams, the food's serving is its default portion and the log is in g.
+    expect(P.dbPlan(rice, 180, "g")).toMatchObject({ save: { serving_label: "1 cup (158 g)", serving_grams: 158 }, amount: 180, unit: "g" });
+    expect(P.dbPlan(burrito, 1, "1 item").save).toMatchObject({ name: "Chipotle — Chicken Burrito", kind: "restaurant", serving_label: "1 item", source: "menustat:73418" });
+    expect(P.dbPlan(burrito, 1, "1 item").save.serving_grams).toBeUndefined();
+  });
+
+  it("never plans a write for anything FatSecret", () => {
+    expect(P.dbPlan({ ...rice, id: "fatsecret:1", source: "fatsecret" }, 1, "1 cup")).toBeNull();
+    expect(P.dbPlan({ ...rice, source: "FatSecret" }, 1, "1 cup")).toBeNull();
+    const fsRestaurant = { loggable: true, input: { restaurant: "x", item: "y" }, estimate: { expected: { protein_g: 1, carbs_g: 1, fat_g: 1, alcohol_g: 0 }, expected_from: { id: "fatsecret:9" } } };
+    expect(P.restaurantPlan("f_1", fsRestaurant)).toBeNull();
+    expect(P.restaurantPlan("f_1", { loggable: false, estimate: null })).toBeNull();
+  });
+
+  it("plans a restaurant item at its expected macros, named for the chain", () => {
+    const res = { loggable: true, input: { restaurant: "chipotle", item: "chicken burrito", size: "large" }, estimate: { expected: { protein_g: 58, carbs_g: 113, fat_g: 40, alcohol_g: 0, kcal: 1044 }, expected_from: { id: "menustat:73418" } } };
+    expect(P.restaurantPlan("f_1", res)).toEqual({
+      save: { id: "f_1", name: "Chipotle — Chicken Burrito (large)", kind: "restaurant", serving_label: "1 large", protein_g: 58, carbs_g: 113, fat_g: 40, alcohol_g: 0, source: "menustat:73418" },
+      amount: 1,
+      unit: "serving",
+    });
+  });
+
+  it("carries FatSecret's attribution, and filters the Restaurant chip to restaurant foods", () => {
+    expect(P.FATSECRET).toEqual({ text: "Powered by fatsecret Platform API", url: "https://platform.fatsecret.com" });
+    expect(P.CHIPS).toContain("restaurant");
+    const lib = [{ ...bowl }, { ...bowl, id: "r", kind: "restaurant", name: "Chipotle — Bowl" }];
+    expect(P.filterLibrary(lib, "", "restaurant").map((i: any) => i.id)).toEqual(["r"]);
+    expect(P.rangeText({ low: 40, high: 46 })).toBe("40–46");
+    expect(P.rangeText({ low: 58, high: 58 })).toBe("58");
+  });
+});

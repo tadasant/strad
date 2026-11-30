@@ -1,5 +1,5 @@
 /**
- * The seven phase-1 tools. Four reads and three writes, on one slug.
+ * The tools: six reads and four writes, on one slug.
  *
  *   get_day          a day: entries by slot, the goal in force, totals,
  *                    what is left, and per-slot one-tap suggestions
@@ -12,9 +12,17 @@
  *   update_entry     amount, unit, slot, date, macros, delete and undo
  *   save_food        add or edit a library food
  *   set_goal         a dated goal
+ *   search_food_database   USDA and MenuStat through nutrition-facts, with
+ *                    FatSecret as read-only evidence (app-visible only)
+ *   estimate_food    one database food's portions, or an estimate for a
+ *                    named food or a restaurant item (app-visible only)
  *
  * Every write is an append (see `model.ts`). Every result carries `store`,
  * and `durable: false` when the diary is in memory.
+ *
+ * NO FATSECRET VALUE IS EVER WRITTEN. `nutrition.ts` keeps FatSecret results
+ * apart and unloggable; `assertNoFatSecret` below refuses, at the store, any
+ * row that names FatSecret, whichever tool built it.
  */
 
 import { randomUUID } from "node:crypto";
@@ -55,7 +63,19 @@ import {
   entriesOn,
   type LibraryItem,
 } from "./diary.js";
-import { appToolMeta } from "./resources.js";
+import {
+  FATSECRET_ATTRIBUTION,
+  NutritionClient,
+  estimateFrom,
+  fatSecretEvidence,
+  foodFrom,
+  namesFatSecret,
+  scalePortion,
+  searchDatabase,
+  sourcesOf,
+} from "./nutrition.js";
+import type { ReachClient } from "./reach.js";
+import { appToolMeta, appOnlyMeta } from "./resources.js";
 import type { Store, StoreSession } from "./store.js";
 
 /** The caller's input was wrong. Its message is shown as-is. */
@@ -67,6 +87,10 @@ export interface ToolContext {
   timeZone: () => string;
   now: () => Date;
   newId: () => string;
+  /** A reach client for one tool invocation (the food database's calls). */
+  reach: () => ReachClient;
+  /** The nutrition-facts slug the database tools reach. */
+  nutritionSlug: () => string;
 }
 
 export interface ToolDefinition {
@@ -153,13 +177,58 @@ function storeInfo(store: Store) {
       };
 }
 
+/** Thrown when a row about to be stored names FatSecret. A bug, never the caller's input. */
+export class FatSecretWriteError extends Error {}
+
+/**
+ * The last line of defence for FatSecret's 24-hour rule: a row that names
+ * FatSecret in its id, its ref_id or its source is never appended, whatever
+ * built it. Every append from every tool goes through `guarded` below.
+ */
+export function assertNoFatSecret(rows: ReadonlyArray<{ id?: string; ref_id?: string; source?: string }>): void {
+  for (const r of rows) {
+    if (namesFatSecret(r.id) || namesFatSecret(r.ref_id) || namesFatSecret(r.source)) {
+      throw new FatSecretWriteError(
+        "Refused to store a row that names FatSecret: its terms let its values be kept for 24 hours at most. " +
+          "Use a USDA or MenuStat food, or enter the numbers yourself.",
+      );
+    }
+  }
+}
+
+function guarded(session: StoreSession): StoreSession {
+  return {
+    load: (opts) => session.load(opts),
+    appendEntries: async (rows) => {
+      assertNoFatSecret(rows);
+      return session.appendEntries(rows);
+    },
+    appendFoods: async (rows) => {
+      assertNoFatSecret(rows);
+      return session.appendFoods(rows);
+    },
+    appendGoals: (rows) => session.appendGoals(rows),
+    close: () => session.close(),
+  };
+}
+
 async function withSession<T>(ctx: ToolContext, fn: (s: StoreSession, store: Store) => Promise<T>) {
   const store = ctx.store();
-  const session = store.session();
+  const session = guarded(store.session());
   try {
     return { ...storeInfo(store), ...(await fn(session, store)) };
   } finally {
     await session.close();
+  }
+}
+
+/** One reach connection for one invocation of a food-database tool. */
+async function withNutrition<T>(ctx: ToolContext, fn: (n: NutritionClient) => Promise<T>): Promise<T> {
+  const reach = ctx.reach();
+  try {
+    return await fn(new NutritionClient(reach, ctx.nutritionSlug()));
+  } finally {
+    await reach.close();
   }
 }
 
@@ -715,7 +784,7 @@ const saveFood: ToolDefinition = {
     const source = optString(args, "source");
     const archived = optBool(args, "archived");
     const macros = macrosArg(args, "", false);
-    if (source && /fatsecret/i.test(source)) {
+    if (namesFatSecret(source) || namesFatSecret(id)) {
       throw new InputError(
         "FatSecret values cannot be saved: its terms allow keeping them for at most 24 hours. Use a USDA or " +
           "MenuStat match, or enter the numbers yourself with source \"manual\".",
@@ -799,7 +868,141 @@ const setGoal: ToolDefinition = {
   },
 };
 
-export const TOOLS: ToolDefinition[] = [getDay, getLog, searchLibraryTool, logEntries, updateEntry, saveFood, setGoal];
+// ---------------------------------------------------------------------------
+// The food database (nutrition-facts, through flow-through). App-visible only:
+// an agent holds nutrition-facts itself, with its full evidence.
+
+const searchFoodDatabase: ToolDefinition = {
+  name: "search_food_database",
+  description:
+    "Search the nutrition database (USDA FoodData Central and MenuStat chain menus, through strad's " +
+    "nutrition-facts) for a food that is not in the library yet. Each result has its id, source, name, " +
+    "match, and protein, carbs and fat on the source's own basis (`per`: \"100 g\", \"1 item\"). Pick one " +
+    "with estimate_food {food_id} for its portions. `include_fatsecret` adds FatSecret's matches as " +
+    "READ-ONLY evidence (`fatsecret.loggable: false`): its terms allow keeping values 24 hours at most, " +
+    `so they cannot be logged or saved, and they must be shown with "${FATSECRET_ATTRIBUTION.text}" ` +
+    `linking to ${FATSECRET_ATTRIBUTION.url}. nutrition-facts reports no alcohol.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      query: { type: "string", description: 'Food words: "greek yogurt", "brown rice cooked".' },
+      brand: { type: "string" },
+      restaurant: { type: "string", description: 'Search one chain\'s menu: "Chipotle".' },
+      include_fatsecret: { type: "boolean", description: "Also show FatSecret's matches, read-only. Default false." },
+      limit: { type: "number", minimum: 1, maximum: 20, description: "Results per source. Default 8." },
+    },
+    required: ["query"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Search the food database", readOnlyHint: true, openWorldHint: true },
+  _meta: appOnlyMeta(),
+  handler: async (args, ctx) => {
+    const query = optString(args, "query");
+    if (!query) throw new InputError("query is required.");
+    if (query.length > 200) throw new InputError("query is at most 200 characters.");
+    const brand = optString(args, "brand");
+    const restaurant = optString(args, "restaurant");
+    const includeFatSecret = optBool(args, "include_fatsecret") ?? false;
+    const limit = Math.min(20, Math.max(1, Math.floor(optNumber(args, "limit") ?? 8)));
+    return withNutrition(ctx, (n) => searchDatabase(n, { query, brand, restaurant, includeFatSecret, limit }));
+  },
+};
+
+const estimateFood: ToolDefinition = {
+  name: "estimate_food",
+  description:
+    "Macros from the nutrition database, three ways (exactly one): `food_id` — a USDA or MenuStat id from " +
+    "search_food_database — returns that food's portions, each with its grams and macros (and `scaled` " +
+    "when `quantity` and `unit` — g, or a portion label — are given); `name` with `quantity` and `unit` " +
+    "estimates a food by name; `restaurant` with `item` (and optional `size`) estimates a menu item. An " +
+    "estimate's `expected` and its low–high range come from USDA and MenuStat only; FatSecret's numbers " +
+    "come back as read-only `fatsecret` evidence that cannot be logged or saved, to be shown with its " +
+    "attribution. A FatSecret id is refused. Nothing is written: log the result with save_food and log_entries.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      food_id: { type: "string", description: 'A USDA or MenuStat id: "usda:169756", "menustat:73418".' },
+      name: { type: "string", description: 'A food to estimate by name: "white rice, cooked".' },
+      quantity: { type: "number", exclusiveMinimum: 0 },
+      unit: { type: "string", description: 'With food_id: "g" or a portion label. With name: g, cup, tbsp, "medium", "serving".' },
+      restaurant: { type: "string" },
+      item: { type: "string" },
+      size: { type: "string", description: 'A size word on the menu: "large", "grande".' },
+    },
+    additionalProperties: false,
+  },
+  annotations: { title: "Estimate a food", readOnlyHint: true, openWorldHint: true },
+  _meta: appOnlyMeta(),
+  handler: async (args, ctx) => {
+    const foodId = optString(args, "food_id");
+    const name = optString(args, "name");
+    const restaurant = optString(args, "restaurant");
+    const item = optString(args, "item");
+    const size = optString(args, "size");
+    const quantity = optNumber(args, "quantity");
+    if (quantity !== undefined && !(quantity > 0)) throw new InputError("quantity must be greater than 0.");
+    const unit = optString(args, "unit");
+    const modes = [foodId !== undefined, name !== undefined, restaurant !== undefined || item !== undefined].filter(Boolean).length;
+    if (modes !== 1) throw new InputError("Pass exactly one of food_id, name, or restaurant with item.");
+
+    if (foodId !== undefined) {
+      if (namesFatSecret(foodId)) {
+        throw new InputError(
+          "A FatSecret food cannot be picked: its terms let its values be kept for 24 hours at most. Pick a USDA " +
+            "or MenuStat result, or type what you read into Quick add.",
+        );
+      }
+      if (!/^(usda|menustat):[A-Za-z0-9_.-]{1,40}$/.test(foodId)) {
+        throw new InputError(`food_id must be a USDA or MenuStat id from search_food_database, like "usda:169756"; got ${JSON.stringify(foodId)}.`);
+      }
+      return withNutrition(ctx, async (n) => {
+        const food = foodFrom(await n.getFood(foodId));
+        if (food.portions.length === 0) {
+          throw new InputError(`${food.name || foodId} has no protein, carbs and fat in the database, so it cannot be logged.`);
+        }
+        const scaled = quantity !== undefined && unit !== undefined ? scalePortion(food, quantity, unit) : undefined;
+        if (scaled === null) {
+          throw new InputError(`${food.name} cannot be measured in "${unit}". Use "g"${food.per_100g ? "" : " (not available for this food)"} or one of: ${food.portions.map((p) => p.label).join(", ")}.`);
+        }
+        return { mode: "food", loggable: true, food, ...(scaled ? { scaled: { quantity, unit, ...scaled } } : {}) };
+      });
+    }
+
+    const isRestaurant = restaurant !== undefined || item !== undefined;
+    if (isRestaurant && (!restaurant || !item)) throw new InputError("A restaurant estimate needs both restaurant and item.");
+    return withNutrition(ctx, async (n) => {
+      const raw = isRestaurant
+        ? await n.estimateRestaurantItem({ restaurant, item, ...(size ? { size } : {}), quantity: quantity ?? 1 })
+        : await n.estimateComponents({ components: [{ name, quantity: quantity ?? 1, unit: unit ?? "serving" }], alternatives: 3 });
+      const component = ((raw.components as unknown[]) ?? [])[0] as Record<string, unknown> | undefined;
+      const { estimate, fatsecret } = estimateFrom(component ?? {}, { preferRestaurant: isRestaurant });
+      const sources = sourcesOf(raw);
+      return {
+        mode: isRestaurant ? "restaurant" : "estimate",
+        input: isRestaurant ? { restaurant, item, ...(size ? { size } : {}) } : { name, quantity: quantity ?? 1, unit: unit ?? "serving" },
+        loggable: estimate !== null,
+        estimate,
+        ...(estimate
+          ? {}
+          : { note: "No USDA or MenuStat match could be scaled to that. FatSecret's numbers, if any, are evidence only: type them into Quick add." }),
+        sources,
+        fatsecret: fatSecretEvidence(fatsecret, sources),
+      };
+    });
+  },
+};
+
+export const TOOLS: ToolDefinition[] = [
+  getDay,
+  getLog,
+  searchLibraryTool,
+  logEntries,
+  updateEntry,
+  saveFood,
+  setGoal,
+  searchFoodDatabase,
+  estimateFood,
+];
 export const TOOL_NAMES = TOOLS.map((t) => t.name);
 
 export function defaultNewId(): string {
