@@ -9093,3 +9093,27 @@ interface if the sheet turns out too slow.
 
 **Undo.** Move the store to `GcsStore` on the state store, or the slug to its own
 bundle; both are config and one class, not a redesign.
+
+## 178. Core refuses to boot when the store cannot be read for a required boot key
+
+**What.** `hydrateBootEnv` (`src/secrets/provider/hydrate.ts`) retries a boot-key
+read that FAILED — not one that found the name absent — five times with
+backoff, dropping the provider's reading before each, inside a 45-second
+ceiling. If `STRAD_TOKENS` or `STRAD_INTERNAL_TOKEN` is still unreadable,
+`src/index.ts` exits non-zero. Other boot keys stay best-effort and are reported
+by `strad.boot_env_degraded`. The per-key outcome is written to stdout as
+`strad.boot_env_hydration` before telemetry starts.
+
+**Why.** Hydration used to swallow every provider failure, on the argument that
+a crash-loop is worse than a degraded gateway. A routine prod deploy proved
+that wrong for these two names (tadasant/tadasant-internal#3828): one failed
+store read left core answering `/healthz` 200 with no internal token, 79 of 83
+slugs unreachable, and no telemetry, because the OTLP header was lost in the
+same read. Nothing restarts a process that looks healthy, so it stayed that way
+until a human did.
+
+**What it costs.** A store that stays down at boot restarts core in a loop, and
+the console is down with it. On a deploy the old pod keeps serving instead.
+
+**Undo.** Drop the throw in `src/index.ts` that follows
+`strad.boot_env_hydration_failed`; the retry can stay.

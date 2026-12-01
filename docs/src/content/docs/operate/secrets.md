@@ -1220,6 +1220,47 @@ image, bundles included, and filing an admin credential inside the store would
 let the weaker resolver credential read the stronger one. It stays deploy-time
 baked, onto core alone.
 
+### When the store does not answer at boot
+
+Hydration reads each boot key once, at startup, and the store has two ways of
+not producing one. They are handled differently because they mean different
+things:
+
+- **The store answered, and the name is not there.** A config fact. Asking again
+  will not seed it, so it is not retried; the deploy preflight is what refuses a
+  deployment missing `STRAD_TOKENS` or `STRAD_INTERNAL_TOKEN`.
+- **The store could not be read.** An outage fact. The read is retried with
+  backoff — five retries, 1s doubling to 16s, none starting more than 45s after
+  the first read — and the provider's cached reading is dropped before each one,
+  so a retry reaches the store instead of the failure it remembers.
+
+If a read is still failing after that, what happens depends on the name:
+
+- **`STRAD_TOKENS` or `STRAD_INTERNAL_TOKEN`** (`REQUIRED_BOOT_ENV_KEYS`): core
+  **refuses to start** and exits non-zero. Without them it would answer
+  `/healthz` with 200 and serve nothing: every bundle-hosted slug `unreachable`
+  because core cannot authenticate to its own bundles, and, under
+  `auth.staticTokens.store: env`, `/mcp` refusing every request. Nothing
+  restarts a process that looks healthy, so it stays that way. That is how prod
+  core stayed degraded after a routine deploy until someone restarted it
+  ([tadasant-internal#3828](https://github.com/tadasant/tadasant-internal/issues/3828)).
+  Exiting instead fails a deploy's health check, so App Platform keeps the old
+  pod serving, and a restarted container reads the store again. The cost is
+  stated in [limitations](/limitations/#178-a-store-that-stays-down-at-boot-restarts-core-in-a-loop):
+  a store that stays down restarts core in a loop rather than leaving a degraded
+  one up.
+- **Every other boot key** is best-effort, because the gateway still serves
+  without it. Core carries on and emits `strad.boot_env_degraded` with the names.
+
+The outcome is on stdout either way, **before** telemetry starts — which matters,
+because `OTEL_EXPORTER_OTLP_HEADERS` is one of the names, and an exporter missing
+its header is exactly the casualty that would hide the record. One
+`strad.boot_env_hydration` line names every boot key by outcome (`present`,
+`hydrated`, `absent`, `failed`) with the number of attempts; each retry writes a
+`strad.boot_env_retry` line, and a refused boot writes
+`strad.boot_env_hydration_failed` to stderr. Names only — never a value. They are
+in App Platform's runtime log for the component.
+
 ## `paramsWritable:` — a credential that rotates on use
 
 Some credentials are invalidated by being used. X's OAuth 2.0 refresh tokens are
@@ -3604,7 +3645,8 @@ credential" mean "redeploy the gateway".
   attribute.
 - `SecretNotFoundError` carries the reference **name** and nothing else.
 - The endpoint fingerprint is a SHA-256 digest, never logged.
-- Boot-time hydration logs the **names** it filled in, never name–value pairs.
+- Boot-time hydration logs the **names** it filled in, found absent or could
+  not read, never name–value pairs.
 - `render-spec`'s output contains secret values — every `${NAME}` under the `env`
   provider, and the baked supplementary/console values under either. It is
   written to a file and never echoed into a build log.
