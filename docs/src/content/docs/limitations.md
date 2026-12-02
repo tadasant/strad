@@ -5406,6 +5406,23 @@ its own. It is the first flow-through source on the public bundle image.
   writer adds for up to 15 minutes.** A warm read takes only the rows below the
   last one it saw. The server's own writes are never hidden, and editing rows in
   place and appending are fine.
+- **The food database is a grant the whole bundle holds too.** Every mount on
+  `bundle` can call the four `nutrition-facts` reads it reaches, and FatSecret's
+  answers spend that server's shared daily budget. Every estimate asks
+  FatSecret; a search asks only when "more results" is tapped.
+- **No FatSecret value is stored, by rule, not by proof.** FatSecret rows come
+  back marked unloggable, a FatSecret id is refused, and a store refuses any row
+  whose id, `ref_id` or `source` names FatSecret. A number a person reads off a
+  FatSecret row and types into Quick add is theirs, saved as `manual`.
+- **The recipe parser has met only a representative journal.** Nothing had
+  Notion access when it was written, so it is built to Notion's documented
+  page format with invented recipes. A page laid out differently skips
+  recipes; a line written differently can get a wrong amount, with no flag, so
+  check each recipe's lines once. The Notion grant, read-only on one pinned
+  page, is held by the whole bundle too.
+- **Recipes spend FatSecret's daily budget.** nutrition-facts' estimates
+  always ask FatSecret, roughly two calls per ingredient line, and the diary
+  discards those answers.
 - **The app has met only the dev harness.** It is built to the console's bridge
   and frame policy, and a harness that copies them, but has not been opened on
   the console itself.
@@ -5414,6 +5431,34 @@ its own. It is the first flow-through source on the public bundle image.
   deleted from there.
 
 See `HACKS.md` #177.
+
+---
+
+### 178. A store that stays down at boot restarts core in a loop
+
+Core reads `STRAD_TOKENS` and `STRAD_INTERNAL_TOKEN` from the store once, at
+startup. If the store cannot be read for either of them, core retries (no retry
+starts more than 45 seconds in, so a boot can spend about a minute) and then
+exits non-zero rather than come up healthy and useless
+([When the store does not answer at boot](/operate/secrets/#when-the-store-does-not-answer-at-boot)).
+
+- **On a deploy, the old pod keeps serving.** The new one never passes its health
+  check, so the deploy fails instead of shipping a core that cannot authenticate
+  to its bundles.
+- **On a restart, core is down until the store answers.** App Platform restarts
+  it, and each boot spends up to about a minute retrying. A gateway with neither
+  name would refuse every `/mcp` request or reach no bundle-hosted slug anyway,
+  so this trades a silent outage for a visible one that ends on its own.
+- **The console goes down with it.** The console is served by core, so during a
+  long store outage it is unavailable too. It cannot fix a store it cannot read,
+  so little is lost.
+- **Every other boot name stays best-effort.** A missing OTLP header or OAuth
+  client still leaves core up, with `strad.boot_env_degraded` on stderr naming
+  it.
+
+See `HACKS.md` #178.
+
+---
 
 ### 180. `/mcp` OAuth admits a private-use redirect scheme
 
@@ -5432,6 +5477,8 @@ So `javascript:`, `data:` and `file:` are refused by shape.
   as it does for a loopback listener.
 
 See `HACKS.md` #180.
+
+---
 
 ### 181. The iOS app has run on a simulator only
 

@@ -4,6 +4,8 @@ import type { ParameterResolver } from "../src/secrets/parameters/types.ts";
 import {
   buildSecretProviders,
   ChainSecretProvider,
+  CORE_BOOT_ENV_KEYS,
+  DEFAULT_BOOT_ENV_RETRY,
   EnvSecretProvider,
   hydrateBootEnv,
   refsIn,
@@ -12,6 +14,7 @@ import {
   resolveRefsAsync,
   SecretNotFoundError,
   StoreSecretProvider,
+  type SecretProvider,
 } from "../src/secrets/provider/index.ts";
 
 /**
@@ -785,7 +788,7 @@ describe("boot-time hydration", () => {
 
   it("fills the core's boot keys from the provider", async () => {
     const env: NodeJS.ProcessEnv = {};
-    const hydrated = await hydrateBootEnv(provider, "core", env);
+    const { hydrated } = await hydrateBootEnv(provider, "core", env);
     expect(hydrated).toContain("STRAD_TOKENS");
     expect(hydrated).toContain("GOOGLE_CLIENT_SECRET");
     expect(env.STRAD_TOKENS).toBe("[]");
@@ -793,7 +796,7 @@ describe("boot-time hydration", () => {
 
   it("gives a BUNDLE strictly less than core", async () => {
     const env: NodeJS.ProcessEnv = {};
-    const hydrated = await hydrateBootEnv(provider, "bundle", env);
+    const { hydrated } = await hydrateBootEnv(provider, "bundle", env);
     expect(hydrated).toEqual(["OTEL_EXPORTER_OTLP_HEADERS"]);
     // Nor the internal-token ROOT: a bundle holds its own derived token, baked
     // by the renderer, and the root would be every component's.
@@ -806,17 +809,150 @@ describe("boot-time hydration", () => {
 
   it("never overwrites a value the platform already injected", async () => {
     const env: NodeJS.ProcessEnv = { STRAD_TOKENS: "[platform]" };
-    const hydrated = await hydrateBootEnv(provider, "core", env);
+    const report = await hydrateBootEnv(provider, "core", env);
     expect(env.STRAD_TOKENS).toBe("[platform]");
-    expect(hydrated).not.toContain("STRAD_TOKENS");
+    expect(report.hydrated).not.toContain("STRAD_TOKENS");
+    expect(report.present).toContain("STRAD_TOKENS");
   });
 
-  it("survives a provider outage instead of crash-looping the container", async () => {
+  const noSleep = async () => {};
+
+  it("reports a provider outage rather than throwing, naming what failed", async () => {
     const f = fakeResolver({});
     f.failWith(new Error("store unreachable"));
     const env: NodeJS.ProcessEnv = {};
-    const store = new StoreSecretProvider(f.resolver, "/ns/");
-    await expect(hydrateBootEnv(store, "core", env)).resolves.toEqual([]);
+    const store = new StoreSecretProvider(f.resolver, "/ns/", {
+      sleep: noSleep,
+      onWarn: () => {},
+    });
+    const report = await hydrateBootEnv(store, "core", env, {
+      sleep: noSleep,
+    });
+    expect(report.hydrated).toEqual([]);
+    expect(report.failed).toContain("OTEL_EXPORTER_OTLP_HEADERS");
+    // The two a gateway cannot work without are singled out: the caller
+    // refuses to boot on these (src/index.ts).
+    expect(report.requiredFailed).toEqual([
+      "STRAD_INTERNAL_TOKEN",
+      "STRAD_TOKENS",
+    ]);
+    expect(report.attempts).toBe(DEFAULT_BOOT_ENV_RETRY.delaysMs.length + 1);
+  });
+
+  it("retries a FAILED read and recovers from a store blip", async () => {
+    const f = fakeResolver({
+      STRAD_TOKENS: "[]",
+      STRAD_INTERNAL_TOKEN: "root",
+      OTEL_EXPORTER_OTLP_HEADERS: "Authorization=Bearer t",
+    });
+    f.failWith(new Error("503"));
+    const env: NodeJS.ProcessEnv = {};
+    const store = new StoreSecretProvider(f.resolver, "/ns/", {
+      sleep: noSleep,
+      onWarn: () => {},
+    });
+    const retries: { keys: string[]; attempt: number }[] = [];
+    const report = await hydrateBootEnv(store, "core", env, {
+      sleep: async () => {
+        // The store recovers while hydration is backing off.
+        f.failWith(null);
+      },
+      onRetry: ({ keys, attempt }) => retries.push({ keys, attempt }),
+    });
+    expect(retries).toHaveLength(1);
+    expect(retries[0]!.attempt).toBe(2);
+    expect(retries[0]!.keys).toContain("STRAD_INTERNAL_TOKEN");
+    expect(report.failed).toEqual([]);
+    expect(report.requiredFailed).toEqual([]);
+    expect(report.hydrated).toEqual([
+      "OTEL_EXPORTER_OTLP_HEADERS",
+      "STRAD_INTERNAL_TOKEN",
+      "STRAD_TOKENS",
+    ]);
+    expect(env.STRAD_INTERNAL_TOKEN).toBe("root");
+    expect(report.attempts).toBe(2);
+  });
+
+  it("does NOT retry a name the store answered is absent", async () => {
+    let gets = 0;
+    const answering: SecretProvider = {
+      name: "answering",
+      async get() {
+        gets += 1;
+        return null;
+      },
+      invalidate() {},
+    };
+    const report = await hydrateBootEnv(
+      answering,
+      "core",
+      {},
+      {
+        sleep: async () => {
+          throw new Error("must not sleep");
+        },
+      },
+    );
+    expect(gets).toBe(CORE_BOOT_ENV_KEYS.length);
+    expect(report.absent).toHaveLength(CORE_BOOT_ENV_KEYS.length);
+    expect(report.failed).toEqual([]);
+    expect(report.attempts).toBe(1);
+  });
+
+  it("retries only the names that failed, and drops the provider's reading first", async () => {
+    const asked: string[] = [];
+    let invalidations = 0;
+    let round = 0;
+    const flaky: SecretProvider = {
+      name: "flaky",
+      async get(name) {
+        asked.push(name);
+        if (round === 0 && name === "STRAD_INTERNAL_TOKEN") {
+          throw new Error("blip");
+        }
+        return name === "STRAD_INTERNAL_TOKEN" ? "root" : null;
+      },
+      invalidate() {
+        invalidations += 1;
+        round += 1;
+      },
+    };
+    const report = await hydrateBootEnv(flaky, "core", {}, { sleep: noSleep });
+    expect(invalidations).toBe(1);
+    expect(asked.filter((n) => n === "STRAD_INTERNAL_TOKEN")).toHaveLength(2);
+    expect(asked.filter((n) => n === "STRAD_TOKENS")).toHaveLength(1);
+    expect(report.hydrated).toEqual(["STRAD_INTERNAL_TOKEN"]);
+  });
+
+  it("stops retrying at the deadline", async () => {
+    let t = 0;
+    const down: SecretProvider = {
+      name: "down",
+      async get() {
+        throw new Error("down");
+      },
+      invalidate() {},
+    };
+    const slept: number[] = [];
+    const report = await hydrateBootEnv(
+      down,
+      "bundle",
+      {},
+      {
+        retry: { delaysMs: [10, 20, 40, 80], deadlineMs: 50 },
+        now: () => t,
+        sleep: async (ms) => {
+          slept.push(ms);
+          t += ms;
+        },
+      },
+    );
+    // 10 starts at 10, 20 at 30, 40 would start at 70 > 50.
+    expect(slept).toEqual([10, 20]);
+    expect(report.attempts).toBe(3);
+    expect(report.failed).toEqual(["OTEL_EXPORTER_OTLP_HEADERS"]);
+    // A bundle reads no required name, so nothing it fails can stop it.
+    expect(report.requiredFailed).toEqual([]);
   });
 });
 
@@ -862,13 +998,13 @@ describe("no value ever reaches an error or a log", () => {
 
   it("hydration reports NAMES, never name-value pairs", async () => {
     const env: NodeJS.ProcessEnv = {};
-    const hydrated = await hydrateBootEnv(
+    const report = await hydrateBootEnv(
       new EnvSecretProvider({ STRAD_TOKENS: VALUE }),
       "core",
       env,
     );
-    expect(hydrated).toEqual(["STRAD_TOKENS"]);
-    expect(JSON.stringify(hydrated)).not.toContain(VALUE);
+    expect(report.hydrated).toEqual(["STRAD_TOKENS"]);
+    expect(JSON.stringify(report)).not.toContain(VALUE);
   });
 });
 

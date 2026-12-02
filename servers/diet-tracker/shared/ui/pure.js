@@ -101,16 +101,25 @@ const DietPure = (() => {
   //   day/2026-11-29           another day
   //   …/add/lunch              the Add sheet over a day, for a slot
   //   …/entry/<id>             the Edit sheet for an entry
+  //   …/db/lunch               the database search, over a day, for a slot
   //   library · library/goal   the Library tab, and its goal editor
-  //   trends                   the Trends tab
+  //   library/recipe/<id>      a recipe
+  //   trends · trends/28       the Trends tab, over 7 (the default), 28 or 90 days
   // A route is `{tab, date, sheet}`; `date` is null for "today".
   const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
   function parseRoute(hash) {
     const h = String(hash || "").replace(/^#/, "");
     let parts;
     try { parts = h.split("/").map(decodeURIComponent); } catch (e) { parts = []; }
-    if (parts[0] === "library") return { tab: "library", date: null, sheet: parts[1] === "goal" ? { type: "goal" } : null };
-    if (parts[0] === "trends") return { tab: "trends", date: null, sheet: null };
+    if (parts[0] === "library") {
+      if (parts[1] === "goal") return { tab: "library", date: null, sheet: { type: "goal" } };
+      if (parts[1] === "recipe" && ID.test(parts[2] || "")) return { tab: "library", date: null, sheet: { type: "recipe", id: parts[2] } };
+      return { tab: "library", date: null, sheet: null };
+    }
+    if (parts[0] === "trends") {
+      const n = Number(parts[1]);
+      return { tab: "trends", date: null, sheet: null, range: TREND_RANGES.includes(n) ? n : 7 };
+    }
     let date = null;
     let rest = parts;
     if (parts[0] === "day" && isDate(parts[1])) {
@@ -120,14 +129,19 @@ const DietPure = (() => {
     let sheet = null;
     if (rest[0] === "add") sheet = { type: "add", slot: SLOTS.includes(rest[1]) ? rest[1] : null };
     else if (rest[0] === "entry" && ID.test(rest[1] || "")) sheet = { type: "entry", id: rest[1] };
+    else if (rest[0] === "db") sheet = { type: "db", slot: SLOTS.includes(rest[1]) ? rest[1] : null };
     return { tab: "today", date, sheet };
   }
   function buildRoute(route) {
-    if (route.tab === "library") return route.sheet && route.sheet.type === "goal" ? "library/goal" : "library";
-    if (route.tab === "trends") return "trends";
+    if (route.tab === "library") {
+      if (route.sheet && route.sheet.type === "goal") return "library/goal";
+      if (route.sheet && route.sheet.type === "recipe") return `library/recipe/${encodeURIComponent(route.sheet.id)}`;
+      return "library";
+    }
+    if (route.tab === "trends") return route.range && route.range !== 7 ? `trends/${route.range}` : "trends";
     const parts = route.date ? ["day", route.date] : [];
     const s = route.sheet;
-    if (s && s.type === "add") parts.push("add", ...(s.slot ? [s.slot] : []));
+    if (s && (s.type === "add" || s.type === "db")) parts.push(s.type, ...(s.slot ? [s.slot] : []));
     else if (s && s.type === "entry") parts.push("entry", encodeURIComponent(s.id));
     return parts.join("/");
   }
@@ -244,19 +258,20 @@ const DietPure = (() => {
   }
 
   // ── The Add sheet's list ──────────────────────────────────────────────
-  const CHIPS = ["recent", "recipes", "drinks", "quick"];
-  const CHIP_LABEL = { recent: "Recent", recipes: "Recipes", drinks: "Drinks", quick: "Quick add" };
+  const CHIPS = ["recent", "recipes", "drinks", "restaurant", "quick"];
+  const CHIP_LABEL = { recent: "Recent", recipes: "Recipes", drinks: "Drinks", restaurant: "Restaurant", quick: "Quick add" };
   /**
    * The library filtered locally: every word of the query must match the name
    * or brand. `library` arrives from the server already in frecency order,
    * which is kept. `recent` keeps only what has been logged before (when
-   * nothing is typed); `recipes` and `drinks` keep their kind.
+   * nothing is typed); `recipes`, `drinks` and `restaurant` keep their kind.
    */
   function filterLibrary(library, query, chip) {
     const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
     return library.filter((i) => {
       if (chip === "recipes" && i.kind !== "recipe") return false;
       if (chip === "drinks" && i.kind !== "drink") return false;
+      if (chip === "restaurant" && i.kind !== "restaurant") return false;
       if (chip === "recent" && tokens.length === 0 && !i.last_used) return false;
       const hay = `${i.name} ${i.brand || ""}`.toLowerCase();
       return tokens.every((t) => hay.includes(t));
@@ -269,6 +284,251 @@ const DietPure = (() => {
       return { amount: u.amount, unit: u.unit };
     }
     return { amount: 1, unit: "serving" };
+  }
+
+  // ── The food database (search_food_database, estimate_food) ───────────
+  //
+  // NOTHING FROM FATSECRET IS EVER LOGGED OR SAVED: its terms let its values
+  // be kept for 24 hours at most. The server keeps FatSecret results in a
+  // separate, unloggable block; these helpers refuse one anyway, so no button
+  // the page draws can turn a FatSecret row into a write.
+  const FATSECRET = { text: "Powered by fatsecret Platform API", url: "https://platform.fatsecret.com" };
+  const namesFatSecret = (v) => typeof v === "string" && /fat\s*secret/i.test(v);
+  const SOURCE_LABEL = { usda: "USDA", menustat: "MenuStat", fatsecret: "FatSecret" };
+  /** "USDA · 2018", "MenuStat · Chipotle · 2018" — a hit's provenance line. */
+  function sourceLine(hit) {
+    return [SOURCE_LABEL[hit.source] || hit.source, hit.restaurant, hit.brand, hit.data_year].filter(Boolean).join(" · ");
+  }
+  /** The units the amount editor offers for a database food: each published portion, then grams when its weight is known. */
+  function dbUnits(food) {
+    const units = food.portions.map((p) => p.label);
+    if (food.per_100g) units.push("g");
+    return units;
+  }
+  /** Where the amount editor starts: one of the food's own default portion. */
+  function dbStart(food) {
+    const unit = food.default_portion || (food.per_100g ? "g" : food.portions[0] && food.portions[0].label);
+    return { unit, amount: unit === "g" ? 100 : 1 };
+  }
+  /** `amount` of `unit` (a portion label, or "g") of a database food: its grams and macros, or null. */
+  function dbScale(food, amount, unit) {
+    if (!(amount > 0)) return null;
+    if (unit === "g") {
+      if (!food.per_100g) return null;
+      return { grams: round1(amount), macros: withKcal(scale(pick(food.per_100g), amount / 100)) };
+    }
+    const p = food.portions.find((x) => x.label === unit);
+    if (!p) return null;
+    return { grams: p.grams ? round1(p.grams * amount) : null, macros: withKcal(scale(pick(p.macros), amount)) };
+  }
+  /** One step of the amount editor: a quarter of a portion, or 10 g. */
+  const dbStep = (amount, unit, dir) => stepAmount(amount, unit === "g" ? "g" : "serving", dir);
+  /** A restaurant item's library name: "Chipotle — Chicken Burrito". */
+  function dbName(food) {
+    return food.restaurant && !food.name.toLowerCase().includes(food.restaurant.toLowerCase()) ? `${food.restaurant} — ${food.name}` : food.name;
+  }
+  /**
+   * What "Add" does for a database food: the `save_food` arguments (the food,
+   * its serving the chosen portion — or its default portion when logging in
+   * grams — under the source's own id, so picking it again updates one
+   * food), and the amount and unit to log. Null for anything FatSecret.
+   */
+  function dbPlan(food, amount, unit) {
+    if (!food || namesFatSecret(food.id) || namesFatSecret(food.source) || !(amount > 0)) return null;
+    const servingLabel = unit === "g" ? food.default_portion || "100 g" : unit;
+    const portion = food.portions.find((p) => p.label === servingLabel) || food.portions[0];
+    if (!portion || (unit === "g" && !food.per_100g)) return null;
+    const grams = portion.grams || null;
+    const save = {
+      id: food.id,
+      name: dbName(food),
+      ...(food.brand ? { brand: food.brand } : {}),
+      kind: food.restaurant ? "restaurant" : "food",
+      serving_label: grams && portion.label !== "100 g" && !/\d\s*g\b/.test(portion.label) ? `${portion.label} (${round1(grams)} g)` : portion.label,
+      // Absolute, because picking a food again overwrites it: a portion with no
+      // weight clears an older one's, and a pick brings an archived food back.
+      serving_grams: grams,
+      ...pick(portion.macros),
+      source: food.id,
+      archived: false,
+    };
+    if (unit === "g" && !grams) return null;
+    return { save, amount: unit === "g" ? round1(amount) : round2(amount), unit: unit === "g" ? "g" : "serving" };
+  }
+  /** A slug of words for an id: "Chipotle", "chicken burrito" → "chipotle-chicken-burrito". */
+  const slugOf = (...parts) => parts.filter(Boolean).join(" ").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  /**
+   * What "Add" does for a restaurant estimate: a restaurant food at the
+   * expected macros. Its id is STABLE — the menu item's own id when it came
+   * from MenuStat, else one made from the restaurant, item and size — so
+   * estimating it again updates one food rather than adding another. Its
+   * name is the menu's when MenuStat matched ("McDonald's — Big Mac" for
+   * "mcd big mac"), else what was typed.
+   */
+  function restaurantPlan(result) {
+    const est = result && result.estimate;
+    const from = est && est.expected_from;
+    if (!est || !result.loggable || !from || namesFatSecret(from.id) || namesFatSecret(from.source)) return null;
+    const input = result.input || {};
+    const rest = String(input.restaurant || "").trim();
+    const item = String(input.item || "").trim();
+    // A size with a number in it names no menu item; nutrition-facts ignores it, and so does the label.
+    const size = /\d/.test(String(input.size || "")) ? "" : String(input.size || "").trim();
+    const title = (s) => s.replace(/(^|\s)\S/g, (c) => c.toUpperCase());
+    const menu = from.source === "menustat" && from.restaurant;
+    const id = menu ? from.id : `rest:${slugOf(rest, item, size)}`.slice(0, 64);
+    return {
+      save: {
+        id,
+        name: menu ? `${from.restaurant} — ${from.name}` : `${title(rest)} — ${title(item)}${size ? ` (${size})` : ""}`,
+        kind: "restaurant",
+        serving_label: size ? `1 ${size}` : "1 item",
+        serving_grams: null,
+        ...pick(est.expected),
+        source: from.id,
+        archived: false,
+      },
+      amount: 1,
+      unit: "serving",
+    };
+  }
+  /** "40–46" for a range; "" when it is one number, which says nothing a reader needs. */
+  function rangeText(r) {
+    if (!r) return "";
+    const lo = Math.round(r.low), hi = Math.round(r.high);
+    return lo === hi ? "" : `${lo}–${hi}`;
+  }
+
+  // ── Recipes ───────────────────────────────────────────────────────────
+  const RECIPE_STATUS = { ok: "", partial: "partial", needs_review: "check servings" };
+  /** A library recipe's status, from its `source` ("recipe:partial"). */
+  const recipeStatus = (item) => String((item && item.source) || "").replace(/^recipe:?/, "");
+  /** The badge a recipe row carries, or "" when it is fine. */
+  function recipeBadge(status, unresolved) {
+    if (status === "partial") return unresolved ? `${unresolved} unresolved` : "partial";
+    return RECIPE_STATUS[status] || "";
+  }
+  /** An ingredient row's second line: what it matched, the grams, the macros. */
+  function ingredientSub(i) {
+    if (i.excluded) return "left out";
+    const parts = [];
+    if (i.matched_name) parts.push(i.matched_name);
+    else if (i.flags.includes("to_taste")) parts.push("to taste");
+    else if (i.flags.includes("overridden")) parts.push("your numbers");
+    else if (i.flags.includes("unresolved")) parts.push("no match: counted as 0");
+    if (i.grams) parts.push(`${round1(i.grams)} g`);
+    if (!i.flags.includes("unresolved") && !i.flags.includes("to_taste")) parts.push(macroLine(i.macros));
+    return parts.join(" · ");
+  }
+  /** One sync's result, in a line: "3 new, 1 changed · 2 to go". */
+  function syncSummary(results) {
+    const computed = results.flatMap((r) => r.computed || []);
+    const fresh = computed.filter((c) => c.was === "new").length;
+    const changed = computed.length - fresh;
+    const last = results[results.length - 1] || {};
+    const parts = [];
+    if (fresh) parts.push(`${fresh} new`);
+    if (changed) parts.push(`${changed} changed`);
+    if (!parts.length) parts.push("no changes");
+    if (last.remaining) parts.push(`${last.remaining} to go`);
+    return parts.join(", ");
+  }
+
+  // ── Trends ────────────────────────────────────────────────────────────
+  //
+  // ONE get_log call per view: the last 7, 28 or 90 days ending today. The
+  // server decides every number; these turn its answer into rows and chart
+  // geometry. An unlogged day is a GAP: no bar, and in no average.
+  const TREND_RANGES = [7, 28, 90];
+  /** The get_log arguments for the last `n` days ending `today`. */
+  const trendRange = (today, n) => ({ from: addDays(today, -(n - 1)), to: today });
+
+  /**
+   * One row per macro: intake against goal, LIKE FOR LIKE — both averaged
+   * over the judged days (logged, with a goal in force) — and how many of
+   * those days were within goal. With no goal in the range at all, the
+   * average per logged day, against nothing.
+   */
+  function trendRows(summary) {
+    const goal = summary.average_goal_per_judged_day;
+    const avg = goal ? summary.average_per_judged_day : summary.average_per_logged_day;
+    const judged = summary.days_judged_against_a_goal || 0;
+    return MACROS.map((k) => {
+      const a = avg ? round1(avg[k]) : null;
+      const g = goal ? round1(goal[k]) : null;
+      const ceiling = k === "alcohol_g";
+      let pct = 0;
+      if (a !== null && g) pct = Math.min(150, Math.round((a / g) * 100));
+      else if (a && g === 0) pct = 150;
+      const within = summary.days_within_goal ? summary.days_within_goal[k] : 0;
+      return {
+        key: k,
+        label: MACRO_LABEL[k],
+        average: a,
+        goal: g,
+        pct,
+        ceiling,
+        over: a !== null && g !== null && (ceiling ? a > g : a > g * 1.1),
+        within: judged ? `${within} of ${judged} day${judged === 1 ? "" : "s"} ${ceiling ? "at or under" : "within goal"}` : "no goal to judge by",
+      };
+    });
+  }
+
+  /** kcal from each macro, in stacking order: protein at the bottom. */
+  const KCAL_PER_G = { protein_g: 4, carbs_g: 4, fat_g: 9, alcohol_g: 7 };
+
+  /**
+   * The chart's geometry, in a `width` × `height` box: one slot per day, a bar
+   * stacked by kcal from each macro for a LOGGED day and nothing for a gap (a
+   * `gap: true` slot, drawn as a faint tick), and the goal's kcal as line
+   * segments that break where no goal was in force. Pure numbers; the page
+   * draws them as SVG.
+   */
+  function trendChart(days, width, height, pad) {
+    // Room above the tallest bar for the scale's label.
+    const top0 = pad === undefined ? 14 : pad;
+    const n = Math.max(1, days.length);
+    const step = width / n;
+    const barW = Math.max(1, step * (n > 40 ? 0.8 : 0.66));
+    const kcal = (m) => MACROS.reduce((acc, k) => acc + KCAL_PER_G[k] * (m[k] || 0), 0);
+    let top = 0;
+    for (const d of days) {
+      if (d.logged) top = Math.max(top, kcal(d.totals));
+      if (d.goal) top = Math.max(top, kcal(d.goal));
+    }
+    const yMax = Math.max(500, Math.ceil((top * 1.1) / 500) * 500);
+    const y = (v) => height - (v / yMax) * (height - top0);
+    const bars = days.map((d, i) => {
+      const x = round1(i * step + (step - barW) / 2);
+      if (!d.logged) return { date: d.date, x, w: round1(barW), gap: true, segments: [] };
+      let base = 0;
+      const segments = [];
+      for (const k of MACROS) {
+        const v = KCAL_PER_G[k] * (d.totals[k] || 0);
+        if (v <= 0) continue;
+        segments.push({ key: k, y: round1(y(base + v)), h: round1(y(base) - y(base + v)) });
+        base += v;
+      }
+      // The day's kcal as the server reckoned it, so a tooltip matches the Today screen.
+      return { date: d.date, x, w: round1(barW), gap: false, kcal: d.totals.kcal !== undefined ? d.totals.kcal : Math.round(base), segments };
+    });
+    // The goal: one horizontal segment per day, joined across days with the same goal.
+    const goalLines = [];
+    let run = null;
+    days.forEach((d, i) => {
+      const v = d.goal ? Math.round(kcal(d.goal)) : null;
+      if (v === null) { run = null; return; }
+      if (run && run.kcal === v) { run.x2 = round1((i + 1) * step); return; }
+      run = { kcal: v, x1: round1(i * step), x2: round1((i + 1) * step), y: round1(y(v)) };
+      goalLines.push(run);
+    });
+    return { bars, goalLines, yMax, yMaxLabel: `${yMax.toLocaleString("en-US")} kcal` };
+  }
+
+  /** "Nov 30", for a chart label. */
+  function shortDate(date) {
+    const d = new Date(`${date}T00:00:00Z`);
+    return `${MONTH[d.getUTCMonth()]} ${d.getUTCDate()}`;
   }
 
   // ── Writes (ops) and the day the page draws ───────────────────────────
@@ -564,6 +824,9 @@ const DietPure = (() => {
     round1, round2, kcalOf, withKcal, totalsOf, isDate, addDays, localNow, slotAt, dayTitle, relativeDay, repeatLabel,
     parseRoute, buildRoute, amountLabel, shortAmount, stepAmount, macroLine, scaleItem, rescaleEntry, weightUnit,
     alcoholGrams, drinkFood, foodAsItem, filterLibrary, defaultAmount,
+    recipeStatus, recipeBadge, ingredientSub, syncSummary,
+    TREND_RANGES, trendRange, trendRows, trendChart, shortDate, KCAL_PER_G,
+    FATSECRET, namesFatSecret, SOURCE_LABEL, sourceLine, dbUnits, dbStart, dbScale, dbStep, dbName, dbPlan, restaurantPlan, rangeText,
     opDates, opIds, applyOps, nextOp, dayModel, bars, remainingOf, settle,
     entryFor, logItem, logOp, updateOp, updateChanges, undoOp, opMessage, parseGoal, goalSummary, parseQuick, makeId,
   };

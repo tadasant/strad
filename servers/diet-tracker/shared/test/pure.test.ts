@@ -55,7 +55,7 @@ describe("routes", () => {
     ["day/2026-11-29/entry/a_x1", { tab: "today", date: "2026-11-29", sheet: { type: "entry", id: "a_x1" } }],
     ["library", { tab: "library", date: null, sheet: null }],
     ["library/goal", { tab: "library", date: null, sheet: { type: "goal" } }],
-    ["trends", { tab: "trends", date: null, sheet: null }],
+    ["trends", { tab: "trends", date: null, sheet: null, range: 7 }],
   ];
   it.each(cases)("parses and rebuilds %j", (hash, route) => {
     expect(P.parseRoute(`#${hash}`)).toEqual(route);
@@ -271,5 +271,194 @@ describe("forms", () => {
     const id = P.makeId(new Uint8Array(16).fill(200));
     expect(id).toMatch(/^[A-Za-z0-9_.:-]{1,64}$/);
     expect(id).toHaveLength(18);
+  });
+});
+
+describe("the food database", () => {
+  const rice = {
+    id: "usda:169756", source: "usda", name: "Rice, white, cooked", brand: null, restaurant: null,
+    per_100g: { protein_g: 2.7, carbs_g: 28.2, fat_g: 0.3, alcohol_g: 0, kcal: 126 },
+    portions: [
+      { label: "100 g", grams: 100, macros: { protein_g: 2.7, carbs_g: 28.2, fat_g: 0.3, alcohol_g: 0, kcal: 126 } },
+      { label: "1 cup", grams: 158, macros: { protein_g: 4.3, carbs_g: 44.6, fat_g: 0.5, alcohol_g: 0, kcal: 200 } },
+    ],
+    default_portion: "1 cup",
+  };
+  const burrito = {
+    id: "menustat:73418", source: "menustat", name: "Chicken Burrito", restaurant: "Chipotle", per_100g: null,
+    portions: [{ label: "1 item", grams: null, macros: { protein_g: 58, carbs_g: 113, fat_g: 40, alcohol_g: 0, kcal: 1044 } }],
+    default_portion: "1 item",
+  };
+
+  it("routes to the database sheet over a day, for a slot", () => {
+    expect(P.parseRoute("#day/2026-11-29/db/lunch")).toEqual({ tab: "today", date: "2026-11-29", sheet: { type: "db", slot: "lunch" } });
+    expect(P.buildRoute({ tab: "today", date: null, sheet: { type: "db", slot: "snack" } })).toBe("db/snack");
+  });
+
+  it("offers each portion, then grams when the weight is known, and starts on the default portion", () => {
+    expect(P.dbUnits(rice)).toEqual(["100 g", "1 cup", "g"]);
+    expect(P.dbUnits(burrito)).toEqual(["1 item"]);
+    expect(P.dbStart(rice)).toEqual({ unit: "1 cup", amount: 1 });
+    expect(P.dbStart({ ...rice, default_portion: null, portions: [] })).toEqual({ unit: "g", amount: 100 });
+  });
+
+  it("scales by portion or by grams", () => {
+    expect(P.dbScale(rice, 1.5, "1 cup")).toEqual({ grams: 237, macros: { protein_g: 6.5, carbs_g: 66.9, fat_g: 0.8, alcohol_g: 0, kcal: 301 } });
+    expect(P.dbScale(rice, 200, "g").macros.carbs_g).toBe(56.4);
+    expect(P.dbScale(burrito, 100, "g")).toBeNull();
+    expect(P.dbStep(1, "1 cup", 1)).toBe(1.25);
+    expect(P.dbStep(100, "g", -1)).toBe(90);
+  });
+
+  it("plans an Add as save_food under the source's own id, at the chosen portion", () => {
+    const plan = P.dbPlan(rice, 1.5, "1 cup");
+    expect(plan).toEqual({
+      save: { id: "usda:169756", name: "Rice, white, cooked", kind: "food", serving_label: "1 cup (158 g)", serving_grams: 158, protein_g: 4.3, carbs_g: 44.6, fat_g: 0.5, alcohol_g: 0, source: "usda:169756", archived: false },
+      amount: 1.5,
+      unit: "serving",
+    });
+    // In grams, the food's serving is its default portion and the log is in g.
+    expect(P.dbPlan(rice, 180, "g")).toMatchObject({ save: { serving_label: "1 cup (158 g)", serving_grams: 158 }, amount: 180, unit: "g" });
+    expect(P.dbPlan(burrito, 1, "1 item").save).toMatchObject({ name: "Chipotle — Chicken Burrito", kind: "restaurant", serving_label: "1 item", source: "menustat:73418" });
+    // Absolute, so a re-pick with no weight clears an older serving size.
+    expect(P.dbPlan(burrito, 1, "1 item").save.serving_grams).toBeNull();
+  });
+
+  it("never plans a write for anything FatSecret", () => {
+    expect(P.dbPlan({ ...rice, id: "fatsecret:1", source: "fatsecret" }, 1, "1 cup")).toBeNull();
+    expect(P.dbPlan({ ...rice, source: "FatSecret" }, 1, "1 cup")).toBeNull();
+    const fsRestaurant = { loggable: true, input: { restaurant: "x", item: "y" }, estimate: { expected: { protein_g: 1, carbs_g: 1, fat_g: 1, alcohol_g: 0 }, expected_from: { id: "fatsecret:9" } } };
+    expect(P.restaurantPlan(fsRestaurant)).toBeNull();
+    expect(P.restaurantPlan({ loggable: false, estimate: null })).toBeNull();
+  });
+
+  it("plans a restaurant item under a stable id, named by the menu when MenuStat matched", () => {
+    const expected = { protein_g: 58, carbs_g: 113, fat_g: 40, alcohol_g: 0, kcal: 1044 };
+    const menu = { loggable: true, input: { restaurant: "mcd", item: "big mac", size: "large" }, estimate: { expected, expected_from: { id: "menustat:5", source: "menustat", restaurant: "McDonald's", name: "Big Mac" } } };
+    expect(P.restaurantPlan(menu)).toEqual({
+      save: { id: "menustat:5", name: "McDonald's — Big Mac", kind: "restaurant", serving_label: "1 large", serving_grams: null, protein_g: 58, carbs_g: 113, fat_g: 40, alcohol_g: 0, source: "menustat:5", archived: false },
+      amount: 1,
+      unit: "serving",
+    });
+    // A generic dish: the typed words, title-cased without breaking an apostrophe, and an id made from them.
+    const generic = { loggable: true, input: { restaurant: "joe's diner", item: "chicken burrito", size: "16 oz" }, estimate: { expected, expected_from: { id: "usda:2709", source: "usda", name: "Burrito with chicken" } } };
+    const plan = P.restaurantPlan(generic);
+    expect(plan.save).toMatchObject({ id: "rest:joe-s-diner-chicken-burrito", name: "Joe's Diner — Chicken Burrito", serving_label: "1 item", source: "usda:2709" });
+    expect(P.restaurantPlan(generic).save.id).toBe(plan.save.id);
+  });
+
+  it("carries FatSecret's attribution, and filters the Restaurant chip to restaurant foods", () => {
+    expect(P.FATSECRET).toEqual({ text: "Powered by fatsecret Platform API", url: "https://platform.fatsecret.com" });
+    expect(P.CHIPS).toContain("restaurant");
+    const lib = [{ ...bowl }, { ...bowl, id: "r", kind: "restaurant", name: "Chipotle — Bowl" }];
+    expect(P.filterLibrary(lib, "", "restaurant").map((i: any) => i.id)).toEqual(["r"]);
+    expect(P.rangeText({ low: 40, high: 46 })).toBe("40–46");
+    expect(P.rangeText({ low: 58, high: 58 })).toBe("");
+  });
+});
+
+describe("recipes", () => {
+  it("routes to a recipe under the Library", () => {
+    expect(P.parseRoute("#library/recipe/rcp_ab12")).toEqual({ tab: "library", date: null, sheet: { type: "recipe", id: "rcp_ab12" } });
+    expect(P.buildRoute({ tab: "library", date: null, sheet: { type: "recipe", id: "rcp_ab12" } })).toBe("library/recipe/rcp_ab12");
+    expect(P.parseRoute("#library/recipe/not%20an%20id").sheet).toBeNull();
+  });
+
+  it("badges a recipe by status, from the library item's source", () => {
+    expect(P.recipeStatus({ source: "recipe:partial" })).toBe("partial");
+    expect(P.recipeBadge("partial", 2)).toBe("2 unresolved");
+    expect(P.recipeBadge("needs_review")).toBe("check servings");
+    expect(P.recipeBadge("ok")).toBe("");
+  });
+
+  it("says what an ingredient line matched, or that it counts as zero", () => {
+    const m = { protein_g: 16, carbs_g: 32, fat_g: 8, alcohol_g: 0, kcal: 264 };
+    expect(P.ingredientSub({ matched_name: "Lentils, raw", grams: 192, macros: m, flags: [] })).toBe("Lentils, raw · 192 g · 16P 32C 8F");
+    expect(P.ingredientSub({ matched_name: "", grams: null, macros: m, flags: ["unresolved"] })).toBe("no match: counted as 0");
+    expect(P.ingredientSub({ matched_name: "", grams: null, macros: m, flags: ["to_taste"] })).toBe("to taste");
+    expect(P.ingredientSub({ excluded: true, flags: ["excluded"], macros: m })).toBe("left out");
+  });
+
+  it("sums up a sync that took several calls", () => {
+    expect(P.syncSummary([{ computed: [{ was: "new" }, { was: "new" }], remaining: 1 }, { computed: [{ was: "changed" }], remaining: 0 }])).toBe("2 new, 1 changed");
+    expect(P.syncSummary([{ computed: [], remaining: 0 }])).toBe("no changes");
+    expect(P.syncSummary([{ computed: [{ was: "new" }], remaining: 3 }])).toBe("1 new, 3 to go");
+  });
+});
+
+describe("trends", () => {
+  const goalDay = { protein_g: 160, carbs_g: 220, fat_g: 75, alcohol_g: 14, kcal: 2293 };
+  const day = (date: string, logged: boolean, p = 0, c = 0, f = 0, a = 0, g: any = goalDay) => ({
+    date, logged, totals: { protein_g: p, carbs_g: c, fat_g: f, alcohol_g: a, kcal: 4 * p + 4 * c + 9 * f + 7 * a }, goal: g,
+  });
+
+  it("routes to a range, 7 by default", () => {
+    expect(P.parseRoute("#trends")).toMatchObject({ tab: "trends", range: 7 });
+    expect(P.parseRoute("#trends/90")).toMatchObject({ tab: "trends", range: 90 });
+    expect(P.parseRoute("#trends/5").range).toBe(7);
+    expect(P.buildRoute({ tab: "trends", range: 28 })).toBe("trends/28");
+    expect(P.buildRoute({ tab: "trends", range: 7 })).toBe("trends");
+  });
+
+  it("asks for the last N days ending today", () => {
+    expect(P.trendRange("2026-11-30", 7)).toEqual({ from: "2026-11-24", to: "2026-11-30" });
+    expect(P.trendRange("2026-11-30", 90)).toEqual({ from: "2026-09-02", to: "2026-11-30" });
+  });
+
+  it("draws an unlogged day as a gap: no bar, no segments", () => {
+    const c = P.trendChart([day("2026-11-28", true, 100, 200, 50), day("2026-11-29", false), day("2026-11-30", true, 160, 220, 75, 14)], 300, 100);
+    expect(c.bars.map((b: any) => b.gap)).toEqual([false, true, false]);
+    expect(c.bars[1].segments).toEqual([]);
+    // Stacked bottom-up: protein first, and the segments add up to the day's kcal.
+    expect(c.bars[0].segments.map((s: any) => s.key)).toEqual(["protein_g", "carbs_g", "fat_g"]);
+    expect(c.bars[2].kcal).toBe(4 * 160 + 4 * 220 + 9 * 75 + 7 * 14);
+    expect(c.yMax).toBe(3000);
+    const sum = c.bars[2].segments.reduce((a: number, s: any) => a + s.h, 0);
+    // 14 px are kept above the bars for the scale's label.
+    expect(sum).toBeCloseTo((c.bars[2].kcal / c.yMax) * (100 - 14), 0);
+    expect(Math.min(...c.bars.flatMap((b: any) => b.segments.map((s: any) => s.y)))).toBeGreaterThanOrEqual(14);
+  });
+
+  it("draws nothing worse than an empty box for no days or zero kcal", () => {
+    expect(P.trendChart([], 300, 100)).toMatchObject({ bars: [], goalLines: [], yMax: 500 });
+    const z = P.trendChart([day("a", true, 0, 0, 0, 0, null)], 300, 100);
+    expect(z.bars[0]).toMatchObject({ gap: false, segments: [] });
+    expect(Number.isFinite(z.bars[0].x)).toBe(true);
+  });
+
+  it("draws the goal as one line per run of the same goal, broken where there is none", () => {
+    const c = P.trendChart([day("a", true, 1), day("b", true, 1), day("c", true, 1, 0, 0, 0, null), day("d", true, 1, 0, 0, 0, { ...goalDay, protein_g: 100 })], 400, 100);
+    expect(c.goalLines).toHaveLength(2);
+    expect(c.goalLines[0]).toMatchObject({ x1: 0, x2: 200 });
+    expect(c.goalLines[1]).toMatchObject({ x1: 300, x2: 400 });
+  });
+
+  it("lays 90 days across the width, each with its own slot", () => {
+    const days = Array.from({ length: 90 }, (_, i) => day(`d${i}`, i % 3 !== 0, 100, 100, 50));
+    const c = P.trendChart(days, 560, 160);
+    expect(c.bars).toHaveLength(90);
+    expect(c.bars.filter((b: any) => b.gap)).toHaveLength(30);
+    expect(c.bars[89].x + c.bars[89].w).toBeLessThanOrEqual(560);
+  });
+
+  it("rows: the average against the average goal, and days within goal out of the days judged", () => {
+    const rows = P.trendRows({
+      // Logged days include ones before any goal; the rows compare like for like.
+      average_per_logged_day: { protein_g: 1, carbs_g: 1, fat_g: 1, alcohol_g: 1, kcal: 0 },
+      average_per_judged_day: { protein_g: 142.4, carbs_g: 250, fat_g: 70, alcohol_g: 20, kcal: 0 },
+      average_goal_per_judged_day: { protein_g: 160, carbs_g: 220, fat_g: 75, alcohol_g: 14, kcal: 0 },
+      days_judged_against_a_goal: 7,
+      days_within_goal: { protein_g: 5, carbs_g: 2, fat_g: 6, alcohol_g: 4 },
+    });
+    expect(rows.map((r: any) => [r.key, r.average, r.goal, r.pct, r.over])).toEqual([
+      ["protein_g", 142.4, 160, 89, false],
+      ["carbs_g", 250, 220, 114, true],
+      ["fat_g", 70, 75, 93, false],
+      ["alcohol_g", 20, 14, 143, true],
+    ]);
+    expect(rows[0].within).toBe("5 of 7 days within goal");
+    expect(rows[3].within).toBe("4 of 7 days at or under");
+    const noGoal = P.trendRows({ average_per_logged_day: { protein_g: 90, carbs_g: 1, fat_g: 1, alcohol_g: 0 }, average_per_judged_day: null, average_goal_per_judged_day: null, days_judged_against_a_goal: 0, days_within_goal: { protein_g: 0 } });
+    expect(noGoal[0]).toMatchObject({ average: 90, goal: null, within: "no goal to judge by" });
   });
 });

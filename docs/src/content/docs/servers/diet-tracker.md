@@ -24,24 +24,144 @@ spreadsheet. See [limitations](/limitations/) #177.
 It ships its own phone-first [app](#the-app), which a person opens at
 `/apps/diet-tracker` on the console. Agents use the same tools the app does.
 
+A food that is not in the library yet comes from the [food database](#the-food-database):
+[nutrition-facts](/servers/nutrition-facts/), reached the same way, through a
+second flow-through grant. Recipes come from the Cooking Journal, a Notion page
+read through a third, and are computed through the same food database
+([recipes](#recipes)).
+
 ## Tools
 
-Four reads and three writes. Every write is an **append**: nothing rewrites a row
+Six reads and six writes. Every write is an **append**: nothing rewrites a row
 in place.
 
 | Tool             | Kind  | What it does                                                                                                                                                  |
 | ---------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_day`        | read  | One day: entries by slot, the goal in force, totals, what is left, the current slot, and per-slot suggestions. `include_library` adds the whole library. Names the app. |
-| `get_log`        | read  | A range of up to 366 days: each day's totals, the goal in force on **that** day, the delta against it, and within-goal per macro; a summary. One call a week. |
+| `get_log`        | read  | A range of up to 366 days: each day's totals, the goal in force on **that** day, the delta against it, and within-goal per macro; a summary (below). One call a week, or 90 days for Trends. |
 | `search_library` | read  | The diary's own foods, drinks and recipes, by name or brand, ordered by how often and how recently they are logged, each with the amount last used.           |
 | `log_entries`    | write | Log `items` (a `food_id`, a `recipe_id` or a `quick` set of macros) into one slot, or `copy_from` another day's slot. Idempotent on each item's `id`.        |
 | `update_entry`   | write | Change an entry's amount, unit, slot, date, macros or note; delete it, or undo a delete. Each change is a new revision.                                       |
 | `save_food`      | write | Add a food, drink or restaurant item, or edit one by `id`. Macros are per serving; `serving_grams` lets it be logged by weight. `archived` hides it.           |
 | `set_goal`       | write | Set the daily goal in grams from a date onward. Earlier days keep the goal they had. Alcohol is a ceiling.                                                    |
+| `search_food_database` | read, app | USDA and MenuStat hits for a query, in the four macros on the source's own basis. `include_fatsecret` adds FatSecret's, read-only. |
+| `estimate_food` | read, app | A database food's portions (`food_id`), or an estimate for a named food (`name`) or a menu item (`restaurant`, `item`, `size`). Writes nothing. |
+| `get_recipe` | read | A recipe: per-serving and total macros, servings and whether they are confirmed, its status, and every ingredient line with its USDA match, grams, macros, flags and override. |
+| `sync_recipes` | write | Read the Cooking Journal (one fetch) and compute the recipes whose ingredient lines changed, five per call; `remaining` says how many wait. `recompute`: `"partial"` or ids. |
+| `save_recipe` | write | Servings (which confirms them), name, archive, and per-line overrides: `grams`, a USDA `matched_id`, the `macros` outright, `excluded`, or `clear`. Without `id`, a recipe by hand from `name` and `ingredients`. |
 
-`search_library` searches only what the diary has saved. Finding a new food is a
-nutrition database's job: look it up with [nutrition-facts](/servers/nutrition-facts/)
-and add it with `save_food`.
+`search_library` searches only what the diary has saved. The two database tools
+carry `_meta.ui.visibility: ["app"]`: they are the app's way into
+nutrition-facts. strad's `/mcp` still lists them, and they only read, but an
+agent does better with nutrition-facts itself and its full evidence, then
+`save_food`.
+
+## The food database
+
+`search_food_database` and `estimate_food` call the `nutrition-facts` slug
+through core's flow-through endpoint, as this server, with four of its read
+tools: `search_foods`, `get_food`, `estimate_components` and
+`estimate_restaurant_item`. Each call is one reach call, and nothing is cached.
+nutrition-facts reports no alcohol, so its macros always have `alcohol_g: 0`;
+drinks come from the presets.
+
+- **Search.** USDA and MenuStat hits, best match first, each with protein,
+  carbs and fat on the source's own basis (`per`: "100 g", "1 item").
+- **Pick.** `estimate_food {food_id}` returns the food's portions, each with its
+  grams and macros, "100 g" first when the source publishes a weight. A MenuStat
+  item usually has no weight, so it is its own portion.
+- **Estimate.** `{name, quantity, unit}` or `{restaurant, item, size}`. The
+  `expected` macros are the best USDA or MenuStat candidate's, preferring the
+  chain's own menu for a restaurant. The low–high range spans the USDA and
+  MenuStat candidates in range, with nutrition-facts' kitchen buffer on fat's
+  high. nutrition-facts gives one candidate per source, so the range is often a
+  single number, and the app shows a range only where there is one. When no
+  chain item matches, or only FatSecret's does, the estimate is USDA's generic
+  dish, flagged `independent_restaurant_estimate`. A database error (an unknown
+  id, say) comes back as "The food database said: …", not as a missing grant.
+
+### FatSecret is evidence, never data
+
+FatSecret's terms let its values be kept for 24 hours at most, and a diary
+keeps everything. So:
+
+- FatSecret results come back in their own `fatsecret` block, marked
+  `loggable: false`, with the attribution its Basic tier requires: "Powered by
+  fatsecret Platform API", linking to `https://platform.fatsecret.com`. The app
+  shows that link under every FatSecret row.
+- `estimate_food` refuses a FatSecret id, and works out an estimate from USDA
+  and MenuStat candidates only — never from nutrition-facts' own range, which
+  may include FatSecret's numbers.
+- Every row a store is asked to append is refused if its id, `ref_id` or
+  `source` names FatSecret, whichever tool built it. `save_food` says so first.
+
+A person can still read a FatSecret number and type it into Quick add. That is
+their entry, saved as `manual`.
+
+## Recipes
+
+The Cooking Journal is one Notion page. `sync_recipes` reads it with **one**
+`notion-fetch`, through a flow-through grant onto the Notion slug with the
+page id pinned, and parses it by rule (`servers/diet-tracker/shared/src/journal.ts`):
+
+- **A recipe is a top-level toggle**, a `<details>` block or a toggle heading.
+  Its name is the toggle's title with a leading date ("2026-10-12", "Nov 2",
+  "11/20/26") and a leading people prefix stripped. The people rule is narrow
+  on purpose: `w/ Alex -`, or names joined by `&`, `and`, `+` or a comma that
+  include "me" or "us" ("Sam & me:"). "Sam & Alex: Tacos" keeps its prefix, and
+  "Rice and Beans: weeknight version" stays whole. A toggle with no ingredient
+  list is skipped and reported.
+- **Its ingredients** are the list after a line reading "Ingredients" (bold, a
+  heading, a colon or not), sub-lists included. A short line ending in a colon
+  between items ("**For the sauce:**") is a sub-heading and the list goes on.
+  The list ends at the first other line, or where bullets give way to numbered
+  steps.
+- **Servings** come from "Serves 6", "Recipe for 4", "feeds 8" or "8 servings"
+  outside the ingredient list, else 4. The recipe stays `needs_review` until a
+  person confirms them once. While it is unconfirmed, a servings change in the
+  journal is taken on the next sync with no lookup.
+- **Its id is a hash of its name.** Renaming a recipe in the journal makes a new
+  one; the old one stays in the library, and the sync reports it under
+  `not_in_journal` until it is archived.
+
+**Cheap when nothing changed.** Each recipe stores a SHA-256 of its normalised
+ingredient lines as last computed. A recipe whose lines hash the same costs
+nothing, so a sync with no change to any ingredient list is the one fetch, and
+an edit to the steps or notes computes nothing. A changed line recomputes that
+recipe only. At most five recipes compute per call. A recipe nutrition-facts
+refuses is reported under `failed` and skipped, so the others still compute,
+and the next sync tries it again.
+
+**Computing a recipe** is one `estimate_components` call (25 lines per call) with
+every line that can be measured, `kind: "ingredient"`. Each line takes its best
+**USDA** candidate. MenuStat is a chain's menu, not an ingredient, and
+FatSecret's values cannot be kept. Lines are parsed by rule ("1 (14 oz) can
+crushed tomatoes" is 14 oz; "1 1/2 tbsp", "½ cup", "2-3 carrots" and "1 kg" all
+read, and so do "2 Tbsp", "1 lb." and "2 cups (480 ml) stock". "4 tortillas,
+for serving" is four tortillas.)
+
+- A line nutrition-facts has no USDA match for, or a line with no amount ("a
+  handful of cilantro"), is flagged **`unresolved`**, counts as zero, and makes
+  the recipe **`partial`**: "1 of 4 ingredients unresolved". It is never a silent
+  zero.
+- "Black pepper to taste" and "a pinch of salt" are flagged `to_taste` and count
+  as zero on purpose.
+- Alcohol is 0 unless a line's macros are overridden.
+
+**Overrides.** `save_recipe`'s per-line fixes, `grams`, `matched_id` (USDA only),
+`macros` or `excluded`, are kept on the line, by its text, and carried into every
+recompute while the line reads the same. Edit the line in the journal and its fix
+no longer applies. An override recomputes that recipe from its stored lines, one
+call, without fetching the journal. A servings change makes no call at all.
+
+Logging a recipe portion reads the per-serving macros from the library, so it
+calls nothing. Good Eggs products are not used: Good Eggs publishes nutrition
+only for its own kitchen's products.
+
+**FatSecret's budget.** nutrition-facts' `estimate_components` always asks
+FatSecret too, and this server throws FatSecret's answer away. A first sync of a
+large journal spends that shared daily budget: roughly two FatSecret calls per
+ingredient line, cached for 23 hours.
 
 ### Suggestions
 
@@ -62,6 +182,17 @@ Re-logging one is a `log_entries` call with its `ref_id` as the `food_id` or
 within 10% of that day's goal, and on alcohol when it is at or under the
 ceiling. A day with nothing logged is a gap, `logged: false`, with no delta and
 no verdict, and it is left out of the averages.
+
+Its `summary`:
+
+| Field                         | Is                                                                                                   |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `days_logged`, `days_unlogged` | how many days have an entry, and how many are gaps                                                   |
+| `average_per_logged_day`      | the four macros and kcal, averaged over logged days only                                             |
+| `days_within_goal`, `percent_within_goal` | per macro, over the days judged (logged, with a goal in force)                           |
+| `average_per_judged_day`, `average_goal_per_judged_day` | intake and goal averaged over the judged days only, so a goal that changed mid-range is weighed day by day and a day before any goal is in neither |
+| `average_delta_vs_goal`       | intake against goal over the judged days: like for like                                              |
+| `logging_streak` | the run of logged days ending at `to`, followed back past `from`; when `to` is today with nothing logged yet, the run ends the day before |
 
 ## The app
 
@@ -89,29 +220,63 @@ can do nothing the tools cannot.
   last week) and up to six **usuals**, from `get_day`'s suggestions, and a
   **+ Add** chip. `‹ ›`, a swipe, or the arrow keys change the day.
 - **Add sheet.** Opens with the search field focused. Chips: **Recent** (what
-  has been logged before), **Recipes**, **Drinks**, **Quick add**. The library
+  has been logged before), **Recipes**, **Drinks**, **Restaurant**, **Quick add**. The library
   comes once with `get_day`'s `include_library` and is filtered on the phone, in
   the server's frecency order. Tapping a row logs it at its last amount and keeps
   the sheet open ("Added 2 · Done"). Tapping its amount pill opens a stepper
   first. Drinks has the three standard drinks — beer 12 oz 5% (14.0 g alcohol,
   13 g carbs), wine 5 oz 13% (15.2 g, 4 g), spirit 1.5 oz 40% (14.0 g, 0 g) —
   saved to the library under fixed ids the first time, so they become usuals like
-  any food, and a custom drink from volume, ABV and carbs. Quick add takes the
-  four grams; given a name, it is saved as a food first. The last row, "Search
-  the nutrition database", says "coming soon".
+  any food, and a custom drink from volume, ABV and carbs. **Restaurant** takes
+  a restaurant, an item and an optional size word, shows the expected protein,
+  carbs, fat and kcal with their range and where they came from, and **Add 1
+  item** saves it as a restaurant food and logs it. The food is named from the
+  menu when MenuStat matched ("McDonald's — Big Mac" for "mcd big mac") and
+  keeps the menu item's id, so estimating it again updates one food. Saved
+  restaurant items are listed below. Quick add takes the four grams;
+  given a name, it is saved as a food first. The last row is **Search the
+  nutrition database**.
+- **Database sheet.** The query carries over from the Add sheet. Results show a
+  USDA or MenuStat badge and their macros. Tapping one loads its portions:
+  chips for each portion and for grams, a stepper, and **Add**, which saves the
+  food to the library under the source's own id (`usda:169756`), at the chosen
+  portion, and logs it. From then on it is a library food, so the next time it
+  is a usual: one tap. **More results from FatSecret** shows FatSecret's matches
+  as read-only rows with the attribution link, and no button that logs them.
 - **Edit sheet.** Tap an entry: a stepper (a quarter serving, or 10 g or ml), a
   switch between servings and weight when the weight is known, the slot, the
   date, and Delete. Stepper presses are drawn at once and written as one
   `update_entry` after a short pause or when the sheet closes.
-- **Library.** The goal, then foods, drinks and recipes (read-only for now), and
-  "Reload from sheet". **Goal** shows the four grams; Edit, then Save, sets the
-  goal from today with `set_goal`.
-- **Trends** is a placeholder.
+- **Library.** The goal, then **Recipes**, foods and drinks, and "Reload from
+  sheet". **Goal** shows the four grams; Edit, then Save, sets the goal from
+  today with `set_goal`. **Sync from journal** calls `sync_recipes` until
+  nothing remains and says what changed. A recipe row is badged `partial` or
+  "check servings".
+- **Recipe sheet** (`#library/recipe/<id>`). Per-serving macros, the unresolved
+  count, a servings stepper with **Confirm** (or **Save**), and every ingredient
+  line with what it matched, its grams and macros. Tapping a line opens its fix:
+  grams, **Re-match…** (a USDA search on the line's food), **Leave it out**,
+  **Clear my fix**. Each is one `save_recipe`. **Open the Cooking Journal** opens
+  the page.
+- **Trends** (`#trends`, `#trends/28`, `#trends/90`). A 7, 28 or 90-day toggle,
+  each ONE `get_log` call for the days ending today, kept until a write lands.
+  A line says how many days were logged and the streak, which can run back
+  past the range. Four rows, in the Today screen's bars, put each macro's
+  average against the average goal over the same days, the days with a goal
+  in force, with "5 of 7 days within goal" (alcohol: "at or under"). Below
+  is one stacked bar per day, kcal by macro, with the goal as a dashed line that
+  breaks where no goal was in force. An unlogged day is a gap, a faint tick at
+  the baseline, and is in no average. Tapping a day opens it. The chart is
+  inline SVG drawn from `ui/pure.js`'s `trendChart`; there is no chart library.
+  Today is in the range as it stands, so a day in progress pulls the averages
+  down until it is logged.
 
 Taps on the common paths: glancing at today, 0; re-logging a usual, 1;
 repeating yesterday's meal, 1; re-logging at a different amount, 3 (the chip,
-the entry, the stepper); a standard drink, 3 (+ Add, Drinks, Beer); the goal,
-Library → Goal → Edit → Save.
+the entry, the stepper); a standard drink, 3 (+ Add, Drinks, Beer); a new food
+from the database, 4 and typing (+ Add, Search the nutrition database, the
+result, Add); a restaurant item, 4 and typing (+ Add, Restaurant, Estimate,
+Add); the goal, Library → Goal → Edit → Save.
 
 ### Writes
 
@@ -172,15 +337,17 @@ order the sheet has then.
 | ------------------- | ---------------------------------------------------------------------------------------------- |
 | `Entries`           | the diary, as an append-only log: `id`, `rev`, date, slot, what was logged, a macro snapshot  |
 | `Foods`             | the library: per-serving macros, serving label and size, source, `archived`                     |
-| `Recipes`           | recipes with per-serving macros. Read for the library; nothing writes it yet                    |
-| `RecipeIngredients` | created for the recipe phase; nothing reads or writes it yet                                    |
+| `Recipes`           | a row per change to a recipe: per-serving and total macros, servings, status, the content hash  |
+| `RecipeIngredients` | a recipe's lines, a whole new set per compute, with matches, grams, flags and overrides          |
 | `Goals`             | dated goals: `effective_from` and the four grams                                                |
 | `Meta`              | `schema_version`                                                                                |
 
 **The fold.** In `Entries`, an id's highest `rev` wins. A delete is a row with
 `deleted` true at a higher rev, and an undo is a row above that. Two rows with
 the same id and rev — a retried append — fold to one, the later `written_at`.
-In `Foods` the latest `updated_at` for an id wins, and in `Goals` the latest
+In `Foods` and `Recipes` the latest `updated_at` for an id wins, a recipe's
+ingredients are the `RecipeIngredients` rows of its latest `computed_at`, and in
+`Goals` the latest
 `set_at` for an `effective_from`. Ties go by timestamp rather than row order
 because row order is not reliable: Sheets appends after the table it finds
 under the header, and a row a person has cleared ends that table, so a later
@@ -208,11 +375,17 @@ for 24 hours at most, so `save_food` refuses a `source` that names FatSecret.
 | `DIET_TRACKER_SPREADSHEET_ID` | —                                 | the **bare** spreadsheet id, never a URL: the grant pins `spreadsheet_id` to exactly this string |
 | `DIET_TRACKER_SHEETS_SLUG`    | `google-sheets-tadas-tadasant-rw` | the slug the grant reaches                                                                         |
 | `DIET_TRACKER_TZ`             | `America/Los_Angeles`             | the time zone "today" and the current slot are worked out in, when a call gives no date            |
+| `DIET_TRACKER_NUTRITION_SLUG` | `nutrition-facts`                 | the slug the food-database grant reaches                                                           |
+| `DIET_TRACKER_NOTION_SLUG`    | `notion-t3s-marketing`            | the Notion slug the journal grant reaches                                                          |
+| `DIET_TRACKER_JOURNAL_PAGE_ID` | —                                | the Cooking Journal's bare page id; the grant pins `notion-fetch`'s `id` to exactly this string    |
 
 `STRAD_CORE_URL` and `STRAD_INTERNAL_TOKEN` are not configured by hand: core
 puts both on every bundle container, and the bundle host passes them through to
 this mount. With the sheet store and any of the three missing, the mount is
-degraded, its tools still list, and every call names the missing variable.
+degraded, its tools still list, and every call names the missing variable. The
+memory store needs neither for the diary; the database and recipe tools still
+do. Without `DIET_TRACKER_JOURNAL_PAGE_ID`, `sync_recipes` names it and the
+rest works, recipes by hand included.
 
 The slug, with the grant that makes the sheet store work:
 
@@ -230,11 +403,30 @@ The slug, with the grant that makes the sheet store work:
     - slug: google-sheets-you-rw
       tools: [get_sheet_values, append_sheet_rows, update_sheet_values, add_sheet]
       pin: { spreadsheet_id: "<bare id>" }
+    - slug: nutrition-facts
+      tools: [search_foods, get_food, estimate_components, estimate_restaurant_item]
+    - slug: notion-you
+      tools: [notion-fetch]
+      pin: { id: "<journal page id>" }
 
 - slug: google-sheets-you-rw
   # …its usual fields…
   reachableFrom: [diet-tracker]
+
+- slug: nutrition-facts
+  # …its usual fields…
+  reachableFrom: [diet-tracker]
+
+- slug: notion-you
+  # …its usual fields…
+  reachableFrom: [diet-tracker]
 ```
+
+with `DIET_TRACKER_NOTION_SLUG: notion-you` and `DIET_TRACKER_JOURNAL_PAGE_ID`
+set to the same page id the pin names.
+
+Staging has the `nutrition-facts` grant and no sheet: a real food database over
+a memory diary. It has no Notion slug, so its recipes are by hand only.
 
 `update_sheet_values` writes header rows only, and `add_sheet` creates the six
 tabs on first use. Both are in the grant because the server sets up its own
@@ -253,4 +445,14 @@ See [limitations](/limitations/) #177:
   code;
 - staging's diary is in memory and is not durable;
 - the sheet path has met only a fake of core's reach endpoint;
+- the food-database grant is held by the whole `bundle` too, and spends
+  FatSecret's shared daily budget: a search only when FatSecret is asked for,
+  an estimate always, since nutrition-facts' estimate tools cannot leave it out;
+- the journal parser has met only a representative fixture of `notion-fetch`'s
+  output, not the real Cooking Journal; the first real sync is its test, and a
+  line it reads wrong gives a wrong amount, so check a recipe's lines once;
+- every recipe compute spends FatSecret's shared daily budget, for answers it
+  discards;
+- the Notion grant is held by the whole `bundle` as well, read-only on one
+  pinned page;
 - the app has met only the dev harness, not the console.

@@ -29,7 +29,7 @@ describe("the app resource", () => {
     const getDay = tools.find((t) => t.name === "get_day")!;
     expect(getDay._meta).toEqual({ ui: { resourceUri: APP_URI }, "ui/resourceUri": APP_URI });
     expect(getDay.annotations?.readOnlyHint).toBe(true);
-    expect(tools.filter((t) => t._meta).map((t) => t.name)).toEqual(["get_day"]);
+    expect(tools.filter((t) => (t._meta as any)?.ui?.resourceUri).map((t) => t.name)).toEqual(["get_day"]);
     await c.close();
   });
 
@@ -54,7 +54,9 @@ describe("the app resource", () => {
     for (const banned of [/<script[^>]+src=/i, /<link[^>]+href=/i, /@import/, /url\(/, /\bfetch\(/, /XMLHttpRequest/, /WebSocket/, /localStorage/, /sessionStorage/, /indexedDB/, /document\.cookie/, /innerHTML/, /outerHTML/, /insertAdjacentHTML/, /document\.write/, /\beval\(/]) {
       expect(html, String(banned)).not.toMatch(banned);
     }
-    // No URL at all outside comments.
-    expect(html.match(/https?:\/\/[^\s"'`)]+/g) ?? []).toEqual([]);
+    // No URL outside comments but FatSecret's attribution link, which the
+    // page hands the host to open (ui/open-link) and never loads itself, and
+    // the SVG namespace, which createElementNS takes as a name, not a fetch.
+    expect((html.match(/https?:\/\/[^\s"'`)]+/g) ?? []).sort()).toEqual(["http://www.w3.org/2000/svg", "https://platform.fatsecret.com"]);
   });
 });

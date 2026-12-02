@@ -1,0 +1,9 @@
+{
+  "_comment": "REPRESENTATIVE, not captured: the shape of Notion's hosted MCP notion-fetch result (JSON whose `text` is Notion-flavored Markdown, toggles as <details>/<summary> and {toggle=\"true\"} headings with tab-indented children), with invented recipes. The real Cooking Journal has not been fetched by this server; see docs/servers/diet-tracker.md.",
+  "metadata": {
+    "type": "page"
+  },
+  "title": "Cooking Journal",
+  "url": "https://www.notion.so/00000000000000000000000000000000",
+  "text": "Here is the result of \"view\" for the Page with URL https://www.notion.so/00000000000000000000000000000000 as of 2026-11-30T17:00:00.000Z:\n<page url=\"https://www.notion.so/00000000000000000000000000000000\">\n<properties>\n{\"title\":\"Cooking Journal\"}\n</properties>\n<content>\nNotes from the kitchen. Each toggle is one thing we cooked.\n---\n<details>\n<summary>2026-10-12 Farro Carbonara</summary>\n\tRecipe for 4. Better with guanciale if the shop has it.\n\t**Ingredients:**\n\t- 300 g farro\n\t- 150g pancetta, diced\n\t- 3 large eggs\n\t- 1/2 cup grated parmesan\n\t- Black pepper to taste\n\t**Steps**\n\t1. Cook the farro.\n\t2. Crisp the pancetta, then toss everything off the heat.\n</details>\n## Nov 2 — Sam & me: Chicken Tikka Masala {toggle=\"true\"}\n\tServes 6\n\tIngredients\n\t- 2 lb chicken thighs\n\t- 1 (14 oz) can crushed tomatoes\n\t- 1 cup plain yogurt\n\t- For the sauce:\n\t\t- 2 tbsp butter\n\t\t- 1 1/2 tbsp garam masala\n\t\t- ½ cup heavy cream\n\t- 3 cloves garlic, minced\n\t- A handful of cilantro\n\tNotes: double the sauce next time.\n<details>\n<summary>11/20/26 Lemon Lentil Soup</summary>\n\t### Ingredients\n\t- 1 cup red lentils\n\t- 4 cups vegetable broth\n\t- 2 tbsp olive oil\n\t- 1 tbsp unobtainium powder\n</details>\n<details>\n<summary>Ideas to try</summary>\n\tRamen night, dumplings, that tart from the bakery.\n</details>\n## Pantry {toggle=\"true\"}\n\t- rice\n\t- beans\n</content>\n</page>"
+}

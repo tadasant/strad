@@ -1,5 +1,5 @@
 /**
- * The seven phase-1 tools. Four reads and three writes, on one slug.
+ * The tools: six reads and six writes, on one slug.
  *
  *   get_day          a day: entries by slot, the goal in force, totals,
  *                    what is left, and per-slot one-tap suggestions
@@ -12,9 +12,20 @@
  *   update_entry     amount, unit, slot, date, macros, delete and undo
  *   save_food        add or edit a library food
  *   set_goal         a dated goal
+ *   search_food_database   USDA and MenuStat through nutrition-facts, with
+ *                    FatSecret as read-only evidence (app-visible only)
+ *   estimate_food    one database food's portions, or an estimate for a
+ *                    named food or a restaurant item (app-visible only)
+ *   get_recipe       a recipe, its ingredient lines and their flags
+ *   sync_recipes     read the Cooking Journal and compute what changed
+ *   save_recipe      servings, per-line fixes, a recipe by hand, archive
  *
  * Every write is an append (see `model.ts`). Every result carries `store`,
  * and `durable: false` when the diary is in memory.
+ *
+ * NO FATSECRET VALUE IS EVER WRITTEN. `nutrition.ts` keeps FatSecret results
+ * apart and unloggable; `assertNoFatSecret` below refuses, at the store, any
+ * row that names FatSecret, whichever tool built it.
  */
 
 import { randomUUID } from "node:crypto";
@@ -55,7 +66,35 @@ import {
   entriesOn,
   type LibraryItem,
 } from "./diary.js";
-import { appToolMeta } from "./resources.js";
+import {
+  FATSECRET_ATTRIBUTION,
+  NutritionClient,
+  estimateFrom,
+  fatSecretEvidence,
+  foodFrom,
+  namesFatSecret,
+  scalePortion,
+  searchDatabase,
+  sourcesOf,
+} from "./nutrition.js";
+import type { ReachClient } from "./reach.js";
+import {
+  JournalClient,
+  MAX_COMPUTE_PER_CALL,
+  computeRecipe,
+  ingredientOut,
+  journalSource,
+  journalUrl,
+  manualRecipeId,
+  overridesOf,
+  planSync,
+  recipeOut,
+  reviseRecipe,
+  type RecipeSource,
+} from "./recipes.js";
+import { normalise } from "./journal.js";
+import type { IngredientOverride } from "./model.js";
+import { appToolMeta, appOnlyMeta } from "./resources.js";
 import type { Store, StoreSession } from "./store.js";
 
 /** The caller's input was wrong. Its message is shown as-is. */
@@ -67,6 +106,13 @@ export interface ToolContext {
   timeZone: () => string;
   now: () => Date;
   newId: () => string;
+  /** A reach client for one tool invocation (the food database's calls). */
+  reach: () => ReachClient;
+  /** The nutrition-facts slug the database tools reach. */
+  nutritionSlug: () => string;
+  /** The Notion slug, and the journal page, the recipe sync reads. */
+  notionSlug: () => string;
+  journalPageId: () => string;
 }
 
 export interface ToolDefinition {
@@ -153,13 +199,63 @@ function storeInfo(store: Store) {
       };
 }
 
+/** Thrown when a row about to be stored names FatSecret. A bug, never the caller's input. */
+export class FatSecretWriteError extends Error {}
+
+/**
+ * The last line of defence for FatSecret's 24-hour rule: a row that names
+ * FatSecret in its id, its ref_id or its source is never appended, whatever
+ * built it. Every append from every tool goes through `guarded` below.
+ */
+export function assertNoFatSecret(rows: ReadonlyArray<{ id?: string; ref_id?: string; source?: string }>): void {
+  for (const r of rows) {
+    if (namesFatSecret(r.id) || namesFatSecret(r.ref_id) || namesFatSecret(r.source)) {
+      throw new FatSecretWriteError(
+        "Refused to store a row that names FatSecret: its terms let its values be kept for 24 hours at most. " +
+          "Use a USDA or MenuStat food, or enter the numbers yourself.",
+      );
+    }
+  }
+}
+
+function guarded(session: StoreSession): StoreSession {
+  return {
+    load: (opts) => session.load(opts),
+    appendEntries: async (rows) => {
+      assertNoFatSecret(rows);
+      return session.appendEntries(rows);
+    },
+    appendFoods: async (rows) => {
+      assertNoFatSecret(rows);
+      return session.appendFoods(rows);
+    },
+    appendGoals: (rows) => session.appendGoals(rows),
+    appendRecipes: async (recipes, ingredients) => {
+      assertNoFatSecret(recipes);
+      assertNoFatSecret(ingredients.map((i) => ({ id: i.matched_id, source: i.source, ref_id: i.override?.matched_id })));
+      return session.appendRecipes(recipes, ingredients);
+    },
+    close: () => session.close(),
+  };
+}
+
 async function withSession<T>(ctx: ToolContext, fn: (s: StoreSession, store: Store) => Promise<T>) {
   const store = ctx.store();
-  const session = store.session();
+  const session = guarded(store.session());
   try {
     return { ...storeInfo(store), ...(await fn(session, store)) };
   } finally {
     await session.close();
+  }
+}
+
+/** One reach connection for one invocation of a food-database tool. */
+async function withNutrition<T>(ctx: ToolContext, fn: (n: NutritionClient) => Promise<T>): Promise<T> {
+  const reach = ctx.reach();
+  try {
+    return await fn(new NutritionClient(reach, ctx.nutritionSlug()));
+  } finally {
+    await reach.close();
   }
 }
 
@@ -276,8 +372,12 @@ const getLog: ToolDefinition = {
     "the goal in force on THAT day (goals are dated, so a past day is judged against the goal it had), " +
     "the delta against it, and whether each macro was within goal (protein, carbs and fat within 10%; " +
     "alcohol at or under its ceiling). A day with nothing logged is a gap — `logged: false`, no delta — " +
-    "and is left out of the averages. `summary` has the averages over logged days and the count of days " +
-    `within goal per macro. At most ${MAX_LOG_DAYS} days. \`detail: "entries"\` adds every entry.`,
+    "and is left out of the averages. `summary` has the average per logged day, the days within goal per " +
+    "macro (count and percent of the days judged — logged, with a goal in force), the average intake, the " +
+    "average goal and the delta over those same judged days, the number of unlogged days, and the logging " +
+    "streak ending at `to`, followed back past `from` (today with nothing logged yet does not break it). " +
+    `At most ${MAX_LOG_DAYS} days. ` +
+    '`detail: "entries"` adds every entry.',
   inputSchema: {
     type: "object",
     properties: {
@@ -299,7 +399,8 @@ const getLog: ToolDefinition = {
       throw new InputError(`That is ${span} days; get_log answers at most ${MAX_LOG_DAYS} per call.`);
     }
     const detail = optEnum(args, "detail", ["days", "entries"] as const) ?? "days";
-    return withSession(ctx, async (s) => logView(await s.load(), from, to, detail));
+    const now = today(ctx).date;
+    return withSession(ctx, async (s) => logView(await s.load(), from, to, detail, { today: now }));
   },
 };
 
@@ -695,7 +796,7 @@ const saveFood: ToolDefinition = {
       brand: { type: "string" },
       kind: { type: "string", enum: [...FOOD_KINDS], description: 'Default "food".' },
       serving_label: { type: "string", description: 'e.g. "1 cup (158 g)".' },
-      serving_grams: { type: "number", exclusiveMinimum: 0 },
+      serving_grams: { type: ["number", "null"], exclusiveMinimum: 0, description: "null clears it." },
       ...MACRO_PROPS,
       source: { type: "string", description: 'Where the numbers came from: "usda:<fdc id>", "menustat:<id>", "manual".' },
       archived: { type: "boolean" },
@@ -710,12 +811,14 @@ const saveFood: ToolDefinition = {
     const brand = optString(args, "brand");
     const kind = optEnum(args, "kind", FOOD_KINDS);
     const servingLabel = optString(args, "serving_label");
+    // `null` clears a serving size the food no longer has (a re-picked portion with no weight).
+    const clearGrams = args.serving_grams === null;
     const servingGrams = optNumber(args, "serving_grams");
     if (servingGrams !== undefined && !(servingGrams > 0)) throw new InputError("serving_grams must be greater than 0.");
     const source = optString(args, "source");
     const archived = optBool(args, "archived");
     const macros = macrosArg(args, "", false);
-    if (source && /fatsecret/i.test(source)) {
+    if (namesFatSecret(source) || namesFatSecret(id)) {
       throw new InputError(
         "FatSecret values cannot be saved: its terms allow keeping them for at most 24 hours. Use a USDA or " +
           "MenuStat match, or enter the numbers yourself with source \"manual\".",
@@ -754,7 +857,7 @@ const saveFood: ToolDefinition = {
         ...(brand !== undefined ? { brand } : {}),
         ...(kind !== undefined ? { kind } : {}),
         ...(servingLabel !== undefined ? { serving_label: servingLabel } : {}),
-        ...(servingGrams !== undefined ? { serving_grams: servingGrams } : {}),
+        ...(servingGrams !== undefined ? { serving_grams: servingGrams } : clearGrams ? { serving_grams: null } : {}),
         ...macros,
         ...(source !== undefined ? { source } : {}),
         ...(archived !== undefined ? { archived } : {}),
@@ -799,7 +902,446 @@ const setGoal: ToolDefinition = {
   },
 };
 
-export const TOOLS: ToolDefinition[] = [getDay, getLog, searchLibraryTool, logEntries, updateEntry, saveFood, setGoal];
+// ---------------------------------------------------------------------------
+// The food database (nutrition-facts, through flow-through). App-visible only:
+// an agent holds nutrition-facts itself, with its full evidence.
+
+const searchFoodDatabase: ToolDefinition = {
+  name: "search_food_database",
+  description:
+    "Search the nutrition database (USDA FoodData Central and MenuStat chain menus, through strad's " +
+    "nutrition-facts) for a food that is not in the library yet. Each result has its id, source, name, " +
+    "match, and protein, carbs and fat on the source's own basis (`per`: \"100 g\", \"1 item\"). Pick one " +
+    "with estimate_food {food_id} for its portions. `include_fatsecret` adds FatSecret's matches as " +
+    "READ-ONLY evidence (`fatsecret.loggable: false`): its terms allow keeping values 24 hours at most, " +
+    `so they cannot be logged or saved, and they must be shown with "${FATSECRET_ATTRIBUTION.text}" ` +
+    `linking to ${FATSECRET_ATTRIBUTION.url}. nutrition-facts reports no alcohol.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      query: { type: "string", description: 'Food words: "greek yogurt", "brown rice cooked".' },
+      brand: { type: "string", description: 'A brand, for a packaged food: "Chobani".' },
+      restaurant: { type: "string", description: 'Search one chain\'s menu: "Chipotle".' },
+      include_fatsecret: { type: "boolean", description: "Also show FatSecret's matches, read-only. Default false." },
+      limit: { type: "number", minimum: 1, maximum: 20, description: "Results per source. Default 8." },
+    },
+    required: ["query"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Search the food database", readOnlyHint: true, openWorldHint: true },
+  _meta: appOnlyMeta(),
+  handler: async (args, ctx) => {
+    const query = optString(args, "query");
+    if (!query) throw new InputError("query is required.");
+    if (query.length > 200) throw new InputError("query is at most 200 characters.");
+    const brand = optString(args, "brand");
+    const restaurant = optString(args, "restaurant");
+    const includeFatSecret = optBool(args, "include_fatsecret") ?? false;
+    const limit = Math.min(20, Math.max(1, Math.floor(optNumber(args, "limit") ?? 8)));
+    return withNutrition(ctx, (n) => searchDatabase(n, { query, brand, restaurant, includeFatSecret, limit }));
+  },
+};
+
+const estimateFood: ToolDefinition = {
+  name: "estimate_food",
+  description:
+    "Macros from the nutrition database, three ways (exactly one): `food_id` — a USDA or MenuStat id from " +
+    "search_food_database — returns that food's portions, each with its grams and macros (and `scaled` " +
+    "when `quantity` and `unit` — g, or a portion label — are given); `name` with `quantity` and `unit` " +
+    "estimates a food by name; `restaurant` with `item` (and optional `size`) estimates a menu item. An " +
+    "estimate's `expected` and its low–high range come from USDA and MenuStat only; FatSecret's numbers " +
+    "come back as read-only `fatsecret` evidence that cannot be logged or saved, to be shown with its " +
+    "attribution. A FatSecret id is refused. Nothing is written: log the result with save_food and log_entries.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      food_id: { type: "string", description: 'A USDA or MenuStat id: "usda:169756", "menustat:73418".' },
+      name: { type: "string", description: 'A food to estimate by name: "white rice, cooked".' },
+      quantity: { type: "number", exclusiveMinimum: 0 },
+      unit: { type: "string", description: 'With food_id: "g" or a portion label. With name: g, cup, tbsp, "medium", "serving".' },
+      restaurant: { type: "string" },
+      item: { type: "string" },
+      size: { type: "string", description: 'A size word on the menu: "large", "grande".' },
+    },
+    additionalProperties: false,
+  },
+  annotations: { title: "Estimate a food", readOnlyHint: true, openWorldHint: true },
+  _meta: appOnlyMeta(),
+  handler: async (args, ctx) => {
+    const foodId = optString(args, "food_id");
+    const name = optString(args, "name");
+    const restaurant = optString(args, "restaurant");
+    const item = optString(args, "item");
+    const size = optString(args, "size");
+    const quantity = optNumber(args, "quantity");
+    if (quantity !== undefined && !(quantity > 0)) throw new InputError("quantity must be greater than 0.");
+    const unit = optString(args, "unit");
+    const modes = [foodId !== undefined, name !== undefined, restaurant !== undefined || item !== undefined].filter(Boolean).length;
+    if (modes !== 1) throw new InputError("Pass exactly one of food_id, name, or restaurant with item.");
+
+    if (foodId !== undefined) {
+      if ((quantity === undefined) !== (unit === undefined)) {
+        throw new InputError("With food_id, give quantity and unit together, or neither.");
+      }
+      if (namesFatSecret(foodId)) {
+        throw new InputError(
+          "A FatSecret food cannot be picked: its terms let its values be kept for 24 hours at most. Pick a USDA " +
+            "or MenuStat result, or type what you read into Quick add.",
+        );
+      }
+      if (!/^(usda|menustat):[A-Za-z0-9_.-]{1,40}$/.test(foodId)) {
+        throw new InputError(`food_id must be a USDA or MenuStat id from search_food_database, like "usda:169756"; got ${JSON.stringify(foodId)}.`);
+      }
+      return withNutrition(ctx, async (n) => {
+        const food = foodFrom(await n.getFood(foodId));
+        if (food.portions.length === 0) {
+          throw new InputError(`${food.name || foodId} has no protein, carbs and fat in the database, so it cannot be logged.`);
+        }
+        const scaled = quantity !== undefined && unit !== undefined ? scalePortion(food, quantity, unit) : undefined;
+        if (scaled === null) {
+          throw new InputError(`${food.name} cannot be measured in "${unit}". Use "g"${food.per_100g ? "" : " (not available for this food)"} or one of: ${food.portions.map((p) => p.label).join(", ")}.`);
+        }
+        return { mode: "food", loggable: true, food, ...(scaled ? { scaled: { quantity, unit, ...scaled } } : {}) };
+      });
+    }
+
+    const isRestaurant = restaurant !== undefined || item !== undefined;
+    if (isRestaurant && (!restaurant || !item)) throw new InputError("A restaurant estimate needs both restaurant and item.");
+    if (isRestaurant && quantity !== undefined && quantity > 100) throw new InputError("quantity is at most 100 items.");
+    return withNutrition(ctx, async (n) => {
+      const raw = isRestaurant
+        ? await n.estimateRestaurantItem({ restaurant, item, ...(size ? { size } : {}), quantity: quantity ?? 1 })
+        : await n.estimateComponents({ components: [{ name, quantity: quantity ?? 1, unit: unit ?? "serving" }], alternatives: 3 });
+      const component = ((raw.components as unknown[]) ?? [])[0] as Record<string, unknown> | undefined;
+      const { estimate, fatsecret } = estimateFrom(component ?? {}, { preferRestaurant: isRestaurant });
+      const sources = sourcesOf(raw);
+      return {
+        mode: isRestaurant ? "restaurant" : "estimate",
+        input: isRestaurant ? { restaurant, item, ...(size ? { size } : {}) } : { name, quantity: quantity ?? 1, unit: unit ?? "serving" },
+        loggable: estimate !== null,
+        estimate,
+        ...(estimate
+          ? {}
+          : { note: "No USDA or MenuStat match could be scaled to that. FatSecret's numbers, if any, are evidence only: type them into Quick add." }),
+        sources,
+        fatsecret: fatSecretEvidence(fatsecret, sources),
+      };
+    });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Recipes (`recipes.ts`): the Cooking Journal, computed through nutrition-facts.
+
+function recipeOrThrow(ledger: Ledger, id: string) {
+  const r = ledger.recipes.get(id);
+  if (!r) throw new InputError(`No recipe with id ${JSON.stringify(id)}. search_library with kind "recipe" lists them.`);
+  return r;
+}
+
+function recipeView(ctx: ToolContext, ledger: Ledger, id: string) {
+  const r = recipeOrThrow(ledger, id);
+  const rows = ledger.ingredientsOf(id);
+  let url: string | null = null;
+  if (r.origin === "journal" && r.notion_ref) url = journalUrl(r.notion_ref);
+  return { recipe: recipeOut(r, rows), ingredients: rows.map(ingredientOut), journal_url: url };
+}
+
+const getRecipe: ToolDefinition = {
+  name: "get_recipe",
+  description:
+    "One recipe: per-serving and total macros, servings (and whether a person has confirmed them), its " +
+    "status (ok; partial — an ingredient is unresolved and counted as zero; needs_review — servings not " +
+    "confirmed), and every ingredient line with the USDA food it matched, the grams assumed, its macros, " +
+    "its flags (unresolved, to_taste, low_confidence_match, overridden, excluded) and any override. Fix a " +
+    "line with save_recipe.",
+  inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
+  annotations: { title: "Get a recipe", readOnlyHint: true, openWorldHint: false },
+  handler: async (args, ctx) => {
+    const id = optString(args, "id");
+    if (!id) throw new InputError("id is required.");
+    return withSession(ctx, async (s) => recipeView(ctx, await s.load(), id));
+  },
+};
+
+/**
+ * One reach connection for an invocation that may read the journal and
+ * compute, opened only if something needs it — a recipe change that needs no
+ * lookup makes no reach call at all.
+ */
+async function withReach<T>(ctx: ToolContext, fn: (reach: () => ReachClient, nutrition: () => NutritionClient) => Promise<T>): Promise<T> {
+  let reach: ReachClient | undefined;
+  const get = () => (reach ??= ctx.reach());
+  let n: NutritionClient | undefined;
+  try {
+    return await fn(get, () => (n ??= new NutritionClient(get(), ctx.nutritionSlug())));
+  } finally {
+    if (reach) await reach.close();
+  }
+}
+
+const syncRecipes: ToolDefinition = {
+  name: "sync_recipes",
+  description:
+    "Read the Cooking Journal (one Notion fetch) and bring the recipe library up to date. A recipe whose " +
+    "ingredient lines are unchanged since it was last computed costs nothing more, so a sync with no journal " +
+    "change is that one fetch. A new or changed recipe is computed through nutrition-facts — one estimate " +
+    `call per recipe, USDA matches only — at most ${MAX_COMPUTE_PER_CALL} per call; \`remaining\` says how many ` +
+    "still wait, so call again until it is 0. `recompute` forces some: \"partial\" (every recipe with an " +
+    "unresolved line) or a list of ids. Overrides made with save_recipe survive a recompute while the line " +
+    "reads the same. A recipe the journal no longer has is reported, not removed.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      recompute: {
+        description: '"partial", or an array of recipe ids.',
+        oneOf: [{ type: "string", enum: ["partial"] }, { type: "array", items: { type: "string" }, maxItems: 50 }],
+      },
+    },
+    additionalProperties: false,
+  },
+  annotations: { title: "Sync recipes from the journal", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  handler: async (args, ctx) => {
+    const r = args.recompute;
+    let partial = false;
+    const ids = new Set<string>();
+    if (r === "partial") {
+      partial = true;
+    } else if (Array.isArray(r)) {
+      for (const x of r) {
+        if (typeof x !== "string") throw new InputError("recompute's ids must be strings.");
+        ids.add(x);
+      }
+    } else if (r !== undefined && r !== null) {
+      throw new InputError('recompute must be "partial" or an array of recipe ids.');
+    }
+    const pageId = ctx.journalPageId();
+    return withSession(ctx, async (s) =>
+      withReach(ctx, async (reach, nutrition) => {
+        const ledger = await s.load();
+        const text = await new JournalClient(reach(), ctx.notionSlug(), pageId).fetch();
+        const plan = planSync(ledger, text, { partial, ids });
+        const now = nowIso(ctx);
+        // Servings changed in the journal and not yet confirmed: a new row, no lookup.
+        const reserved = plan.reserve.map((jr) => {
+          const have = ledger.recipes.get(jr.id)!;
+          return reviseRecipe(have, ledger.ingredientsOf(jr.id), { servings: jr.servings!, confirm: false }, now);
+        });
+        if (reserved.length) await s.appendRecipes(reserved, []);
+        const computed = [];
+        const failed = [];
+        // A recipe that fails is reported and skipped, never a wall in front of the rest:
+        // the batch takes the next pending ones up to the limit.
+        for (const jr of plan.pending) {
+          if (computed.length >= MAX_COMPUTE_PER_CALL) break;
+          const existing = ledger.recipes.get(jr.id);
+          try {
+            const c = await computeRecipe(nutrition, journalSource(jr, pageId), {
+              existing,
+              overrides: overridesOf(ledger.ingredientsOf(jr.id)),
+              now,
+            });
+            await s.appendRecipes([c.recipe], c.ingredients);
+            computed.push({ ...recipeOut(c.recipe, c.ingredients), was: existing ? "changed" : "new" });
+          } catch (e) {
+            if (e instanceof FatSecretWriteError) throw e;
+            failed.push({ id: jr.id, name: jr.name, error: e instanceof Error ? e.message : String(e) });
+          }
+        }
+        const attempted = computed.length + failed.length;
+        return {
+          synced_at: now,
+          journal_url: journalUrl(pageId),
+          in_journal: plan.parsed.recipes.length,
+          unchanged: plan.unchanged.length,
+          computed,
+          ...(failed.length ? { failed } : {}),
+          ...(reserved.length ? { servings_updated: reserved.map((x) => ({ id: x.id, name: x.name, servings: x.servings })) } : {}),
+          remaining: Math.max(0, plan.pending.length - attempted),
+          ...(plan.unknownIds.length ? { unknown_ids: plan.unknownIds } : {}),
+          ...(plan.parsed.skipped.length ? { skipped: plan.parsed.skipped.map((n) => `${n}: no ingredient list found`) } : {}),
+          ...(plan.missing.length ? { not_in_journal: plan.missing.map((x) => ({ id: x.id, name: x.name })) } : {}),
+        };
+      }),
+    );
+  },
+};
+
+function readOverride(raw: unknown, i: number): { line: string; override: IngredientOverride | null; excluded?: boolean; clear: boolean } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new InputError(`overrides[${i}] must be an object.`);
+  const a = raw as Args;
+  const line = optString(a, "line");
+  if (!line) throw new InputError(`overrides[${i}].line is required: the ingredient line as get_recipe shows it.`);
+  const clear = optBool(a, "clear") ?? false;
+  const grams = optNumber(a, "grams");
+  if (grams !== undefined && !(grams > 0)) throw new InputError(`overrides[${i}].grams must be greater than 0.`);
+  const matched = optString(a, "matched_id");
+  if (matched !== undefined) {
+    if (namesFatSecret(matched)) throw new InputError("A FatSecret food cannot be matched: its values can be kept for 24 hours at most.");
+    if (!/^usda:[A-Za-z0-9_.-]{1,40}$/.test(matched)) throw new InputError(`overrides[${i}].matched_id must be a USDA id, like "usda:169756".`);
+  }
+  let macros: Macros | undefined;
+  if (a.macros !== undefined && a.macros !== null) {
+    if (typeof a.macros !== "object" || Array.isArray(a.macros)) throw new InputError(`overrides[${i}].macros must be an object.`);
+    const m = macrosArg(a.macros as Args, `overrides[${i}].macros.`, true);
+    macros = { protein_g: m.protein_g!, carbs_g: m.carbs_g!, fat_g: m.fat_g!, alcohol_g: m.alcohol_g ?? 0 };
+  }
+  const o: IngredientOverride = {
+    ...(grams !== undefined ? { grams } : {}),
+    ...(matched !== undefined ? { matched_id: matched } : {}),
+    ...(macros ? { macros } : {}),
+  };
+  return { line, override: Object.keys(o).length ? o : null, excluded: optBool(a, "excluded"), clear };
+}
+
+const saveRecipe: ToolDefinition = {
+  name: "save_recipe",
+  description:
+    "Change a recipe, or add one by hand. With `id`: `servings` (also confirms them, which ends " +
+    "needs_review), `name`, `archived`, and `overrides` — per ingredient LINE (as get_recipe shows it): " +
+    "`grams` (the amount, in place of what the line says), `matched_id` (a USDA id to use instead of the " +
+    "best match), `macros` (the line's protein, carbs, fat and alcohol outright, e.g. for wine in a sauce), " +
+    "`excluded` (leave the line out), or `clear: true` to drop the line's override. Overrides recompute the " +
+    "recipe (one nutrition-facts call) and are kept across later syncs while the line reads the same. " +
+    "Without `id`: a recipe that is not in the journal, from `name`, `ingredients` (lines like \"200 g rice\") " +
+    "and optional `servings`. FatSecret matches are refused.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string" },
+      name: { type: "string" },
+      ingredients: { type: "array", items: { type: "string" }, maxItems: 100, description: "A new recipe's lines." },
+      servings: { type: "number", exclusiveMinimum: 0, maximum: 100 },
+      archived: { type: "boolean" },
+      overrides: {
+        type: "array",
+        maxItems: 100,
+        items: {
+          type: "object",
+          properties: {
+            line: { type: "string" },
+            grams: { type: "number", exclusiveMinimum: 0 },
+            matched_id: { type: "string" },
+            macros: { type: "object", properties: MACRO_PROPS },
+            excluded: { type: "boolean" },
+            clear: { type: "boolean" },
+          },
+          required: ["line"],
+        },
+      },
+    },
+    additionalProperties: false,
+  },
+  annotations: { title: "Save a recipe", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  handler: async (args, ctx) => {
+    const id = optString(args, "id");
+    const name = optString(args, "name");
+    const servings = optNumber(args, "servings");
+    if (servings !== undefined && !(servings > 0 && servings <= 100)) throw new InputError("servings must be between 0 and 100.");
+    const archived = optBool(args, "archived");
+    const rawOverrides = args.overrides;
+    if (rawOverrides !== undefined && rawOverrides !== null && !Array.isArray(rawOverrides)) throw new InputError("overrides must be an array.");
+    const overrides = (Array.isArray(rawOverrides) ? rawOverrides : []).map(readOverride);
+    const rawLines = args.ingredients;
+    if (rawLines !== undefined && rawLines !== null && (!Array.isArray(rawLines) || rawLines.some((l) => typeof l !== "string"))) {
+      throw new InputError("ingredients must be an array of lines.");
+    }
+    const lines = Array.isArray(rawLines) ? (rawLines as string[]).map((l) => l.trim()).filter(Boolean) : undefined;
+    if (lines !== undefined && lines.length === 0) throw new InputError("ingredients must have at least one line.");
+
+    return withSession(ctx, async (s) => {
+      const ledger = await s.load();
+      const now = nowIso(ctx);
+
+      if (!id) {
+        if (!name || !lines?.length) throw new InputError("A new recipe needs a name and its ingredients (lines like \"200 g rice\").");
+        const rid = manualRecipeId(name);
+        if (ledger.recipes.has(rid)) throw new InputError(`A recipe named ${JSON.stringify(name)} exists (${rid}); pass its id to change it.`);
+        const src: RecipeSource = { id: rid, name, origin: "manual", notion_ref: "", lines, servings_hint: servings ?? null };
+        const c = await withReach(ctx, (_r, nutrition) =>
+          computeRecipe(nutrition, src, { overrides: new Map(), now, existing: undefined }),
+        );
+        const recipe = servings !== undefined ? reviseRecipe(c.recipe, c.ingredients, { servings }, now) : c.recipe;
+        await s.appendRecipes([recipe], c.ingredients);
+        return { created: true, ...recipeView(ctx, ledger, rid) };
+      }
+
+      const current = recipeOrThrow(ledger, id);
+      const rows = ledger.ingredientsOf(id);
+      if (lines && current.origin === "journal") {
+        throw new InputError("A journal recipe's ingredients come from the journal: edit them there and sync, or override a line.");
+      }
+      const recompute = overrides.length > 0 || lines !== undefined;
+      if (!recompute) {
+        if (servings === undefined && archived === undefined && name === undefined) {
+          throw new InputError("Nothing to change: pass servings, name, archived, overrides or (for a manual recipe) ingredients.");
+        }
+        const next = reviseRecipe(current, rows, { servings, archived, name }, now);
+        await s.appendRecipes([next], []);
+        return { created: false, ...recipeView(ctx, ledger, id) };
+      }
+
+      const map = overridesOf(rows);
+      const known = new Set(rows.map((r) => normalise(r.line)));
+      for (const [i, o] of overrides.entries()) {
+        const key = normalise(o.line);
+        if (!known.has(key) && !lines) throw new InputError(`overrides[${i}].line matches no ingredient line of this recipe; get_recipe lists them.`);
+        if (o.clear) {
+          map.delete(key);
+          continue;
+        }
+        const prev = map.get(key);
+        // A new fix REPLACES the kind it competes with: macros outright beat any
+        // lookup, so new grams or a new match drop old macros, and new macros drop
+        // old grams and match. A fix also brings an excluded line back unless it
+        // says otherwise.
+        let override = prev?.override ?? null;
+        if (o.override) {
+          const base = { ...(override ?? {}) };
+          if (o.override.macros) {
+            delete base.grams;
+            delete base.matched_id;
+          } else delete base.macros;
+          override = { ...base, ...o.override };
+        }
+        map.set(key, { override, excluded: o.excluded ?? (o.override ? false : prev?.excluded ?? false) });
+      }
+      const src: RecipeSource = {
+        id,
+        name: name ?? current.name,
+        origin: current.origin,
+        notion_ref: current.notion_ref,
+        lines: lines ?? rows.map((r) => r.line),
+        servings_hint: null,
+      };
+      const c = await withReach(ctx, (_r, nutrition) => computeRecipe(nutrition, src, { existing: current, overrides: map, now }));
+      // A recompute from the stored lines keeps the hash the journal last had, so the next sync does not redo it.
+      const recipe = reviseRecipe(
+        { ...c.recipe, content_hash: lines ? c.recipe.content_hash : current.content_hash, synced_at: current.synced_at },
+        c.ingredients,
+        { ...(servings !== undefined ? { servings } : {}), ...(archived !== undefined ? { archived } : {}) },
+        now,
+      );
+      await s.appendRecipes([recipe], c.ingredients);
+      return { created: false, ...recipeView(ctx, ledger, id) };
+    });
+  },
+};
+
+export const TOOLS: ToolDefinition[] = [
+  getDay,
+  getLog,
+  searchLibraryTool,
+  logEntries,
+  updateEntry,
+  saveFood,
+  setGoal,
+  searchFoodDatabase,
+  estimateFood,
+  getRecipe,
+  syncRecipes,
+  saveRecipe,
+];
 export const TOOL_NAMES = TOOLS.map((t) => t.name);
 
 export function defaultNewId(): string {

@@ -10,7 +10,13 @@
  * `initialized`, forwards arrow keys as `x-strad/key`, and mirrors
  * `x-strad/hash` onto its own URL (an entry for `push: true`), handing Back /
  * Forward's hash down. Tool calls run the REAL server (the built `shared/`)
- * on a MemoryStore seeded with a week of diary.
+ * on a MemoryStore seeded with six weeks of diary, with gaps. The food database is the
+ * tests' fake nutrition-facts (`shared/test/fake-nutrition.ts`, loaded with
+ * Node's type stripping): it knows "rice" and Chipotle's "burrito", and
+ * always has a FatSecret row, so the read-only block and its attribution show.
+ * The Cooking Journal is the tests' representative notion-fetch fixture
+ * (`shared/test/fixtures/cooking-journal.notion-fetch.json`), so "Sync from
+ * journal" works.
  *
  *   cd servers/diet-tracker && npm run build && node dev/harness.mjs
  *
@@ -31,10 +37,28 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 
 import { MemoryStore, appHtml, createMCPServer } from "../shared/build/index.js";
+import { readFileSync } from "node:fs";
+import { nutritionHandler } from "../shared/test/fake-nutrition.ts";
 
 const PORT = Number(process.env.PORT ?? 8795);
 
-const created = createMCPServer({ version: "harness", env: { DIET_TRACKER_STORE: "memory", DIET_TRACKER_TZ: Intl.DateTimeFormat().resolvedOptions().timeZone }, store: new MemoryStore() });
+// core's reach endpoint, faked: the journal page, and nutrition-facts.
+const JOURNAL_PAGE = "cb42d008-7808-4739-a92e-90bcd8472fd9";
+const journal = readFileSync(new URL("../shared/test/fixtures/cooking-journal.notion-fetch.json", import.meta.url), "utf8");
+const nutrition = nutritionHandler([]);
+const reach = () => ({
+  async callTool(name, args) {
+    if (name === "notion-t3s-marketing__notion-fetch") return { content: [{ type: "text", text: journal }] };
+    return (await nutrition(name, args)) ?? { content: [{ type: "text", text: `tool ${name} is not granted` }], isError: true };
+  },
+  async close() {},
+});
+const created = createMCPServer({
+  version: "harness",
+  env: { DIET_TRACKER_STORE: "memory", DIET_TRACKER_TZ: Intl.DateTimeFormat().resolvedOptions().timeZone, DIET_TRACKER_JOURNAL_PAGE_ID: JOURNAL_PAGE },
+  store: new MemoryStore(),
+  reach,
+});
 const server = new Server({ name: "strad-diet-tracker", version: "harness" }, { capabilities: { tools: {}, resources: {} } });
 await created.registerHandlers(server);
 const [a, b] = InMemoryTransport.createLinkedPair();
@@ -74,7 +98,9 @@ const WEEK = {
   dinner: [["f_salmon", "f_rice", "f_broccoli"], ["f_bowl"], ["f_salmon", "f_rice", "drink_wine"]],
   snack: [["f_almonds"], ["f_bar"], ["f_apple", "f_almonds"]],
 };
-for (let back = 7; back >= 1; back--) {
+// Six weeks, with a day off every so often, so Trends has gaps to show.
+for (let back = 45; back >= 1; back--) {
+  if (back > 7 && back % 6 === 0) continue;
   for (const [slot, menus] of Object.entries(WEEK)) {
     const menu = menus[back % menus.length];
     await call("log_entries", { date: dayOffset(-back), slot, items: menu.map((id) => ({ food_id: id })) });

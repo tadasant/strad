@@ -9046,6 +9046,44 @@ interface if the sheet turns out too slow.
   is decided by a timestamp rather than row order for the same reason.
   Appending, and editing in place, are fine.
 
+- **The food database is a second grant on the same component.** Its
+  `search_food_database` and `estimate_food` reach `nutrition-facts` (four read
+  tools, no pin: there is no one resource to pin), so every mount on `bundle`
+  can call those through `/_strad/reach/diet-tracker/mcp` too. It is public
+  nutrition data and reads only, but FatSecret's answers spend the shared
+  4,500-a-day budget, and a misbehaving mount could spend it. A search asks
+  FatSecret only when the app's "more results" does; an estimate always does,
+  because nutrition-facts' estimate tools have no way to leave it out.
+- **FatSecret is never stored, and the guard is name-based.** FatSecret's terms
+  allow keeping its values 24 hours at most, so its results come back in a
+  separate block marked `loggable: false`, a FatSecret id is refused, an
+  estimate's numbers come from USDA and MenuStat only, and every row a store is
+  asked to append is refused if its id, `ref_id` or `source` names FatSecret.
+  What no code can stop is a person reading a FatSecret number and typing it
+  into Quick add, which the app invites; that is their entry, under `manual`.
+- **Recipes are parsed from a journal this server has never read.** The
+  Cooking Journal is a Notion page fetched through a third grant (`notion-fetch`,
+  the page id pinned), and nothing here had access to Notion when the parser
+  was written. `servers/diet-tracker/shared/test/fixtures/cooking-journal.notion-fetch.json`
+  is REPRESENTATIVE: Notion's documented notion-flavored Markdown (`<details>`
+  toggles, `{toggle="true"}` headings, tab-indented children) with invented
+  recipes. The parser takes both toggle shapes, and its rules for names, people
+  prefixes and the "Ingredients" line are guesses at the journal's habits. The
+  first real sync is the test. A page laid out differently fails two ways. If
+  it nests recipes deeper, truncates a long page, or has no "Ingredients"
+  lines, the sync reports every toggle as skipped and computes nothing. If a
+  line reads in a way the line parser does not expect, that line gets a wrong
+  amount, with no flag. The recipe sheet shows every line beside what it was
+  read as, so check each recipe once. That Notion grant is also held by the
+  whole `bundle` component, read-only on the one pinned page.
+- **Recipes spend FatSecret's budget for nothing.** nutrition-facts'
+  `estimate_components` always queries FatSecret, roughly two calls per line,
+  and diet-tracker discards those answers. A first sync of a large journal can
+  spend a large part of the shared 4,500-a-day budget. A source opt-out on
+  `estimate_components` would end it.
+- **The last sync time is per recipe.** A sync with no change writes nothing,
+  so the journal-wide "Synced 17:40" is the app's own clock for this page load.
+  A recomputed recipe's row does carry its `synced_at`.
 - **The app has met only the dev harness.** `ui://diet-tracker/app` is built to
   the console's bridge, frame CSP and `x-strad/` extensions, and
   `servers/diet-tracker/dev/harness.mjs` copies them, but the console itself has
@@ -9055,6 +9093,30 @@ interface if the sheet turns out too slow.
 
 **Undo.** Move the store to `GcsStore` on the state store, or the slug to its own
 bundle; both are config and one class, not a redesign.
+
+## 178. Core refuses to boot when the store cannot be read for a required boot key
+
+**What.** `hydrateBootEnv` (`src/secrets/provider/hydrate.ts`) retries a boot-key
+read that FAILED — not one that found the name absent — five times with
+backoff, dropping the provider's reading before each, inside a 45-second
+ceiling. If `STRAD_TOKENS` or `STRAD_INTERNAL_TOKEN` is still unreadable,
+`src/index.ts` exits non-zero. Other boot keys stay best-effort and are reported
+by `strad.boot_env_degraded`. The per-key outcome is written to stdout as
+`strad.boot_env_hydration` before telemetry starts.
+
+**Why.** Hydration used to swallow every provider failure, on the argument that
+a crash-loop is worse than a degraded gateway. A routine prod deploy proved
+that wrong for these two names (tadasant/tadasant-internal#3828): one failed
+store read left core answering `/healthz` 200 with no internal token, 79 of 83
+slugs unreachable, and no telemetry, because the OTLP header was lost in the
+same read. Nothing restarts a process that looks healthy, so it stayed that way
+until a human did.
+
+**What it costs.** A store that stays down at boot restarts core in a loop, and
+the console is down with it. On a deploy the old pod keeps serving instead.
+
+**Undo.** Drop the throw in `src/index.ts` that follows
+`strad.boot_env_hydration_failed`; the retry can stay.
 
 ## 180. `/mcp` OAuth admits a private-use redirect scheme, so a code can go to whichever app claims it
 

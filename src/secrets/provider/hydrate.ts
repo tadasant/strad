@@ -170,40 +170,197 @@ export function bootEnvNames(mode: "core" | "bundle"): readonly string[] {
 }
 
 /**
- * Fill in missing boot env vars from the provider.
+ * What hydration found, key by key. NAMES only, in every field — a log line
+ * saying which secrets a process found is operationally useful; one saying what
+ * they are is a breach.
  *
- * Returns the NAMES that were hydrated, for the boot log. Names only — a log
- * line saying which secrets a process found is operationally useful; one saying
- * what they are is a breach.
+ * The four outcomes are disjoint and together cover `bootEnvNames(mode)`:
  *
- * A provider failure here is not fatal. Every key is optional at this layer, and
- * the components that need one fail loudly on their own terms (no `STRAD_TOKENS`
- * already logs a warning and leaves /mcp a wall with no door). Turning a store
- * blip into a crash-loop would be strictly worse.
+ *   - `present`  — already in the environment; the platform's value stands.
+ *   - `hydrated` — read from the provider and set.
+ *   - `absent`   — the provider ANSWERED, and has no such name (`null`). A
+ *                  config fact: the deploy preflight is what holds the line
+ *                  on a required one (src/deploy/preflight.ts). A parameter
+ *                  that exists but holds no usable value (an undereferenced
+ *                  `__REF__`, an empty payload) lands here too: the store's
+ *                  `400` for a broken reference is a settled answer, and
+ *                  retrying it would not change it.
+ *   - `failed`   — the provider could NOT be read for it, after every retry.
+ *                  An outage fact, and the one this report exists to surface.
+ */
+export interface BootEnvReport {
+  present: string[];
+  hydrated: string[];
+  absent: string[];
+  failed: string[];
+  /** The `failed` names that are on `REQUIRED_BOOT_ENV_KEYS`. */
+  requiredFailed: string[];
+  /** Reads made per failing name, the first included. 1 when nothing failed. */
+  attempts: number;
+}
+
+/**
+ * The retry for a boot read that FAILED. Delays in ms, one per retry, so the
+ * length of the array is the number of retries. `deadlineMs` bounds when a
+ * retry may START, measured from the first read; it is not a bound on how long
+ * that read then takes — every store read carries its own deadline
+ * (parameters/gcp.ts).
+ *
+ * The default spends at most ~31s asleep across five retries, under a 45s
+ * ceiling. That is long enough to ride out the store blips seen in production
+ * (tadasant/tadasant-internal#3828: a core boot that lost the read and stayed
+ * degraded for good) and short enough that a deploy whose store really is down
+ * fails its health check and leaves the old pod serving.
+ */
+export interface BootEnvRetry {
+  delaysMs: readonly number[];
+  deadlineMs: number;
+}
+
+export const DEFAULT_BOOT_ENV_RETRY: BootEnvRetry = {
+  delaysMs: [1_000, 2_000, 4_000, 8_000, 16_000],
+  deadlineMs: 45_000,
+};
+
+export interface HydrateOptions {
+  retry?: BootEnvRetry;
+  /** Injected in tests so the backoff is not slept through. */
+  sleep?: (ms: number) => Promise<void>;
+  /** Injected in tests so the deadline is not measured on the wall clock. */
+  now?: () => number;
+  /**
+   * Called before each retry, with the names still failing. `src/index.ts`
+   * writes it to stdout, because telemetry has not started yet — it cannot,
+   * since one of the names this reads is the OTLP header.
+   */
+  onRetry?: (info: {
+    keys: string[];
+    attempt: number;
+    delayMs: number;
+  }) => void;
+}
+
+/**
+ * Fill in missing boot env vars from the provider, and say what happened to
+ * each one.
+ *
+ * ## A failed read is retried; an absent one is not
+ *
+ * `SecretProvider.get` returns `null` for a name the backend does not hold and
+ * THROWS for a backend it could not consult, and that difference decides what
+ * happens here. A `null` is final: asking again will not seed it. A throw is
+ * retried with backoff (`DEFAULT_BOOT_ENV_RETRY`), dropping the provider's
+ * cached reading before each attempt so the retry reaches the store rather than
+ * the failure it remembers. Every name is read once per round, concurrently, so
+ * a round is one reading of the store, not one per name.
+ *
+ * ## What still failing means
+ *
+ * This function does not decide, and never throws for a provider failure: it
+ * reports. The caller holds the line — `src/index.ts` refuses to boot when a
+ * name in `requiredFailed` is left, and logs the optional ones and carries on.
+ *
+ * That split is the answer to the crash-loop argument. A store blip turned into
+ * a crash-loop is worse than a degraded gateway ONLY when the gateway is still
+ * useful degraded, and without `STRAD_TOKENS` or `STRAD_INTERNAL_TOKEN` it is
+ * not: core cannot authenticate to a single bundle without the internal-token
+ * root, and under `auth.staticTokens.store: env` `/mcp` refuses every request
+ * without the token store, while `/healthz` answers 200 and the deploy reports
+ * success. (Under `store: parameter-store` the token store reads
+ * `STRAD_TOKENS` live, but both names come from the same namespace read, so
+ * they fail together.) A core that exits instead fails its deploy's health
+ * check, so App Platform keeps the old pod serving; on a restart it is
+ * restarted, and the next boot reads the store again, which a degraded process
+ * that stays up never does. An
+ * optional name (the OTLP header, the console's OAuth client) leaves a gateway
+ * that serves, so a missing one is a degradation to report, not a reason to
+ * stop.
  */
 export async function hydrateBootEnv(
   provider: SecretProvider,
   mode: "core" | "bundle",
   env: NodeJS.ProcessEnv = process.env,
-): Promise<string[]> {
-  const hydrated: string[] = [];
+  opts: HydrateOptions = {},
+): Promise<BootEnvReport> {
+  const retry = opts.retry ?? DEFAULT_BOOT_ENV_RETRY;
+  const sleep =
+    opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const now = opts.now ?? Date.now;
 
-  await Promise.all(
-    bootEnvNames(mode).map(async (name) => {
-      if (typeof env[name] === "string" && env[name] !== "") return;
-      let value: string | null;
-      try {
-        value = await provider.get(name);
-      } catch {
-        // The provider already warns on a failed read. Nothing here can carry a
-        // value into a log, and the caller must not be handed one either.
-        return;
-      }
-      if (value === null) return;
-      env[name] = value;
-      hydrated.push(name);
-    }),
-  );
+  const report: BootEnvReport = {
+    present: [],
+    hydrated: [],
+    absent: [],
+    failed: [],
+    requiredFailed: [],
+    attempts: 1,
+  };
 
-  return hydrated.sort();
+  let pending: string[] = [];
+  for (const name of bootEnvNames(mode)) {
+    if (typeof env[name] === "string" && env[name] !== "") {
+      report.present.push(name);
+    } else {
+      pending.push(name);
+    }
+  }
+
+  /** One round: read every pending name, return the ones that threw. */
+  const round = async (names: string[]): Promise<string[]> => {
+    const failed: string[] = [];
+    await Promise.all(
+      names.map(async (name) => {
+        let value: string | null;
+        try {
+          value = await provider.get(name);
+        } catch {
+          // The provider already warns on a failed read. Nothing here can carry
+          // a value into a log, and the caller must not be handed one either —
+          // so the error itself is dropped, and the NAME is what is kept.
+          failed.push(name);
+          return;
+        }
+        if (value === null) {
+          report.absent.push(name);
+          return;
+        }
+        env[name] = value;
+        report.hydrated.push(name);
+      }),
+    );
+    return failed;
+  };
+
+  const startedAt = now();
+  pending = await round(pending);
+  for (const delayMs of retry.delaysMs) {
+    if (pending.length === 0) break;
+    if (now() - startedAt + delayMs > retry.deadlineMs) break;
+    opts.onRetry?.({
+      keys: [...pending].sort(),
+      attempt: report.attempts + 1,
+      delayMs,
+    });
+    await sleep(delayMs);
+    // Drop whatever the provider holds, so this attempt reaches the store. At
+    // boot there is nothing worth keeping, and a provider that remembers the
+    // failure for a few seconds would otherwise answer the retry from memory.
+    provider.invalidate();
+    report.attempts += 1;
+    pending = await round(pending);
+  }
+
+  const required = new Set<string>(REQUIRED_BOOT_ENV_KEYS);
+  report.failed = pending;
+  report.requiredFailed = pending.filter((k) => required.has(k));
+  for (const list of [
+    report.present,
+    report.hydrated,
+    report.absent,
+    report.failed,
+    report.requiredFailed,
+  ]) {
+    list.sort();
+  }
+  return report;
 }

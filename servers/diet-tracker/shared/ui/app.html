@@ -49,6 +49,7 @@
   .bar .nums .note { color: var(--ink-3); margin-left: 6px; }
   .bar.over .nums .note, .bar.over .name { color: var(--amber); font-weight: 600; }
   .bar.over .fill { background: var(--amber) !important; }
+  .bnote { font-size: 12px; color: var(--ink-3); margin: -5px 0 3px 70px; }
   .slot { background: var(--card); border-radius: 14px; margin: 0 0 10px; overflow: hidden; }
   .slot-head { display: flex; align-items: center; width: 100%; padding: 12px 12px; text-align: left; gap: 8px; }
   .slot-head .caret { color: var(--ink-3); width: 12px; }
@@ -111,6 +112,17 @@
   #toast { position: fixed; left: 12px; right: 12px; bottom: 74px; max-width: 536px; margin: 0 auto; background: var(--ink); color: var(--bg); border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; z-index: 20; box-shadow: var(--shadow); }
   #toast .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #toast button { color: var(--accent); font-weight: 700; padding: 4px 6px; }
+  .badge.warn { background: var(--red); color: #fff; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 650; letter-spacing: .02em; padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var(--ink-2); margin-right: 4px; }
+  .fs { border: 1px dashed var(--line); border-radius: 12px; padding: 4px 12px 10px; margin-top: 10px; }
+  .fs .row { cursor: default; }
+  .fs .head { font-size: 12.5px; color: var(--ink-2); padding: 8px 0 2px; font-weight: 600; }
+  .fs .note { font-size: 12.5px; color: var(--ink-3); margin-top: 6px; }
+  .attr { color: var(--accent); text-decoration: underline; font-size: 13px; margin-top: 6px; }
+  .card.est { padding: 10px 12px; }
+  .est table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .est td { padding: 4px 0; border-top: 1px solid var(--line); }
+  .est td.n { text-align: right; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -129,7 +141,7 @@
   "use strict";
   /*@@PURE@@*/
   const P = DietPure;
-  const APP = { name: "diet-tracker-app", version: "0.2.0" };
+  const APP = { name: "diet-tracker-app", version: "0.5.0" };
   const $ = (id) => document.getElementById(id);
 
   // ── The host bridge ────────────────────────────────────────────────
@@ -222,6 +234,7 @@
     draft: null,              // the Edit sheet's uncommitted amount change
     toast: null,
     add: { chip: "recent", query: "", count: 0, amountFor: null, custom: false, quick: {}, error: "" },
+    db: null,                 // the database sheet: query, results, FatSecret evidence, the picked food
     goalEdit: null,           // the Goal screen's fields while editing
     goalError: "",
     goalSaving: false,
@@ -315,6 +328,7 @@
     const dates = [...refreshDue];
     refreshDue.clear();
     for (const d of dates) if (state.days.has(d)) loadDay(d);
+    if (dates.length) invalidateTrends();
   }
   function retry(id) {
     for (const op of state.ops) if (op.status === "failed" && (id === null || P.opIds(op).includes(id))) op.status = "pending";
@@ -400,6 +414,9 @@
   function go(route, opts) {
     commitDraft();
     if (!(route.sheet && route.sheet.type === "goal")) { state.goalEdit = null; state.goalError = ""; }
+    if (!(route.sheet && route.sheet.type === "add")) state.addKeep = false;
+    // Leaving a recipe forgets it: reopening reads it again, after a failed load too.
+    if (!(route.sheet && route.sheet.type === "recipe")) recipes.id = null;
     state.route = route;
     if (route.tab === "today") ensureDay(viewDate());
     const h = P.buildRoute(route);
@@ -531,8 +548,102 @@
   }
   const failedError = (id) => ((state.ops.find((o) => o.status === "failed" && P.opIds(o).includes(id)) || {}).error || "");
 
+  // ── Trends ─────────────────────────────────────────────────────────
+  // ONE get_log call per range (7, 28 or 90 days ending today), cached until
+  // a write lands. Four rows — each macro's average per logged day against
+  // the goal — and one stacked bar of kcal per day, with the goal as a line.
+  // An unlogged day is a gap: a faint tick, no bar, in no average. Tapping a
+  // bar opens that day.
+  // `gen` counts invalidations: an answer to a read that started before the
+  // latest one is dropped, so a slow read never caches what a write changed.
+  const trends = { cache: new Map(), loading: new Set(), errors: new Map(), gen: 0 };
+  const trendKey = (n) => `${n}|${today()}`;
+  function invalidateTrends() {
+    trends.gen += 1;
+    trends.cache.clear();
+    trends.loading.clear();
+    if (state.route.tab === "trends") render();
+  }
+  async function loadTrends(n) {
+    const key = trendKey(n);
+    if (trends.loading.has(key)) return;
+    const gen = trends.gen;
+    trends.loading.add(key);
+    trends.errors.delete(key);
+    let log = null, err = "";
+    try { log = await callTool("get_log", P.trendRange(today(), n)); } catch (e) { err = e.message; }
+    if (gen !== trends.gen) return;
+    trends.loading.delete(key);
+    if (log && log.summary && Array.isArray(log.days)) trends.cache.set(key, log);
+    else trends.errors.set(key, err || "get_log answered with no summary.");
+    if (state.route.tab === "trends") render();
+  }
+  const SVG = "http://www.w3.org/2000/svg";
+  function svg(tag, attrs, ...kids) {
+    const n = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs || {})) if (v !== undefined && v !== null) n.setAttribute(k, String(v));
+    for (const kid of kids.flat()) if (kid) n.append(kid);
+    return n;
+  }
+  const MACRO_VAR = { protein_g: "var(--p)", carbs_g: "var(--c)", fat_g: "var(--f)", alcohol_g: "var(--a)" };
+
   function renderTrends() {
-    return [el("div", { class: "center muted" }, el("div", { style: "font-weight:600;color:var(--ink)" }, "Trends"), "Averages and a day-by-day chart arrive in a later release. The get_log tool already answers a week in one call.")];
+    const n = state.route.range || 7;
+    const out = [el("div", { class: "seg", id: "trend-ranges" }, P.TREND_RANGES.map((r) =>
+      btn(`chip${r === n ? " on" : ""}`, `${r} days`, () => go({ tab: "trends", date: null, sheet: null, range: r }, { replace: true }), { "data-range": String(r) })))];
+    const key = trendKey(n);
+    const log = trends.cache.get(key);
+    if (!log) {
+      const err = trends.errors.get(key);
+      if (err) out.push(el("div", { class: "center" }, el("div", { class: "err" }, err), btn("chip", "Try again", () => loadTrends(n))));
+      else { out.push(el("div", { class: "center muted" }, "Loading…")); loadTrends(n); }
+      return out;
+    }
+    const s = log.summary;
+    const streak = s.logging_streak && s.logging_streak.days ? ` · ${s.logging_streak.days}-day streak` : "";
+    out.push(el("div", { class: "muted", style: "text-align:center;font-size:13px", id: "trend-head" },
+      `${P.shortDate(log.from)} – ${P.shortDate(log.to)} · ${s.days_logged} of ${s.days_in_range} days logged${streak}`));
+    if (!s.days_logged) {
+      out.push(el("div", { class: "center muted" }, "Nothing logged in these days."));
+      return out;
+    }
+    // The Today screen's bars, with the averages: the same look, a different question.
+    const rows = P.trendRows(s).map((r) => [
+      el("div", { class: `bar${r.over ? " over" : ""}`, "data-trend": r.key },
+        el("div", { class: "name" }, r.label),
+        el("div", { class: "track" }, el("div", { class: "fill", style: `width:${Math.min(100, r.pct)}%;background:${MACRO_VAR[r.key]}` })),
+        el("div", { class: "nums" }, `${Math.round(r.average)}${r.goal !== null ? ` / ${Math.round(r.goal)}` : ""} g`)),
+      el("div", { class: "bnote" }, r.within)]);
+    out.push(el("div", { class: "bars", id: "trend-rows" }, el("div", { class: "muted", style: "font-size:12px;margin-bottom:2px" }, s.days_judged_against_a_goal ? "Average on days with a goal, against it" : "Average per logged day"), rows));
+    // The chart.
+    const W = 560, H = 160;
+    const chart = P.trendChart(log.days, W, H);
+    const g = svg("svg", { viewBox: `0 0 ${W} ${H + 18}`, width: "100%", role: "img", "aria-label": `kcal per day over ${n} days`, id: "trend-chart", style: "display:block" });
+    g.append(svg("line", { x1: 0, x2: W, y1: H, y2: H, stroke: "var(--line)", "stroke-width": 1 }));
+    for (const b of chart.bars) {
+      const group = svg("g", { "data-day": b.date, style: "cursor:pointer" });
+      // A full-height hit area, so a short bar (or a gap) is still easy to tap.
+      group.append(svg("rect", { x: b.x, y: 0, width: b.w, height: H, fill: "transparent" }));
+      if (b.gap) group.append(svg("rect", { x: b.x, y: H - 2, width: b.w, height: 2, fill: "var(--ink-3)", opacity: 0.5, "data-gap": "" }));
+      for (const seg of b.segments) group.append(svg("rect", { x: b.x, y: seg.y, width: b.w, height: Math.max(0.5, seg.h), fill: MACRO_VAR[seg.key] }));
+      const title = svg("title");
+      title.textContent = b.gap ? `${b.date}: nothing logged` : `${b.date}: ${b.kcal} kcal`;
+      group.append(title);
+      group.addEventListener("click", () => go({ tab: "today", date: b.date === today() ? null : b.date, sheet: null }));
+      g.append(group);
+    }
+    for (const l of chart.goalLines) g.append(svg("line", { x1: l.x1, x2: l.x2, y1: l.y, y2: l.y, stroke: "var(--ink)", "stroke-width": 1.5, "stroke-dasharray": "4 3", "data-goal-line": "" }));
+    const label = (x, anchor, text) => { const t = svg("text", { x, y: H + 14, "text-anchor": anchor, "font-size": 11, fill: "var(--ink-3)" }); t.textContent = text; return t; };
+    g.append(label(0, "start", P.shortDate(log.from)), label(W, "end", P.shortDate(log.to)));
+    const top = svg("text", { x: 2, y: 10, "font-size": 10, fill: "var(--ink-3)" });
+    top.textContent = chart.yMaxLabel;
+    g.append(top);
+    const legend = el("div", { class: "muted", style: "display:flex;gap:12px;justify-content:center;font-size:12px;margin-top:6px" },
+      P.MACROS.map((k) => el("span", {}, el("span", { style: `display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;background:${MACRO_VAR[k]}` }), P.MACRO_LABEL[k])),
+      el("span", {}, "- - goal"));
+    out.push(el("h2", {}, "kcal per day"), el("div", { class: "card", style: "padding:10px" }, g, legend),
+      el("div", { class: "muted", style: "font-size:12.5px;margin-top:8px" }, "A day with nothing logged is a gap, and is in no average. Tap a day to open it."));
+    return out;
   }
 
   function renderLibrary() {
@@ -555,16 +666,175 @@
       }
       return out;
     }
-    const groups = [["Foods", (i) => i.kind === "food" || i.kind === "restaurant"], ["Drinks", (i) => i.kind === "drink"], ["Recipes", (i) => i.kind === "recipe"]];
+    out.push(...renderRecipeList());
+    const groups = [["Foods", (i) => i.kind === "food" || i.kind === "restaurant"], ["Drinks", (i) => i.kind === "drink"]];
     for (const [label, test] of groups) {
       const items = state.library.filter(test);
       out.push(el("h2", {}, `${label} · ${items.length}`));
       out.push(el("div", { class: "card" }, items.length ? items.map((i) => el("div", { class: "row" },
         el("div", { class: "grow" }, el("div", {}, i.name), el("div", { class: "sub" }, [i.brand, i.serving_label].filter(Boolean).join(" · ") || "1 serving")),
-        el("span", { class: "emac" }, P.macroLine(i.per_serving)))) : el("div", { class: "row muted" }, label === "Recipes" ? "Recipes sync from the journal in a later release." : "Nothing yet.")));
+        el("span", { class: "emac" }, P.macroLine(i.per_serving)))) : el("div", { class: "row muted" }, "Nothing yet.")));
     }
     out.push(btn("big secondary", "Reload from sheet", () => { state.libraryLoaded = false; state.days.clear(); loadDay(t, { library: true, reload: true }); }, { style: "margin-top:16px" }));
     return out;
+  }
+
+  // ── Recipes ────────────────────────────────────────────────────────
+  // The Library's Recipes list, "Sync from journal" (sync_recipes, called
+  // again while it says recipes remain), and a recipe's sheet: servings,
+  // every ingredient line with what it matched, and a fix per line —
+  // grams, a different USDA match, leave it out — each one save_recipe.
+  const recipes = { id: null, syncing: false, sync: "", syncError: "", lastSync: null, open: null, loading: false, error: "", busy: false, line: null, servings: null, match: null };
+  function renderRecipeList() {
+    const items = state.library.filter((i) => i.kind === "recipe");
+    const head = el("div", { style: "display:flex;align-items:baseline;gap:8px" }, el("h2", { style: "flex:1" }, `Recipes · ${items.length}`),
+      btn("chip", recipes.syncing ? "Syncing…" : "Sync from journal", syncRecipes, { id: "recipe-sync", disabled: recipes.syncing }));
+    const note = recipes.syncError ? el("div", { class: "err" }, recipes.syncError)
+      : recipes.sync ? el("div", { class: "muted", style: "font-size:12.5px", id: "recipe-sync-note" }, `${recipes.lastSync ? `Synced ${recipes.lastSync}` : "Synced"} · ${recipes.sync}`) : null;
+    const rows = items.map((i) => {
+      const badge = P.recipeBadge(P.recipeStatus(i));
+      const r = btn("row", null, () => go({ tab: "library", date: null, sheet: { type: "recipe", id: i.id } }), { "data-recipe": i.id });
+      r.append(el("div", { class: "grow" }, el("div", {}, i.name), el("div", { class: "sub" }, badge ? el("span", { class: `badge${P.recipeStatus(i) === "partial" ? " warn" : ""}` }, badge) : null, "per serving")),
+        el("span", { class: "emac" }, P.macroLine(i.per_serving)));
+      return r;
+    });
+    return [head, note, el("div", { class: "card" }, rows.length ? rows : el("div", { class: "row muted" }, "None yet. Sync from the Cooking Journal."))];
+  }
+  async function syncRecipes() {
+    if (recipes.syncing) return;
+    Object.assign(recipes, { syncing: true, syncError: "", sync: "" });
+    render();
+    const results = [];
+    try {
+      // Each call computes at most five; ten calls is fifty recipes.
+      for (let n = 0; n < 10; n++) {
+        const r = await callTool("sync_recipes", {});
+        results.push(r);
+        recipes.sync = P.syncSummary(results);
+        render();
+        if (!r.remaining) break;
+      }
+      const t = new Date();
+      recipes.lastSync = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+    } catch (e) {
+      recipes.syncError = `Sync failed: ${e.message}`;
+    }
+    recipes.syncing = false;
+    recipes.id = null;
+    state.libraryLoaded = false;
+    await loadDay(today(), { library: true });
+  }
+
+  // Every await below checks the sheet is still on the recipe it started with:
+  // an answer for a recipe the person has left is dropped.
+  const onRecipe = (id) => state.route.sheet && state.route.sheet.type === "recipe" && recipes.id === id;
+  async function loadRecipe(id) {
+    Object.assign(recipes, { open: null, loading: true, error: "", line: null, match: null, servings: null });
+    renderSheet();
+    let open = null, error = "";
+    try { open = await callTool("get_recipe", { id }); } catch (e) { error = e.message; }
+    if (recipes.id !== id) return;
+    Object.assign(recipes, { open, error, loading: false });
+    if (onRecipe(id)) renderSheet();
+  }
+  async function saveRecipe(args, keepLine) {
+    const open = recipes.open;
+    if (!open || recipes.busy) return;
+    const id = open.recipe.id;
+    recipes.busy = true;
+    recipes.error = "";
+    renderSheet();
+    try {
+      const r = await callTool("save_recipe", { id, ...args });
+      // The write landed either way; the library is re-read below. Only the sheet's view is dropped.
+      if (recipes.id !== id) { recipes.busy = false; state.libraryLoaded = false; ensureLibrary(); return; }
+      recipes.open = r;
+      recipes.servings = null;
+      if (!keepLine) recipes.line = null;
+      recipes.match = null;
+      state.libraryLoaded = false;
+      ensureLibrary();
+    } catch (e) { recipes.error = e.message; }
+    recipes.busy = false;
+    renderSheet();
+  }
+  async function matchLine(i) {
+    const m = (recipes.match = { idx: i.idx, loading: true, hits: [], error: "" });
+    renderSheet();
+    try {
+      const r = await callTool("search_food_database", { query: i.name || i.line });
+      m.hits = (r.results || []).filter((h) => h.source === "usda").slice(0, 6);
+    } catch (e) { m.error = e.message; }
+    m.loading = false;
+    if (recipes.match === m) renderSheet();
+  }
+
+  function renderRecipe() {
+    const id = state.route.sheet.id;
+    const sheet = $("sheet");
+    // Another recipe, this one after a sync, or this one reopened: start over.
+    if (recipes.id !== id) Object.assign(recipes, { id, open: null, loading: false, error: "", line: null, match: null, servings: null });
+    if (!recipes.open && !recipes.loading && !recipes.error) { loadRecipe(id); return; }
+    // A background render must not rebuild a grams field being typed in.
+    if (sheet.contains(document.activeElement) && document.activeElement.matches && document.activeElement.matches("[data-grams]")) return;
+    const close = btn("done", "Done", () => closeSheet(), { id: "recipe-done" });
+    if (!recipes.open) {
+      sheet.replaceChildren(...sheetFrame("Recipe", close, [recipes.loading ? el("div", { class: "center muted" }, "Loading…") : el("div", { class: "err" }, recipes.error)]));
+      return;
+    }
+    const { recipe: r, ingredients, journal_url } = recipes.open;
+    const servings = recipes.servings ?? r.servings ?? 4;
+    const badge = P.recipeBadge(r.status, r.unresolved);
+    const body = [
+      el("div", { class: "macros-sum", id: "recipe-macros" }, `${P.macroLine(r.per_serving)} · ${r.per_serving.kcal} kcal per serving`),
+      badge ? el("div", { class: "center", style: "padding:4px" }, el("span", { class: `badge${r.status === "partial" ? " warn" : ""}`, id: "recipe-status" }, r.summary || badge)) : null,
+      el("h2", {}, "Servings"),
+      el("div", { class: "stepper" },
+        btn("step", "−", () => { recipes.servings = Math.max(1, servings - 1); renderSheet(); }, { "aria-label": "Fewer servings" }),
+        el("div", { class: "val", id: "recipe-servings" }, `${servings} serving${servings === 1 ? "" : "s"}`),
+        btn("step", "+", () => { recipes.servings = Math.min(100, servings + 1); renderSheet(); }, { "aria-label": "More servings", id: "servings-up" })),
+      recipes.servings !== null || !r.servings_confirmed
+        ? btn("big", recipes.busy ? "Saving…" : r.servings_confirmed ? `Save ${servings} servings` : `Confirm ${servings} servings`, () => saveRecipe({ servings }), { id: "recipe-servings-save", disabled: recipes.busy })
+        : null,
+      el("h2", {}, `Ingredients · ${ingredients.length}`),
+      el("div", { class: "card" }, ingredients.map(ingredientRow)),
+      recipes.error ? el("div", { class: "err" }, recipes.error) : null,
+      el("div", { class: "muted", style: "font-size:12.5px;margin-top:8px" }, `Whole recipe: ${P.macroLine(r.totals)} · ${r.totals.kcal} kcal. Matches are USDA's; a fix is kept while the journal line reads the same.`),
+      journal_url ? btn("attr", "Open the Cooking Journal", () => openLink(journal_url), { id: "recipe-journal" }) : null,
+      btn("big secondary", r.archived ? "Restore" : "Archive", () => saveRecipe({ archived: !r.archived }), { style: "margin-top:16px" }),
+    ];
+    sheet.replaceChildren(...sheetFrame(r.name, close, body));
+  }
+
+  function ingredientRow(i) {
+    const unresolved = i.flags.includes("unresolved");
+    const wrap = el("div", { "data-line": String(i.idx) });
+    const row = btn("row", null, () => { recipes.line = recipes.line === i.idx ? null : i.idx; recipes.match = null; renderSheet(); }, { style: "width:100%;text-align:left" });
+    row.append(el("div", { class: "grow" }, el("div", {}, i.line),
+      el("div", { class: "sub" }, unresolved ? el("span", { class: "badge warn" }, "unresolved") : null, i.override ? el("span", { class: "badge" }, "fixed") : null, P.ingredientSub(i))));
+    wrap.append(row);
+    if (recipes.line !== i.idx) return wrap;
+    const grams = el("input", { type: "number", inputmode: "decimal", min: "0", step: "any", placeholder: "grams", "data-grams": String(i.idx), class: "search", style: "flex:1" });
+    if (i.grams) grams.value = String(P.round1(i.grams));
+    const m = recipes.match && recipes.match.idx === i.idx ? recipes.match : null;
+    wrap.append(el("div", { style: "padding:2px 0 12px" },
+      el("div", { style: "display:flex;gap:8px;align-items:center" }, grams, btn("chip", "Set grams", () => {
+        const g = Number(grams.value);
+        if (!(g > 0)) { recipes.error = "Give the grams as a number above 0."; return renderSheet(); }
+        saveRecipe({ overrides: [{ line: i.line, grams: g }] }, true);
+      }, { "data-set-grams": String(i.idx) })),
+      el("div", { class: "chips", style: "margin-top:8px" },
+        btn("chip", "Re-match…", () => matchLine(i), { "data-rematch": String(i.idx) }),
+        btn("chip", i.excluded ? "Include it" : "Leave it out", () => saveRecipe({ overrides: [{ line: i.line, excluded: !i.excluded }] }, true), { "data-exclude": String(i.idx) }),
+        i.override || i.excluded ? btn("chip", "Clear my fix", () => saveRecipe({ overrides: [{ line: i.line, clear: true }] }, true), { "data-clear": String(i.idx) }) : null),
+      m ? el("div", { class: "card", style: "margin-top:6px" }, m.loading ? el("div", { class: "row muted" }, "Searching USDA…")
+        : m.error ? el("div", { class: "err" }, m.error)
+        : m.hits.length ? m.hits.map((h) => {
+          const b = btn("row", null, () => saveRecipe({ overrides: [{ line: i.line, matched_id: h.id }] }, true), { "data-match": h.id });
+          b.append(el("div", { class: "grow" }, el("div", {}, h.name), el("div", { class: "sub" }, P.sourceLine(h))), el("span", { class: "emac" }, h.macros ? `${P.macroLine(h.macros)} / ${h.per}` : ""));
+          return b;
+        }) : el("div", { class: "row muted" }, "No USDA match. Set the grams, or leave it out.")) : null));
+    return wrap;
   }
 
   // ── Sheets ─────────────────────────────────────────────────────────
@@ -576,6 +846,8 @@
     $("scrim").hidden = false;
     if (s.type === "add") return renderAdd();
     if (s.type === "entry") return renderEdit();
+    if (s.type === "db") return renderDb();
+    if (s.type === "recipe") return renderRecipe();
     if (s.type === "goal") return renderGoal();
   }
   $("scrim").addEventListener("click", () => closeSheet());
@@ -594,8 +866,11 @@
     const sheet = $("sheet");
     // Rebuilt only when the sheet opens: switching its slot keeps the query and the count.
     if (!sheet.querySelector("#add-list")) {
-      state.add = { chip: "recent", query: "", count: 0, amountFor: null, custom: false, quick: {}, error: "" };
+      // Back from the database sheet returns to the Add sheet as it was; only a fresh open resets it.
+      if (state.addKeep) state.addKeep = false;
+      else state.add = { chip: "recent", query: "", count: 0, amountFor: null, custom: false, quick: {}, error: "", rest: { restaurant: "", item: "", size: "" } };
       const search = el("input", { class: "search", id: "add-search", type: "search", placeholder: "Search your foods", autocomplete: "off", enterkeyhint: "search" });
+      search.value = state.add.query;
       search.addEventListener("input", () => { state.add.query = search.value; state.add.amountFor = null; renderAddList(); });
       const status = el("div", { class: "addstatus", id: "add-status" });
       sheet.replaceChildren(...sheetFrame(el("span", { id: "add-title" }), btn("done", "Done", () => closeSheet(), { id: "add-done" }),
@@ -635,6 +910,13 @@
       list.replaceChildren(...rows);
       return;
     }
+    if (a.chip === "restaurant") {
+      list.replaceChildren(...renderRestaurant(), ...(() => {
+        const saved = P.filterLibrary(state.library, a.query, "restaurant");
+        return saved.length ? [el("h2", {}, "Saved"), el("div", { class: "card" }, saved.slice(0, 40).map(libraryRow))] : [];
+      })());
+      return;
+    }
     if (a.chip === "drinks" && !a.query) {
       for (const d of P.DRINK_PRESETS) {
         const food = P.drinkFood(d);
@@ -669,9 +951,230 @@
     for (const i of items.slice(0, 80)) rows.push(libraryRow(i));
     if (!state.libraryLoaded) rows.push(el("div", { class: "row muted" }, "Loading your foods…"));
     else if (!items.length && a.chip !== "drinks") rows.push(el("div", { class: "row muted" }, a.query ? "Nothing in your library matches." : a.chip === "recipes" ? "No recipes yet." : "Nothing logged yet. Try Quick add."));
-    rows.push(el("div", { class: "row disabled", id: "db-search" }, el("div", { class: "grow" },
-      el("div", {}, `Search the nutrition database${a.query ? ` for "${a.query}"` : ""} →`), el("div", { class: "sub" }, "Coming soon"))));
+    const db = btn("row", null, () => openDb(a.query), { id: "db-search" });
+    db.append(el("div", { class: "grow", style: "text-align:left" },
+      el("div", {}, `Search the nutrition database${a.query ? ` for "${a.query}"` : ""} →`), el("div", { class: "sub" }, "USDA foods and chain menus")));
+    rows.push(db);
     list.replaceChildren(el("div", { class: "card" }, rows));
+  }
+
+  // ── The food database ──────────────────────────────────────────────
+  // search_food_database and estimate_food, both reads; the only writes are
+  // the save_food + log_entries an Add makes, through logEntries like every
+  // other log. FatSecret's rows are drawn as evidence with no button that
+  // logs them, and always with its attribution link.
+  const openLink = (url) => bridge.request("ui/open-link", { url }).catch(() => {});
+  function attribution() {
+    return btn("attr", P.FATSECRET.text, () => openLink(P.FATSECRET.url), { "data-fatsecret-attribution": "", title: P.FATSECRET.url });
+  }
+  /** FatSecret's block: read-only rows, the reason they cannot be logged, and the attribution. */
+  function fatSecretBlock(fs) {
+    if (!fs) return null;
+    const results = fs.results || [];
+    const box = el("div", { class: "fs", "data-fatsecret": "" }, el("div", { class: "head" }, "FatSecret · read-only"));
+    if (!results.length) {
+      box.append(el("div", { class: "note" }, fs.status === "unavailable" ? `FatSecret is unavailable${fs.detail ? `: ${fs.detail}` : "."}` : "FatSecret has no match."));
+      return box;
+    }
+    for (const r of results.slice(0, 8)) {
+      const m = r.macros || r;
+      box.append(el("div", { class: "row" }, el("div", { class: "grow" }, el("div", {}, r.name),
+        el("div", { class: "sub" }, [r.restaurant, r.brand, r.per ? `per ${r.per}` : r.grams_basis].filter(Boolean).join(" · "))),
+        el("span", { class: "emac" }, m && m.protein_g !== undefined ? P.macroLine(m) : "")));
+    }
+    box.append(el("div", { class: "note" }, "FatSecret's terms let its numbers be kept for a day at most, so these cannot be logged. To keep one, type it into Quick add."), attribution());
+    return box;
+  }
+
+  function openDb(query) {
+    state.db = { query: query || "", loading: false, error: "", result: null, fs: null, fsLoading: false, fsError: "", pick: null };
+    const slot = addSlot();
+    // The database sheet takes the Add sheet's place in history, and Back puts it back, so the host's Back leaves both.
+    go({ ...state.route, sheet: { type: "db", slot } }, { replace: true });
+    if (state.db.query) runDbSearch();
+  }
+  async function runDbSearch() {
+    const d = state.db;
+    if (!d.query.trim()) return;
+    const q = d.query.trim();
+    const seq = (d.seq = (d.seq || 0) + 1);
+    Object.assign(d, { loading: true, error: "", result: null, fs: null, fsError: "", pick: null });
+    renderDbList();
+    let r = null, err = "";
+    try { r = await callTool("search_food_database", { query: q }); } catch (e) { err = e.message; }
+    // Only the latest search's answer is drawn; an older one finishing late is dropped.
+    if (state.db !== d || d.seq !== seq) return;
+    Object.assign(d, { loading: false, result: r, error: err });
+    renderDbList();
+  }
+  async function runFatSecret() {
+    const d = state.db;
+    // The query the listed results are for, not whatever is in the box now.
+    const q = d.result && d.result.query;
+    if (!q) return;
+    Object.assign(d, { fsLoading: true, fsError: "" });
+    renderDbList();
+    try {
+      const r = await callTool("search_food_database", { query: q, include_fatsecret: true });
+      if (state.db === d) d.fs = r.fatsecret;
+    } catch (e) { d.fsError = e.message; }
+    d.fsLoading = false;
+    if (state.db === d) renderDbList();
+  }
+  async function pickDb(hit) {
+    const d = state.db;
+    if (d.pick && d.pick.id === hit.id) { d.pick = null; return renderDbList(); }
+    const pick = { id: hit.id, loading: true, error: "", food: null, unit: null, amount: 1 };
+    d.pick = pick;
+    renderDbList();
+    try {
+      const r = await callTool("estimate_food", { food_id: hit.id });
+      pick.food = r.food;
+      Object.assign(pick, P.dbStart(r.food));
+    } catch (e) { pick.error = e.message; }
+    pick.loading = false;
+    if (state.db === d) renderDbList();
+  }
+  function addDb() {
+    const pick = state.db && state.db.pick;
+    const plan = pick && P.dbPlan(pick.food, pick.amount, pick.unit);
+    if (!plan) { if (pick) { pick.error = "That amount cannot be logged."; renderDbList(); } return; }
+    logPlan(plan);
+    closeSheet();
+  }
+  /** Save a food and log it, as ONE op: the library lists the food at once, and a picked food replaces its older copy. */
+  function logPlan(plan) {
+    const item = P.foodAsItem(plan.save);
+    state.library = state.library.filter((i) => i.id !== item.id);
+    return logEntries(viewDate(), addSlot(), [{ src: item, amount: plan.amount, unit: plan.unit }], [{ name: "save_food", arguments: plan.save }], [item]);
+  }
+
+  function renderDb() {
+    const sheet = $("sheet");
+    if (!state.db) state.db = { query: "", loading: false, error: "", result: null, fs: null, fsLoading: false, fsError: "", pick: null };
+    if (!sheet.querySelector("#db-list")) {
+      const input = el("input", { class: "search", id: "db-query", type: "search", placeholder: "Search USDA and chain menus", autocomplete: "off", enterkeyhint: "search" });
+      input.value = state.db.query;
+      input.addEventListener("input", () => { state.db.query = input.value; });
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); input.blur(); runDbSearch(); } });
+      sheet.replaceChildren(...sheetFrame(el("span", { id: "db-title" }), btn("done", "‹ Back", () => { state.addKeep = true; go({ ...state.route, sheet: { type: "add", slot: addSlot() } }, { replace: true }); }, { id: "db-back" }),
+        [el("div", { style: "display:flex;gap:8px" }, input, btn("chip", "Search", () => runDbSearch(), { id: "db-go" })), el("div", { id: "db-list", style: "margin-top:8px" })]));
+      if (!state.db.query) requestAnimationFrame(() => input.focus());
+    }
+    $("db-title").textContent = `Add to ${P.SLOT_LABEL[addSlot()]}`;
+    renderDbList();
+  }
+
+  function renderDbList() {
+    const list = $("db-list");
+    if (!list) return;
+    const d = state.db;
+    const out = [];
+    if (d.loading) out.push(el("div", { class: "center muted" }, "Searching…"));
+    else if (d.error) out.push(el("div", { class: "err" }, d.error), btn("chip", "Try again", runDbSearch));
+    else if (!d.result) out.push(el("div", { class: "muted", style: "font-size:13px;padding:8px 2px" }, "USDA covers ingredients and everyday dishes; MenuStat, about a hundred chains' menus. Pick a result, set the amount, Add — it is saved to your library too."));
+    else {
+      const hits = d.result.results || [];
+      out.push(el("div", { class: "card" }, hits.length ? hits.map(dbRow) : el("div", { class: "row muted" }, `No USDA or MenuStat match for "${d.result.query}".`)));
+      if (d.fs) out.push(fatSecretBlock(d.fs));
+      else if (d.fsLoading) out.push(el("div", { class: "center muted" }, "Asking FatSecret…"));
+      else {
+        if (d.fsError) out.push(el("div", { class: "err" }, d.fsError));
+        out.push(btn("big secondary", "More results from FatSecret (read-only)", runFatSecret, { id: "db-fatsecret" }));
+      }
+    }
+    list.replaceChildren(...out);
+  }
+
+  function dbRow(hit) {
+    const d = state.db;
+    const wrap = el("div", { "data-hit": hit.id });
+    const row = btn("row", null, () => pickDb(hit), { style: "width:100%;text-align:left" });
+    row.append(el("div", { class: "grow" }, el("div", {}, hit.name),
+      el("div", { class: "sub" }, el("span", { class: "badge" }, P.SOURCE_LABEL[hit.source] || hit.source), [hit.restaurant, hit.brand, hit.data_year].filter(Boolean).join(" · "))),
+      el("span", { class: "emac" }, hit.macros ? `${P.macroLine(hit.macros)}${hit.per ? ` / ${hit.per}` : ""}` : ""));
+    wrap.append(row);
+    const pick = d.pick && d.pick.id === hit.id ? d.pick : null;
+    if (!pick) return wrap;
+    if (pick.loading) { wrap.append(el("div", { class: "muted", style: "padding:6px 0 10px" }, "Loading portions…")); return wrap; }
+    if (pick.error && !pick.food) { wrap.append(el("div", { class: "err" }, pick.error)); return wrap; }
+    const food = pick.food;
+    const scaled = P.dbScale(food, pick.amount, pick.unit);
+    const label = pick.unit === "g" ? `${P.round1(pick.amount)} g` : `${P.round2(pick.amount)} × ${pick.unit}`;
+    wrap.append(el("div", { style: "padding:4px 0 10px", id: "db-editor" },
+      el("div", { class: "seg", style: "flex-wrap:wrap" }, P.dbUnits(food).map((u) => btn(`chip${pick.unit === u ? " on" : ""}`, u === "g" ? "grams" : u, () => {
+        if (u === pick.unit) return;
+        pick.amount = u === "g" ? (scaled && scaled.grams ? P.round1(scaled.grams) : 100) : 1;
+        pick.unit = u;
+        renderDbList();
+      }, { "data-unit": u }))),
+      el("div", { class: "stepper" },
+        btn("step", "−", () => { pick.amount = P.dbStep(pick.amount, pick.unit, -1); renderDbList(); }, { "aria-label": "Less" }),
+        el("div", { class: "val", id: "db-amount" }, label),
+        btn("step", "+", () => { pick.amount = P.dbStep(pick.amount, pick.unit, 1); renderDbList(); }, { "aria-label": "More", id: "db-more" })),
+      el("div", { class: "macros-sum", id: "db-macros" }, scaled ? `${P.macroLine(scaled.macros)} · ${scaled.macros.kcal} kcal${scaled.grams ? ` · ${P.round1(scaled.grams)} g` : ""}` : ""),
+      pick.error ? el("div", { class: "err" }, pick.error) : null,
+      btn("big", `Add ${label}`, addDb, { id: "db-add" })));
+    return wrap;
+  }
+
+  // The Restaurant chip: a chain (or any restaurant), an item, an optional
+  // size word, and an estimate from MenuStat — or USDA's generic dish when no
+  // chain item matches — with its low–high range. Add saves it as a
+  // restaurant food and logs one.
+  function renderRestaurant() {
+    const a = state.add;
+    const r = a.rest || (a.rest = { restaurant: "", item: "", size: "" });
+    const box = el("div", { class: "card", style: "padding:4px 12px 12px" });
+    for (const [k, lab] of [["restaurant", "Restaurant, e.g. Chipotle"], ["item", "Item, e.g. chicken burrito"], ["size", "Size (optional), e.g. large"]]) {
+      const input = el("input", { type: "text", class: "search", placeholder: lab, "data-rest": k, autocomplete: "off", style: "margin-top:8px" });
+      input.value = r[k] || "";
+      input.addEventListener("input", () => { r[k] = input.value; });
+      box.append(input);
+    }
+    box.append(btn("big", r.loading ? "Estimating…" : "Estimate", runRestaurant, { id: "rest-go", disabled: !!r.loading }));
+    const out = [box];
+    if (r.error) out.push(el("div", { class: "err" }, r.error));
+    const res = r.result;
+    if (res) {
+      const est = res.estimate;
+      if (est) {
+        const from = est.expected_from;
+        const rows = [["Protein", "protein_g"], ["Carbs", "carbs_g"], ["Fat", "fat_g"]].map(([lab, k]) =>
+          el("tr", {}, el("td", {}, lab), el("td", { class: "n" }, `${Math.round(est.expected[k])} g`), el("td", { class: "n muted" }, P.rangeText(est.range[k]) ? `range ${P.rangeText(est.range[k])}` : "")));
+        const flags = est.flags || [];
+        out.push(el("div", { class: "card est", id: "rest-result" },
+          el("div", { style: "font-weight:600" }, from.restaurant ? `${from.restaurant} — ${from.name}` : from.name),
+          el("div", { class: "sub" }, el("span", { class: "badge" }, P.SOURCE_LABEL[from.source] || from.source), [from.data_year, from.match && `${from.match} match`].filter(Boolean).join(" · ")),
+          el("table", {}, rows, el("tr", {}, el("td", {}, "kcal"), el("td", { class: "n" }, String(est.expected.kcal)), el("td", { class: "n muted" }, P.rangeText(est.range.kcal) ? `range ${P.rangeText(est.range.kcal)}` : ""))),
+          flags.includes("independent_restaurant_estimate") ? el("div", { class: "muted", style: "font-size:12.5px" }, "No chain menu item matched, so this is USDA's generic dish.") : null,
+          flags.includes("low_confidence_match") ? el("div", { class: "err" }, "Weak match: check the name before you log it.") : null,
+          btn("big", "Add 1 item", () => {
+            const plan = P.restaurantPlan(res);
+            if (!plan) return;
+            if (logPlan(plan)) state.add.count += 1;
+            r.result = null;
+            renderAdd();
+          }, { id: "rest-add" })));
+      } else out.push(el("div", { class: "card", style: "padding:10px 12px" }, el("div", { class: "muted" }, res.note || "No estimate.")));
+      if (res.fatsecret && res.fatsecret.results && res.fatsecret.results.length) out.push(fatSecretBlock(res.fatsecret));
+    }
+    return out;
+  }
+  async function runRestaurant() {
+    const r = state.add.rest;
+    const restaurant = (r.restaurant || "").trim(), item = (r.item || "").trim(), size = (r.size || "").trim();
+    if (!restaurant || !item) { r.error = "Give a restaurant and an item."; return renderAddList(true); }
+    Object.assign(r, { loading: true, error: "", result: null });
+    renderAddList(true);
+    try { r.result = await callTool("estimate_food", { restaurant, item, ...(size ? { size } : {}) }); }
+    catch (e) { r.error = e.message; }
+    r.loading = false;
+    if (!(state.route.sheet && state.route.sheet.type === "add")) return;
+    // Typing in a field again meanwhile: draw the answer when it is left, so the keyboard stays up.
+    const typing = document.activeElement && document.activeElement.matches && document.activeElement.matches("[data-rest]");
+    if (typing) document.activeElement.addEventListener("blur", () => renderAddList(true), { once: true });
+    else renderAddList(true);
   }
 
   function libraryRow(i) {
@@ -876,6 +1379,7 @@
       state.goalEdit = null;
       for (const [d, day] of state.days) if (d >= t) day.goal = { ...parsed.goal, kcal: P.kcalOf(parsed.goal), effective_from: t };
       showToast("Goal saved", prev ? { kind: "goal", prev, date: t } : null);
+      invalidateTrends();
       for (const d of [...state.days.keys()]) if (d >= t) loadDay(d);
     } catch (e) {
       state.goalError = `Not saved: ${e.message} Tap Save to retry.`;
@@ -888,6 +1392,7 @@
     try {
       await callTool("set_goal", { protein_g: op.prev.protein_g, carbs_g: op.prev.carbs_g, fat_g: op.prev.fat_g, alcohol_g: op.prev.alcohol_g, effective_from: op.date });
       for (const d of [...state.days.keys()]) if (d >= op.date) loadDay(d);
+      invalidateTrends();
       showToast("Goal restored", null);
     } catch (e) {
       showToast(`Undo failed: ${e.message}`, null);
