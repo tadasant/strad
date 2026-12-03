@@ -182,6 +182,8 @@ interface Walk {
  * `tick` is the human's checkbox choice: `"all"` posts every offered box,
  * an array posts those, and `undefined` posts the form without the slug list
  * at all — what a page from before slug consent existed would post.
+ * `choose` is the "all, including ones added later" / "only these" radio,
+ * posted as `slug_scope`; absent posts what a page from before it would.
  */
 async function walk(
   g: Gateway,
@@ -189,6 +191,7 @@ async function walk(
     clientId: string;
     scope?: string;
     tick?: "all" | string[];
+    choose?: string;
   },
 ): Promise<Walk> {
   const { verifier, challenge } = pkce();
@@ -224,6 +227,7 @@ async function walk(
     for (const slug of opts.tick === "all" ? offered : opts.tick)
       form.append("slug", slug);
   }
+  if (opts.choose !== undefined) form.append("slug_scope", opts.choose);
   const approved = await fetch(`${g.base}/oauth/approve`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -532,6 +536,82 @@ describe("slug scopes", () => {
       clientId: CLAUDE,
       scope: "slug:alpha",
       tick: ["alpha", "gamma"],
+    });
+    const { json } = await exchange(g, CLAUDE, w);
+    expect(json.scope).toBe("slug:alpha");
+  });
+
+  it("offers 'all, including ones added later' on an `mcp` request, chosen by default", async () => {
+    const w = await walk(g, { clientId: CLAUDE });
+    expect(w.consent).toContain('name="slug_scope" value="all" checked');
+    expect(w.consent).toContain('name="slug_scope" value="only" />');
+    expect(w.consent).toContain("including ones added later");
+  });
+
+  it("does not offer it on a narrowed request", async () => {
+    const w = await walk(g, { clientId: CLAUDE, scope: "slug:alpha" });
+    expect(w.consent).not.toContain('name="slug_scope"');
+    expect(w.consent).not.toContain("added later");
+    expect(w.consent).toContain("Untick any it should not reach");
+  });
+
+  it("grants `mcp` when 'all' is chosen, whatever the boxes say", async () => {
+    const w = await walk(g, {
+      clientId: CLAUDE,
+      tick: ["beta"],
+      choose: "all",
+    });
+    const { json } = await exchange(g, CLAUDE, w);
+    expect(json.scope).toBe("mcp");
+    expect((await principalOf(g, json.access_token)).slugs).toBe(undefined);
+    expect(await mcp(g, json.access_token, "?servers=gamma")).toBe(200);
+  });
+
+  it("pins to the ticked boxes when 'only' is chosen", async () => {
+    const w = await walk(g, {
+      clientId: CLAUDE,
+      tick: ["beta"],
+      choose: "only",
+    });
+    const { json } = await exchange(g, CLAUDE, w);
+    expect(json.scope).toBe("slug:beta");
+  });
+
+  it("pins to today's list when 'only' is chosen with every box ticked", async () => {
+    const w = await walk(g, { clientId: CLAUDE, tick: "all", choose: "only" });
+    const { json } = await exchange(g, CLAUDE, w);
+    expect(json.scope).not.toBe("mcp");
+    expect(json.scope.split(" ").every((s) => s.startsWith("slug:"))).toBe(
+      true,
+    );
+    expect(json.scope).toContain("slug:gamma");
+    expect((await principalOf(g, json.access_token)).slugs).toContain("gamma");
+  });
+
+  it("treats 'only' with every box unticked as a denial", async () => {
+    const w = await walk(g, { clientId: CLAUDE, tick: [], choose: "only" });
+    expect(w.landed?.searchParams.get("error")).toBe("access_denied");
+  });
+
+  it("cannot be widened by a crafted 'all' on a narrowed request", async () => {
+    const w = await walk(g, {
+      clientId: CLAUDE,
+      scope: "slug:alpha slug:beta",
+      tick: ["alpha", "gamma"],
+      choose: "all",
+    });
+    const { json } = await exchange(g, CLAUDE, w);
+    expect(json.scope).toBe("slug:alpha");
+    expect(await mcp(g, json.access_token, "?servers=beta")).toBe(424);
+    expect(await mcp(g, json.access_token, "?servers=gamma")).toBe(424);
+  });
+
+  it("cannot turn a narrowed request into `mcp` by a crafted 'all' with every box ticked", async () => {
+    const w = await walk(g, {
+      clientId: CLAUDE,
+      scope: "slug:alpha",
+      tick: "all",
+      choose: "all",
     });
     const { json } = await exchange(g, CLAUDE, w);
     expect(json.scope).toBe("slug:alpha");

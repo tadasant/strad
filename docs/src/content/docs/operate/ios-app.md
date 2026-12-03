@@ -47,8 +47,10 @@ what claude.ai's connector does:
    real browser, so Google signs you in there. Google refuses to inside an
    embedded web view.
 3. strad checks your Workspace domain and shows its **consent screen**: the client
-   (_strad for iOS_, self-registered), your account, and one checkbox per server
-   the connection would reach. Untick any the phone should not reach. The screen
+   (_strad for iOS_, self-registered), your account, and the servers the
+   connection would reach. Leave **All servers its roles reach, including ones
+   added later** chosen to let the phone follow the roster, or pick **Only the
+   servers ticked below** and untick any the phone should not reach. The screen
    also says the code goes to an app on this device, because it does.
 4. The phone trades the code for a token and keeps the refresh token in its
    Keychain, on this device only.

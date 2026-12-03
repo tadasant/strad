@@ -63,6 +63,8 @@ export interface ConsentPageOptions {
   /**
    * The slugs the grant would reach, one checkbox each, all ticked. Unticking
    * narrows the grant to the rest. Absent renders the page without the list.
+   * Unless `narrowed`, the list sits under a choice between "all, including
+   * ones added later" (the default) and "only these".
    */
   slugs?: string[];
   /** True when the CLIENT asked for these slugs by `slug:` scope. */
@@ -74,6 +76,28 @@ export interface ConsentPageOptions {
   /** Where the decision is posted. */
   action: string;
 }
+
+/**
+ * With script, the two controls stay consistent: changing a box means "only
+ * these", and choosing "all" ticks every box again. Without it, the radio
+ * alone decides — the server ignores the boxes when `slug_scope=all`, and the
+ * CSS above dims the list to say so.
+ */
+const SCOPE_SCRIPT = `
+  <script>
+  (() => {
+    const set = document.querySelector(".consent-slugs");
+    if (!set) return;
+    const radio = (v) => set.querySelector('input[name="slug_scope"][value="' + v + '"]');
+    const boxes = () => set.querySelectorAll('input[name="slug"]');
+    set.addEventListener("change", (e) => {
+      const t = e.target;
+      if (t.name === "slug") radio("only").checked = true;
+      if (t.name === "slug_scope" && t.value === "all")
+        boxes().forEach((b) => (b.checked = true));
+    });
+  })();
+  </script>`;
 
 export function renderConsent(opts: ConsentPageOptions): string {
   const who = opts.clientName ? esc(opts.clientName) : "An MCP client";
@@ -104,6 +128,24 @@ export function renderConsent(opts: ConsentPageOptions): string {
     this device.
   </p>`
     : "";
+  const slugBoxes = (opts.slugs ?? [])
+    .map(
+      (slug) =>
+        `<label><input type="checkbox" name="slug" value="${esc(slug)}" checked /> <code>${esc(slug)}</code></label>`,
+    )
+    .join("\n    ");
+  // A NARROWED request gets the plain list: the client asked for these slugs
+  // and the form can only take some away. An `mcp` request gets the choice
+  // between following the ceiling ("all, including ones added later") and
+  // pinning to the boxes ticked below. Both post `slug_choice=1`, so the
+  // server can tell "no list rendered" from "every box unticked".
+  const scopeChoice = opts.narrowed
+    ? `
+    <p class="state-detail">Untick any it should not reach. The token is confined to the ones left ticked.</p>`
+    : `
+    <label class="consent-scope"><input type="radio" name="slug_scope" value="all" checked /> <span><strong>All servers its roles reach, including ones added later.</strong> The grant follows the roles as servers are added or removed.</span></label>
+    <label class="consent-scope"><input type="radio" name="slug_scope" value="only" /> <span><strong>Only the servers ticked below.</strong> Servers added later are not included.</span></label>
+    <p class="state-detail consent-today">Reached today:</p>`;
   const slugList = opts.slugs
     ? opts.slugs.length
       ? `
@@ -113,15 +155,11 @@ export function renderConsent(opts: ConsentPageOptions): string {
         ? `Servers ${whoInline} asked for`
         : `Servers this connection would reach`
     }</legend>
-    <input type="hidden" name="slug_choice" value="1" />
-    <p class="state-detail">Untick any it should not reach. The token is confined to the ones left ticked.</p>
-    ${opts.slugs
-      .map(
-        (slug) =>
-          `<label><input type="checkbox" name="slug" value="${esc(slug)}" checked /> <code>${esc(slug)}</code></label>`,
-      )
-      .join("\n    ")}
-  </fieldset>`
+    <input type="hidden" name="slug_choice" value="1" />${scopeChoice}
+    <div class="consent-slug-list">
+    ${slugBoxes}
+    </div>
+  </fieldset>${opts.narrowed ? "" : SCOPE_SCRIPT}`
       : `
   <p class="state-detail">This client's roles reach no servers, so the grant will reach none.</p>`
     : "";
@@ -170,9 +208,15 @@ export function renderConsent(opts: ConsentPageOptions): string {
 .consent-actions{display:flex;gap:.6rem;margin-top:.8rem}
 .consent-warning{max-width:30rem;color:var(--g1)}
 .consent-form{display:flex;flex-direction:column;align-items:center;width:100%}
-.consent-slugs{border:1px solid var(--g4,#ccc);padding:.6rem .9rem;display:flex;flex-direction:column;gap:.25rem;max-height:18rem;overflow:auto}
+.consent-slugs{border:1px solid var(--g4,#ccc);padding:.6rem .9rem;display:flex;flex-direction:column;gap:.25rem}
 .consent-slugs legend{color:var(--g3);font-size:.82rem;padding:0 .3rem}
 .consent-slugs label{font-size:.86rem;color:var(--g1)}
+.consent-scope{display:flex;gap:.45rem;align-items:flex-start}
+.consent-scope input{margin-top:.2rem}
+.consent-today{margin:.4rem 0 0}
+.consent-slug-list{display:flex;flex-direction:column;gap:.25rem;max-height:16rem;overflow:auto}
+.consent-scope~.consent-slug-list{padding-left:1.4rem}
+.consent-slugs:has(input[name=slug_scope][value=all]:checked) .consent-slug-list{opacity:.55}
 </style>`;
 
   return layout({

@@ -731,8 +731,20 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       // The choice counts only when the form carried the list (`slug_choice`):
       // an unticked checkbox posts nothing, so without the marker "every box
       // unticked" and "no list was rendered" would be the same request.
+      //
+      // `slug_scope=all` is the screen's explicit "all, including ones added
+      // later" and grants `mcp` whatever the boxes say — but ONLY for an `mcp`
+      // request (`approval.slugs` undefined, sealed). On a narrowed request the
+      // screen never offers it, and a crafted post falls through to the
+      // intersection below, so it can still only narrow.
       let slugs = approval.slugs;
-      if (Array.isArray(approval.offered) && body.slug_choice === "1") {
+      const followCeiling =
+        approval.slugs === undefined && body.slug_scope === "all";
+      if (
+        Array.isArray(approval.offered) &&
+        body.slug_choice === "1" &&
+        !followCeiling
+      ) {
         const ticked = new Set(formList(body.slug));
         const chosen = approval.offered.filter((s) => ticked.has(s));
         if (approval.offered.length > 0 && chosen.length === 0) {
@@ -749,8 +761,13 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
           );
           return;
         }
+        // A form without `slug_scope` (a page rendered before the choice
+        // existed) keeps the old rule: every box ticked is `mcp`. An explicit
+        // `only` pins to the boxes, even when that is all of them — the screen
+        // told the human servers added later are not included.
         slugs =
           approval.slugs === undefined &&
+          body.slug_scope !== "only" &&
           chosen.length === approval.offered.length
             ? undefined
             : chosen;

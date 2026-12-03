@@ -487,11 +487,18 @@ been verified yet. See [Known limitations](/limitations/) for what this costs.
    the account, the endpoint and the roles the grant will carry, lists the slugs
    it would reach as checkboxes, and is where the human approves or denies. The
    list is what the client asked for by `slug:` scope, or — for `mcp` — every
-   slug its ceiling reaches today, all ticked. Unticking any narrows the grant to
-   the rest; unticking all of them is a denial. Leaving every box ticked on an
-   `mcp` request grants `mcp`, which keeps following the ceiling as the roster
-   changes. The posted boxes are intersected with the sealed list the page
-   offered, so the form can only untick. A client listed in
+   slug its ceiling reaches today, all ticked. On an `mcp` request the list sits
+   under a choice: **all servers its roles reach, including ones added later**
+   (the default), which grants `mcp` and keeps following the ceiling as the
+   roster changes, or **only the servers ticked below**, which pins the grant to
+   those slugs even when every box stays ticked. A request the client narrowed
+   with `slug:` scopes gets no such choice — only the list it asked for.
+   Unticking any box narrows the grant to the rest; unticking all of them is a
+   denial. The posted boxes are intersected with the sealed list the page
+   offered, so the form can only untick, and "all" counts only when the sealed
+   request was `mcp` — posted against a narrowed request, it is ignored. A
+   page posted without the choice (one rendered before it existed) keeps the
+   older rule: every box ticked on an `mcp` request grants `mcp`. A client listed in
    `auth.mcpOAuth.clients` with a `name` is also shown under the operator's
    name. It also says who vouches for the name: "published by
    `claude.ai`" for a metadata-document client, "self-registered" for a
