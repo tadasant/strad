@@ -3757,10 +3757,15 @@ point of the feature. A `supplementary-image`'s `env:`, and everything under
 does nothing until the next deploy. Both are supported and the render says which
 it is in the warning, but "no PR" and "no deploy" are not the same promise, and
 only the first holds for every case. The baked half is also thinner in what it
-reports: `unconfigured` is a state STRAD'S OWN process derives from a resolution
-it performs, so a slug whose only waived name is a `supplementary-image` `env:`
-variable ships without that variable and reads as whatever its own server says
-about itself.
+reports. Core resolves none of a `supplementary-image`'s `env:`, so it derives
+`unconfigured` there after the fact: an operation that fails with a 404 (the
+bundle mounted nothing) while a waived `env:` name is absent from the store, or
+holds filler, is `unconfigured`; one whose waived names are all held is the fault
+it looks like (tadasant/strad#573). Asked at the failure and not before, because a
+waiver is also how a mount declares an optional credential. That needs a store to
+ask: under `provider: env` the variable never reaches core's environment, so a
+404 there still pages. And a mount that exists without the variable reads as
+whatever its own server says about itself.
 
 **Undo.** Add a `since` timestamp to the tool-surface monitor's per-slug state and
 export it as a gauge, then alert on it. Or reinstate the hard failure by deleting

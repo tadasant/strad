@@ -1,6 +1,7 @@
 import type { RuntimeConfig } from "../config/runtime.ts";
 import { soleRefName, type StradConfig } from "../config/schema.ts";
 import {
+  refsIn,
   resolveMapAsync,
   resolveOptionsAsync,
   resolveRefsAsync,
@@ -14,7 +15,7 @@ import {
 import { NamespaceView } from "../secrets/provider/view.ts";
 import { waiversBySlug } from "../deploy/unseeded.ts";
 import { BuiltinServerAdapter, loadBuiltin } from "./adapters/builtin.ts";
-import { HttpServerAdapter } from "./adapters/http.ts";
+import { HttpServerAdapter, listFailureDetail } from "./adapters/http.ts";
 import {
   AccessTokenMinter,
   bearerIn,
@@ -22,7 +23,12 @@ import {
   withBearer,
 } from "./adapters/oauth-refresh.ts";
 import type { ServerAdapter } from "./adapters/types.ts";
-import { awaitingConsent, resolvingFor } from "./unconfigured.ts";
+import {
+  awaitingConsent,
+  awaitingSeed,
+  resolvingFor,
+  waivingFiller,
+} from "./unconfigured.ts";
 import { presenceFrom } from "../connectors/index.ts";
 import { componentToken } from "../auth/internal-token.ts";
 
@@ -181,11 +187,20 @@ export class Registry {
     for (const [slug, source] of opts.runtime?.()?.sources() ?? []) {
       if (source === "store") runtimeAuthored.add(slug);
     }
-    /** This slug's secret provider, narrowed when the roster authored it. */
+    /**
+     * This slug's secret provider, narrowed when the roster authored it.
+     *
+     * A name the slug WAIVED that holds evident filler reads as absent, so a
+     * placeholder seeded to get a deploy green is the deferral it is rather
+     * than a `Bearer placeholder` sent upstream. See `waivingFiller`.
+     */
     const providerFor = (slug: string) =>
-      runtimeAuthored.has(slug)
-        ? secrets.forServerIsolated(slug)
-        : secrets.forServer(slug);
+      waivingFiller(
+        runtimeAuthored.has(slug)
+          ? secrets.forServerIsolated(slug)
+          : secrets.forServer(slug),
+        waived.get(slug) ?? EMPTY,
+      );
 
     const resolver = opts.resolver;
     const paramCache = resolver
@@ -429,6 +444,41 @@ export class Registry {
         }
       }
 
+      // A `bundle:` SLUG WHOSE WAIVED `env:` CREDENTIAL NOBODY SEEDED IS
+      // UNCONFIGURED, NOT BROKEN (tadasant/strad#573).
+      //
+      // The render dropped the variable, so the bundle mounts nothing and core
+      // sees a 404. Asked only once an operation has failed with that 404, and
+      // only where there is a store: under the `env` provider a bundle's `env:`
+      // is baked onto the bundle and never reaches core's `process.env`, so
+      // core asking its own environment would call every such name absent and
+      // silence every real 404 these slugs ever had. See `awaitingSeed`.
+      const seedable = adapters.get(server.slug);
+      const envWaived =
+        server.kind === "supplementary-image" &&
+        config.gateway.secrets.provider !== "env"
+          ? waivedEnvNames(server.env, waived.get(server.slug) ?? EMPTY)
+          : [];
+      if (seedable && envWaived.length > 0) {
+        const slug = server.slug;
+        adapters.set(
+          slug,
+          awaitingSeed(
+            seedable,
+            async () => {
+              const provider = providerFor(slug);
+              const held = await Promise.all(
+                envWaived.map(
+                  async (name) => (await provider.get(name)) !== null,
+                ),
+              );
+              return envWaived.filter((_, i) => !held[i]);
+            },
+            (err) => listFailureDetail(err).status === 404,
+          ),
+        );
+      }
+
       // AN `oauth:` SLUG NOBODY HAS CONNECTED IS UNCONFIGURED, NOT BROKEN.
       //
       // Only where there is a store to ask, and asked from its METADATA: the
@@ -461,6 +511,24 @@ export class Registry {
 
     return new Registry(adapters, slugs);
   }
+}
+
+/**
+ * The waived `${NAME}`s a supplementary image's `env:` references, sorted.
+ *
+ * The `env:` half only: a waived `headers:` name is resolved by core and
+ * already named by `resolvingFor`, and a `consoleEnv:` name lands on core and
+ * has no bearing on whether the bundle mounted the slug.
+ */
+function waivedEnvNames(
+  env: Readonly<Record<string, string>>,
+  waived: ReadonlySet<string>,
+): string[] {
+  const names = new Set<string>();
+  for (const value of Object.values(env)) {
+    for (const name of refsIn(value)) if (waived.has(name)) names.add(name);
+  }
+  return [...names].sort();
 }
 
 /**

@@ -1,4 +1,8 @@
-import { SecretNotFoundError } from "../secrets/provider/index.ts";
+import { presenceOf } from "../secrets/presence.ts";
+import {
+  SecretNotFoundError,
+  type SecretProvider,
+} from "../secrets/provider/index.ts";
 import type { ErrorKind, SelfClassifyingError } from "../telemetry/index.ts";
 import type {
   PollEventsParams,
@@ -155,21 +159,117 @@ export function awaitingConsent(
 ): ServerAdapter {
   // Asked on EVERY failure, transient ones included. A slice of the held
   // snapshot while it is fresh; one enumeration of the store when it is not.
-  const translate = async (err: unknown): Promise<never> => {
-    if (err instanceof ServerUnconfiguredError) throw err;
+  return translatingFailures(adapter, async (err) => {
     let present: boolean;
     try {
       present = await held();
     } catch {
-      throw err;
+      return err;
     }
-    if (present) throw err;
-    throw new ServerUnconfiguredError(adapter.slug, [variable], "unconnected");
+    if (present) return err;
+    return new ServerUnconfiguredError(adapter.slug, [variable], "unconnected");
+  });
+}
+
+/**
+ * A `bundle:` slug whose waived `env:` credential was never seeded is
+ * unconfigured, not broken.
+ *
+ * ## Why this is not `resolvingFor`
+ *
+ * A supplementary image's `env:` is resolved by the RENDER, not by core: a
+ * waived name the store does not hold is dropped from the spec (see
+ * `unseededRefs` in src/deploy/appspec.ts), and the bundle host, which keys a
+ * mount on its credential, then mounts nothing at the slug's path. Core resolves
+ * none of those names, so nothing on its side misses, and the only symptom is
+ * the bundle answering 404 — an `upstream_error` that pages (tadasant/strad#573).
+ *
+ * ## Why at the failure, and only on a 404
+ *
+ * NOT before the probe. A waiver is also how a mount declares an OPTIONAL
+ * credential (`nutrition-facts` answers locally without FatSecret's), and
+ * deciding "unconfigured" up front would take a working slug's tools away.
+ *
+ * And only a 404 (`isMissingMount`), because a 404 is the one answer a bundle
+ * gives for a path it holds no mount at. A bundle that is down, slow, or 500ing
+ * is down whatever the store holds, and must keep paging. So must a 404 from a
+ * slug whose waived names ARE held: that mount should exist and does not.
+ *
+ * ## It must never silence a real fault
+ *
+ * `missing` answers which of the slug's waived `env:` names the store does not
+ * hold (or holds only as evident filler). Any name answered is a deferral; none
+ * leaves the original error untouched, and so does a store that cannot be read,
+ * because "I could not check" is not evidence that nobody seeded.
+ */
+export function awaitingSeed(
+  adapter: ServerAdapter,
+  missing: () => Promise<string[]>,
+  isMissingMount: (err: unknown) => boolean,
+): ServerAdapter {
+  return translatingFailures(adapter, async (err) => {
+    if (!isMissingMount(err)) return err;
+    let names: string[];
+    try {
+      names = await missing();
+    } catch {
+      return err;
+    }
+    if (names.length === 0) return err;
+    return new ServerUnconfiguredError(adapter.slug, names);
+  });
+}
+
+/**
+ * A provider that reads a WAIVED name holding evident filler as absent.
+ *
+ * A placeholder seeded so that a deploy would go green (`GRANOLA_TOKEN`'s case,
+ * from before `mayBeUnseeded:` existed) is the same deferral as an unseeded
+ * name, and sending it upstream as `Bearer placeholder` earns a 401 that pages
+ * exactly like a revoked token. Reading it as `null` routes it through the
+ * ordinary miss — `resolvingFor` names it, `awaitingSeed` counts it.
+ *
+ * Narrow on both axes, on purpose. Only names this slug WAIVED: a filler value
+ * under a name nobody deferred is a mistake somebody should hear about. And only
+ * filler in `presence.ts`'s vocabulary, which is restricted to shapes no
+ * credential issuer emits — the one shared definition of "this is not a
+ * credential" the console's presence badges already use. A real token that has
+ * been revoked or has expired is not filler, is sent, and still pages.
+ */
+export function waivingFiller(
+  provider: SecretProvider,
+  waived: ReadonlySet<string>,
+): SecretProvider {
+  if (waived.size === 0) return provider;
+  return {
+    name: provider.name,
+    get: async (name) => {
+      const value = await provider.get(name);
+      if (value === null || !waived.has(name)) return value;
+      return presenceOf(value).presence === "present" ? value : null;
+    },
+    invalidate: (name) => provider.invalidate(name),
+  };
+}
+
+/**
+ * Rebuild `adapter` with every failing operation passed through `translate`.
+ *
+ * The one place an adapter is re-wrapped, so `awaitingConsent` and
+ * `awaitingSeed` cannot disagree about which methods survive the wrapper.
+ */
+function translatingFailures(
+  adapter: ServerAdapter,
+  translate: (err: unknown) => Promise<unknown>,
+): ServerAdapter {
+  const rethrow = async (err: unknown): Promise<never> => {
+    if (err instanceof ServerUnconfiguredError) throw err;
+    throw await translate(err);
   };
   const guarded = <A extends unknown[], R>(
     op: (...args: A) => Promise<R>,
   ): ((...args: A) => Promise<R>) => {
-    return (...args) => op(...args).catch(translate);
+    return (...args) => op(...args).catch(rethrow);
   };
 
   const wrapped: ServerAdapter = {
