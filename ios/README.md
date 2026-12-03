@@ -225,9 +225,7 @@ with what the person said and what is on the screen. Logic in
   the person's words only, and the screen is Zimmer's structured `screen_context`
   (`ScreenContextBlock.json`: `source_app`, `screen_id`, `screen_title`,
   `deep_link`, `contents` as the fields in order, and no `contents` on a screen
-  with a `.secret` field). `delivery` is the one switch; `.contextArgument` (the
-  delimited text block in the older `context` string) and `.inPrompt` are kept for
-  a Zimmer without `screen_context`. A per-message `idempotency_key` makes a retry
+  with a `.secret` field). A per-message `idempotency_key` makes a retry
   return the first session. `QuickRouterOutcome` reads the session id and URL from
   Zimmer's answer; the grant cannot call `get_session`, so the sheet links out.
   Zimmer allows 10 calls a minute per grant, and an eleventh is a tool error shown

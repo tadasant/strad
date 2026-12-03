@@ -21,7 +21,7 @@ final class OAuthFlowTests: XCTestCase {
         XCTAssertThrowsError(try OAuthFlow.clientID(fromRegistration: json(400, #"{"error":"invalid_request","error_description":"nope"}"#), client: .strad)) { error in
             XCTAssertEqual(error as? StradError, .http(status: 400, message: "nope"))
         }
-        XCTAssertThrowsError(try OAuthFlow.clientID(fromRegistration: json(400, #"{"error":"invalid_redirect_uri","error_description":"custom schemes"}"#), client: .zimmer())) { error in
+        XCTAssertThrowsError(try OAuthFlow.clientID(fromRegistration: json(400, #"{"error":"invalid_redirect_uri","error_description":"custom schemes"}"#), client: .strad)) { error in
             XCTAssertTrue("\(error)".contains("custom schemes"))
         }
     }

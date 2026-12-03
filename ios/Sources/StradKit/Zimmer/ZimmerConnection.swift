@@ -6,9 +6,8 @@ import Foundation
 /// Zimmer is a second server the app signs in to, beside strad, with its own `AuthSession`
 /// and its own Keychain item. Nothing about it is fixed in source: its address is a setting,
 /// its endpoints are discovered (`OAuthDiscovery`), and its client is the one Zimmer builds
-/// in for it, `strad-ios`, which is never registered. `AuthSession` can still register a
-/// client (strad's own sign-in does), so a Zimmer without the built-in client fails at
-/// registration with `redirectRefusedMessage` rather than silently.
+/// in for it, `strad-ios`, which is never registered: the Zimmer client always carries a
+/// client id. A Zimmer without the built-in client stops at its own authorize page.
 public enum ZimmerConnection {
     /// Not strad's `/oauth/callback`: a callback for one sign-in can never finish the other
     /// (`OAuthFlow.code(fromCallback:)` checks the path). The scheme is the app's one
@@ -26,14 +25,15 @@ public enum ZimmerConnection {
     /// client.
     public static let builtInClientID = "strad-ios"
 
-    public static func client(fixedClientID: String? = builtInClientID) -> OAuthClient {
+    /// `clientID` is a build's override (`ZIMMER_OAUTH_CLIENT_ID`); empty is the built-in id.
+    public static func client(clientID: String = builtInClientID) -> OAuthClient {
         OAuthClient(
             name: "strad for iOS (Zimmer button)",
             redirectURI: redirectURI,
             // Zimmer ignores a requested scope (RFC 6749 §3.3) and the person picks the level
             // on its consent screen; `mcp` is what its discovery documents advertise.
             scope: "mcp",
-            fixedClientID: fixedClientID.flatMap { $0.isEmpty ? nil : $0 },
+            fixedClientID: clientID.isEmpty ? builtInClientID : clientID,
             noRegistrationMessage: "This Zimmer has no client for the strad app. It needs Zimmer's built-in strad-ios client.",
             redirectRefusedMessage: "Zimmer refused the app's callback, \(redirectURI). The strad app signs in as Zimmer's built-in strad-ios client, which this Zimmer does not have yet."
         )
@@ -53,7 +53,7 @@ public enum ZimmerConnection {
 }
 
 extension OAuthClient {
-    public static func zimmer(fixedClientID: String? = ZimmerConnection.builtInClientID) -> OAuthClient {
-        ZimmerConnection.client(fixedClientID: fixedClientID)
+    public static func zimmer(clientID: String = ZimmerConnection.builtInClientID) -> OAuthClient {
+        ZimmerConnection.client(clientID: clientID)
     }
 }

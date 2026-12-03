@@ -19,7 +19,8 @@
   * `StradBuildEnvironment` — `production`, `staging` or `development`; a label, never a
     hostname. Empty or unrecognised reads as production.
   * `ZimmerDefaultBaseURL`, `ZimmerOAuthClientID` — the Zimmer button's server (empty;
-    Settings takes the address) and the client Zimmer builds in for this app (`strad-ios`). `NSSpeechRecognitionUsageDescription` and `NSMicrophoneUsageDescription` are
+    Settings takes the address) and the client Zimmer builds in for this app
+    (`strad-ios`). `NSSpeechRecognitionUsageDescription` and `NSMicrophoneUsageDescription` are
     the button's dictation, which runs on the device only (`SpeechDictation`).
   * `CFBundleURLTypes` — the `strad:` scheme, for the app's own links
     (`strad://app/<slug>`, `strad://console/…`, `strad://tile/<id>`). The sign-in callback,
