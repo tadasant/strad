@@ -3758,14 +3758,18 @@ does nothing until the next deploy. Both are supported and the render says which
 it is in the warning, but "no PR" and "no deploy" are not the same promise, and
 only the first holds for every case. The baked half is also thinner in what it
 reports. Core resolves none of a `supplementary-image`'s `env:`, so it derives
-`unconfigured` there after the fact: an operation that fails with a 404 (the
-bundle mounted nothing) while a waived `env:` name is absent from the store, or
-holds filler, is `unconfigured`; one whose waived names are all held is the fault
-it looks like (tadasant/strad#573). Asked at the failure and not before, because a
-waiver is also how a mount declares an optional credential. That needs a store to
-ask: under `provider: env` the variable never reaches core's environment, so a
-404 there still pages. And a mount that exists without the variable reads as
-whatever its own server says about itself.
+`unconfigured` there after the fact (tadasant/strad#573): an operation that fails
+with a 404 while the bundle itself reports, over `/_strad/presence`, that it does
+not hold the slug's own waived per-slug variable (`<SLUG>__NAME`, what a bundle
+host discovers a per-slug mount by) is `unconfigured`, and says seeding it needs a
+redeploy. A held variable, a bundle that cannot answer, or any other failure is
+the fault it looks like. Asked at the failure and not before, because a waiver is
+also how a mount declares an OPTIONAL credential, and only for per-slug keys for
+the same reason: a bare-named waived variable belongs to a mount that exists
+without it. The residue: a per-slug mount discovered by OTHER markers, whose
+waived per-slug variable is not one of them, would have a real 404 read as
+`unconfigured`. And a mount that exists without its variable reads as whatever
+its own server says about itself.
 
 **Undo.** Add a `since` timestamp to the tool-surface monitor's per-slug state and
 export it as a gauge, then alert on it. Or reinstate the hard failure by deleting

@@ -148,10 +148,16 @@ export async function probeBundles(
   return { probes };
 }
 
-async function probeBundle(
+/**
+ * Ask ONE bundle about the given keys. Exported for the registry, which asks a
+ * slug's bundle whether it holds that slug's own variable once a call has
+ * already failed (see `deferredOnFailure` in src/gateway/unconfigured.ts). The
+ * keys come from the config, never from a request, as above.
+ */
+export async function probeBundle(
   bundle: string,
   keys: string[],
-  opts: ProbeOptions,
+  opts: Pick<ProbeOptions, "env" | "fetchImpl" | "timeoutMs">,
 ): Promise<BundleProbeOutcome> {
   const base = opts.env[bundleUrlEnvName(bundle)];
   if (!base) return { kind: "unwired" };

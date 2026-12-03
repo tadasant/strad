@@ -1,8 +1,4 @@
-import { presenceOf } from "../secrets/presence.ts";
-import {
-  SecretNotFoundError,
-  type SecretProvider,
-} from "../secrets/provider/index.ts";
+import { SecretNotFoundError } from "../secrets/provider/index.ts";
 import type { ErrorKind, SelfClassifyingError } from "../telemetry/index.ts";
 import type {
   PollEventsParams,
@@ -10,6 +6,10 @@ import type {
   WebhookSubscribeParams,
   WebhookUnsubscribeParams,
 } from "./adapters/types.ts";
+
+/** Which deferral a {@link ServerUnconfiguredError} is. See its `reason`. */
+export type UnconfiguredReason =
+  "unseeded" | "unconnected" | "unmounted" | "placeholder";
 
 /**
  * A slug that is waiting for a credential nobody has seeded yet.
@@ -42,41 +42,58 @@ export class ServerUnconfiguredError
 {
   readonly slug: string;
   /**
-   * The `${NAME}`s this slug declared and the store does not hold.
+   * The `${NAME}`s this slug declared and has no usable value for.
    *
-   * In practice ONE, and that is worth knowing rather than inferring: resolution
-   * runs the names concurrently through `Promise.all`, so the first rejection
-   * wins and the others are never reported. A plural field because a caller
-   * should not have to care, and because reporting one at a time is a property
-   * of how resolution happens rather than of what is missing — a slug short of
-   * two credentials will name the second one on the next probe.
+   * Through `resolvingFor`, in practice ONE: resolution runs the names
+   * concurrently through `Promise.all`, so the first rejection wins and the
+   * others are never reported — a slug short of two credentials names the
+   * second on the next probe. `deferredOnFailure` reports every name it found.
+   * A plural field because a caller should not have to care which it was.
    */
   readonly names: string[];
   /**
-   * Which deferral this is. `unseeded` is a `mayBeUnseeded` name nobody has
-   * seeded; `unconnected` is an `oauth:` slug whose refresh token nobody has
-   * minted, because nobody has clicked Connect. Same state to every consumer —
-   * the only difference is the sentence, which sends a human to the right place.
+   * Which deferral this is. Same state to every consumer — the only difference
+   * is the sentence, which sends a human to the right place.
+   *
+   *   unseeded    — a `mayBeUnseeded` name nobody has seeded, missed by core's
+   *                 own resolution.
+   *   unconnected — an `oauth:` slug whose refresh token nobody has minted,
+   *                 because nobody has clicked Connect.
+   *   unmounted   — a `bundle:` slug whose waived per-slug `env:` variable the
+   *                 bundle was deployed without, so it mounted nothing there.
+   *                 Seeding it takes a REDEPLOY: the value is baked.
+   *   placeholder — a waived name that holds filler, not a credential, which
+   *                 its upstream refused.
    */
-  readonly reason: "unseeded" | "unconnected";
+  readonly reason: UnconfiguredReason;
 
   constructor(
     slug: string,
     names: string[],
-    reason: "unseeded" | "unconnected" = "unseeded",
+    reason: UnconfiguredReason = "unseeded",
   ) {
     const list = [...new Set(names)].sort();
+    const are = `${list.join(", ")} ${list.length === 1 ? "is" : "are"}`;
     super(
       reason === "unconnected"
         ? `server "${slug}" is not connected yet: the store holds no ` +
             `${list.join(", ")} for its oauth: connector. Complete Connect for ` +
             `it in the console; until then it stays inactive, and there is ` +
             `nothing to restart.`
-        : `server "${slug}" is not configured yet: ` +
-            `${list.join(", ")} ${list.length === 1 ? "is" : "are"} declared ` +
-            `mayBeUnseeded and no value has been seeded. The server deploys and ` +
-            `stays inactive until one is; nothing is broken and there is nothing ` +
-            `to restart.`,
+        : reason === "unmounted"
+          ? `server "${slug}" is not configured yet: ${are} declared ` +
+            `mayBeUnseeded, and the bundle holding this slug was deployed ` +
+            `without it, so it mounted nothing here. Seed the value and ` +
+            `redeploy — it is baked onto the bundle at render. Nothing is broken.`
+          : reason === "placeholder"
+            ? `server "${slug}" is not configured yet: ${are} declared ` +
+              `mayBeUnseeded and ${list.length === 1 ? "holds" : "hold"} ` +
+              `placeholder text rather than a credential, which its upstream ` +
+              `refused. Seed the real value; nothing else is broken.`
+            : `server "${slug}" is not configured yet: ${are} declared ` +
+              `mayBeUnseeded and no value has been seeded. The server deploys and ` +
+              `stays inactive until one is; nothing is broken and there is nothing ` +
+              `to restart.`,
     );
     this.name = "ServerUnconfiguredError";
     this.slug = slug;
@@ -172,91 +189,62 @@ export function awaitingConsent(
 }
 
 /**
- * A `bundle:` slug whose waived `env:` credential was never seeded is
- * unconfigured, not broken.
+ * A deferral strad can only see once an operation has failed.
  *
- * ## Why this is not `resolvingFor`
+ * Two of them, both from tadasant/strad#573, and both shaped like an ordinary
+ * upstream fault — which pages:
  *
- * A supplementary image's `env:` is resolved by the RENDER, not by core: a
- * waived name the store does not hold is dropped from the spec (see
- * `unseededRefs` in src/deploy/appspec.ts), and the bundle host, which keys a
- * mount on its credential, then mounts nothing at the slug's path. Core resolves
- * none of those names, so nothing on its side misses, and the only symptom is
- * the bundle answering 404 — an `upstream_error` that pages (tadasant/strad#573).
+ *   - `unmounted`: a `bundle:` slug's waived per-slug `env:` variable was
+ *     dropped by the render (`unseededRefs` in src/deploy/appspec.ts), the
+ *     bundle host discovers that slug's mount BY that variable, so it mounted
+ *     nothing, and core sees a 404. Core resolves none of a bundle's `env:`, so
+ *     `resolvingFor` never had a miss to name.
+ *   - `placeholder`: a waived name holds filler (`placeholder`, `change-me`),
+ *     strad sends it, and the upstream answers 401.
  *
- * ## Why at the failure, and only on a 404
+ * ## Why at the failure, and never before
  *
- * NOT before the probe. A waiver is also how a mount declares an OPTIONAL
- * credential (`nutrition-facts` answers locally without FatSecret's), and
- * deciding "unconfigured" up front would take a working slug's tools away.
- *
- * And only a 404 (`isMissingMount`), because a 404 is the one answer a bundle
- * gives for a path it holds no mount at. A bundle that is down, slow, or 500ing
- * is down whatever the store holds, and must keep paging. So must a 404 from a
- * slug whose waived names ARE held: that mount should exist and does not.
+ * Deciding up front would judge slugs that work. A waiver is also how a mount
+ * declares an OPTIONAL credential, and "filler" is a vocabulary for
+ * credentials that a waived URL or option value can match by accident. Asked
+ * only once an operation has failed, a slug that works costs nothing and is
+ * never reclassified.
  *
  * ## It must never silence a real fault
  *
- * `missing` answers which of the slug's waived `env:` names the store does not
- * hold (or holds only as evident filler). Any name answered is a deferral; none
- * leaves the original error untouched, and so does a store that cannot be read,
- * because "I could not check" is not evidence that nobody seeded.
+ * `when` is the narrow failure shape the deferral produces (a 404; a 401/403),
+ * and `deferred` answers which of the slug's waived names are actually missing
+ * — from the ground truth for each: the running bundle's own report of what it
+ * holds, or the value core would send. An empty answer leaves the original
+ * error untouched, and so does an answer that could not be had, because "I
+ * could not check" is not evidence that nothing was seeded.
  */
-export function awaitingSeed(
+export function deferredOnFailure(
   adapter: ServerAdapter,
-  missing: () => Promise<string[]>,
-  isMissingMount: (err: unknown) => boolean,
+  opts: {
+    when: (err: unknown) => boolean;
+    deferred: () => Promise<string[]>;
+    reason: "unmounted" | "placeholder";
+  },
 ): ServerAdapter {
   return translatingFailures(adapter, async (err) => {
-    if (!isMissingMount(err)) return err;
+    if (!opts.when(err)) return err;
     let names: string[];
     try {
-      names = await missing();
+      names = await opts.deferred();
     } catch {
       return err;
     }
     if (names.length === 0) return err;
-    return new ServerUnconfiguredError(adapter.slug, names);
+    return new ServerUnconfiguredError(adapter.slug, names, opts.reason);
   });
-}
-
-/**
- * A provider that reads a WAIVED name holding evident filler as absent.
- *
- * A placeholder seeded so that a deploy would go green (`GRANOLA_TOKEN`'s case,
- * from before `mayBeUnseeded:` existed) is the same deferral as an unseeded
- * name, and sending it upstream as `Bearer placeholder` earns a 401 that pages
- * exactly like a revoked token. Reading it as `null` routes it through the
- * ordinary miss — `resolvingFor` names it, `awaitingSeed` counts it.
- *
- * Narrow on both axes, on purpose. Only names this slug WAIVED: a filler value
- * under a name nobody deferred is a mistake somebody should hear about. And only
- * filler in `presence.ts`'s vocabulary, which is restricted to shapes no
- * credential issuer emits — the one shared definition of "this is not a
- * credential" the console's presence badges already use. A real token that has
- * been revoked or has expired is not filler, is sent, and still pages.
- */
-export function waivingFiller(
-  provider: SecretProvider,
-  waived: ReadonlySet<string>,
-): SecretProvider {
-  if (waived.size === 0) return provider;
-  return {
-    name: provider.name,
-    get: async (name) => {
-      const value = await provider.get(name);
-      if (value === null || !waived.has(name)) return value;
-      return presenceOf(value).presence === "present" ? value : null;
-    },
-    invalidate: (name) => provider.invalidate(name),
-  };
 }
 
 /**
  * Rebuild `adapter` with every failing operation passed through `translate`.
  *
  * The one place an adapter is re-wrapped, so `awaitingConsent` and
- * `awaitingSeed` cannot disagree about which methods survive the wrapper.
+ * `deferredOnFailure` cannot disagree about which methods survive the wrapper.
  */
 function translatingFailures(
   adapter: ServerAdapter,

@@ -61,7 +61,9 @@ reference here waives that, for that name only:
 It is not a claim that the server works without the value — it is permission for
 the **deploy** to proceed without it. The slug comes up `unconfigured`, says so on
 `/healthz` and in the console, refuses a named `tools/list` with a message naming
-the credential, and starts serving on its own once a value is seeded.
+the credential, and starts serving once a value is seeded — on its own for a
+reference strad resolves, at the next deploy for a `supplementary-image`'s `env:`,
+which is baked.
 
 Three rules keep it from becoming the silence it replaces:
 

@@ -1081,11 +1081,12 @@ redeploy, while a
 `provider: env` — is baked onto a container strad does not run and needs the next
 deploy. The render says which it is in the warning, but "no PR" and "no deploy"
 are not the same promise. The baked half also reports less: core derives
-`unconfigured` for a `supplementary-image` `env:` waiver only when the slug fails
-with a 404 and the store does not hold the name, and only under
-`gcp-parameter-store`. A mount that exists without the variable reads as whatever
-its own server says about itself, and under `provider: env` an unmounted slug's
-404 is reported as the fault it would otherwise be. See `HACKS.md` #70.
+`unconfigured` for a `supplementary-image` `env:` waiver only after the fact, when
+the slug fails with a 404 and its bundle reports the slug's own per-slug waived
+variable absent. A bare-named waived variable is never counted, so a mount that
+needs one and has vanished reads as the fault it is; and a mount that exists
+without its variable reads as whatever its own server says about itself. See
+`HACKS.md` #70.
 
 ### 29. The console's secret badges prove presence, not that a credential works
 

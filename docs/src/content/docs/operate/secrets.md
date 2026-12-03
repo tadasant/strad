@@ -855,16 +855,18 @@ Not "down", and not "gone". It gets its own state everywhere state is reported �
 **for a reference strad's own process resolves**: a `url:`, a `headers:` map, a
 builtin's `options:`. A `supplementary-image`'s `env:` is a variable on a
 container strad does not run, so a waiver there means the component simply ships
-without it. Core decides that slug's state **when an operation on it fails with a
-404**: the 404 a bundle gives for a path it mounted nothing at, which is what a
-bundle host does with a mount keyed on a variable it was not given. If any waived
-`env:` name is then absent from the store (or holds evident filler), the slug is
-`unconfigured` in every row below; if every one is held, the 404 is the fault it
-looks like and pages. Asked only at the failure, because a waiver is also how a
-mount declares an OPTIONAL credential, and a mount that serves without it keeps
-serving. Only under `gcp-parameter-store`: under `provider: env` a bundle's
-`env:` never reaches core's environment, so core has nothing to ask and a 404
-stays a fault. When the mount does exist and reports itself `degraded` for the
+without it. Core resolves none of it, so it decides that slug's state **when an
+operation on it fails with a 404** — the answer a bundle gives for a path it
+mounted nothing at — by asking the bundle itself, over `/_strad/presence`, whether
+it holds the slug's own waived **per-slug** variable (`<SLUG>__NAME`, the shape a
+bundle host discovers a per-slug mount by). Reported `absent`: the slug is
+`unconfigured` in every row below, and its error says to seed the value **and
+redeploy**. Held, or a bundle that cannot say (down, or an image without the
+route): the 404 is the fault it looks like, and pages. A bare-named waived
+variable never counts, because it is an OPTIONAL credential on a mount that exists
+without it, and so does nothing else about the failure: a 500, a timeout, any
+other status pages as before. When the mount does exist and reports itself
+`degraded` for the
 missing variable, core reads it as one bit: the slug appears in `/healthz`'s
 `mountDegraded`, [`strad.mcp.mount_degraded`](/operate/telemetry/#stradmcpmount_degraded--does-the-bundle-say-a-mount-is-unwell)
 reads 1, and `strad.mount_state` logs it at **Info**. One bit cannot tell this
@@ -891,14 +893,16 @@ what the staging deploy gate asserts on, so counting a deliberate deferral there
 would red the deploy this feature exists to let through, one layer further down
 than the preflight that used to.
 
-**A placeholder under a waived name counts as unseeded.** A value in the shared
-filler vocabulary the console's `check value` state uses (`placeholder`,
-`change-me`, an empty string, an unexpanded `${...}` — shapes no credential
-issuer emits) reads as absent for a name its slug lists under `mayBeUnseeded:`,
-so a token seeded as filler to get a deploy green is `unconfigured` instead of a
-`Bearer placeholder` sent upstream and a 401 that pages. Only a WAIVED name: filler
-under a name nobody deferred is still sent, and its 401 still pages. A real token
-that has been revoked is not filler, and pages too.
+**A placeholder under a waived name, refused, is `unconfigured`.** When a
+`remote-http` or `local-tunnel` slug's upstream answers **401 or 403**, core looks
+at the value it sent for each name the slug lists under `mayBeUnseeded:`. If one
+is filler in the vocabulary the console's `check value` state uses (`placeholder`,
+`change-me`, an empty string, an unexpanded `${...}` — shapes no credential issuer
+emits), the refusal is a token seeded as filler to get a deploy green, and the slug
+is `unconfigured` rather than a fault. Decided only at the refusal, so a slug that
+works is never judged by a vocabulary meant for credentials. Only a WAIVED name:
+filler under a name nobody deferred still pages, and so does a real token that has
+been revoked or has expired, because it is not filler.
 
 Nothing ever sends the literal `${APIFY_TOKEN}` upstream. Resolution throws before
 a request is built, which is the whole reason the slug has a state at all. For the

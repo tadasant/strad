@@ -25,10 +25,12 @@ import {
 import type { ServerAdapter } from "./adapters/types.ts";
 import {
   awaitingConsent,
-  awaitingSeed,
+  deferredOnFailure,
   resolvingFor,
-  waivingFiller,
 } from "./unconfigured.ts";
+import { probeBundle } from "./bundle-presence.ts";
+import { presenceOf } from "../secrets/presence.ts";
+import { slugEnvPrefix, SLUG_ENV_SEPARATOR } from "../secrets/env-prefix.ts";
 import { presenceFrom } from "../connectors/index.ts";
 import { componentToken } from "../auth/internal-token.ts";
 
@@ -187,20 +189,11 @@ export class Registry {
     for (const [slug, source] of opts.runtime?.()?.sources() ?? []) {
       if (source === "store") runtimeAuthored.add(slug);
     }
-    /**
-     * This slug's secret provider, narrowed when the roster authored it.
-     *
-     * A name the slug WAIVED that holds evident filler reads as absent, so a
-     * placeholder seeded to get a deploy green is the deferral it is rather
-     * than a `Bearer placeholder` sent upstream. See `waivingFiller`.
-     */
+    /** This slug's secret provider, narrowed when the roster authored it. */
     const providerFor = (slug: string) =>
-      waivingFiller(
-        runtimeAuthored.has(slug)
-          ? secrets.forServerIsolated(slug)
-          : secrets.forServer(slug),
-        waived.get(slug) ?? EMPTY,
-      );
+      runtimeAuthored.has(slug)
+        ? secrets.forServerIsolated(slug)
+        : secrets.forServer(slug);
 
     const resolver = opts.resolver;
     const paramCache = resolver
@@ -444,39 +437,81 @@ export class Registry {
         }
       }
 
-      // A `bundle:` SLUG WHOSE WAIVED `env:` CREDENTIAL NOBODY SEEDED IS
-      // UNCONFIGURED, NOT BROKEN (tadasant/strad#573).
+      // A DEFERRAL THAT ONLY SHOWS AT THE FAILURE (tadasant/strad#573).
       //
-      // The render dropped the variable, so the bundle mounts nothing and core
-      // sees a 404. Asked only once an operation has failed with that 404, and
-      // only where there is a store: under the `env` provider a bundle's `env:`
-      // is baked onto the bundle and never reaches core's `process.env`, so
-      // core asking its own environment would call every such name absent and
-      // silence every real 404 these slugs ever had. See `awaitingSeed`.
-      const seedable = adapters.get(server.slug);
-      const envWaived =
-        server.kind === "supplementary-image" &&
-        config.gateway.secrets.provider !== "env"
-          ? waivedEnvNames(server.env, waived.get(server.slug) ?? EMPTY)
-          : [];
-      if (seedable && envWaived.length > 0) {
+      // Both are asked once an operation has already failed, in the narrow
+      // shape the deferral produces, and against the ground truth for it. A
+      // slug that works is never asked, and "could not tell" keeps the fault.
+      // See `deferredOnFailure`.
+      const built = adapters.get(server.slug);
+      const slugWaived = waived.get(server.slug) ?? EMPTY;
+      if (built && slugWaived.size > 0) {
         const slug = server.slug;
-        adapters.set(
-          slug,
-          awaitingSeed(
-            seedable,
-            async () => {
-              const provider = providerFor(slug);
-              const held = await Promise.all(
-                envWaived.map(
-                  async (name) => (await provider.get(name)) !== null,
-                ),
-              );
-              return envWaived.filter((_, i) => !held[i]);
-            },
-            (err) => listFailureDetail(err).status === 404,
-          ),
-        );
+        if (server.kind === "supplementary-image") {
+          // UNMOUNTED: the bundle was deployed without the slug's own waived
+          // `env:` variable, and it discovers this slug's mount BY that
+          // variable, so its path is a 404. Only per-slug (`<SLUG>__`) keys
+          // count: a bare-named waived credential is an OPTIONAL one on a
+          // mount that exists regardless (`nutrition-facts`), and its 404 is a
+          // real fault. And the bundle is asked, not the store: what the
+          // running container holds is what decided the mount.
+          const keyed = deferrableKeys(slug, server.env, slugWaived);
+          if (keyed.size > 0) {
+            const bundle = server.bundle;
+            adapters.set(
+              slug,
+              deferredOnFailure(built, {
+                reason: "unmounted",
+                when: (err) => listFailureDetail(err).status === 404,
+                deferred: async () => {
+                  const outcome = await probeBundle(bundle, [...keyed.keys()], {
+                    env,
+                  });
+                  if (outcome.kind !== "ok") return [];
+                  return [...keyed].flatMap(([key, names]) =>
+                    outcome.report.keys[key]?.presence === "absent"
+                      ? names
+                      : [],
+                  );
+                },
+              }),
+            );
+          }
+        } else if (
+          server.kind === "remote-http" ||
+          server.kind === "local-tunnel"
+        ) {
+          // PLACEHOLDER: a waived name holding filler, sent, and refused. The
+          // value core sent is the ground truth, read through the same
+          // provider; filler is `presence.ts`'s vocabulary, the one the
+          // console's `check value` state uses. A real token that was revoked
+          // is not filler, and its 401 still pages.
+          const names = [...slugWaived].sort();
+          adapters.set(
+            slug,
+            deferredOnFailure(built, {
+              reason: "placeholder",
+              when: (err) => {
+                const status = listFailureDetail(err).status;
+                return status === 401 || status === 403;
+              },
+              deferred: async () => {
+                const provider = providerFor(slug);
+                const values = await Promise.all(
+                  names.map((name) => provider.get(name)),
+                );
+                return names.filter((_, i) => {
+                  const value = values[i];
+                  return (
+                    value !== null &&
+                    value !== undefined &&
+                    presenceOf(value).presence !== "present"
+                  );
+                });
+              },
+            }),
+          );
+        }
       }
 
       // AN `oauth:` SLUG NOBODY HAS CONNECTED IS UNCONFIGURED, NOT BROKEN.
@@ -490,16 +525,16 @@ export class Registry {
       // fault it ever had. See `awaitingConsent` for why this is decided at
       // the failure.
       const connector = server.oauth;
-      const built = adapters.get(server.slug);
+      const consenting = adapters.get(server.slug);
       const listing = resolver?.list?.bind(resolver);
-      if (connector && built && listing) {
+      if (connector && consenting && listing) {
         const entry = { server, oauth: connector };
         const prefix = `/strad/${config.gateway.env}/mcp/${server.slug}/`;
         const namespaces = serverNamespaces(config.gateway.env, server.slug);
         adapters.set(
           server.slug,
           awaitingConsent(
-            built,
+            consenting,
             connector.refreshTokenVariable,
             async () =>
               presenceFrom(entry, namespaces, await listing(prefix))
@@ -514,21 +549,28 @@ export class Registry {
 }
 
 /**
- * The waived `${NAME}`s a supplementary image's `env:` references, sorted.
+ * `KEY -> the waived ${NAME}s it carries`, for this slug's PER-SLUG `env:` keys.
  *
- * The `env:` half only: a waived `headers:` name is resolved by core and
- * already named by `resolvingFor`, and a `consoleEnv:` name lands on core and
- * has no bearing on whether the bundle mounted the slug.
+ * Keys, not names, because the bundle reports what it holds by the variable it
+ * was baked under. Per-slug (`<SLUG>__…`) only, because those are what a bundle
+ * host discovers a per-slug mount by (`extraSlugs` in the bundle host's
+ * mounts.ts): its absence is why the path is a 404. A bare key belongs to a
+ * mount that exists without it.
  */
-function waivedEnvNames(
+function deferrableKeys(
+  slug: string,
   env: Readonly<Record<string, string>>,
   waived: ReadonlySet<string>,
-): string[] {
-  const names = new Set<string>();
-  for (const value of Object.values(env)) {
-    for (const name of refsIn(value)) if (waived.has(name)) names.add(name);
+): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const prefix = slugEnvPrefix(slug);
+  if (prefix === null) return out;
+  for (const [key, value] of Object.entries(env)) {
+    if (!key.startsWith(prefix + SLUG_ENV_SEPARATOR)) continue;
+    const names = refsIn(value).filter((name) => waived.has(name));
+    if (names.length > 0) out.set(key, names);
   }
-  return [...names].sort();
+  return out;
 }
 
 /**
