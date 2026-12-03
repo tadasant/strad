@@ -156,7 +156,7 @@ struct ZimmerComposer: View {
             Text(outcome.reused ? "Zimmer already had this one" : "Zimmer is on it")
                 .font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
             if let id = outcome.sessionID {
-                Text("Quick Router session #\(id)").foregroundStyle(Theme.muted).accessibilityIdentifier("zimmer-session")
+                Text("Quick Router session #\(String(id))").foregroundStyle(Theme.muted).accessibilityIdentifier("zimmer-session")
             }
             if let url = outcome.sessionURL {
                 Link(destination: url) {
