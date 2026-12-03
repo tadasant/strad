@@ -108,7 +108,7 @@ struct AppScreen: View {
             .text("View", "AppScreen (ios/App/Strad/Views/AppScreen.swift), hosting the MCP App that the strad server \(tile.slug ?? "?") ships (its ui:// page, in a sandboxed web view)"),
             .text("App slug", tile.slug ?? "?"),
             .text("Status", status),
-        ])
+        ], deepLink: tile.slug.map { StradLink.app(slug: $0).url.absoluteString })
     }
 
     /// One link at a time, and none while one is up: a page cannot stack browsers on the

@@ -35,13 +35,19 @@ final class ZimmerButtonUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["strad home screen"].waitForExistence(timeout: 5), "the sheet names the screen it was opened on")
         let prompt = app.textViews["zimmer-prompt"]
         XCTAssertTrue(prompt.waitForExistence(timeout: 5))
-        prompt.tap()
+        // The sheet is still settling when it first appears, and a tap then can land before
+        // the field takes focus. Tap until the keyboard is up, then type.
+        for _ in 0..<3 where !app.keyboards.firstMatch.exists {
+            prompt.tap()
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "the prompt took focus")
         prompt.typeText("Make the tiles two per row on a phone")
         let done = app.buttons["zimmer-keyboard-done"]
         if done.waitForExistence(timeout: 3) { done.tap() }
         let preview = app.staticTexts["zimmer-preview"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
-        XCTAssertTrue(preview.label.contains("screen_id: home"))
+        XCTAssertTrue(preview.label.contains(#""screen_id" : "home""#), preview.label)
         XCTAssertTrue(preview.label.contains("Trip board") || preview.label.contains("trip-board"))
         photograph("zimmer-sheet-home")
 
@@ -66,7 +72,8 @@ final class ZimmerButtonUITests: XCTestCase {
         button.tap()
         let preview = app.staticTexts["zimmer-preview"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
-        XCTAssertTrue(preview.label.contains("screen_id: app:trip-board"), preview.label)
+        XCTAssertTrue(preview.label.contains(#""screen_id" : "app:trip-board""#), preview.label)
+        XCTAssertTrue(preview.label.contains("strad://app/trip-board"), "the app's deep link: \(preview.label)")
         XCTAssertTrue(preview.label.contains("Coast trail loop"), "the page's own text is read: \(preview.label)")
         photograph("zimmer-sheet-app")
         app.buttons["zimmer-close"].tap()

@@ -43,7 +43,7 @@ final class ZimmerModel: ObservableObject {
         self.auth = AuthSession(
             store: isFixture ? InMemoryTokenStore() : KeychainTokenStore(account: "zimmer.sign-in"),
             transport: transport,
-            client: .zimmer(fixedClientID: AppConfiguration.zimmerClientID),
+            client: .zimmer(clientID: AppConfiguration.zimmerClientID ?? ZimmerConnection.builtInClientID),
             locate: OAuthDiscovery.discover
         )
         self.showButton = isFixture ? true : (defaults.object(forKey: Keys.showButton) as? Bool ?? true)
@@ -79,7 +79,7 @@ final class ZimmerModel: ObservableObject {
         connected = await auth.isSignedIn(to: baseURL)
     }
 
-    /// Discover Zimmer's authorization server, register, run the sheet, keep the tokens.
+    /// Discover Zimmer's authorization server, run the sheet as `strad-ios`, keep the tokens.
     func connect() async {
         guard let baseURL else { connectError = "Set Zimmer's address first."; return }
         if isFixture { connected = true; return }

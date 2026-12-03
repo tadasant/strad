@@ -221,19 +221,24 @@ with what the person said and what is on the screen. Logic in
   `ScreenContext.sanitized()` runs every other string through `SecretRedactor`
   and caps each field at 2,000 characters and the whole at 6,000. The preview in
   the sheet is built from the same sanitized value as the call.
-- **The call.** `QuickRouterCall` builds the `tools/call` arguments; its
-  `delivery` is the ONE switch for how the context travels: today the delimited
-  block as `quick_router`'s `context` string, which Zimmer marks as data and keeps
-  out of the person's recorded words; `.inPrompt` appends it to the prompt for a
-  prompt-only `quick_router`; `.structured(argument:)` sends the JSON form once
-  `quick_router` takes one. A per-message `idempotency_key` makes a retry return the first session.
-  `QuickRouterOutcome` reads the session id and URL from Zimmer's markdown answer.
+- **The call.** `QuickRouterCall` builds the `tools/call` arguments: `prompt` is
+  the person's words only, and the screen is Zimmer's structured `screen_context`
+  (`ScreenContextBlock.json`: `source_app`, `screen_id`, `screen_title`,
+  `deep_link`, `contents` as the fields in order, and no `contents` on a screen
+  with a `.secret` field). A per-message `idempotency_key` makes a retry
+  return the first session. `QuickRouterOutcome` reads the session id and URL from
+  Zimmer's answer; the grant cannot call `get_session`, so the sheet links out.
+  Zimmer allows 10 calls a minute per grant, and an eleventh is a tool error shown
+  as is.
 - **Connecting.** A second `AuthSession` with `OAuthClient.zimmer` and
   `OAuthDiscovery.discover` (RFC 9728, then RFC 8414; every endpoint https, the
-  issuer checked, S256 required), its own Keychain item (`zimmer.sign-in`), and
-  the redirect `com.tadasant.strad:/zimmer/oauth/callback`, which strad's
-  sign-in refuses by path and vice versa. `ZIMMER_OAUTH_CLIENT_ID` (empty) skips
-  registration for a client Zimmer builds in. `/mcp?tool_groups=sessions`.
+  issuer compared exactly, S256 required), its own Keychain item (`zimmer.sign-in`),
+  the client `strad-ios` (`ZIMMER_OAUTH_CLIENT_ID`, the client Zimmer builds in;
+  the app never registers with Zimmer, which refuses a custom scheme from a
+  registered client) and the redirect `com.tadasant.strad:/zimmer/oauth/callback`,
+  which strad's sign-in refuses by path and vice versa. The grant is
+  quick-router-only. Refresh tokens rotate on every use and the new one is kept.
+  `/mcp?tool_groups=sessions`.
 - **Dictation.** `SpeechDictation`: `SFSpeechRecognizer` with
   `requiresOnDeviceRecognition`, off where no on-device model exists. Its audio
   tap and result handler are built in nonisolated functions, because Swift 6

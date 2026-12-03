@@ -72,6 +72,13 @@ public enum JSONValue: Hashable, Sendable, Codable {
         parse(Data(string.utf8))
     }
 
+    /// Indented JSON, keys sorted: what a person is shown.
+    public var prettyString: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]
+        return (try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
+    }
+
     /// Compact JSON, keys sorted, so a test can compare it as a string.
     public var jsonString: String {
         let encoder = JSONEncoder()
