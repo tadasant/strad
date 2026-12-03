@@ -43,7 +43,7 @@ final class ZimmerModel: ObservableObject {
         self.auth = AuthSession(
             store: isFixture ? InMemoryTokenStore() : KeychainTokenStore(account: "zimmer.sign-in"),
             transport: transport,
-            client: .zimmer(fixedClientID: AppConfiguration.zimmerClientID),
+            client: .zimmer(fixedClientID: AppConfiguration.zimmerClientID ?? ZimmerConnection.builtInClientID),
             locate: OAuthDiscovery.discover
         )
         self.showButton = isFixture ? true : (defaults.object(forKey: Keys.showButton) as? Bool ?? true)

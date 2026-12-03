@@ -5505,24 +5505,18 @@ See `HACKS.md` #181.
 
 ---
 
-### 182. The iOS app's Zimmer button: a redirect Zimmer must admit, and context as text
+### 182. The iOS app's Zimmer button: redaction by shape, and untested against a live Zimmer
 
-The [Zimmer button](/operate/ios-app/#the-zimmer-button) connects the phone to a
-Zimmer over OAuth and sends `quick_router` what you said and a description of the
-screen you were on.
+The [Zimmer button](/operate/ios-app/#the-zimmer-button) signs the phone in to a
+Zimmer as its built-in `strad-ios` client, with a grant that reaches only
+`quick_router`, and sends what you said and a description of the screen you were
+on.
 
-- **Zimmer has to accept the app's redirect.** Zimmer's dynamic registration
-  refuses custom schemes. Until it admits
-  `com.tadasant.strad:/zimmer/oauth/callback`, or builds in a client id for the
-  app, Connect fails and says why.
-- **The screen goes as a block of text** in `quick_router`'s `context`, which
-  Zimmer marks as data and keeps apart from your words. A structured argument is
-  one line away once `quick_router` takes one.
-- **Redaction is by shape.** A value a screen marks as a credential is never read.
-  Everything else is checked against credential shapes, so a secret with no
-  recognisable shape could pass. The sheet shows what will be sent, and
-  **Include this screen** leaves it out.
-- **The grant reaches all of Zimmer's `/mcp`.** The connection asks for the
-  `sessions` tool group, which is a narrowing, not a boundary.
+- **Redaction is by shape.** A value a screen marks as a credential is never read,
+  and such a screen sends no contents at all. Everything else is checked against
+  credential shapes, so a secret with no recognisable shape could pass. The sheet
+  shows what will be sent, and **Include this screen** leaves it out.
+- **It has run against Zimmer only in tests.** Connect needs a Zimmer that has the
+  built-in `strad-ios` client; one without it stops at its authorize page.
 
 See `HACKS.md` #182.

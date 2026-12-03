@@ -15,11 +15,15 @@ public struct ScreenContext: Hashable, Sendable {
     /// What the person would call it: "Home", "Diet tracker".
     public var title: String
     public var fields: [Field]
+    /// A link that reopens this screen (`strad://app/<slug>`, `strad://console/<path>`), when
+    /// there is one.
+    public var deepLink: String?
 
-    public init(screenID: String, title: String, fields: [Field] = []) {
+    public init(screenID: String, title: String, fields: [Field] = [], deepLink: String? = nil) {
         self.screenID = screenID
         self.title = title
         self.fields = fields
+        self.deepLink = deepLink
     }
 
     public struct Field: Hashable, Sendable {
@@ -69,7 +73,8 @@ public struct ScreenContext: Hashable, Sendable {
         return ScreenContext(
             screenID: Self.clip(SecretRedactor.redact(screenID), 120),
             title: Self.clip(SecretRedactor.redact(title), 120),
-            fields: out
+            fields: out,
+            deepLink: deepLink.map { Self.clip(SecretRedactor.redact($0), 2_048) }
         )
     }
 

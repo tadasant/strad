@@ -24,8 +24,9 @@ enum AppConfiguration {
         ServerURL.parse(Bundle.main.object(forInfoDictionaryKey: "ZimmerDefaultBaseURL") as? String)
     }
 
-    /// A client id Zimmer has built in for this app, from `ZIMMER_OAUTH_CLIENT_ID`. Empty:
-    /// the app registers itself (RFC 7591) on every connect.
+    /// The client id Zimmer has built in for this app, from `ZIMMER_OAUTH_CLIENT_ID`
+    /// (`strad-ios` in every configuration). Empty falls back to the same built-in id; the
+    /// app never registers itself with Zimmer.
     static var zimmerClientID: String? {
         let raw = (Bundle.main.object(forInfoDictionaryKey: "ZimmerOAuthClientID") as? String ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)

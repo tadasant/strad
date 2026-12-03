@@ -4,14 +4,14 @@ import Foundation
 /// Router session from a request in plain words, and the screen the person was on.
 ///
 /// **How the screen reaches Zimmer is decided in ONE place, `QuickRouterCall.delivery`.**
-/// Today it is the delimited block (`ScreenContextBlock.text`) in `quick_router`'s existing
-/// `context` string argument, which Zimmer folds into the router's prompt itself, marked as
-/// data rather than instructions, and does NOT record as the person's words (its
-/// `original_prompt` stays what they said). When `quick_router` takes a structured screen
-/// context, `delivery` becomes `.structured(argument:)` and nothing else changes: the same
-/// sanitized context (`ScreenContext.sanitized()`) goes as a JSON object
-/// (`ScreenContextBlock.json`). `.inPrompt` appends the block to the prompt instead, for a
-/// `quick_router` that takes the prompt alone (Zimmer's `live_mode` surface).
+/// It is `quick_router`'s structured `screen_context` argument (Zimmer's contract: docs
+/// "Asking Zimmer from a native app"), `{source_app, screen_id, screen_title, deep_link,
+/// contents}` (`ScreenContextBlock.json`). Zimmer renders it in a fenced, untrusted block
+/// ahead of the person's `prompt`, which carries only their words. The other two forms are
+/// kept for a Zimmer without that argument: `.contextArgument`, the delimited text block in
+/// the older `context` string, and `.inPrompt`, the same block appended to the prompt for a
+/// prompt-only `quick_router` (the `live_mode` surface). All three are built from one
+/// `sanitized()` context, so they can never differ in what they reveal.
 public struct QuickRouterCall: Sendable {
     public enum ContextDelivery: Hashable, Sendable {
         /// The block, as `quick_router`'s `context` string; the prompt is the person's words.
@@ -23,7 +23,7 @@ public struct QuickRouterCall: Sendable {
     }
 
     /// THE switch. See the type's comment.
-    public static let delivery: ContextDelivery = .contextArgument
+    public static let delivery: ContextDelivery = .structured(argument: "screen_context")
 
     public static let toolName = "quick_router"
 
@@ -59,9 +59,13 @@ public struct QuickRouterCall: Sendable {
     }
 
     /// What the person sees before sending: exactly what the call will carry about the
-    /// screen, in the form it is sent today.
-    public static func preview(_ context: ScreenContext) -> String {
-        ScreenContextBlock.text(context.sanitized())
+    /// screen, in the form `delivery` sends it.
+    public static func preview(_ context: ScreenContext, delivery: ContextDelivery = QuickRouterCall.delivery) -> String {
+        let sanitized = context.sanitized()
+        switch delivery {
+        case .structured: return ScreenContextBlock.json(sanitized).prettyString
+        case .contextArgument, .inPrompt: return ScreenContextBlock.text(sanitized)
+        }
     }
 }
 
@@ -96,22 +100,25 @@ public enum ScreenContextBlock {
         text.components(separatedBy: .newlines).joined(separator: " ")
     }
 
-    /// The structured form, for when `quick_router` takes it.
+    public static let sourceApp = "strad-ios"
+
+    /// The structured form, Zimmer's `screen_context`. `contents` is the screen's fields,
+    /// in order. A screen with any `.secret` field sends no `contents` at all — Zimmer's
+    /// recommendation for a screen that shows secrets — and lets `screen_id` and
+    /// `deep_link` say where the person was.
     public static func json(_ context: ScreenContext) -> JSONValue {
-        .object([
-            "source": .string("strad-ios"),
+        var object: [String: JSONValue] = [
+            "source_app": .string(sourceApp),
             "screen_id": .string(context.screenID),
-            "title": .string(context.title),
-            "fields": .array(context.fields.map { field in
-                var entry: [String: JSONValue] = ["label": .string(field.label)]
-                if let value = field.value {
-                    entry["value"] = .string(value)
-                } else {
-                    entry["redacted"] = .bool(true)
-                }
-                return .object(entry)
-            }),
-        ])
+            "screen_title": .string(context.title),
+        ]
+        if let link = context.deepLink { object["deep_link"] = .string(link) }
+        if !context.fields.isEmpty, context.fields.allSatisfy({ $0.value != nil }) {
+            object["contents"] = .array(context.fields.map { field in
+                .object(["label": .string(field.label), "value": .string(field.value ?? "")])
+            })
+        }
+        return .object(object)
     }
 }
 
