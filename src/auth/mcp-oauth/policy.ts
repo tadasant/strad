@@ -12,7 +12,7 @@ import { MCP_SCOPE } from "./metadata.ts";
  *      the global `auth.mcpOAuth.roles` for any other. Roles, then an optional
  *      slug allowlist intersected with what those roles reach.
  *   2. The GRANT's slug set: what the client asked for as `slug:<name>` scopes
- *      and the human left ticked on the consent screen. Sealed into the code,
+ *      and the human pinned it to on the consent screen. Sealed into the code,
  *      the refresh token and the access token. Absent means "the whole
  *      ceiling" — the `mcp` scope, and every grant minted before slug scopes
  *      existed.

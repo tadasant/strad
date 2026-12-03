@@ -722,11 +722,8 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       }
 
       // The human's slug choice. Intersected with what the screen OFFERED —
-      // sealed, so the form can only untick, never add. Leaving every box ticked
-      // on an `mcp` request grants `mcp` (no narrowing): the same grant this
-      // server issued before the boxes existed, which keeps following the
-      // ceiling as the roster changes. An approval sealed before slug consent
-      // existed has no `offered` and grants the request unchanged.
+      // sealed, so the form can only untick, never add. An approval with no
+      // `offered` grants the request unchanged.
       //
       // The choice counts only when the form carried the list (`slug_choice`):
       // an unticked checkbox posts nothing, so without the marker "every box
@@ -749,9 +746,18 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
           );
           return;
         }
+        // `mcp` (no narrowing, following the ceiling as the roster changes)
+        // needs all three: the SEALED request was `mcp`, so a narrowed request
+        // can never become one; every offered box is still ticked, so an
+        // untick on a page without script is never ignored; and the screen's
+        // choice is "all, including ones added later" or absent (a form with
+        // no choice on it). Anything else — `only`, a duplicated or unknown
+        // value — pins to the ticked boxes, the narrower reading.
+        const scope = body.slug_scope;
         slugs =
           approval.slugs === undefined &&
-          chosen.length === approval.offered.length
+          chosen.length === approval.offered.length &&
+          (scope === "all" || scope === undefined)
             ? undefined
             : chosen;
       }

@@ -138,11 +138,11 @@ let any link on the phone deliver a "callback" into the app.
 
 ### Why `scope=mcp`
 
-`mcp` asks for the client's whole ceiling, and the consent screen lists every slug
-in it, ticked, for the person to untick. One `slug:` scope per tile would be
-narrower, and would make adding an app a second consent and the picker unable to
-see past the tiles already there. What the phone holds is a refresh token for what
-the person left ticked, kept in this device's Keychain only, which is the same reach
+`mcp` asks for the client's whole ceiling, and the consent screen offers "all
+servers its roles reach, including ones added later" (the default) or only the
+slugs the person ticks. One `slug:` scope per tile would be narrower, and would
+make adding an app a second consent and the picker unable to see past the tiles
+already there. What the phone holds is a refresh token for what the person chose, kept in this device's Keychain only, which is the same reach
 the console's Google session gives the same person on the same phone.
 
 ## Opening an app: a native MCP Apps host
