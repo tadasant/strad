@@ -894,15 +894,17 @@ would red the deploy this feature exists to let through, one layer further down
 than the preflight that used to.
 
 **A placeholder under a waived name, refused, is `unconfigured`.** When a
-`remote-http` or `local-tunnel` slug's upstream answers **401 or 403**, core looks
-at the value it sent for each name the slug lists under `mayBeUnseeded:`. If one
-is filler in the vocabulary the console's `check value` state uses (`placeholder`,
-`change-me`, an empty string, an unexpanded `${...}` — shapes no credential issuer
-emits), the refusal is a token seeded as filler to get a deploy green, and the slug
-is `unconfigured` rather than a fault. Decided only at the refusal, so a slug that
-works is never judged by a vocabulary meant for credentials. Only a WAIVED name:
-filler under a name nobody deferred still pages, and so does a real token that has
-been revoked or has expired, because it is not filler.
+`remote-http` slug's upstream answers **401 or 403**, and every `${NAME}` its
+`headers:` send is one it lists under `mayBeUnseeded:`, core looks at the values
+it sent. If one is filler in the vocabulary the console's `check value` state uses
+(`placeholder`, `change-me`, an empty string, an unexpanded `${...}` — shapes no
+credential issuer emits), the refusal is a token seeded as filler to get a deploy
+green, and the slug is `unconfigured` rather than a fault. Decided only at the
+refusal, so a slug that works is never judged by a vocabulary meant for
+credentials. Everything else still pages: filler under a name nobody deferred, a
+slug whose headers also carry an unwaived token (core cannot tell which one was
+refused), a `local-tunnel` machine that refuses, and a real token that has been
+revoked or has expired, because it is not filler.
 
 Nothing ever sends the literal `${APIFY_TOKEN}` upstream. Resolution throws before
 a request is built, which is the whole reason the slug has a state at all. For the

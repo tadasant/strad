@@ -108,11 +108,17 @@ async function answering(status: number): Promise<string> {
 async function bundle(opts: {
   held: Record<string, string>;
   status?: number;
-  presence?: boolean;
+  /** false: an image that predates the route. A number: it answers that. */
+  presence?: boolean | number;
 }): Promise<string> {
   const app = express();
   app.use(express.json());
-  if (opts.presence !== false) {
+  if (typeof opts.presence === "number") {
+    const status = opts.presence;
+    app.post(PRESENCE_ROUTE, (_req, res) => {
+      res.status(status).json({ error: "refused" });
+    });
+  } else if (opts.presence !== false) {
     app.post(PRESENCE_ROUTE, (req, res) => {
       res.json(
         buildPresenceReport({
@@ -186,12 +192,13 @@ async function storeRegistry(opts: {
   /** granola's token in the store. */
   remoteValue?: string;
   bundleStatus?: number;
-  presence?: boolean;
+  presence?: boolean | number;
+  remoteStatus?: number;
   waive?: boolean;
 }): Promise<{ registry: Registry; config: StradConfig }> {
   const config = configFor({
     provider: "gcp-parameter-store",
-    remoteUrl: await answering(401),
+    remoteUrl: await answering(opts.remoteStatus ?? 401),
     waive: opts.waive,
   });
   const fake = createFakeGcp({ snapshotTtlMs: 86_400_000 });
@@ -300,6 +307,16 @@ describe("deferred credentials, on the implicit listing that paged", () => {
     expect(snapshot.degraded).toEqual([OPTIONAL]);
   });
 
+  it("a waived empty token refused with 403 is unconfigured too", async () => {
+    const { registry, config } = await storeRegistry({
+      remoteValue: "",
+      remoteStatus: 403,
+    });
+    const records = await implicitListing(registry, config);
+    expect(errors(records)).toEqual([]);
+    expect(recordFor(records, "mcp.server_unconfigured", REMOTE)).toBeDefined();
+  });
+
   it("tells a named caller to seed AND redeploy, in strad's words", async () => {
     const { registry, config } = await storeRegistry({});
     let thrown: unknown;
@@ -397,6 +414,65 @@ describe("seeded and failing — the alert must still page", () => {
     });
     const records = await implicitListing(registry, config);
     pages(records, PER_SLUG, 404);
+  });
+
+  it("a bundle that refuses core's token on the presence route keeps the fault", async () => {
+    const { registry, config } = await storeRegistry({
+      presence: 401,
+      remoteValue: REVOKED_TOKEN,
+    });
+    const records = await implicitListing(registry, config);
+    pages(records, PER_SLUG, 404);
+  });
+
+  it("a real token refused with 403 pages", async () => {
+    const { registry, config } = await storeRegistry({
+      held: { [PER_SLUG_KEY]: REAL_TOKEN },
+      remoteValue: REVOKED_TOKEN,
+      remoteStatus: 403,
+    });
+    const records = await implicitListing(registry, config);
+    pages(records, REMOTE, 403);
+  });
+
+  it("a revoked UNWAIVED token beside a waived filler header still pages", async () => {
+    const config = parseConfig(`
+version: 1
+gateway:
+  name: strad
+  env: ${ENV}
+  secrets: { provider: env }
+auth:
+  staticTokens: { enabled: true }
+roles:
+  admin: { servers: ["*"] }
+servers:
+  - slug: ${REMOTE}
+    kind: remote-http
+    url: ${await answering(401)}/mcp
+    entitlements: [admin]
+    headers:
+      Authorization: "Bearer \${${REMOTE_NAME}}"
+      X-Optional: "\${OPTIONAL_HEADER}"
+    mayBeUnseeded: [OPTIONAL_HEADER]
+`);
+    const env = { [REMOTE_NAME]: REVOKED_TOKEN, OPTIONAL_HEADER: "change-me" };
+    const registry = await Registry.build({
+      config,
+      secrets: buildSecretProviders({ config, env }),
+      mode: "core",
+      env,
+    });
+    cleanup.push(() => registry.close());
+    const records = await recordsFrom(async () => {
+      await listToolsFor(
+        [REMOTE],
+        registry,
+        compileToolPolicies(config),
+        () => {},
+      );
+    });
+    pages(records, REMOTE, 401);
   });
 
   it("without the waiver, nothing is translated", async () => {

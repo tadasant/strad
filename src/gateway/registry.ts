@@ -464,8 +464,11 @@ export class Registry {
                 reason: "unmounted",
                 when: (err) => listFailureDetail(err).status === 404,
                 deferred: async () => {
+                  // A short deadline: a listing waits for its slowest slug, and
+                  // a bundle that cannot answer in time keeps the fault anyway.
                   const outcome = await probeBundle(bundle, [...keyed.keys()], {
                     env,
+                    timeoutMs: 1000,
                   });
                   if (outcome.kind !== "ok") return [];
                   return [...keyed].flatMap(([key, names]) =>
@@ -477,43 +480,56 @@ export class Registry {
               }),
             );
           }
-        } else if (
-          server.kind === "remote-http" ||
-          server.kind === "local-tunnel"
-        ) {
+        } else if (server.kind === "remote-http") {
           // PLACEHOLDER: a waived name holding filler, sent, and refused. The
           // value core sent is the ground truth, read through the same
           // provider; filler is `presence.ts`'s vocabulary, the one the
-          // console's `check value` state uses. A real token that was revoked
-          // is not filler, and its 401 still pages.
-          const names = [...slugWaived].sort();
-          adapters.set(
-            slug,
-            deferredOnFailure(built, {
-              reason: "placeholder",
-              when: (err) => {
-                const status = listFailureDetail(err).status;
-                return status === 401 || status === 403;
-              },
-              deferred: async () => {
-                const provider = providerFor(slug);
-                const values = await Promise.all(
-                  names.map((name) => provider.get(name)),
-                );
-                return names.filter((_, i) => {
-                  const value = values[i];
-                  return (
-                    value !== null &&
-                    value !== undefined &&
-                    presenceOf(value).presence !== "present"
-                  );
-                });
-              },
-            }),
+          // console's `check value` state uses.
+          //
+          // Only the names the slug SENDS AS CREDENTIALS (`headers:`), and only
+          // when EVERY one of them is waived: a slug that also sends a real,
+          // unwaived token cannot tell which one was refused, and a revoked
+          // token must page whatever an optional neighbour holds. A real token
+          // that was revoked is not filler either, so its 401 still pages.
+          // Not `local-tunnel`: a refusing machine keeps its own error and its
+          // troubleshooting surface.
+          const sent = new Set(
+            Object.values(server.headers).flatMap((value) => refsIn(value)),
           );
+          const names = [...sent].sort();
+          if (names.length > 0 && names.every((name) => slugWaived.has(name)))
+            adapters.set(
+              slug,
+              deferredOnFailure(built, {
+                reason: "placeholder",
+                when: (err) => {
+                  const status = listFailureDetail(err).status;
+                  return status === 401 || status === 403;
+                },
+                deferred: async () => {
+                  const provider = providerFor(slug);
+                  const values = await Promise.all(
+                    names.map((name) => provider.get(name)),
+                  );
+                  return names.filter((_, i) => {
+                    const value = values[i];
+                    return (
+                      value !== null &&
+                      value !== undefined &&
+                      presenceOf(value).presence !== "present"
+                    );
+                  });
+                },
+              }),
+            );
         }
       }
 
+      // Wrapped AFTER the above, so on a slug that is both, the inner verdict
+      // stands: `translatingFailures` passes a `ServerUnconfiguredError`
+      // through untouched. Today no `oauth:` slug can be unmounted — its mount
+      // is discovered by the app pair, not the refresh token.
+      //
       // AN `oauth:` SLUG NOBODY HAS CONNECTED IS UNCONFIGURED, NOT BROKEN.
       //
       // Only where there is a store to ask, and asked from its METADATA: the

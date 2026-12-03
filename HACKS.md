@@ -3771,6 +3771,13 @@ waived per-slug variable is not one of them, would have a real 404 read as
 `unconfigured`. And a mount that exists without its variable reads as whatever
 its own server says about itself.
 
+The same issue's other half is a WAIVED PLACEHOLDER: a `remote-http` slug whose
+every header `${NAME}` is waived, sending one that holds filler (`presence.ts`'s
+vocabulary — `placeholder`, `change-me`, empty), and refused with 401/403, is
+`unconfigured`. Decided at the refusal, never before, so a working slug is not
+judged by a credential vocabulary; and only when every credential the slug sends
+is waived, so a revoked real token beside an optional filler header still pages.
+
 **Undo.** Add a `since` timestamp to the tool-surface monitor's per-slug state and
 export it as a gauge, then alert on it. Or reinstate the hard failure by deleting
 `mayBeUnseeded:` from the schema — every path that reads it falls back to today's
