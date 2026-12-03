@@ -24,6 +24,11 @@ final class SpeechDictation: ObservableObject {
     private let engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
+    /// Bumped per take, so a late callback from an earlier take changes nothing.
+    private var take = 0
+    /// The audio session as it was before a take, put back after it, so a page that plays
+    /// sound in an app still can.
+    private var savedSession: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
 
     var isListening: Bool { state == .listening }
 
@@ -51,20 +56,35 @@ final class SpeechDictation: ObservableObject {
         }
     }
 
+    /// End the take. What was heard so far stays in `transcript`; anything the recogniser
+    /// says after this is ignored.
     func stop() {
-        engine.stop()
+        take += 1
+        guard request != nil || savedSession != nil else {
+            if state == .listening { state = .idle }
+            return
+        }
+        if engine.isRunning { engine.stop() }
         engine.inputNode.removeTap(onBus: 0)
         request?.endAudio()
-        task?.finish()
+        task?.cancel()
         request = nil
         task = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        let session = AVAudioSession.sharedInstance()
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        if let saved = savedSession {
+            try? session.setCategory(saved.category, mode: saved.mode, options: saved.options)
+            savedSession = nil
+        }
         if state == .listening { state = .idle }
     }
 
     private func begin(with recognizer: SFSpeechRecognizer) throws {
         transcript = ""
+        take += 1
+        let current = take
         let session = AVAudioSession.sharedInstance()
+        savedSession = (session.category, session.mode, session.categoryOptions)
         try session.setCategory(.record, mode: .measurement, options: .duckOthers)
         try session.setActive(true, options: .notifyOthersOnDeactivation)
 
@@ -81,7 +101,7 @@ final class SpeechDictation: ObservableObject {
         try engine.start()
 
         task = recognizer.recognitionTask(with: request, resultHandler: Self.handler { [weak self] text, done in
-            guard let self else { return }
+            guard let self, self.take == current else { return }
             if let text { self.transcript = text }
             if done { self.stop() }
         })

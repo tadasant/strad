@@ -75,7 +75,7 @@
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>The Zimmer button turns what you say into text, on this iPhone. Nothing you say is sent anywhere until you tap send.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>The Zimmer button listens while you hold the mic, to type what you say.</string>
+	<string>The Zimmer button listens after you tap Speak, until you tap Stop, to type what you say.</string>
 	<key>StradBuildEnvironment</key>
 	<string>$(STRAD_BUILD_ENVIRONMENT)</string>
 	<key>UILaunchScreen</key>

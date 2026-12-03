@@ -65,7 +65,7 @@ public enum OAuthDiscovery {
         }
         guard let doc = JSONValue.parse(asm.body) else { throw StradError.decoding("authorization server metadata") }
         guard let declaredIssuer = doc["issuer"]?.stringValue.flatMap(httpsURL),
-              ServerURL.origin(of: declaredIssuer) == ServerURL.origin(of: issuer)
+              sameIssuer(declaredIssuer.absoluteString, issuer.absoluteString)
         else {
             throw StradError.signIn("The authorization server's metadata names a different issuer.")
         }
@@ -88,6 +88,13 @@ public enum OAuthDiscovery {
             revocationEndpoint: revocation,
             resource: resource
         )
+    }
+
+    /// RFC 8414 §3.3 and RFC 9207: the issuer is compared as a string, origin AND path. One
+    /// trailing slash is not a difference.
+    public static func sameIssuer(_ a: String, _ b: String) -> Bool {
+        func trim(_ s: String) -> String { s.hasSuffix("/") ? String(s.dropLast()) : s }
+        return trim(a) == trim(b)
     }
 
     static func httpsURL(_ raw: String) -> URL? {

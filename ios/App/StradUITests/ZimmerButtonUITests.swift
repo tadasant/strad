@@ -37,8 +37,8 @@ final class ZimmerButtonUITests: XCTestCase {
         XCTAssertTrue(prompt.waitForExistence(timeout: 5))
         prompt.tap()
         prompt.typeText("Make the tiles two per row on a phone")
-        let disclosure = app.buttons["What Zimmer will see"]
-        if disclosure.waitForExistence(timeout: 3) { disclosure.tap() }
+        let done = app.buttons["zimmer-keyboard-done"]
+        if done.waitForExistence(timeout: 3) { done.tap() }
         let preview = app.staticTexts["zimmer-preview"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
         XCTAssertTrue(preview.label.contains("screen_id: home"))
@@ -64,9 +64,6 @@ final class ZimmerButtonUITests: XCTestCase {
         photograph("zimmer-button-app")
 
         button.tap()
-        let disclosure = app.buttons["What Zimmer will see"]
-        XCTAssertTrue(disclosure.waitForExistence(timeout: 5))
-        disclosure.tap()
         let preview = app.staticTexts["zimmer-preview"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
         XCTAssertTrue(preview.label.contains("screen_id: app:trip-board"), preview.label)
@@ -88,8 +85,9 @@ final class ZimmerButtonUITests: XCTestCase {
         XCTAssertTrue(found)
         XCTAssertTrue(app.staticTexts["Connected"].exists || app.descendants(matching: .any)["zimmer-connected"].exists)
         photograph("zimmer-settings")
-        // The switch itself, at the row's trailing edge: a tap on the label does not flip it.
-        let flip = { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        // The switch itself: a tap on the row's label does not flip it, and a tap at the row's
+        // trailing edge can land on the Zimmer button floating there.
+        let flip = { (toggle.switches.firstMatch.exists ? toggle.switches.firstMatch : toggle).tap() }
         flip()
         XCTAssertTrue(app.buttons["zimmer-button"].waitForNonExistence(timeout: 5), "hidden from Settings")
         flip()

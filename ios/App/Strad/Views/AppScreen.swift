@@ -211,10 +211,17 @@ struct AppWebView: UIViewRepresentable {
     @MainActor
     static func visibleText(of webView: WKWebView) async -> String? {
         let script = "(document.body ? document.body.innerText : '').slice(0, 4000)"
+        // A page whose process is busy must not hold the Zimmer button up: after a second,
+        // the sheet opens without the page's text. Whichever answers first wins.
         return await withCheckedContinuation { continuation in
+            let answer = FirstAnswer(continuation)
             webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
                 let text = (try? result.get() as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                continuation.resume(returning: text?.isEmpty == false ? text : nil)
+                answer.give(text?.isEmpty == false ? text : nil)
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                answer.give(nil)
             }
         }
     }
@@ -307,6 +314,17 @@ struct AppWebView: UIViewRepresentable {
             stop()
             onTerminate()
         }
+    }
+}
+
+/// Resumes a continuation once, with whichever answer comes first.
+@MainActor
+final class FirstAnswer {
+    private var continuation: CheckedContinuation<String?, Never>?
+    init(_ continuation: CheckedContinuation<String?, Never>) { self.continuation = continuation }
+    func give(_ value: String?) {
+        continuation?.resume(returning: value)
+        continuation = nil
     }
 }
 

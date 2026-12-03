@@ -16,7 +16,6 @@ struct ZimmerComposer: View {
     /// What was typed before the current take, so dictation appends rather than replaces.
     @State private var beforeDictation = ""
     @State private var includeScreen = true
-    @State private var showWhatIsSent = false
     @State private var sending = false
     @State private var outcome: QuickRouterOutcome?
     @State private var sendError: String?
@@ -46,6 +45,8 @@ struct ZimmerComposer: View {
             }
         }
         .onAppear { address = zimmer.baseURL?.absoluteString ?? "" }
+        // A swipe-down closes the sheet without the Close button; the mic stops either way.
+        .onDisappear { dictation.stop() }
         .onChange(of: dictation.transcript) { _, heard in
             let joined = beforeDictation.isEmpty ? heard : beforeDictation + " " + heard
             prompt = joined
@@ -119,17 +120,18 @@ struct ZimmerComposer: View {
                     Toggle("Include this screen", isOn: $includeScreen)
                         .accessibilityIdentifier("zimmer-include-screen")
                     if includeScreen {
-                        DisclosureGroup("What Zimmer will see", isExpanded: $showWhatIsSent) {
+                        Text("What Zimmer will see").font(.footnote.weight(.semibold)).foregroundStyle(Theme.muted)
+                        ScrollView {
                             Text(QuickRouterCall.preview(context))
                                 .font(.caption.monospaced())
                                 .foregroundStyle(Theme.ink)
-                                .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(10)
-                                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
                                 .accessibilityIdentifier("zimmer-preview")
                         }
-                        .accessibilityIdentifier("zimmer-what-is-sent")
+                        .frame(maxHeight: 220)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline))
                         Text("Values that look like credentials are removed on this phone before anything is sent.")
                             .font(.footnote).foregroundStyle(Theme.muted)
                     }
@@ -137,7 +139,13 @@ struct ZimmerComposer: View {
             }
             .padding(16)
         }
-        .onAppear { focused = true }
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { focused = false }.accessibilityIdentifier("zimmer-keyboard-done")
+            }
+        }
     }
 
     // MARK: Started

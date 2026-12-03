@@ -77,6 +77,8 @@ final class HomeAndAppUITests: XCTestCase {
                 .matching(NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", word, word))
                 .firstMatch
         }
+        // "This build" is the last section, below the fold once Zimmer's is above it.
+        if !says("fixture").waitForExistence(timeout: 3) { app.swipeUp() }
         XCTAssertTrue(says("fixture").waitForExistence(timeout: 5))
         XCTAssertTrue(says("ui-test.invalid").exists || says("strad.invalid").exists, "the build reports the gateway it was given")
         photograph("settings")

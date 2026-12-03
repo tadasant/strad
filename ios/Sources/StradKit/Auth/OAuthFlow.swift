@@ -116,7 +116,7 @@ public struct OAuthFlow: Sendable {
         if let error = query["error"] {
             throw StradError.signIn(error == "access_denied" ? "Sign-in was declined." : (query["error_description"] ?? error))
         }
-        guard let issuer = query["iss"], ServerURL.origin(of: URL(string: issuer)) == ServerURL.origin(of: server.issuer) else {
+        guard let issuer = query["iss"], OAuthDiscovery.sameIssuer(issuer, server.issuer.absoluteString) else {
             throw StradError.signIn("Sign-in came back from a different server.")
         }
         guard let code = query["code"], !code.isEmpty else {

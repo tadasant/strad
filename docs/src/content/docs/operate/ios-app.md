@@ -126,7 +126,8 @@ links to the session. The point is to look at a screen and ask for it to change.
   takes Zimmer's https address and connects over OAuth: the app finds Zimmer's
   sign-in through its published metadata, registers, and opens Zimmer's consent
   page in the system sheet. The token is kept in this device's Keychain and
-  refreshed as it expires. **Disconnect Zimmer** revokes it. Zimmer is reached
+  refreshed as it expires. **Disconnect Zimmer** forgets it on the phone and revokes it at Zimmer, which
+  publishes a revocation endpoint. Zimmer is reached
   over the tailnet, so Tailscale has to be on.
 
 [Known limitations](/limitations/) has what this costs, including that Zimmer

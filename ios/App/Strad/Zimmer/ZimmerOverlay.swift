@@ -19,8 +19,11 @@ import UIKit
 enum ZimmerOverlay {
     private static var window: PassThroughWindow?
 
+    /// Once per scene. A scene iOS disconnected and connected again is a new scene, and gets
+    /// a new window; the old one goes with the old scene.
     static func install(in scene: UIWindowScene) {
-        guard window == nil else { return }
+        guard window?.windowScene !== scene else { return }
+        window?.isHidden = true
         let window = PassThroughWindow(windowScene: scene)
         window.windowLevel = .normal + 1
         window.backgroundColor = .clear
@@ -47,6 +50,7 @@ final class ZimmerOverlayController: UIViewController, UIAdaptivePresentationCon
     private var onRight: Bool
     private var heightFraction: CGFloat
     private var dragging = false
+    private var opening = false
     private static let size: CGFloat = 48
     private static let margin: CGFloat = 10
 
@@ -102,6 +106,14 @@ final class ZimmerOverlayController: UIViewController, UIAdaptivePresentationCon
             .store(in: &subscriptions)
     }
 
+    /// The status bar is the app's to style, not this window's.
+    private var appRoot: UIViewController? {
+        view.window?.windowScene?.windows.first { $0 !== view.window && $0.windowLevel == .normal }?.rootViewController
+    }
+
+    override var childForStatusBarStyle: UIViewController? { appRoot }
+    override var childForStatusBarHidden: UIViewController? { appRoot }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if !dragging { place(animated: false) }
@@ -113,8 +125,11 @@ final class ZimmerOverlayController: UIViewController, UIAdaptivePresentationCon
         guard let image = UIImage(named: "ZimmerMark") else {
             return UIImage(systemName: "sparkles")?.withTintColor(.white, renderingMode: .alwaysOriginal)
         }
-        let side = CGSize(width: size, height: size)
-        return UIGraphicsImageRenderer(size: side).image { _ in image.draw(in: CGRect(origin: .zero, size: side)) }
+        let rect = CGRect(origin: .zero, size: CGSize(width: size, height: size))
+        return UIGraphicsImageRenderer(size: rect.size).image { _ in
+            UIBezierPath(ovalIn: rect).addClip()
+            image.draw(in: rect.insetBy(dx: -size * 0.06, dy: -size * 0.06))
+        }
     }
 
     private var restingFrame: CGRect {
@@ -128,11 +143,12 @@ final class ZimmerOverlayController: UIViewController, UIAdaptivePresentationCon
     private func place(animated: Bool) {
         guard let container = button.superview else { return }
         let frame = restingFrame
-        let apply = { container.frame = frame }
         if animated {
-            UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.4, animations: apply)
+            UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.4) {
+                container.frame = frame
+            }
         } else {
-            apply()
+            container.frame = frame
         }
     }
 
@@ -162,13 +178,18 @@ final class ZimmerOverlayController: UIViewController, UIAdaptivePresentationCon
 
     /// Read the screen underneath, then open the composer over it.
     @objc private func open() {
-        guard presentedViewController == nil else { return }
+        guard presentedViewController == nil, !opening else { return }
+        opening = true
         Task { @MainActor in
+            defer { opening = false }
             let context = await ScreenContextStore.shared.capture()
             let composer = UIHostingController(rootView: ZimmerComposer(context: context, close: { [weak self] in self?.closeComposer() }))
             composer.presentationController?.delegate = self
             if let sheet = composer.sheetPresentationController {
                 sheet.detents = [.medium(), .large()]
+                // Opens tall, so the prompt, the mic and what will be sent fit above the
+                // keyboard; a drag to medium shows the screen being described.
+                sheet.selectedDetentIdentifier = .large
                 sheet.prefersGrabberVisible = true
             }
             // The composer types, so its window takes the keyboard while it is up.

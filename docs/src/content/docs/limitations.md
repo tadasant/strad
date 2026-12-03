@@ -5497,7 +5497,7 @@ See `HACKS.md` #181.
 
 ---
 
-### 182. The iOS app's Zimmer button: a redirect Zimmer must admit, and context in the prompt
+### 182. The iOS app's Zimmer button: a redirect Zimmer must admit, and context as text
 
 The [Zimmer button](/operate/ios-app/#the-zimmer-button) connects the phone to a
 Zimmer over OAuth and sends `quick_router` what you said and a description of the
@@ -5507,9 +5507,9 @@ screen you were on.
   refuses custom schemes. Until it admits
   `com.tadasant.strad:/zimmer/oauth/callback`, or builds in a client id for the
   app, Connect fails and says why.
-- **The screen goes in the prompt**, as a delimited block marked as data, because
-  that works with any Zimmer. A structured argument is one line away once
-  `quick_router` takes one.
+- **The screen goes as a block of text** in `quick_router`'s `context`, which
+  Zimmer marks as data and keeps apart from your words. A structured argument is
+  one line away once `quick_router` takes one.
 - **Redaction is by shape.** A value a screen marks as a credential is never read.
   Everything else is checked against credential shapes, so a secret with no
   recognisable shape could pass. The sheet shows what will be sent, and

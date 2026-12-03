@@ -222,9 +222,11 @@ with what the person said and what is on the screen. Logic in
   and caps each field at 2,000 characters and the whole at 6,000. The preview in
   the sheet is built from the same sanitized value as the call.
 - **The call.** `QuickRouterCall` builds the `tools/call` arguments; its
-  `delivery` is the ONE switch between the context folded into the prompt as a
-  delimited block (today) and a structured argument (when `quick_router` takes
-  one). A per-message `idempotency_key` makes a retry return the first session.
+  `delivery` is the ONE switch for how the context travels: today the delimited
+  block as `quick_router`'s `context` string, which Zimmer marks as data and keeps
+  out of the person's recorded words; `.inPrompt` appends it to the prompt for a
+  prompt-only `quick_router`; `.structured(argument:)` sends the JSON form once
+  `quick_router` takes one. A per-message `idempotency_key` makes a retry return the first session.
   `QuickRouterOutcome` reads the session id and URL from Zimmer's markdown answer.
 - **Connecting.** A second `AuthSession` with `OAuthClient.zimmer` and
   `OAuthDiscovery.discover` (RFC 9728, then RFC 8414; every endpoint https, the

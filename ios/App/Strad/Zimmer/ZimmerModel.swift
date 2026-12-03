@@ -20,7 +20,9 @@ final class ZimmerModel: ObservableObject {
     @Published var connectError: String?
     /// Settings → "Show the Zimmer button". On by default.
     @Published var showButton: Bool {
-        didSet { defaults.set(showButton, forKey: Keys.showButton) }
+        // A fixture run keeps it in memory, so one run's choice never hides the button from
+        // the next.
+        didSet { if !isFixture { defaults.set(showButton, forKey: Keys.showButton) } }
     }
 
     let isFixture: Bool
@@ -44,7 +46,7 @@ final class ZimmerModel: ObservableObject {
             client: .zimmer(fixedClientID: AppConfiguration.zimmerClientID),
             locate: OAuthDiscovery.discover
         )
-        self.showButton = defaults.object(forKey: Keys.showButton) as? Bool ?? true
+        self.showButton = isFixture ? true : (defaults.object(forKey: Keys.showButton) as? Bool ?? true)
         self.baseURL = ServerURL.parse(defaults.string(forKey: Keys.server)) ?? AppConfiguration.zimmerDefaultBaseURL
         if isFixture {
             baseURL = baseURL ?? FixtureZimmer.origin
@@ -53,11 +55,21 @@ final class ZimmerModel: ObservableObject {
         Task { await refreshConnected() }
     }
 
+    /// A new address ends the connection to the old one, revoked there (best effort), so a
+    /// grant is never left behind on a Zimmer the phone no longer talks to.
     func setServer(_ raw: String) -> Bool {
         guard let url = ServerURL.parse(raw) else { return false }
+        let previous = baseURL
         defaults.set(url.absoluteString, forKey: Keys.server)
         baseURL = url
-        Task { await refreshConnected() }
+        connected = isFixture
+        Task {
+            if !isFixture, previous != url {
+                let held = await auth.signIn
+                if let held, held.origin != url { await auth.signOut() }
+            }
+            await refreshConnected()
+        }
         return true
     }
 
@@ -97,6 +109,12 @@ final class ZimmerModel: ObservableObject {
         if isFixture {
             caller = fixture
         } else {
+            // The stored grant must be for THIS address: right after the address changes,
+            // the old Zimmer's token would otherwise go to the new one.
+            guard await auth.isSignedIn(to: baseURL) else {
+                await refreshConnected()
+                throw StradError.signIn("Connect this phone to \(baseURL.host ?? "Zimmer") first.")
+            }
             let auth = self.auth
             caller = MCPHTTPClient(url: ZimmerConnection.endpoint(origin: baseURL), transport: transport) { forceRefresh in
                 forceRefresh ? try await auth.refresh().accessToken : try await auth.accessToken()

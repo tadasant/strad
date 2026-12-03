@@ -9196,7 +9196,7 @@ and the PR that added the app carries an on-phone checklist for that build.
 **Undo.** Remove the bullets above as each runs on a device, and this entry when
 the last one has.
 
-## 182. The iOS app's Zimmer button sends screen context folded into the prompt, redacted by pattern, to a Zimmer that must admit its redirect
+## 182. The iOS app's Zimmer button sends screen context as text, redacted by pattern, to a Zimmer that must admit its redirect
 
 **What.** The iOS app (`ios/`) has a Zimmer button over every screen
 (`ios/App/Strad/Zimmer/`). It connects to a Zimmer as an OAuth public client of
@@ -9214,12 +9214,12 @@ description of the screen they were on.
   accepts this app's native redirect, or builds in a client for it, Connect fails
   with a message that names the redirect. Nothing on strad's side changes when it
   does.
-- **The screen context is folded into the prompt** as a delimited block
-  (`ScreenContextBlock.text`), not passed as an argument, because that reaches the
-  router whatever a given Zimmer's `quick_router` accepts. The router reads it as
-  part of the prompt; the block says it is data. When `quick_router` takes a
-  structured screen context, `QuickRouterCall.delivery` is the one line that
-  changes.
+- **The screen context is a delimited block of text** (`ScreenContextBlock.text`)
+  in `quick_router`'s existing `context` argument. Zimmer folds it into the
+  router's prompt, marked as data, and keeps the person's words apart as the
+  original prompt. The router reads a block of text, not fields. When
+  `quick_router` takes a structured screen context, `QuickRouterCall.delivery` is
+  the one line that changes.
 - **Redaction is by shape, after a structural rule.** A screen marks a value it
   shows as a credential `.secret`, and that value is never read. Everything else,
   including an app page's visible text, passes `SecretRedactor`, which removes
