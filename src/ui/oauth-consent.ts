@@ -79,9 +79,9 @@ export interface ConsentPageOptions {
 
 /**
  * With script, the two controls stay consistent: changing a box means "only
- * these", and choosing "all" ticks every box again. Without it, the radio
- * alone decides — the server ignores the boxes when `slug_scope=all`, and the
- * CSS above dims the list to say so.
+ * these", and choosing "all" ticks every box again. Without it, the server
+ * takes the narrower reading of a mismatch: "all" with a box unticked pins to
+ * the ticked boxes, exactly as "only" does.
  */
 const SCOPE_SCRIPT = `
   <script>
@@ -92,7 +92,8 @@ const SCOPE_SCRIPT = `
     const boxes = () => set.querySelectorAll('input[name="slug"]');
     set.addEventListener("change", (e) => {
       const t = e.target;
-      if (t.name === "slug") radio("only").checked = true;
+      const only = radio("only");
+      if (t.name === "slug" && only) only.checked = true;
       if (t.name === "slug_scope" && t.value === "all")
         boxes().forEach((b) => (b.checked = true));
     });
@@ -216,7 +217,6 @@ export function renderConsent(opts: ConsentPageOptions): string {
 .consent-today{margin:.4rem 0 0}
 .consent-slug-list{display:flex;flex-direction:column;gap:.25rem;max-height:16rem;overflow:auto}
 .consent-scope~.consent-slug-list{padding-left:1.4rem}
-.consent-slugs:has(input[name=slug_scope][value=all]:checked) .consent-slug-list{opacity:.55}
 </style>`;
 
   return layout({

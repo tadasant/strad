@@ -722,29 +722,14 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       }
 
       // The human's slug choice. Intersected with what the screen OFFERED —
-      // sealed, so the form can only untick, never add. Leaving every box ticked
-      // on an `mcp` request grants `mcp` (no narrowing): the same grant this
-      // server issued before the boxes existed, which keeps following the
-      // ceiling as the roster changes. An approval sealed before slug consent
-      // existed has no `offered` and grants the request unchanged.
+      // sealed, so the form can only untick, never add. An approval with no
+      // `offered` grants the request unchanged.
       //
       // The choice counts only when the form carried the list (`slug_choice`):
       // an unticked checkbox posts nothing, so without the marker "every box
       // unticked" and "no list was rendered" would be the same request.
-      //
-      // `slug_scope=all` is the screen's explicit "all, including ones added
-      // later" and grants `mcp` whatever the boxes say — but ONLY for an `mcp`
-      // request (`approval.slugs` undefined, sealed). On a narrowed request the
-      // screen never offers it, and a crafted post falls through to the
-      // intersection below, so it can still only narrow.
       let slugs = approval.slugs;
-      const followCeiling =
-        approval.slugs === undefined && body.slug_scope === "all";
-      if (
-        Array.isArray(approval.offered) &&
-        body.slug_choice === "1" &&
-        !followCeiling
-      ) {
+      if (Array.isArray(approval.offered) && body.slug_choice === "1") {
         const ticked = new Set(formList(body.slug));
         const chosen = approval.offered.filter((s) => ticked.has(s));
         if (approval.offered.length > 0 && chosen.length === 0) {
@@ -761,14 +746,18 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
           );
           return;
         }
-        // A form without `slug_scope` (a page rendered before the choice
-        // existed) keeps the old rule: every box ticked is `mcp`. An explicit
-        // `only` pins to the boxes, even when that is all of them — the screen
-        // told the human servers added later are not included.
+        // `mcp` (no narrowing, following the ceiling as the roster changes)
+        // needs all three: the SEALED request was `mcp`, so a narrowed request
+        // can never become one; every offered box is still ticked, so an
+        // untick on a page without script is never ignored; and the screen's
+        // choice is "all, including ones added later" or absent (a form with
+        // no choice on it). Anything else — `only`, a duplicated or unknown
+        // value — pins to the ticked boxes, the narrower reading.
+        const scope = body.slug_scope;
         slugs =
           approval.slugs === undefined &&
-          body.slug_scope !== "only" &&
-          chosen.length === approval.offered.length
+          chosen.length === approval.offered.length &&
+          (scope === "all" || scope === undefined)
             ? undefined
             : chosen;
       }

@@ -495,10 +495,10 @@ been verified yet. See [Known limitations](/limitations/) for what this costs.
    with `slug:` scopes gets no such choice — only the list it asked for.
    Unticking any box narrows the grant to the rest; unticking all of them is a
    denial. The posted boxes are intersected with the sealed list the page
-   offered, so the form can only untick, and "all" counts only when the sealed
-   request was `mcp` — posted against a narrowed request, it is ignored. A
-   page posted without the choice (one rendered before it existed) keeps the
-   older rule: every box ticked on an `mcp` request grants `mcp`. A client listed in
+   offered, so the form can only untick. A grant is `mcp` only when the sealed
+   request was `mcp`, every offered box is still ticked, and the choice is
+   "all" or absent: "all" posted against a narrowed request is ignored, and
+   "all" with a box unticked (a page without script) pins to the ticked boxes. A client listed in
    `auth.mcpOAuth.clients` with a `name` is also shown under the operator's
    name. It also says who vouches for the name: "published by
    `claude.ai`" for a metadata-document client, "self-registered" for a

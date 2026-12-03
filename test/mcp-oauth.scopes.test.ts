@@ -191,7 +191,7 @@ async function walk(
     clientId: string;
     scope?: string;
     tick?: "all" | string[];
-    choose?: string;
+    choose?: string | string[];
   },
 ): Promise<Walk> {
   const { verifier, challenge } = pkce();
@@ -227,7 +227,7 @@ async function walk(
     for (const slug of opts.tick === "all" ? offered : opts.tick)
       form.append("slug", slug);
   }
-  if (opts.choose !== undefined) form.append("slug_scope", opts.choose);
+  for (const c of [opts.choose ?? []].flat()) form.append("slug_scope", c);
   const approved = await fetch(`${g.base}/oauth/approve`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -546,25 +546,49 @@ describe("slug scopes", () => {
     expect(w.consent).toContain('name="slug_scope" value="all" checked');
     expect(w.consent).toContain('name="slug_scope" value="only" />');
     expect(w.consent).toContain("including ones added later");
+    expect(w.consent).toContain('querySelector(".consent-slugs")');
   });
 
   it("does not offer it on a narrowed request", async () => {
     const w = await walk(g, { clientId: CLAUDE, scope: "slug:alpha" });
     expect(w.consent).not.toContain('name="slug_scope"');
+    expect(w.consent).not.toContain('querySelector(".consent-slugs")');
     expect(w.consent).not.toContain("added later");
     expect(w.consent).toContain("Untick any it should not reach");
   });
 
-  it("grants `mcp` when 'all' is chosen, whatever the boxes say", async () => {
+  it("grants `mcp` when 'all' is chosen and every box is still ticked", async () => {
+    const w = await walk(g, { clientId: CLAUDE, tick: "all", choose: "all" });
+    const { json } = await exchange(g, CLAUDE, w);
+    expect(json.scope).toBe("mcp");
+    expect((await principalOf(g, json.access_token)).slugs).toBe(undefined);
+    expect(await mcp(g, json.access_token, "?servers=gamma")).toBe(200);
+  });
+
+  it("grants `mcp` when 'all' is posted without the list", async () => {
+    const w = await walk(g, { clientId: CLAUDE, choose: "all" });
+    const { json } = await exchange(g, CLAUDE, w);
+    expect(json.scope).toBe("mcp");
+  });
+
+  it("takes the narrower reading of 'all' with a box unticked (no script)", async () => {
     const w = await walk(g, {
       clientId: CLAUDE,
       tick: ["beta"],
       choose: "all",
     });
     const { json } = await exchange(g, CLAUDE, w);
-    expect(json.scope).toBe("mcp");
-    expect((await principalOf(g, json.access_token)).slugs).toBe(undefined);
-    expect(await mcp(g, json.access_token, "?servers=gamma")).toBe(200);
+    expect(json.scope).toBe("slug:beta");
+    expect(await mcp(g, json.access_token, "?servers=gamma")).toBe(424);
+  });
+
+  it("pins on a duplicated or unknown choice, even with every box ticked", async () => {
+    for (const choose of [["all", "only"], "ONLY"]) {
+      const w = await walk(g, { clientId: CLAUDE, tick: "all", choose });
+      const { json } = await exchange(g, CLAUDE, w);
+      expect(json.scope).not.toBe("mcp");
+      expect(json.scope).toContain("slug:gamma");
+    }
   });
 
   it("pins to the ticked boxes when 'only' is chosen", async () => {
@@ -604,6 +628,17 @@ describe("slug scopes", () => {
     expect(json.scope).toBe("slug:alpha");
     expect(await mcp(g, json.access_token, "?servers=beta")).toBe(424);
     expect(await mcp(g, json.access_token, "?servers=gamma")).toBe(424);
+  });
+
+  it("intersects 'only' on a narrowed request, as it always did", async () => {
+    const w = await walk(g, {
+      clientId: CLAUDE,
+      scope: "slug:alpha slug:beta",
+      tick: ["beta", "gamma"],
+      choose: "only",
+    });
+    const { json } = await exchange(g, CLAUDE, w);
+    expect(json.scope).toBe("slug:beta");
   });
 
   it("cannot turn a narrowed request into `mcp` by a crafted 'all' with every box ticked", async () => {
