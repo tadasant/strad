@@ -1320,7 +1320,7 @@ servers:
   # the three deployment-wide STRAD_STATE_GCS_* at /strad/staging/gateway/static/.
   #
   # TWO SLUGS, ONE MOUNT, the gmail-ro/gmail-rw shape: `messenger-tadas` is the
-  # four read tools (what the nightly sweep is given); `messenger-tadas-admin`
+  # five read tools (what the nightly sweep is given); `messenger-tadas-admin`
   # has no policy, so it alone can log in and log out. Each declares the same
   # credentials, so disabling one cannot strip them from the other.
   #
@@ -1348,6 +1348,7 @@ servers:
       allow:
         - messenger_status
         - messenger_list_threads
+        - messenger_get_thread
         - messenger_get_messages
         - messenger_get_attachment
 

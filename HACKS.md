@@ -7758,6 +7758,15 @@ homeserver keeps strad's no-database, one-component shape.
   distrusted; `MESSENGER_PROXY` is the other lever. `messenger_logout` deletes
   the stored device with everything else, so the login after a logout is a new
   phone.
+- Chat membership is bridgev2 ROOM STATE, which a homeserver would hold. The
+  headless side keeps it in `strad_member` (`bridge/record.go`): the initial
+  members at room creation, each `m.room.member` after, and `GetMembers`
+  answers from it so a full member list from Meta takes out whoever it no
+  longer has. Only contacts (ghosts) are kept, the account as its own ghost.
+  A chat Meta has not synced since the bridge began keeping members has no rows
+  until it does, and `messenger_get_thread` says `members_known: false` rather
+  than "nobody". Rows are not pruned with the 30-day buffer; they last as long
+  as the chat.
 - A `replace` in mautrix-meta's `go.mod` (Beeper's fork of `req`) does not carry
   over to a dependent module, so `bridge/go.mod` repeats it and must move with
   the mautrix-meta pin.

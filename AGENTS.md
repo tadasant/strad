@@ -548,7 +548,7 @@ slop behind when you fix a stale fact.
   checked-in config — and `ssh-tadasant-zimmer-prod` stays `[admin]`, because
   Zimmer sessions run on that host. `HACKS.md` #137.
 - `servers/messenger/` — strad's own Facebook Messenger server, READ-ONLY,
-  behind `messenger-tadas` (four reads) and `messenger-tadas-admin` (+ login and
+  behind `messenger-tadas` (five reads) and `messenger-tadas-admin` (+ login and
   logout). Two halves: the TypeScript MCP tree, and `bridge/`, a Go program that
   runs mautrix-meta's network connector HEADLESS — bridgev2's Matrix side
   implemented against a SQLite table instead of a homeserver — on loopback. The

@@ -97,14 +97,15 @@ async function logIn(call: Awaited<ReturnType<typeof connect>>["call"]) {
 }
 
 describe("tool surface", () => {
-  it("lists four read tools for readonly and eight for admin, and no send tool", async () => {
+  it("lists five read tools for readonly and nine for admin, and no send tool", async () => {
     expect(toolNames(["readonly"])).toEqual([
       "messenger_status",
       "messenger_list_threads",
+      "messenger_get_thread",
       "messenger_get_messages",
       "messenger_get_attachment",
     ]);
-    expect(toolNames()).toHaveLength(8);
+    expect(toolNames()).toHaveLength(9);
     expect(toolNames().some((n) => /send/.test(n))).toBe(false);
     const { mcp } = await connect({ groups: ["readonly"] });
     const listed = (await mcp.listTools()).tools.map((t) => t.name);
@@ -246,6 +247,50 @@ describe("reading", () => {
     expect((await call("messenger_get_messages", { thread_id: "nope" })).isError).toBe(true);
     expect((await call("messenger_get_messages", { since: "yesterday-ish" })).content[0]!.text).toContain("ISO 8601");
     expect((await call("messenger_get_messages", { limit: 501 })).isError).toBe(true);
+  });
+
+  it("lists every member of a thread, including ones who never wrote, and finds threads by member", async () => {
+    const { call, inject, created } = await connect();
+    await logIn(call);
+    const thread = (t: Record<string, unknown>) => (created.bridge()!.client()).then((c) => c.request("POST", "/_test/thread", t));
+    // Synthetic people. Only one of them has ever written in the group.
+    await thread({
+      id: "7101", name: "Weekend Plans", type: "group", encrypted: false,
+      members: [
+        { id: "201", name: "Jordan Lee" },
+        { id: "202", name: "Sam Rivera" },
+        { id: "100001", name: "Test Owner", is_me: true },
+      ],
+    });
+    await thread({ id: "7102", name: "", type: "dm", encrypted: true, members: [{ id: "202", name: "Sam Rivera" }, { id: "100001", name: "Test Owner", is_me: true }] });
+    await inject({ thread_id: "7101", sender_id: "201", sender_name: "Jordan Lee", text: "hi all", timestamp_ms: 10 });
+
+    const got = await call("messenger_get_thread", { thread_id: "7101" });
+    expect(got.structuredContent).toMatchObject({
+      thread: { id: "7101", name: "Weekend Plans", type: "group", member_count: 3, last_message_at: "1970-01-01T00:00:00.010Z" },
+      members: [{ id: "201", name: "Jordan Lee" }, { id: "202", name: "Sam Rivera" }, { id: "100001", is_me: true }],
+      members_known: true,
+    });
+    expect(got.structuredContent!.thread).not.toHaveProperty("last_message_at_ms");
+    expect(got.structuredContent!.thread).not.toHaveProperty("last_cursor");
+
+    // A thread whose member list the bridge has not seen says so — and so does
+    // one where it knows only the account itself.
+    expect((await call("messenger_get_thread", { thread_id: "7001" })).structuredContent).toMatchObject({ members: [], members_known: false });
+    await thread({ id: "7103", name: "Only Me So Far", type: "group", encrypted: false, members: [{ id: "100001", name: "Test Owner", is_me: true }] });
+    const selfOnly = await call("messenger_get_thread", { thread_id: "7103" });
+    expect(selfOnly.structuredContent).toMatchObject({ members_known: false });
+    expect(selfOnly.structuredContent!.thread).not.toHaveProperty("member_count");
+    expect((await call("messenger_get_thread", { thread_id: "nope" })).isError).toBe(true);
+    expect((await call("messenger_get_thread", {})).content[0]!.text).toContain("`thread_id` is required");
+
+    const bySam = (await call("messenger_list_threads", { query: "  SAM rivera " })).structuredContent as { threads: Array<Record<string, unknown>> };
+    expect(bySam.threads.map((t) => t.id).sort()).toEqual(["7101", "7102"]);
+    expect(bySam.threads.find((t) => t.id === "7101")).toMatchObject({ member_count: 3 });
+    expect(bySam.threads[0]).not.toHaveProperty("members");
+    const byName = (await call("messenger_list_threads", { query: "weekend" })).structuredContent as typeof bySam;
+    expect(byName.threads.map((t) => t.id)).toEqual(["7101"]);
+    expect(((await call("messenger_list_threads", { query: "test owner" })).structuredContent as typeof bySam).threads).toEqual([]);
   });
 
   it("returns an image attachment as an image and a PDF as an embedded file", async () => {

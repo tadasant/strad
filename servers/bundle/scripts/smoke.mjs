@@ -104,11 +104,11 @@ const EXPECT = {
   // well as counted — Zimmer calls these by name every minute, so a rename is
   // an outage there, not a new count here.
   whatsapp: 7,
-  // Messenger: four reads (status, threads, messages, attachment) and four
-  // admin tools (login start/submit/cancel, logout). There is NO send tool, and
-  // eight is also the claim that none has crept in. Named below too: the
+  // Messenger: five reads (status, threads, one thread's members, messages,
+  // attachment) and four admin tools (login start/submit/cancel, logout). There
+  // is NO send tool, and nine is also the claim that none has crept in. Named below too: the
   // nightly sweep and the `messenger-tadas` allow-list call these by name.
-  messenger: 8,
+  messenger: 9,
   // list_coding_fields, list_coding_options, list_transactions,
   // get_transaction_coding, and the one write tool, set_transaction_coding —
   // which `bill-spend-ro` is the allow-list without. The count is also a
@@ -219,7 +219,7 @@ const WHATSAPP_TOOLS = new Set([
 ]);
 
 const MESSENGER_TOOLS = new Set([
-  "messenger_status", "messenger_list_threads", "messenger_get_messages",
+  "messenger_status", "messenger_list_threads", "messenger_get_thread", "messenger_get_messages",
   "messenger_get_attachment", "messenger_login_start", "messenger_login_submit",
   "messenger_login_cancel", "messenger_logout",
 ]);

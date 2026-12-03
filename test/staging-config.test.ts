@@ -300,7 +300,7 @@ describe("staging config", () => {
     "google-calendar-ro": 4,
     "onepassword-ro": 5,
     "telegram-ro": 5,
-    "messenger-tadas": 4,
+    "messenger-tadas": 5,
     "bill-spend-ro": 4,
     "digitalocean-tadasant-ro": 19,
     "hetzner-pulse-ro": 14,

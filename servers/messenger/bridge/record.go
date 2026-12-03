@@ -87,6 +87,12 @@ CREATE TABLE IF NOT EXISTS strad_blob (
 	data    BLOB NOT NULL,
 	created INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS strad_member (
+	room_id    TEXT NOT NULL,
+	user_id    TEXT NOT NULL,
+	membership TEXT NOT NULL,
+	PRIMARY KEY (room_id, user_id)
+);
 `
 
 func (r *Recorder) Upgrade(ctx context.Context) error {
@@ -322,8 +328,71 @@ func (r *Recorder) updateReactions(ctx context.Context, target id.EventID, fn fu
 }
 
 func (r *Recorder) ForgetRoom(ctx context.Context, roomID id.RoomID) error {
-	_, err := r.db.Exec(ctx, `DELETE FROM strad_message WHERE room_id = $1`, roomID)
+	if _, err := r.db.Exec(ctx, `DELETE FROM strad_message WHERE room_id = $1`, roomID); err != nil {
+		return err
+	}
+	_, err := r.db.Exec(ctx, `DELETE FROM strad_member WHERE room_id = $1`, roomID)
 	return err
+}
+
+// THE MEMBER LIST. bridgev2 keeps a chat's membership as Matrix room state:
+// it tells the homeserver who is in the room (initial members at creation,
+// then an m.room.member per change) and asks it back (GetMembers) to work out
+// what changed. With no homeserver, this table is that state. It holds
+// Messenger contacts only, by network user id — the account's own included,
+// as its ghost — and a member who leaves is deleted, so a row is someone in
+// the chat now. Messages are not consulted: a member who never posted is a
+// member.
+
+// isMember is the memberships that put someone in the chat. bridgev2 sends a
+// contact's join as an invite and then the join, and both mean "in".
+func isMember(m event.Membership) bool {
+	return m == event.MembershipJoin || m == event.MembershipInvite
+}
+
+// SetMembership records one member event. Leave, ban and anything else that
+// is not "in the chat" removes the row.
+func (r *Recorder) SetMembership(ctx context.Context, roomID id.RoomID, user networkid.UserID, m event.Membership) error {
+	if roomID == "" || user == "" {
+		return nil
+	}
+	if !isMember(m) {
+		_, err := r.db.Exec(ctx, `DELETE FROM strad_member WHERE room_id = $1 AND user_id = $2`, roomID, user)
+		return err
+	}
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO strad_member (room_id, user_id, membership) VALUES ($1, $2, $3)
+		ON CONFLICT (room_id, user_id) DO UPDATE SET membership = excluded.membership`, roomID, user, string(m))
+	return err
+}
+
+// MemberState is one row: who, and whether bridgev2 has finished joining them.
+type MemberState struct {
+	UserID     networkid.UserID
+	Membership event.Membership
+}
+
+// Members is every room's member list, or one room's when roomID is set.
+func (r *Recorder) Members(ctx context.Context, roomID id.RoomID) (map[id.RoomID][]MemberState, error) {
+	query, args := `SELECT room_id, user_id, membership FROM strad_member ORDER BY room_id, user_id`, []any{}
+	if roomID != "" {
+		query, args = `SELECT room_id, user_id, membership FROM strad_member WHERE room_id = $1 ORDER BY user_id`, []any{roomID}
+	}
+	rows, err := r.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[id.RoomID][]MemberState{}
+	for rows.Next() {
+		var room id.RoomID
+		var m MemberState
+		if err = rows.Scan(&room, &m.UserID, &m.Membership); err != nil {
+			return nil, err
+		}
+		out[room] = append(out[room], m)
+	}
+	return out, rows.Err()
 }
 
 func (r *Recorder) PutBlob(ctx context.Context, uri string, data []byte, name, mime string) error {

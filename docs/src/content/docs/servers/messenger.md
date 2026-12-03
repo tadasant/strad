@@ -171,7 +171,8 @@ buffer and the saved snapshot.
 | Tool                       | Slug              | What it does                                                         |
 | -------------------------- | ----------------- | -------------------------------------------------------------------- |
 | `messenger_status`         | both              | logged in? connected? `CONNECTED` is the only healthy state; the stored login device |
-| `messenger_list_threads`   | both              | chats, most recently active first, with `updated_after`              |
+| `messenger_list_threads`   | both              | chats, most recently active first, with `updated_after`, `query` (by chat or member name) and `member_count` |
+| `messenger_get_thread`     | both              | one chat and every member of it, whether or not they have written    |
 | `messenger_get_messages`   | both              | the buffer, by cursor, across every chat or one                      |
 | `messenger_get_attachment` | both              | one message's file, fetched from Meta on demand                      |
 | `messenger_login_start`    | admin             | begin a login; returns the first step                                |
@@ -179,7 +180,37 @@ buffer and the saved snapshot.
 | `messenger_login_cancel`   | admin             | abandon a login in progress                                          |
 | `messenger_logout`         | admin             | log out at Meta and delete everything                                |
 
-`messenger-tadas` allows the four reads. `messenger-tadas-admin` has no policy.
+`messenger-tadas` allows the five reads. `messenger-tadas-admin` has no policy.
+
+### Who is in a chat
+
+`messenger_get_thread` returns a chat's members: every person in a DM or group,
+by `id` (the id `sender_id` carries on a message) and display `name`, with
+`is_me: true` on the account's own entry. It is the member list Meta sends, not
+a list of who has written, so a group where nobody has replied still has its
+members. End-to-end encrypted chats are covered the same way.
+`messenger_list_threads` carries the count as `member_count`, and its `query`
+finds chats whose name, or any member's name other than the account's own,
+contains every word of the query — "which groups is this person in".
+
+bridgev2 keeps membership as Matrix room state, and with no homeserver the
+bridge keeps that state in its own table (`strad_member`, in the same SQLite
+file as everything else): the initial members when a chat is first bridged, then
+each join and leave as Meta reports it. A full member list from Meta also takes
+out anyone it no longer has.
+
+A chat Meta has not synced since the bridge began keeping members has none until
+Meta next syncs it — at connect for the most recent chats, or when the chat has
+activity. Until then, and while the bridge knows only the account itself,
+`member_count` is absent and `messenger_get_thread` says `members_known: false`
+rather than a list that reads as "nobody else". A name is empty when Meta has
+not sent the bridge one. A match is within one member's name: `query` does not
+find a chat holding two people by naming both.
+
+Member lists are not part of the 30-day buffer: they last as long as the chat,
+and go with a deleted chat or a `messenger_logout`, like bridgev2's own record
+of chats and contacts. A message's `sender_name`, and each reaction's, is the
+same display name.
 
 ### The sweep's cursor
 

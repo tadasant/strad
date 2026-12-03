@@ -142,12 +142,53 @@ func (h *Headless) GetPowerLevels(context.Context, id.RoomID) (*event.PowerLevel
 	return &event.PowerLevelsEventContent{}, nil
 }
 
-func (h *Headless) GetMembers(context.Context, id.RoomID) (map[id.UserID]*event.MemberEventContent, error) {
-	return map[id.UserID]*event.MemberEventContent{}, nil
+// GetMembers answers from the member table (record.go), so bridgev2's
+// participant sync sees who is already in a chat and sends only what changed —
+// including the leave for someone a full member list no longer has. The
+// profile is the ghost's own, as a homeserver would have it: an empty one reads
+// to bridgev2 as a profile that drifted, which it re-pushes and logs by name.
+func (h *Headless) GetMembers(ctx context.Context, roomID id.RoomID) (map[id.UserID]*event.MemberEventContent, error) {
+	rooms, err := h.rec.Members(ctx, roomID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[id.UserID]*event.MemberEventContent, len(rooms[roomID]))
+	for _, m := range rooms[roomID] {
+		content := &event.MemberEventContent{Membership: m.Membership}
+		if h.br != nil {
+			if g, err := h.br.DB.Ghost.GetByID(ctx, m.UserID); err == nil && g != nil {
+				content.Displayname, content.AvatarURL = g.Name, g.AvatarMXC
+			}
+		}
+		out[h.FormatGhostMXID(m.UserID)] = content
+	}
+	return out, nil
 }
 
-func (h *Headless) GetMemberInfo(context.Context, id.RoomID, id.UserID) (*event.MemberEventContent, error) {
-	return nil, nil
+func (h *Headless) GetMemberInfo(ctx context.Context, roomID id.RoomID, userID id.UserID) (*event.MemberEventContent, error) {
+	members, err := h.GetMembers(ctx, roomID)
+	if err != nil {
+		return nil, err
+	}
+	return members[userID], nil
+}
+
+// recordMember keeps an m.room.member for a Messenger contact. The owner's own
+// Matrix user and the bot are not contacts, and are not kept: the account is
+// in the list as its own ghost.
+func (h *Headless) recordMember(ctx context.Context, roomID id.RoomID, stateKey string, content *event.Content) error {
+	user, ok := h.ParseGhostMXID(id.UserID(stateKey))
+	if !ok || content == nil {
+		return nil
+	}
+	if content.Parsed == nil {
+		_ = content.ParseRaw(event.StateMember)
+	}
+	member, ok := content.Parsed.(*event.MemberEventContent)
+	if !ok {
+		return nil
+	}
+	return h.rec.SetMembership(ctx, roomID, user, member.Membership)
 }
 
 func (h *Headless) BatchSend(ctx context.Context, roomID id.RoomID, req *mautrix.ReqBeeperBatchSend, extras []*bridgev2.MatrixSendExtra) (*mautrix.RespBeeperBatchSend, error) {
@@ -225,7 +266,13 @@ func (i *intent) SendMessage(ctx context.Context, roomID id.RoomID, eventType ev
 	return &mautrix.RespSendEvent{EventID: evtID}, nil
 }
 
-func (i *intent) SendState(context.Context, id.RoomID, event.Type, string, *event.Content, time.Time) (*mautrix.RespSendEvent, error) {
+// SendState drops every state event but membership, which is the member list.
+func (i *intent) SendState(ctx context.Context, roomID id.RoomID, eventType event.Type, stateKey string, content *event.Content, _ time.Time) (*mautrix.RespSendEvent, error) {
+	if eventType == event.StateMember {
+		if err := i.h.recordMember(ctx, roomID, stateKey, content); err != nil {
+			return nil, err
+		}
+	}
 	return &mautrix.RespSendEvent{EventID: newEventID()}, nil
 }
 
@@ -299,11 +346,29 @@ func (i *intent) SetAvatarURL(context.Context, id.ContentURIString) error { retu
 func (i *intent) SetExtraProfileMeta(context.Context, any) error          { return nil }
 func (i *intent) SetProfile(context.Context, any) error                   { return nil }
 
-func (i *intent) CreateRoom(_ context.Context, req *mautrix.ReqCreateRoom) (id.RoomID, error) {
-	if req != nil && req.MeowRoomID != "" {
-		return req.MeowRoomID, nil
+// CreateRoom mints the room and records its initial members: a homeserver
+// that auto-joins invites (GetCapabilities) gets the whole member list here,
+// in one go, and no per-member event follows.
+func (i *intent) CreateRoom(ctx context.Context, req *mautrix.ReqCreateRoom) (id.RoomID, error) {
+	roomID := id.RoomID("!" + strings.ReplaceAll(uuid.NewString(), "-", "") + ":" + serverName)
+	if req == nil {
+		return roomID, nil
 	}
-	return id.RoomID("!" + strings.ReplaceAll(uuid.NewString(), "-", "") + ":" + serverName), nil
+	if req.MeowRoomID != "" {
+		roomID = req.MeowRoomID
+	}
+	initial := req.BeeperInitialMembers
+	if len(initial) == 0 {
+		initial = req.Invite
+	}
+	for _, uid := range initial {
+		if user, ok := i.h.ParseGhostMXID(uid); ok {
+			if err := i.h.rec.SetMembership(ctx, roomID, user, event.MembershipJoin); err != nil {
+				return "", err
+			}
+		}
+	}
+	return roomID, nil
 }
 
 func (i *intent) DeleteRoom(ctx context.Context, roomID id.RoomID, _ bool) error {

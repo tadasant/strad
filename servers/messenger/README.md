@@ -46,6 +46,7 @@ never parsed; every request carries `Authorization: Bearer <token>`.
 | --- | --- |
 | `messenger_status` | readonly |
 | `messenger_list_threads` | readonly |
+| `messenger_get_thread` | readonly |
 | `messenger_get_messages` | readonly |
 | `messenger_get_attachment` | readonly |
 | `messenger_login_start` | admin |
@@ -53,7 +54,7 @@ never parsed; every request carries `Authorization: Bearer <token>`.
 | `messenger_login_cancel` | admin |
 | `messenger_logout` | admin |
 
-No send tool, by design. `servers/bundle/scripts/smoke.mjs` pins the eight names.
+No send tool, by design. `servers/bundle/scripts/smoke.mjs` pins the nine names.
 
 ## Environment
 
