@@ -1,0 +1,69 @@
+import StradKit
+import SwiftUI
+
+struct SettingsView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var address = ""
+    @State private var addressError: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("https://strad.example.com", text: $address)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("server-field")
+                        .onSubmit(save)
+                    if let addressError { Text(addressError).foregroundStyle(.red).font(.footnote) }
+                    Button("Use this address", action: save)
+                        .disabled(ServerURL.parse(address) == model.serverURL)
+                } header: {
+                    Text("Your strad")
+                } footer: {
+                    Text("The gateway's https address. Apps and the console are opened on it.")
+                }
+
+                Section("Sign-in") {
+                    if model.signedIn {
+                        Label("Signed in", systemImage: "checkmark.seal").foregroundStyle(.green)
+                            .accessibilityIdentifier("signed-in")
+                        Button("Sign out", role: .destructive) { Task { await model.signOut() } }
+                    } else {
+                        Button(model.signingIn ? "Signing in…" : "Sign in") { Task { await model.signIn() } }
+                            .disabled(model.serverURL == nil || model.signingIn)
+                    }
+                }
+
+                Section {
+                    Toggle("Open web pages in Safari", isOn: $model.openWebInSafari)
+                } footer: {
+                    Text("Off: the console and links open inside the app, signed in once. On: they open in Safari, with Safari's sign-in.")
+                }
+
+                Section("This build") {
+                    LabeledContent("Version", value: AppConfiguration.version)
+                    LabeledContent("Environment", value: AppConfiguration.environment.rawValue)
+                        .accessibilityIdentifier("build-environment")
+                    LabeledContent("Server", value: model.serverURL?.host ?? "none")
+                        .accessibilityIdentifier("build-server")
+                    if model.isFixture { LabeledContent("Data", value: "fixture") }
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .onAppear { address = model.serverURL?.absoluteString ?? "" }
+        }
+    }
+
+    private func save() {
+        if model.setServer(address) {
+            addressError = nil
+        } else {
+            addressError = "Enter an https address, like https://strad.example.com."
+        }
+    }
+}

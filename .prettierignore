@@ -13,3 +13,7 @@ servers
 images
 # strad-hostd compiles to build/, like the server trees; its SOURCE is formatted and checked.
 hostd/build
+# The iOS app's SwiftPM and UI-test output (ios/.gitignore keeps them out of git too).
+ios/.build
+ios/.swiftpm
+ios/.ui-test

@@ -1,0 +1,307 @@
+#!/usr/bin/env bash
+#
+# Archive the iOS app for a device, and optionally sign it and upload it to TestFlight.
+# The Zimmer app's `ios/bin/testflight` (tadasant/zimmer), renamed, with its entitlements
+# admission removed: this app asks for no capability.
+#
+#   ios/bin/testflight check    # ad hoc signed Release archive + assertions. No credential.
+#   ios/bin/testflight upload   # the same, then sign, upload, and wait for processing.
+#
+# `check` is what the `app` job of `.github/workflows/ios.yml` runs on every change under
+# ios/**, so the half of the pipeline that needs no Apple account is proven on every PR —
+# the Release configuration, the device SDK, the icon, the Info.plist keys App Store Connect
+# reads. `upload` is what `.github/workflows/testflight.yml` runs: the same archive with
+# signing and an upload after it rather than a second build path.
+#
+# SIGNING HAPPENS AT EXPORT, IN APPLE'S CLOUD. The archive is signed ad hoc; `-exportArchive`
+# with `-allowProvisioningUpdates` and an App Store Connect API key (Admin role) signs it
+# with the team's cloud-managed distribution certificate and creates the App Store
+# provisioning profile itself. No .p12, no profile, no keychain on the runner — one key is
+# the whole credential. `STRAD_SIGNING=archive` is the fallback if export-time signing is
+# ever refused.
+#
+# NO ENTITLEMENTS. The sign-in callback is a private-use URL scheme (`com.tadasant.strad:`),
+# which needs no capability on the App ID, and the app uses no other. The guard below
+# refuses a build that names an entitlements file at all, so adding one is a decision made
+# here (and on the App ID) rather than a project setting that slipped in.
+#
+# `upload` reads, and never prints:
+#   APP_STORE_CONNECT_API_KEY_ID, APP_STORE_CONNECT_API_ISSUER_ID,
+#   APP_STORE_CONNECT_API_KEY_P8 (the .p8's contents), APPLE_TEAM_ID
+# and, in both modes:
+#   STRAD_BUILD_NUMBER       CFBundleVersion, default 1
+#   STRAD_IOS_BASE_URL       the gateway the build opens on, an https origin; upload needs one
+#   STRAD_IOS_DEFAULT_APPS   the app slugs a fresh install shows after the console
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+readonly BUNDLE_ID="com.tadasant.strad"
+mode="${1:-}"
+
+case "$mode" in
+  check | upload) ;;
+  *)
+    printf 'usage: ios/bin/testflight check|upload\n' >&2
+    exit 2
+    ;;
+esac
+
+fail() {
+  printf '\n\033[1;31m==> FAILED: %s\033[0m\n\n' "$1" >&2
+  exit 1
+}
+
+if ! command -v xcodebuild >/dev/null 2>&1; then
+  if [ -n "${CI:-}" ]; then
+    fail "no Xcode in CI — refusing to report green on an app nothing archived"
+  fi
+  printf '\n\033[1;33m==> SKIPPED: the iOS archive (no Xcode)\033[0m\n'
+  printf '    Needs a Mac. CI archives it on a GitHub-hosted macOS runner; see ios/README.md.\n\n'
+  exit 0
+fi
+
+build_number="${STRAD_BUILD_NUMBER:-1}"
+base_url="${STRAD_IOS_BASE_URL:-}"
+default_apps="${STRAD_IOS_DEFAULT_APPS:-}"
+signing="${STRAD_SIGNING:-export}"
+
+# CFBundleVersion is one to three period-separated integers, and App Store Connect refuses
+# a repeat for the same marketing version. The workflow passes run_number.run_attempt.
+[[ "$build_number" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || fail "STRAD_BUILD_NUMBER '$build_number' is not a CFBundleVersion"
+[ -z "$base_url" ] || [[ "$base_url" =~ ^https://[^/[:space:]]+/?$ ]] ||
+  fail "STRAD_IOS_BASE_URL must be an https origin (it is refused by the app otherwise)"
+[[ "$default_apps" =~ ^[a-z0-9,\ -]*$ ]] || fail "STRAD_IOS_DEFAULT_APPS is comma-separated strad slugs"
+[[ "$signing" == export || "$signing" == archive ]] || fail "STRAD_SIGNING must be 'export' or 'archive'"
+
+work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/strad-testflight-$$"
+mkdir -p "$work"
+key_path=""
+cleanup() {
+  # The key first and unconditionally: a hosted runner is ephemeral, a laptop is not.
+  if [ -n "$key_path" ]; then rm -f "$key_path"; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+auth_args=()
+if [ "$mode" = upload ]; then
+  for name in APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_API_ISSUER_ID APP_STORE_CONNECT_API_KEY_P8 APPLE_TEAM_ID; do
+    [ -n "${!name:-}" ] || fail "$name is not set — see ios/README.md, 'Distribution'"
+  done
+  [ -n "$base_url" ] || fail "STRAD_IOS_BASE_URL is not set; a TestFlight build would open with no gateway"
+
+  key_path="$work/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+  (umask 077 && printf '%s\n' "$APP_STORE_CONNECT_API_KEY_P8" >"$key_path")
+  export APP_STORE_CONNECT_API_KEY_PATH="$key_path"
+  auth_args=(
+    -allowProvisioningUpdates
+    -authenticationKeyPath "$key_path"
+    -authenticationKeyID "$APP_STORE_CONNECT_API_KEY_ID"
+    -authenticationKeyIssuerID "$APP_STORE_CONNECT_API_ISSUER_ID"
+  )
+
+  printf '==> checking the key and the app record before archiving\n'
+  python3 tools/app_store_connect.py preflight --bundle-id "$BUNDLE_ID"
+fi
+
+printf '    using %s\n' "$(xcodebuild -version | sed -n 1p)"
+printf '==> archiving build %s (signing: %s)\n' "$build_number" "$([ "$mode" = check ] && echo 'ad hoc' || echo "$signing")"
+
+archive="$work/Strad.xcarchive"
+
+# One list of build settings for the guard and the archive, so what is inspected is what is
+# built.
+build_settings=(
+  CURRENT_PROJECT_VERSION="$build_number"
+  STRAD_DEFAULT_BASE_URL="$base_url"
+  STRAD_DEFAULT_APPS="$default_apps"
+)
+plist_keys() {
+  plutil -convert json -o - "$1" | python3 -c 'import json, sys; print(" ".join(sorted(json.load(sys.stdin))))'
+}
+
+# No entitlements file is signed in. Asked of the build settings, before anything is built.
+# `sort -u`, because -showBuildSettings prints a block per target in the scheme (the
+# Zimmer app learned that in run 34776726410).
+settings="$(xcodebuild -showBuildSettings -project App/Strad.xcodeproj -scheme Strad -configuration Release "${build_settings[@]}" 2>/dev/null)"
+entitlements="$(printf '%s\n' "$settings" | sed -n 's/^ *CODE_SIGN_ENTITLEMENTS = //p' | sort -u)"
+[ -z "$entitlements" ] ||
+  fail "CODE_SIGN_ENTITLEMENTS is '$entitlements' — this app signs in no entitlements (see the header)"
+printf '    ok  %-44s none\n' "CODE_SIGN_ENTITLEMENTS"
+
+# Options before build settings.
+if [ "$mode" = upload ] && [ "$signing" = archive ]; then
+  xcodebuild archive \
+    -project App/Strad.xcodeproj -scheme Strad -configuration Release \
+    -destination 'generic/platform=iOS' -archivePath "$archive" \
+    "${auth_args[@]}" \
+    "${build_settings[@]}" \
+    CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Automatic \
+    DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
+else
+  # Ad hoc: no certificate, no team, no profile. Export replaces this signature with the
+  # distribution one; it is the path the Zimmer app ships on, kept identical.
+  xcodebuild archive \
+    -project App/Strad.xcodeproj -scheme Strad -configuration Release \
+    -destination 'generic/platform=iOS' -archivePath "$archive" \
+    "${build_settings[@]}" \
+    CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES \
+    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
+fi
+
+# What App Store Connect would otherwise tell us at the end of an upload, asked of the
+# archive instead. Every one of these compiles cleanly when wrong.
+app="$archive/Products/Applications/Strad.app"
+plist="$app/Info.plist"
+[ -f "$plist" ] || fail "the archive has no Strad.app — did the scheme's archive action change?"
+
+# A key that is absent fails, rather than reading as an empty string that happens to match.
+value() {
+  /usr/libexec/PlistBuddy -c "Print :$1" "$plist" 2>/dev/null || fail "Info.plist has no $1"
+}
+expect() {
+  local actual
+  actual="$(value "$1")"
+  [ "$actual" = "$2" ] || fail "Info.plist $1 is '$actual', expected '$2'"
+  printf '    ok  %-44s %s\n' "$1" "matches"
+}
+present() {
+  [ -n "$(value "$1")" ] || fail "Info.plist has an empty $1"
+  printf '    ok  %-44s present\n' "$1"
+}
+
+printf '==> inspecting the archived app\n'
+expect CFBundleIdentifier "$BUNDLE_ID"
+expect CFBundleExecutable Strad
+expect CFBundlePackageType APPL
+expect CFBundleVersion "$build_number"
+present CFBundleShortVersionString
+expect ITSAppUsesNonExemptEncryption false
+expect CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName AppIcon
+expect StradDefaultBaseURL "$base_url"
+expect StradDefaultApps "$default_apps"
+[ -f "$app/Assets.car" ] || fail "no compiled asset catalog — the app icon is missing"
+[ -f "$app/PrivacyInfo.xcprivacy" ] || fail "no privacy manifest in the app bundle"
+if grep -aq '\$(' "$plist"; then fail "Info.plist carries a malformed \$(...) build setting"; fi
+
+# ITMS-90725: App Store Connect refuses a build made with an SDK older than its floor, and for
+# months beforehand sends a notice with every upload that is (the Zimmer app's build 129.1, iOS 26.5 SDK). Which
+# Xcode made this archive is the runner image's choice, so ask the archive rather than trust
+# the label. Raise the floor when App Store Connect announces the next one.
+readonly MIN_IOS_SDK=27
+sdk_name="$(value DTSDKName)"
+xcode_build="$(value DTXcodeBuild)"
+[[ "$sdk_name" =~ ^iphoneos([0-9]+)(\.[0-9]+)*$ ]] || fail "Info.plist DTSDKName '$sdk_name' is not an iOS device SDK"
+[ "${BASH_REMATCH[1]}" -ge "$MIN_IOS_SDK" ] ||
+  fail "the archive was built with $sdk_name — App Store Connect wants the iOS $MIN_IOS_SDK SDK or later (ITMS-90725); select a newer Xcode"
+printf '    ok  %-44s %s (Xcode build %s)\n' DTSDKName "$sdk_name" "$xcode_build"
+
+# ITMS-90683: App Store Connect scans every binary in the bundle, the embedded frameworks'
+# included, and flags a build that references a protected API without its purpose string —
+# whether or not the app ever calls it — until a corrected binary is uploaded. The Zimmer app's
+# build 108.1 was flagged for the camera, which only its WebRTC framework references. Asked of the same bytes here: each row is an API name and
+# the key it demands. Only APIs this app or its frameworks are likely to reach are listed. An
+# app extension, if one is ever added, carries its own Info.plist and needs its own check.
+printf '==> checking purpose strings for the protected APIs the bundle references\n'
+binaries="$work/binaries"
+# Every Mach-O in the bundle, found by its magic number rather than its execute bit.
+python3 -c '
+import os, sys
+magics = {bytes.fromhex(m) for m in ("feedfacf", "cffaedfe", "feedface", "cefaedfe", "cafebabe", "bebafeca")}
+for root, _, files in os.walk(sys.argv[1]):
+    for name in files:
+        path = os.path.join(root, name)
+        if not os.path.islink(path):
+            with open(path, "rb") as f:
+                if f.read(4) in magics:
+                    print(path)
+' "$app" >"$binaries"
+[ -s "$binaries" ] || fail "found no Mach-O binary in the archived app"
+checked=" "
+while read -r api key; do
+  case "$checked" in *" $key "*) continue ;; esac
+  hit=""
+  while IFS= read -r binary; do
+    if grep -aqF "$api" "$binary"; then hit="$binary"; break; fi
+  done <"$binaries"
+  [ -n "$hit" ] || continue
+  /usr/libexec/PlistBuddy -c "Print :$key" "$plist" >/dev/null 2>&1 ||
+    fail "${hit#"$app"/} references $api, so App Store Connect requires $key in Info.plist (ITMS-90683)"
+  present "$key"
+  checked="$checked$key "
+done <<'APIS'
+AVCaptureDevice NSCameraUsageDescription
+AVAudioApplication NSMicrophoneUsageDescription
+requestRecordPermission NSMicrophoneUsageDescription
+PHPhotoLibrary NSPhotoLibraryUsageDescription
+UIImageWriteToSavedPhotosAlbum NSPhotoLibraryAddUsageDescription
+CLLocationManager NSLocationWhenInUseUsageDescription
+CNContactStore NSContactsUsageDescription
+SFSpeechRecognizer NSSpeechRecognitionUsageDescription
+CBCentralManager NSBluetoothAlwaysUsageDescription
+CBPeripheralManager NSBluetoothAlwaysUsageDescription
+APIS
+
+# The archived app is signed (ad hoc), so export has a signature to replace, and it carries
+# no capability entitlement the App ID would have to grant.
+printf '==> inspecting the archived app signature\n'
+signed_plist="$work/archived.entitlements"
+codesign -d --entitlements - --xml "$app" >"$signed_plist" 2>/dev/null ||
+  fail "the archived app is not signed"
+archived_keys="$(plist_keys "$signed_plist" 2>/dev/null || true)"
+for key in $archived_keys; do
+  case "$key" in
+    com.apple.security.get-task-allow|application-identifier|com.apple.developer.team-identifier) ;;
+    *) fail "the archived app's signature carries $key, which this app does not ask for" ;;
+  esac
+done
+printf '    ok  %-44s %s\n' "signed entitlements" "${archived_keys:-none}"
+
+version="$(value CFBundleShortVersionString)"
+
+if [ "$mode" = check ]; then
+  printf '\n\033[1;32m==> archive %s (%s) is uploadable in shape\033[0m\n' "$version" "$build_number"
+  printf '    Distribution signing and the upload are not exercised here; they need the Apple key.\n\n'
+  exit 0
+fi
+
+export_options="$work/ExportOptions.plist"
+cat >"$export_options" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>destination</key>
+	<string>upload</string>
+	<key>signingStyle</key>
+	<string>automatic</string>
+	<key>teamID</key>
+	<string>${APPLE_TEAM_ID}</string>
+	<key>uploadSymbols</key>
+	<true/>
+	<key>manageAppVersionAndBuildNumber</key>
+	<false/>
+</dict>
+</plist>
+PLIST
+
+# Through the helper, which runs the export again — at most twice more, with backoff — only
+# after an error App Store Connect gives transiently ("Error Downloading App Information",
+# run 40583015112). Before each retry it asks App Store Connect for the build, so the same
+# build number is never uploaded twice, and it clears -exportPath before each attempt. Any
+# other failure exits with xcodebuild's own code on the first attempt, so a real signing, key
+# or build error still fails the run.
+printf '==> signing and uploading %s (%s) to App Store Connect\n' "$version" "$build_number"
+python3 tools/app_store_connect.py export \
+  --bundle-id "$BUNDLE_ID" --version "$version" --build "$build_number" -- \
+  xcodebuild -exportArchive \
+  -archivePath "$archive" \
+  -exportPath "$work/export" \
+  -exportOptionsPlist "$export_options" \
+  "${auth_args[@]}"
+
+printf '==> waiting for App Store Connect to process %s (%s)\n' "$version" "$build_number"
+python3 tools/app_store_connect.py wait --bundle-id "$BUNDLE_ID" --version "$version" --build "$build_number"

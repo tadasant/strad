@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+#
+# Drive the app on a simulator and collect the evidence: the result bundle, a video, and
+# every screenshot the tests attach (`photograph(_:)` in App/StradUITests), as PNGs.
+#
+# THE ONLY THING HERE THAT RUNS THE APP. `ci-swift` tests the logic, `build-app` compiles,
+# `testflight check` archives; none of them can say the screens do what they claim. The
+# Zimmer app's `ios/bin/ui-test`, cut down to one suite: no shards, no CarPlay, no paste
+# permission. Nothing here signs anything or holds a credential — the app runs against its
+# Debug-only fixture (`-StradFixture`, an in-memory strad), because an agent cannot complete
+# a Google sign-in.
+#
+# Usage:
+#   ios/bin/ui-test                                     # Debug, no default gateway
+#   ios/bin/ui-test --configuration Staging \
+#                   --base-url https://ui-test.invalid  # the staging variant
+#   ios/bin/ui-test --artifacts out/                    # where everything lands
+#   ios/bin/ui-test --only HomeAndAppUITests            # one class
+#   ios/bin/ui-test --appearance dark                   # the simulator in dark mode
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+configuration=Debug
+base_url="${STRAD_IOS_BASE_URL:-}"
+artifacts="${STRAD_UI_TEST_ARTIFACTS:-$PWD/.ui-test}"
+only=""
+appearance=light
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --configuration) configuration="${2:?--configuration needs a value}"; shift 2 ;;
+    --base-url) base_url="${2:?--base-url needs a value}"; shift 2 ;;
+    --artifacts) artifacts="${2:?--artifacts needs a value}"; shift 2 ;;
+    --only) only="${2:?--only needs a class name}"; shift 2 ;;
+    --appearance) appearance="${2:?--appearance needs light or dark}"; shift 2 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
+  esac
+done
+
+fail() { printf '\n\033[1;31m==> FAILED: %s\033[0m\n\n' "$1" >&2; exit 1; }
+
+case "$configuration" in
+  Debug) expect_env=development ;;
+  Staging) expect_env=staging ;;
+  Release) fail "Release strips the fixture this drives; use Debug or Staging" ;;
+  *) fail "unknown configuration: $configuration (Debug, Staging)" ;;
+esac
+case "$appearance" in light|dark) ;; *) fail "--appearance is light or dark" ;; esac
+if [ -n "$base_url" ] && [ "${base_url#https://}" = "$base_url" ]; then fail "--base-url must be https://"; fi
+only_testing=()
+if [ -n "$only" ]; then
+  [[ "$only" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || fail "--only names $only, which is not a class name"
+  grep -rqE "class[[:space:]]+${only}[[:space:]]*:[[:space:]]*XCTestCase" App/StradUITests ||
+    fail "--only names $only, and no \`class $only: XCTestCase\` is under App/StradUITests"
+  only_testing=("-only-testing:StradUITests/$only")
+fi
+
+if ! command -v xcodebuild >/dev/null 2>&1; then
+  if [ -n "${CI:-}" ]; then fail "no Xcode in CI — refusing to report green on an app nothing ran"; fi
+  printf '\n\033[1;33m==> SKIPPED: the iOS UI tests (no Xcode)\033[0m\n\n'
+  exit 0
+fi
+
+rm -rf "$artifacts"
+mkdir -p "$artifacts/screenshots"
+derived="$artifacts/DerivedData"
+result="$artifacts/StradUITests.xcresult"
+
+printf '    using %s\n' "$(xcodebuild -version | sed -n 1p)"
+sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)" || fail "no iOS simulator SDK in the selected Xcode"
+# An iPhone (not a Duo) on the newest runtime no newer than the SDK — the Zimmer app's pick.
+picked="$(xcrun simctl list devices available --json | python3 -c '
+import json, re, sys
+def numbers(v): return tuple(int(n) for n in re.findall(r"[0-9]+", v))
+newest = numbers(sys.argv[1])[:2]
+best = None
+for runtime, devices in json.load(sys.stdin)["devices"].items():
+    m = re.search(r"\.iOS-([0-9-]+)$", runtime)
+    if not m or numbers(m.group(1))[:2] > newest: continue
+    for d in devices:
+        name = d.get("name", "")
+        if not d.get("isAvailable") or not name.startswith("iPhone") or "Duo" in name: continue
+        key = (numbers(m.group(1)), "Pro" in name and "Max" not in name, name)
+        if best is None or key > best[0]: best = (key, d["udid"])
+if best:
+    (version, _, name), udid = best
+    print(udid, name, "on iOS", ".".join(str(n) for n in version))
+' "$sdk")"
+udid="${picked%% *}"
+[ -n "$udid" ] || fail "no available iPhone simulator at or below iOS $sdk"
+printf '    simulator %s\n' "$picked"
+
+xcrun simctl boot "$udid" >/dev/null 2>&1 || true
+recorder=""
+cleanup() {
+  if [ -n "$recorder" ]; then kill -INT "$recorder" 2>/dev/null || true; wait "$recorder" 2>/dev/null || true; fi
+  xcrun simctl shutdown "$udid" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+printf '==> building for testing\n'
+xcodebuild build-for-testing \
+  -project App/Strad.xcodeproj -scheme StradUITests -configuration "$configuration" \
+  -sdk iphonesimulator -destination "id=$udid" -derivedDataPath "$derived" \
+  STRAD_DEFAULT_BASE_URL="$base_url" STRAD_DEFAULT_APPS= \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
+xcrun simctl bootstatus "$udid" -b >/dev/null
+xcrun simctl ui "$udid" appearance "$appearance" || true
+# A clean status bar for the photographs.
+xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
+
+# What the app was built with, from the built product, so the label and the gateway the
+# fixture reports cannot drift from what was asked for.
+plist="$derived/Build/Products/$configuration-iphonesimulator/Strad.app/Info.plist"
+[ -f "$plist" ] || fail "no built Info.plist at $plist"
+built_env="$(plutil -extract StradBuildEnvironment raw -o - "$plist" 2>/dev/null || echo "")"
+built_url="$(plutil -extract StradDefaultBaseURL raw -o - "$plist" 2>/dev/null || echo "")"
+[ "$built_env" = "$expect_env" ] || fail "built StradBuildEnvironment is '$built_env', expected '$expect_env'"
+[ "$built_url" = "$base_url" ] || fail "built StradDefaultBaseURL is '$built_url', expected '${base_url:-<empty>}'"
+printf '    ok  built for %s, gateway %s\n' "$built_env" "${built_url:-none}"
+
+xcrun simctl io "$udid" recordVideo --codec h264 --force "$artifacts/run.mp4" >/dev/null 2>&1 &
+recorder=$!
+
+printf '==> running the UI tests\n'
+status=0
+xcodebuild test-without-building \
+  -project App/Strad.xcodeproj -scheme StradUITests -configuration "$configuration" \
+  -sdk iphonesimulator -destination "id=$udid" -derivedDataPath "$derived" \
+  -resultBundlePath "$result" ${only_testing[@]+"${only_testing[@]}"} || status=$?
+
+kill -INT "$recorder" 2>/dev/null || true
+wait "$recorder" 2>/dev/null || true
+recorder=""
+
+# Every attached screenshot, as a PNG named for the attachment.
+if [ -d "$result" ]; then
+  xcrun xcresulttool export attachments --path "$result" --output-path "$artifacts/screenshots" >/dev/null 2>&1 || true
+  if [ -f "$artifacts/screenshots/manifest.json" ]; then
+    python3 - "$artifacts/screenshots" <<'PY'
+import json, os, sys
+root = sys.argv[1]
+for test in json.load(open(os.path.join(root, "manifest.json"))):
+    for a in test.get("attachments", []):
+        src = os.path.join(root, a["exportedFileName"])
+        name = a.get("suggestedHumanReadableName", a["exportedFileName"]).split("_")[0]
+        if os.path.exists(src) and src.endswith(".png"):
+            os.replace(src, os.path.join(root, name + ".png"))
+PY
+  fi
+  printf '    screenshots: %s\n' "$(cd "$artifacts/screenshots" && ls *.png 2>/dev/null | tr '\n' ' ')"
+fi
+
+[ "$status" -eq 0 ] || fail "the UI tests failed (exit $status); see $result and $artifacts/run.mp4"
+printf '\n\033[1;32m==> UI tests passed\033[0m\n\n'

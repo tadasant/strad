@@ -9,6 +9,7 @@ import {
 import {
   clientFingerprint,
   isLoopbackRedirect,
+  isPrivateUseRedirect,
   readClient,
   registerClient,
   resolveRedirectUri,
@@ -666,6 +667,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
           ...(tx.clientHost ? { clientHost: tx.clientHost } : {}),
           redirectHost: hostOf(request.redirectUri),
           loopbackRedirect: isLoopbackRedirect(request.redirectUri),
+          appRedirect: isPrivateUseRedirect(request.redirectUri),
           email: grant.identity.email,
           resource: request.resource,
           roles: policy.roles,
@@ -2576,9 +2578,15 @@ interface ResolvedClient {
   auth?: "private_key_jwt";
 }
 
+/**
+ * Where the consent screen says the code is delivered: the host, or — for a
+ * private-use scheme, which has none — the scheme itself (`com.example.app:`),
+ * which is the only name the receiving app is known by.
+ */
 function hostOf(uri: string): string {
   try {
-    return new URL(uri).host;
+    const url = new URL(uri);
+    return url.host !== "" ? url.host : url.protocol;
   } catch {
     return uri;
   }

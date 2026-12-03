@@ -176,6 +176,10 @@ of brand assets and one offline page — never an authenticated response, never 
 revealed secret. See [the console as an installed
 app](https://docs.strad.tadasant.com/operate/console-pwa/).
 
+There is also an iPhone app, in `ios/`: a home screen of tiles that opens the
+console, or opens an app a strad server ships and hosts it natively over `/mcp`.
+See [the iOS app](https://docs.strad.tadasant.com/operate/ios-app/).
+
 ```bash
 npm run token:mint -- --label "my agent" --roles admin --env staging
 ```

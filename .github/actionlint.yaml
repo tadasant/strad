@@ -1,0 +1,11 @@
+# actionlint's own configuration (the `lint` job in ci.yml runs it).
+#
+# `xcode-27` is a GitHub-HOSTED macOS image, the one whose Xcode carries the iOS 27 SDK
+# that App Store Connect requires, and the iOS app's two workflows run on it. It is newer
+# than the hosted-label list compiled into the pinned actionlint, which would otherwise
+# call it unknown. The key is named for self-hosted runners because it is actionlint's
+# only way to admit an extra label; nothing here runs on a self-hosted runner, and
+# test/workflow-runners.test.ts is what holds every job to a hosted label.
+self-hosted-runner:
+  labels:
+    - xcode-27

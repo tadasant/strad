@@ -1,0 +1,299 @@
+# strad for iOS
+
+The iPhone app for strad: a home screen of tiles, one tap to an app a strad server
+ships or to the console. User-facing prose is
+[docs: The iOS app](https://docs.strad.tadasant.com/operate/ios-app/) (the page in
+`docs/src/content/docs/operate/ios-app.md`). This file is the engineering design
+doc. Read it before changing anything here.
+
+It is set up **the same way as the Zimmer iOS app** (`tadasant/zimmer`, `ios/`),
+which is itself set up the way Motet's is, so one set of habits covers all three.
+Where this file says "as Zimmer does", the Zimmer file of the same name is the
+precedent.
+
+## Layout
+
+```
+ios/
+  Package.swift              SwiftPM: StradKit + StradPlatform libraries + StradKitTests
+  Sources/StradKit/          Foundation-only logic. Builds and tests on Linux
+    Auth/                    OAuth against strad's /mcp authorization server (DCR, PKCE,
+                             a pure-Swift SHA-256), the token lifecycle
+    Apps/                    The MCP Apps host rules the console enforces, and the bridge
+    Configuration/           ServerURL, BuildEnvironment
+    Home/                    Tile, HomeScreen, StradLink
+    MCP/                     JSONValue, the Streamable HTTP MCP client
+    Networking/              HTTPTransport, StradError
+    Support/                 FixtureStrad (the UI tests' in-memory strad)
+  Sources/StradPlatform/     Apple-only adapters (the Keychain), behind #if canImport
+  Tests/StradKitTests/       XCTest, run on Linux and macOS
+  App/Strad.xcodeproj/       hand-written project: 2 targets, 3 configurations, 3 shared schemes
+  App/Strad/                 SwiftUI app, Info.plist, privacy manifest, assets
+  App/StradUITests/          XCUITest against the fixture
+  bin/                       build-app, ci-swift, install-swift-toolchain, testflight, ui-test
+  tools/                     app_store_connect.py (stdlib Python) and its tests, from Zimmer
+```
+
+- **Logic lives in `StradKit`, which imports only Foundation**, so every rule that
+  could be wrong is tested on Linux with no Mac and no Apple account: the sign-in
+  callback checks, refresh-once under concurrency, reading an SSE answer, which tool
+  an app may call, the policy a page is loaded under, what a reorder does to the
+  home screen. `App/` holds screens and wiring.
+- **Swift 6 language mode**, strict concurrency as the static gate. No SwiftLint,
+  no swift-format, as in Zimmer. Stateful services are actors (`AuthSession`,
+  `MCPHTTPClient`, `AppBridge`); screen state is one `@MainActor AppModel`.
+- **No dependencies.** No CocoaPods, no remote SwiftPM package, no fastlane, no
+  xcodegen. The project uses Xcode 16's folder-synchronised groups, so adding a
+  Swift file under `App/Strad/` needs no project edit. Its header has the
+  two-minute recovery if Xcode ever refuses it.
+
+## The home screen
+
+A tile is data (`Tile`): a title, an optional SF Symbol, and one of three kinds.
+
+| Kind             | Opens                                                                    |
+| ---------------- | ------------------------------------------------------------------------ |
+| `app(slug:)`     | the MCP App that slug's server ships, hosted natively (below)            |
+| `console(path:)` | that console page on the configured gateway, in `SFSafariViewController` |
+| `link(url:)`     | any https page, the same way                                             |
+
+`HomeScreen` is the ordered list and every edit to it: add (an app is on the screen
+once), remove, rename, reorder (SwiftUI's `onMove` contract). It is stored as one
+JSON value in UserDefaults (`UserDefaultsHomeStore`, key `strad.home`), versioned,
+with a `type` key per tile. One unreadable tile is skipped rather than losing the
+rest, and an unreadable or newer store falls back to the seed without overwriting
+the stored bytes until the person edits something.
+
+**A fresh install shows the console** (`/connectors`, the console PWA's
+`start_url`) **and one app tile per slug in `STRAD_DEFAULT_APPS`**, a build
+setting `testflight.yml` passes from the `testflight` environment's
+`STRAD_IOS_DEFAULT_APPS` variable. After that the phone owns the list: the editor
+adds an app from a picker or by slug, adds a console page or a web page, removes,
+renames, reorders. Nothing about adding an app needs a build.
+
+**The picker** asks strad once: `tools/list` on bare `/mcp`, which strad answers
+for every slug the grant reaches, and keeps each slug with a tool whose
+`_meta.ui.resourceUri` names a `ui://` page (`DiscoveredApp.from(tools:)`).
+
+**Links.** `strad://app/<slug>`, `strad://console[/<path>]` and `strad://tile/<id>`
+(`StradLink`). The first four tiles are published as home-screen quick actions,
+and an "Open strad app" App Intent takes a slug, so Shortcuts and Siri can open an
+app. All three go through the one parse.
+
+## Signing in
+
+The app is a **public OAuth client of strad's own authorization server**, the one
+in front of `/mcp` (`src/auth/mcp-oauth/`). It is Zimmer's model on strad's server:
+
+1. **Register** (`POST /oauth/register`, RFC 7591) with one redirect URI,
+   `com.tadasant.strad:/oauth/callback`. strad answers with a `client_id` that is
+   a sealed record of the registration. There is no client table and no operator
+   step. The app registers afresh on every sign-in: a registration costs nothing,
+   and rotating `STRAD_OAUTH_KEY` voids them all.
+2. **Authorize** in `ASWebAuthenticationSession`, PKCE S256, `resource=<origin>/mcp`,
+   `scope=mcp`. The sheet is a real browser, so Google signs the person in there
+   (it refuses inside an embedded web view, `disallowed_useragent`). strad enforces
+   the Workspace domain and shows its consent screen, which lists every slug the
+   grant would reach as a checkbox and warns that the code goes to an app on the
+   device.
+3. **The callback** is checked for the scheme, `state`, and `iss` (RFC 9207, which
+   strad always sends) before the code is traded, with the verifier, at
+   `/oauth/token`.
+
+Tokens: `AuthSession` keeps them in the Keychain (`KeychainTokenStore`,
+`AfterFirstUnlockThisDeviceOnly`, service `com.tadasant.strad`), refreshes 60
+seconds before expiry, makes one refresh however many requests find the token
+stale, and signs out locally on `invalid_grant` or `invalid_client`. Signing out
+revokes the refresh token at `/oauth/revoke`.
+
+### Why a private-use scheme, and not an https callback
+
+strad's registration admitted only `https` and loopback `http` redirect URIs. A
+phone app has two ways past that:
+
+- **An https callback** (iOS 17.4's `ASWebAuthenticationSession.Callback.https`),
+  which needs strad to serve `/.well-known/apple-app-site-association` naming the
+  app's team-prefixed id, the Associated Domains capability on the App ID, and an
+  entitlement signed into every build.
+- **A private-use URI scheme** (RFC 8252 §7.1), which needs a relaxation in
+  `redirectUriProblem`.
+
+The scheme won, for the reasons Zimmer's app chose it: no capability on the App
+ID, no entitlement (so `ios/bin/testflight` signs in none), no AASA route, and no
+Apple team id in strad's config. A gateway that is not Tadas's needs nothing new
+to serve the app. The relaxation is narrow and is reviewed in
+`src/auth/mcp-oauth/clients.ts`: only the reverse-domain form §7.1 requires (a
+scheme with a dot, `scheme:/path`, no authority), which excludes `javascript:`,
+`data:`, `file:` and every scheme a browser gives a meaning of its own. Open
+registration could already register an `https` redirect to a host the registrant
+owns, which is a better place to receive a stolen code than an app the victim
+would first have to install. What changes is that the code can go to whichever app
+on the device claims the scheme, so it is treated like a loopback redirect: PKCE
+makes an intercepted code useless without the verifier, and the consent screen says
+the code goes to an app on the device. `HACKS.md` #180 records it.
+
+The scheme is **not** in `CFBundleURLTypes`. `ASWebAuthenticationSession` hands
+the callback straight to the sheet that asked, and registering the scheme would
+let any link on the phone deliver a "callback" into the app.
+
+### Why `scope=mcp`
+
+`mcp` asks for the client's whole ceiling, and the consent screen lists every slug
+in it, ticked, for the person to untick. One `slug:` scope per tile would be
+narrower, and would make adding an app a second consent and the picker unable to
+see past the tiles already there. What the phone holds is a refresh token for what
+the person left ticked, kept in this device's Keychain only, which is the same reach
+the console's Google session gives the same person on the same phone.
+
+## Opening an app: a native MCP Apps host
+
+The console hosts a server's `ui://` page in a sandboxed frame and runs its tool
+calls as the signed-in person (`src/ui/apps.ts`). The phone does the same job
+natively, and applies the same rules in the same order (`AppHost`, `AppBridge`;
+each test in `AppHostTests` is named for the console behaviour it mirrors):
+
+1. **Find the app** (`MCPApp.load`): `tools/list` on `/mcp?servers=<slug>`, the
+   first tool whose `_meta.ui.resourceUri` names a `ui://` page, `resources/read`.
+   A server that lists an app resource no tool points at is rendered without an
+   opening call.
+2. **Load it** in a `WKWebView` that has no origin of strad's. The page is handed
+   over whole with `loadSimulatedRequest`, at `https://<slug>.app.invalid/`, a
+   name that can never resolve and that nothing is fetched from. The simulated
+   response carries the console's frame policy (`frameCsp`) as a
+   `Content-Security-Policy` HEADER (`AppHost.responseHeaders`), `sandbox`
+   included, so the page has an opaque origin, as in the console. The same policy
+   is repeated as a `<meta>` that is the document's first bytes: a `<meta>` placed
+   by matching the page's `<head>` text can be dodged (a `<head>` inside a comment,
+   or body content ahead of it), and the first bytes cannot. The data store is
+   non-persistent, and the OAuth token never enters the page.
+   `<base target="_blank">` is injected, as `withBlankTarget` does.
+3. **One document.** Every navigation after the first is refused, except a move to
+   a fragment of it (an in-page anchor). A link the person taps, a
+   `target="_blank"` and `ui/open-link` (http(s) only) open in a browser view ON
+   TOP of the app, one at a time, so coming back finds the app where it was.
+4. **The bridge.** An injected script replaces the page's `postMessage`. At the top
+   level the page is its own `window.parent`, so what it posts there goes to
+   `webkit.messageHandlers.stradHost` instead, main frame only. Replies are
+   dispatched as `message` events from the page's own window, so a page that checks
+   `event.source === window.parent` accepts them. The JSON goes over as a JS string
+   literal, so no byte of it is parsed as code.
+5. **What the page may do**: `ui/initialize`, `ping`, `ui/open-link`, and
+   `tools/call` for THIS slug's tools whose visibility includes `"app"`. The
+   declaring tool is called once the page has initialized, only if it is
+   `readOnlyHint`, and is the one call exempt from visibility because the host
+   makes it. Anything else is `-32601`.
+
+`MCPHTTPClient` speaks Streamable HTTP to strad's stateless `/mcp`: `initialize`
+once per client, then JSON-RPC POSTs whose answers arrive as JSON or SSE. A 401
+refreshes once, and a 424 is "this sign-in does not reach the slug".
+
+## The console, and web tiles
+
+The console is a Google-signed-in web UI, not an MCP App, and Google refuses
+OAuth in an embedded web view. So it opens in `SFSafariViewController`: Safari
+itself, out of process. Google admits it, the app cannot read it, and its cookie
+jar is the app's own and persists, so the console's sign-in happens once on the
+phone. It is not Safari's jar (it has not been since iOS 11), so that first sign-in
+is separate from Safari's. Settings → "Open web pages in Safari" sends the console
+and links to Safari instead.
+
+## Running the checks
+
+Every check is a script, and every CI step is one line that calls it. Each script
+**skips** on a machine without its toolchain and **fails** when `CI` is set.
+
+| Script                                  | Does                                                                                   | Needs                |
+| --------------------------------------- | -------------------------------------------------------------------------------------- | -------------------- |
+| `ios/bin/ci-swift`                      | `swift build && swift test` on the package                                             | Swift (Linux or Mac) |
+| `ios/bin/install-swift-toolchain [dir]` | Swift 6.2 for Linux into `dir`, once; prints the shim path                             | Linux                |
+| `ios/bin/build-app [--configuration …]` | Simulator build, unsigned                                                              | Xcode                |
+| `ios/bin/testflight check`              | Ad hoc signed Release archive + assertions on it, and that no entitlement is signed in | Xcode                |
+| `ios/bin/testflight upload`             | The same archive, signed at export, uploaded, processing awaited                       | Xcode + ASC key      |
+| `ios/bin/ui-test [--configuration …]`   | `StradUITests` on a simulator against the fixture; screenshots, video, result bundle   | Xcode + simulator    |
+
+On Linux: `STRAD_SWIFT_SHIM=$(ios/bin/install-swift-toolchain)/swift ios/bin/ci-swift`.
+
+CI is `.github/workflows/ios.yml`, path-filtered to `ios/**` and the two iOS
+workflows, with the fork-PR guard on every job: `app` (GitHub-hosted `xcode-27`)
+runs the App Store Connect helper's tests, `testflight check`, `ci-swift` and
+`ui-test --configuration Staging --base-url https://ui-test.invalid`, and keeps
+the `ios-ui-test` artifact (the screenshots the tests attach, a video, the result
+bundle). `swift_linux` (`ubuntu-24.04`) runs `ci-swift` against the pinned
+toolchain.
+
+## Configurations and what a build is pointed at
+
+`Debug`, `Release`, `Staging`, as Zimmer's. `Staging` is `Debug` plus
+`STRAD_BUILD_ENVIRONMENT=staging`, and keeps `DEBUG` so the fixture exists. One
+bundle id for all of them: `com.tadasant.strad`.
+
+**No hostname is written in this directory's source.** The gateway a build opens
+on is `STRAD_DEFAULT_BASE_URL` (→ `StradDefaultBaseURL`), passed by `--base-url`
+or by `testflight.yml` from `STRAD_IOS_BASE_URL`, https only. Settings lets a
+person type another. `StradBuildEnvironment` is a label shown as a strip on
+non-production builds.
+
+**The fixture.** `-StradFixture` (Debug and Staging only) swaps strad for
+`FixtureStrad`, an in-memory gateway whose every slug ships a small app that
+speaks the real bridge protocol, and starts signed in. `-StradFixtureSeed a,b`
+seeds the home screen, `-StradFixtureApps a,b` is what the fake grant reaches, and
+`-StradFixtureOpen <slug>` opens an app at launch. A fixture run keeps its home
+screen in memory.
+
+## Distribution
+
+`.github/workflows/testflight.yml` runs `ios/bin/testflight upload` on every push
+to `main` that touches the app, and on dispatch. Fenced the way Zimmer's is: (1)
+only `push` to `main` and `workflow_dispatch`; (2) the job refuses any ref but
+`main` and any repository but this one; (3) the key is a `testflight`
+**environment** secret behind a `main`-only branch policy; (4) a GitHub-hosted
+ephemeral runner. The checkout is pinned by SHA.
+
+The archive is signed ad hoc and `-exportArchive -allowProvisioningUpdates` with
+the App Store Connect API key (Admin role) signs it with Apple's cloud-managed
+certificate. One key is the whole credential. `STRAD_SIGNING=archive` (dispatch
+input `signing=archive`) is the fallback. `CFBundleVersion` is
+`run_number.run_attempt`. The export retry, the build-collision guard and the
+processing wait are Zimmer's `tools/app_store_connect.py`, unchanged but for its
+docstring.
+
+**Until the `testflight` environment has its key, the workflow skips the upload
+with a notice and stays green.**
+
+## What a human does, once
+
+Each unblocks the next. The one an agent has done is marked. Steps 2 to 4 need a
+browser signed in to Tadas's Apple ID, which an agent does not sign in to.
+
+1. Accept any pending agreements at developer.apple.com and in App Store Connect →
+   Business.
+2. Register the App ID `com.tadasant.strad` (Certificates, IDs & Profiles →
+   Identifiers), explicit, with no capabilities.
+3. Create the App Store Connect app record for it (Apps → New App: iOS, name
+   "strad", bundle id `com.tadasant.strad`, SKU `strad-ios`).
+4. Reuse the Admin Team API key the Zimmer and Motet workflows use, or create one
+   (Users and Access → Integrations).
+5. In `tadasant/strad`, the `testflight` environment with a `main`-only
+   deployment-branch policy, and its variables `APPLE_TEAM_ID` (the same team as
+   the Zimmer app's), `STRAD_IOS_BASE_URL` and `STRAD_IOS_DEFAULT_APPS` _(done by
+   an agent, 2026-11-30)_. Its secrets `APP_STORE_CONNECT_API_KEY_ID`,
+   `APP_STORE_CONNECT_API_ISSUER_ID` and `APP_STORE_CONNECT_API_KEY_P8` are step
+   4's key.
+6. After the first build processes, add internal testers in TestFlight.
+
+## What is not verified
+
+- **Anything on a device.** The Keychain, the sign-in sheet against a real Google
+  login, a real app's page in the web view, the console in `SFSafariViewController`.
+  The UI tests drive the fixture, because an agent cannot complete a Google
+  sign-in.
+- **Anything signed.** No TestFlight build exists until the key is in the
+  `testflight` environment.
+- **In Xcode.** The project has only been read by `xcodebuild` in CI. Tadas's Mac
+  has the Command Line Tools and no Xcode; `StradKit` and `StradPlatform` were built
+  there with them.
+- **A real app's page.** The bridge is tested against `FixtureStrad`'s page and in
+  `AppBridgeTests`. A server's own page that relies on a host feature the console
+  has and this does not (`x-strad/search`, `x-strad/hash`, keyboard forwarding:
+  console-only conveniences for a browser's address bar and keys) loses only that
+  convenience.

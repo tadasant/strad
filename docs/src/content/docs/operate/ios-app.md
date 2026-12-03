@@ -1,0 +1,114 @@
+---
+title: The iOS app
+description: strad for iPhone — a home screen of tiles, one tap to an app a strad server ships or to the console, signed in through strad's own /mcp OAuth.
+sidebar:
+  order: 6
+---
+
+strad has an iPhone app. It is a home screen of tiles, and a tap on one opens it:
+
+- an **app**: the MCP App a strad server ships, like a board of shortlisted options,
+  rendered by the phone itself and running its tools as you;
+- the **console**, or any page of it;
+- any other **https page**.
+
+The source is `ios/` in this repository. Its engineering design is
+`ios/README.md`; this page is what it does and why.
+
+## The home screen is yours to edit
+
+A fresh install shows the console and the apps the build was configured with.
+After that the phone owns the list. **Edit** (or the dashed **Add** tile) lets
+you:
+
+- **add an app**, from a list strad gives the phone of every server you can reach
+  that ships one, or by typing its slug;
+- add a console page (`/playground/granola`, say) or any https page;
+- remove, rename and drag to reorder.
+
+None of that needs a new build. The list is kept on the phone. **Reset to the
+default tiles** puts the build's list back.
+
+Long-press a tile to open its web version in Safari or remove it. The first four
+tiles are the app icon's quick actions. `strad://app/<slug>` opens an app from
+anywhere that takes a link, and **Open strad app** in Shortcuts does the same by
+slug.
+
+## Signing in
+
+The app signs in to strad, not to Google directly. It is an OAuth client of
+strad's own authorization server, the one in front of `/mcp`
+([`/mcp` OAuth 2.1](/auth/overview/#mcp--oauth-21-interactive-clients)), and does
+what claude.ai's connector does:
+
+1. It **registers itself** (`POST /oauth/register`). Nothing is pre-configured on
+   the gateway.
+2. It opens `/oauth/authorize` in the **system sign-in sheet**. That sheet is a
+   real browser, so Google signs you in there. Google refuses to inside an
+   embedded web view.
+3. strad checks your Workspace domain and shows its **consent screen**: the client
+   (_strad for iOS_, self-registered), your account, and one checkbox per server
+   the connection would reach. Untick any the phone should not reach. The screen
+   also says the code goes to an app on this device, because it does.
+4. The phone trades the code for a token and keeps the refresh token in its
+   Keychain, on this device only.
+
+Sign-in is needed for apps. The console tile works without it.
+
+The code comes back to the app on a link scheme of its own,
+`com.tadasant.strad:/oauth/callback`, rather than on an https address. strad
+admits that kind of redirect (a private-use scheme, RFC 8252 §7.1) for any client
+that registers one in reverse-domain form. That costs the gateway nothing to
+serve: no `apple-app-site-association` file, no team id in its config, and no
+capability on the App ID. [Known limitations](/limitations/) has what it costs.
+
+## Opening an app
+
+An app tile is rendered by the phone, not by the console. The phone does
+everything the console's [app host](/servers/apps/) does, under the same rules:
+
+- It finds the app the way the spec does: the server's tool whose
+  `_meta.ui.resourceUri` names a `ui://` page. It reads that page over `/mcp`
+  with your token.
+- The page runs in a web view with no cookies, no storage and no strad origin.
+  The console's frame policy arrives with it as a response header, as it does in
+  the console, sandbox included: nothing connects, nothing frames, nothing
+  submits, and images, fonts and media load only from the https origins the
+  resource declares.
+- It is one document. A link opens in a browser view on top of the app, so
+  closing it brings you back to the app as you left it. In-page anchors work, and
+  any other navigation is refused.
+- The page talks to the phone over the MCP Apps `postMessage` protocol. It may
+  initialize, ping, ask for an http(s) link to be opened, and call **this
+  server's** tools whose visibility includes `"app"`. The tool that declares the
+  page is called when the page has loaded, and only if it is read-only.
+
+Your token never enters the page. Every tool call the page makes is made by the
+phone, to `/mcp?servers=<slug>`, as you.
+
+## The console
+
+The console signs in with Google, and it is a web page rather than an MCP App, so
+it opens in Safari's in-app view (`SFSafariViewController`). That view is Safari
+itself, running outside the app. Google admits it, and the app cannot read it.
+Its cookies are the app's own and they persist, so you sign in to the console
+there once. That sign-in is separate from Safari's.
+**Settings → Open web pages in Safari** opens the console and links in Safari
+instead, signed in as Safari is.
+
+## Settings
+
+- **Your strad**: the gateway's https address. A TestFlight build comes with one.
+- **Sign-in**: sign in, or sign out, which revokes the phone's refresh token at
+  strad.
+- **This build**: the version, the environment it was built for, and the gateway
+  it is talking to.
+
+## Builds
+
+Every merge to `main` that changes `ios/` builds the app and uploads it to
+TestFlight (`.github/workflows/testflight.yml`), once the repository's
+`testflight` environment holds its App Store Connect key. Until then the upload
+is skipped with a notice and the run stays green. Every pull request that touches
+`ios/` builds, archives and runs the app on a simulator first
+(`.github/workflows/ios.yml`, [Operations & CI](/operate/operations/)).

@@ -176,6 +176,7 @@ export default defineConfig({
               label: "The console as an installed app",
               slug: "operate/console-pwa",
             },
+            { label: "The iOS app", slug: "operate/ios-app" },
           ],
         },
         {

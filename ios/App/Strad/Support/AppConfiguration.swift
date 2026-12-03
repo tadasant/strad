@@ -1,0 +1,63 @@
+import Foundation
+import StradKit
+
+/// What this build was configured with, read once from `Info.plist`, plus the debug
+/// fixture's launch arguments.
+///
+/// No hostname is written in this repository's source: the gateway a build defaults to is
+/// the `STRAD_DEFAULT_BASE_URL` build setting (→ `StradDefaultBaseURL`), and the apps a fresh
+/// install shows are `STRAD_DEFAULT_APPS` (→ `StradDefaultApps`). `ios/bin/testflight` passes
+/// both from the `testflight` environment's variables. Settings lets a person type another
+/// address, and the editor changes the tiles, so neither is fixed by the build.
+enum AppConfiguration {
+    static var defaultBaseURL: URL? {
+        ServerURL.parse(Bundle.main.object(forInfoDictionaryKey: "StradDefaultBaseURL") as? String)
+    }
+
+    static var defaultApps: [String] {
+        HomeScreen.seedSlugs(from: Bundle.main.object(forInfoDictionaryKey: "StradDefaultApps") as? String)
+    }
+
+    static var environment: BuildEnvironment {
+        BuildEnvironment(label: Bundle.main.object(forInfoDictionaryKey: "StradBuildEnvironment") as? String)
+    }
+
+    static var version: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "\(short) (\(build))"
+    }
+
+    #if DEBUG
+    /// `-StradFixture`: an in-memory strad (`FixtureStrad`), signed in, no network. What the
+    /// UI tests and the screenshots drive, because an agent cannot complete a Google sign-in.
+    static var isFixture: Bool { ProcessInfo.processInfo.arguments.contains("-StradFixture") }
+    /// `-StradFixtureApps a,b`: the slugs the fixture's grant reaches. Default: the seed plus two.
+    static var fixtureSlugs: [String] {
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-StradFixtureApps"), i + 1 < args.count {
+            return HomeScreen.seedSlugs(from: args[i + 1])
+        }
+        return Array(Set(defaultApps + ["recipe-box", "good-eggs"])).sorted()
+    }
+    /// `-StradFixtureSeed a,b`: the app tiles a fixture run's home screen starts with, in
+    /// place of `STRAD_DEFAULT_APPS`. A fixture run keeps its home screen in memory, so
+    /// one run's edits never reach the next.
+    static var fixtureSeed: [String]? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-StradFixtureSeed"), i + 1 < args.count else { return nil }
+        return HomeScreen.seedSlugs(from: args[i + 1])
+    }
+    /// `-StradFixtureOpen <slug>`: open that app on launch.
+    static var fixtureOpen: String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-StradFixtureOpen"), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+    #else
+    static var isFixture: Bool { false }
+    static var fixtureSlugs: [String] { [] }
+    static var fixtureSeed: [String]? { nil }
+    static var fixtureOpen: String? { nil }
+    #endif
+}
