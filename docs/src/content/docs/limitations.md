@@ -1080,11 +1080,19 @@ redeploy, while a
 `supplementary-image`'s `env:` — and everything under
 `provider: env` — is baked onto a container strad does not run and needs the next
 deploy. The render says which it is in the warning, but "no PR" and "no deploy"
-are not the same promise. The baked half also reports less: `unconfigured` is a
-state strad derives from a resolution it performs itself, so a slug whose only
-waived name is a `supplementary-image` `env:` variable ships without that
-variable and reads as whatever its own server says about itself. See
-`HACKS.md` #70.
+are not the same promise. The baked half also reports less: core derives
+`unconfigured` for a `supplementary-image` `env:` waiver only after the fact, when
+the slug fails with a 404 and its bundle reports the slug's own per-slug waived
+variable absent. A bare-named waived variable is never counted, so a mount that
+needs one and has vanished reads as the fault it is; and a mount that exists
+without its variable reads as whatever its own server says about itself. Core
+does not know which variables a bundle discovers a mount BY, so one blind spot is
+left: a per-slug mount discovered by other variables, whose waived per-slug
+variable is optional, would have a genuine 404 read as `unconfigured`. No slug is
+configured that way today. A `remote-http` slug whose every header `${NAME}` is
+waived, and whose upstream answers 401 or 403 while one of them holds filler
+(`placeholder`, `change-me`, empty), reads as `unconfigured` too, decided at the
+refusal; a real revoked token is not filler and still pages. See `HACKS.md` #70.
 
 ### 29. The console's secret badges prove presence, not that a credential works
 

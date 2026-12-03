@@ -855,9 +855,19 @@ Not "down", and not "gone". It gets its own state everywhere state is reported �
 **for a reference strad's own process resolves**: a `url:`, a `headers:` map, a
 builtin's `options:`. A `supplementary-image`'s `env:` is a variable on a
 container strad does not run, so a waiver there means the component simply ships
-without it and the slug's state is whatever that server reports about itself. When
-that server is a bundle mount that reports itself `degraded` for the missing
-variable, core reads it as one bit: the slug appears in `/healthz`'s
+without it. Core resolves none of it, so it decides that slug's state **when an
+operation on it fails with a 404** — the answer a bundle gives for a path it
+mounted nothing at — by asking the bundle itself, over `/_strad/presence`, whether
+it holds the slug's own waived **per-slug** variable (`<SLUG>__NAME`, the shape a
+bundle host discovers a per-slug mount by). Reported `absent`: the slug is
+`unconfigured` in every row below, and its error says to seed the value **and
+redeploy**. Held, or a bundle that cannot say (down, or an image without the
+route): the 404 is the fault it looks like, and pages. A bare-named waived
+variable never counts, because it is an OPTIONAL credential on a mount that exists
+without it, and so does nothing else about the failure: a 500, a timeout, any
+other status pages as before. When the mount does exist and reports itself
+`degraded` for the
+missing variable, core reads it as one bit: the slug appears in `/healthz`'s
 `mountDegraded`, [`strad.mcp.mount_degraded`](/operate/telemetry/#stradmcpmount_degraded--does-the-bundle-say-a-mount-is-unwell)
 reads 1, and `strad.mount_state` logs it at **Info**. One bit cannot tell this
 deferral from a failed login, which is why that event is not a fault and pages
@@ -882,6 +892,19 @@ Keeping it out of `degraded` is load-bearing rather than cosmetic: `degraded` is
 what the staging deploy gate asserts on, so counting a deliberate deferral there
 would red the deploy this feature exists to let through, one layer further down
 than the preflight that used to.
+
+**A placeholder under a waived name, refused, is `unconfigured`.** When a
+`remote-http` slug's upstream answers **401 or 403**, and every `${NAME}` its
+`headers:` send is one it lists under `mayBeUnseeded:`, core looks at the values
+it sent. If one is filler in the vocabulary the console's `check value` state uses
+(`placeholder`, `change-me`, an empty string, an unexpanded `${...}` — shapes no
+credential issuer emits), the refusal is a token seeded as filler to get a deploy
+green, and the slug is `unconfigured` rather than a fault. Decided only at the
+refusal, so a slug that works is never judged by a vocabulary meant for
+credentials. Everything else still pages: filler under a name nobody deferred, a
+slug whose headers also carry an unwaived token (core cannot tell which one was
+refused), a `local-tunnel` machine that refuses, and a real token that has been
+revoked or has expired, because it is not filler.
 
 Nothing ever sends the literal `${APIFY_TOKEN}` upstream. Resolution throws before
 a request is built, which is the whole reason the slug has a state at all. For the

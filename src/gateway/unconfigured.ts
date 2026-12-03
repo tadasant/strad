@@ -7,6 +7,10 @@ import type {
   WebhookUnsubscribeParams,
 } from "./adapters/types.ts";
 
+/** Which deferral a {@link ServerUnconfiguredError} is. See its `reason`. */
+export type UnconfiguredReason =
+  "unseeded" | "unconnected" | "unmounted" | "placeholder";
+
 /**
  * A slug that is waiting for a credential nobody has seeded yet.
  *
@@ -38,41 +42,58 @@ export class ServerUnconfiguredError
 {
   readonly slug: string;
   /**
-   * The `${NAME}`s this slug declared and the store does not hold.
+   * The `${NAME}`s this slug declared and has no usable value for.
    *
-   * In practice ONE, and that is worth knowing rather than inferring: resolution
-   * runs the names concurrently through `Promise.all`, so the first rejection
-   * wins and the others are never reported. A plural field because a caller
-   * should not have to care, and because reporting one at a time is a property
-   * of how resolution happens rather than of what is missing — a slug short of
-   * two credentials will name the second one on the next probe.
+   * Through `resolvingFor`, in practice ONE: resolution runs the names
+   * concurrently through `Promise.all`, so the first rejection wins and the
+   * others are never reported — a slug short of two credentials names the
+   * second on the next probe. `deferredOnFailure` reports every name it found.
+   * A plural field because a caller should not have to care which it was.
    */
   readonly names: string[];
   /**
-   * Which deferral this is. `unseeded` is a `mayBeUnseeded` name nobody has
-   * seeded; `unconnected` is an `oauth:` slug whose refresh token nobody has
-   * minted, because nobody has clicked Connect. Same state to every consumer —
-   * the only difference is the sentence, which sends a human to the right place.
+   * Which deferral this is. Same state to every consumer — the only difference
+   * is the sentence, which sends a human to the right place.
+   *
+   *   unseeded    — a `mayBeUnseeded` name nobody has seeded, missed by core's
+   *                 own resolution.
+   *   unconnected — an `oauth:` slug whose refresh token nobody has minted,
+   *                 because nobody has clicked Connect.
+   *   unmounted   — a `bundle:` slug whose waived per-slug `env:` variable the
+   *                 bundle was deployed without, so it mounted nothing there.
+   *                 Seeding it takes a REDEPLOY: the value is baked.
+   *   placeholder — a waived name that holds filler, not a credential, which
+   *                 its upstream refused.
    */
-  readonly reason: "unseeded" | "unconnected";
+  readonly reason: UnconfiguredReason;
 
   constructor(
     slug: string,
     names: string[],
-    reason: "unseeded" | "unconnected" = "unseeded",
+    reason: UnconfiguredReason = "unseeded",
   ) {
     const list = [...new Set(names)].sort();
+    const are = `${list.join(", ")} ${list.length === 1 ? "is" : "are"}`;
     super(
       reason === "unconnected"
         ? `server "${slug}" is not connected yet: the store holds no ` +
             `${list.join(", ")} for its oauth: connector. Complete Connect for ` +
             `it in the console; until then it stays inactive, and there is ` +
             `nothing to restart.`
-        : `server "${slug}" is not configured yet: ` +
-            `${list.join(", ")} ${list.length === 1 ? "is" : "are"} declared ` +
-            `mayBeUnseeded and no value has been seeded. The server deploys and ` +
-            `stays inactive until one is; nothing is broken and there is nothing ` +
-            `to restart.`,
+        : reason === "unmounted"
+          ? `server "${slug}" is not configured yet: ${are} declared ` +
+            `mayBeUnseeded, and the bundle holding this slug was deployed ` +
+            `without it, so it mounted nothing here. Seed the value and ` +
+            `redeploy — it is baked onto the bundle at render. Nothing is broken.`
+          : reason === "placeholder"
+            ? `server "${slug}" is not configured yet: ${are} declared ` +
+              `mayBeUnseeded and ${list.length === 1 ? "holds" : "hold"} ` +
+              `placeholder text rather than a credential, which its upstream ` +
+              `refused. Seed the real value; nothing else is broken.`
+            : `server "${slug}" is not configured yet: ${are} declared ` +
+              `mayBeUnseeded and no value has been seeded. The server deploys and ` +
+              `stays inactive until one is; nothing is broken and there is nothing ` +
+              `to restart.`,
     );
     this.name = "ServerUnconfiguredError";
     this.slug = slug;
@@ -155,21 +176,88 @@ export function awaitingConsent(
 ): ServerAdapter {
   // Asked on EVERY failure, transient ones included. A slice of the held
   // snapshot while it is fresh; one enumeration of the store when it is not.
-  const translate = async (err: unknown): Promise<never> => {
-    if (err instanceof ServerUnconfiguredError) throw err;
+  return translatingFailures(adapter, async (err) => {
     let present: boolean;
     try {
       present = await held();
     } catch {
-      throw err;
+      return err;
     }
-    if (present) throw err;
-    throw new ServerUnconfiguredError(adapter.slug, [variable], "unconnected");
+    if (present) return err;
+    return new ServerUnconfiguredError(adapter.slug, [variable], "unconnected");
+  });
+}
+
+/**
+ * A deferral strad can only see once an operation has failed.
+ *
+ * Two of them, both from tadasant/strad#573, and both shaped like an ordinary
+ * upstream fault — which pages:
+ *
+ *   - `unmounted`: a `bundle:` slug's waived per-slug `env:` variable was
+ *     dropped by the render (`unseededRefs` in src/deploy/appspec.ts), the
+ *     bundle host discovers that slug's mount BY that variable, so it mounted
+ *     nothing, and core sees a 404. Core resolves none of a bundle's `env:`, so
+ *     `resolvingFor` never had a miss to name.
+ *   - `placeholder`: a waived name holds filler (`placeholder`, `change-me`),
+ *     strad sends it, and the upstream answers 401.
+ *
+ * ## Why at the failure, and never before
+ *
+ * Deciding up front would judge slugs that work. A waiver is also how a mount
+ * declares an OPTIONAL credential, and "filler" is a vocabulary for
+ * credentials that a waived URL or option value can match by accident. Asked
+ * only once an operation has failed, a slug that works costs nothing and is
+ * never reclassified.
+ *
+ * ## It must never silence a real fault
+ *
+ * `when` is the narrow failure shape the deferral produces (a 404; a 401/403),
+ * and `deferred` answers which of the slug's waived names are actually missing
+ * — from the ground truth for each: the running bundle's own report of what it
+ * holds, or the value core would send. An empty answer leaves the original
+ * error untouched, and so does an answer that could not be had, because "I
+ * could not check" is not evidence that nothing was seeded.
+ */
+export function deferredOnFailure(
+  adapter: ServerAdapter,
+  opts: {
+    when: (err: unknown) => boolean;
+    deferred: () => Promise<string[]>;
+    reason: "unmounted" | "placeholder";
+  },
+): ServerAdapter {
+  return translatingFailures(adapter, async (err) => {
+    if (!opts.when(err)) return err;
+    let names: string[];
+    try {
+      names = await opts.deferred();
+    } catch {
+      return err;
+    }
+    if (names.length === 0) return err;
+    return new ServerUnconfiguredError(adapter.slug, names, opts.reason);
+  });
+}
+
+/**
+ * Rebuild `adapter` with every failing operation passed through `translate`.
+ *
+ * The one place an adapter is re-wrapped, so `awaitingConsent` and
+ * `deferredOnFailure` cannot disagree about which methods survive the wrapper.
+ */
+function translatingFailures(
+  adapter: ServerAdapter,
+  translate: (err: unknown) => Promise<unknown>,
+): ServerAdapter {
+  const rethrow = async (err: unknown): Promise<never> => {
+    if (err instanceof ServerUnconfiguredError) throw err;
+    throw await translate(err);
   };
   const guarded = <A extends unknown[], R>(
     op: (...args: A) => Promise<R>,
   ): ((...args: A) => Promise<R>) => {
-    return (...args) => op(...args).catch(translate);
+    return (...args) => op(...args).catch(rethrow);
   };
 
   const wrapped: ServerAdapter = {

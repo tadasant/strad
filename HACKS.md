@@ -3757,10 +3757,26 @@ point of the feature. A `supplementary-image`'s `env:`, and everything under
 does nothing until the next deploy. Both are supported and the render says which
 it is in the warning, but "no PR" and "no deploy" are not the same promise, and
 only the first holds for every case. The baked half is also thinner in what it
-reports: `unconfigured` is a state STRAD'S OWN process derives from a resolution
-it performs, so a slug whose only waived name is a `supplementary-image` `env:`
-variable ships without that variable and reads as whatever its own server says
-about itself.
+reports. Core resolves none of a `supplementary-image`'s `env:`, so it derives
+`unconfigured` there after the fact (tadasant/strad#573): an operation that fails
+with a 404 while the bundle itself reports, over `/_strad/presence`, that it does
+not hold the slug's own waived per-slug variable (`<SLUG>__NAME`, what a bundle
+host discovers a per-slug mount by) is `unconfigured`, and says seeding it needs a
+redeploy. A held variable, a bundle that cannot answer, or any other failure is
+the fault it looks like. Asked at the failure and not before, because a waiver is
+also how a mount declares an OPTIONAL credential, and only for per-slug keys for
+the same reason: a bare-named waived variable belongs to a mount that exists
+without it. The residue: a per-slug mount discovered by OTHER markers, whose
+waived per-slug variable is not one of them, would have a real 404 read as
+`unconfigured`. And a mount that exists without its variable reads as whatever
+its own server says about itself.
+
+The same issue's other half is a WAIVED PLACEHOLDER: a `remote-http` slug whose
+every header `${NAME}` is waived, sending one that holds filler (`presence.ts`'s
+vocabulary — `placeholder`, `change-me`, empty), and refused with 401/403, is
+`unconfigured`. Decided at the refusal, never before, so a working slug is not
+judged by a credential vocabulary; and only when every credential the slug sends
+is waived, so a revoked real token beside an optional filler header still pages.
 
 **Undo.** Add a `since` timestamp to the tool-surface monitor's per-slug state and
 export it as a gauge, then alert on it. Or reinstate the hard failure by deleting
