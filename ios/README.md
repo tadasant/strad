@@ -197,6 +197,53 @@ phone. It is not Safari's jar (it has not been since iOS 11), so that first sign
 is separate from Safari's. Settings → "Open web pages in Safari" sends the console
 and links to Safari instead.
 
+## The Zimmer button
+
+One floating button over every screen that starts a Zimmer Quick Router session
+with what the person said and what is on the screen. Logic in
+`Sources/StradKit/Zimmer/` (tested on Linux), screens in `App/Strad/Zimmer/`.
+
+- **The window.** `ZimmerOverlay` installs a `PassThroughWindow` at
+  `windowLevel .normal + 1` from `SceneDelegate`, so the button is above every
+  presentation (sheets, the app's full-screen cover, `SFSafariViewController`).
+  The window answers a touch only on its button or on a sheet it presented. The
+  button is UIKit because a SwiftUI hosting view claims hit tests for its whole
+  frame. The composer (`ZimmerComposer`) is a sheet the overlay presents; its
+  window takes key while it is up and hands it back after.
+- **Screen context.** A screen calls `.screenContext(ScreenContext(...), probe:)`
+  once at its root. `ScreenContextStore` keeps a `ScreenContextStack` (StradKit):
+  registered on appear, updated in place, removed on disappear; the most recent
+  still there is on top. Preferences cannot do this, because a sheet or a cover is
+  a separate presentation. A `ScreenContentProbe` reads what is not in view state
+  when the button opens: `AppScreen`'s reads the page's `innerText` in the
+  `.defaultClient` content world, so the page cannot see or answer it.
+- **Redaction.** `.secret(label)` fields carry no value at all.
+  `ScreenContext.sanitized()` runs every other string through `SecretRedactor`
+  and caps each field at 2,000 characters and the whole at 6,000. The preview in
+  the sheet is built from the same sanitized value as the call.
+- **The call.** `QuickRouterCall` builds the `tools/call` arguments; its
+  `delivery` is the ONE switch for how the context travels: today the delimited
+  block as `quick_router`'s `context` string, which Zimmer marks as data and keeps
+  out of the person's recorded words; `.inPrompt` appends it to the prompt for a
+  prompt-only `quick_router`; `.structured(argument:)` sends the JSON form once
+  `quick_router` takes one. A per-message `idempotency_key` makes a retry return the first session.
+  `QuickRouterOutcome` reads the session id and URL from Zimmer's markdown answer.
+- **Connecting.** A second `AuthSession` with `OAuthClient.zimmer` and
+  `OAuthDiscovery.discover` (RFC 9728, then RFC 8414; every endpoint https, the
+  issuer checked, S256 required), its own Keychain item (`zimmer.sign-in`), and
+  the redirect `com.tadasant.strad:/zimmer/oauth/callback`, which strad's
+  sign-in refuses by path and vice versa. `ZIMMER_OAUTH_CLIENT_ID` (empty) skips
+  registration for a client Zimmer builds in. `/mcp?tool_groups=sessions`.
+- **Dictation.** `SpeechDictation`: `SFSpeechRecognizer` with
+  `requiresOnDeviceRecognition`, off where no on-device model exists. Its audio
+  tap and result handler are built in nonisolated functions, because Swift 6
+  traps a main-actor closure called on the audio thread.
+- **The fixture** starts connected to `FixtureZimmer`, whose `quick_router`
+  answers in Zimmer's format. `ZimmerButtonUITests` drives the button over the
+  home screen, over an open app, and from Settings.
+
+`HACKS.md` #182 is what it costs.
+
 ## Running the checks
 
 Every check is a script, and every CI step is one line that calls it. Each script
@@ -283,6 +330,9 @@ browser signed in to Tadas's Apple ID, which an agent does not sign in to.
 
 ## What is not verified
 
+- **The Zimmer button against a real Zimmer.** The OAuth connection, the consent
+  page and a real `quick_router`; and on-device dictation, which a simulator does
+  not run. The UI tests drive the fixture.
 - **Anything on a device.** The Keychain, the sign-in sheet against a real Google
   login, a real app's page in the web view, the console in `SFSafariViewController`.
   The UI tests drive the fixture, because an agent cannot complete a Google

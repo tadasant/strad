@@ -91,6 +91,12 @@ struct AddTileView: View {
                     .disabled(!isHTTPS(linkURL))
                 }
             }
+            .screenContext(ScreenContext(screenID: "add-tile", title: "Add a tile", fields: [
+                .text("View", "AddTileView (ios/App/Strad/Views/AddTileView.swift)"),
+                .text("Sections", "Apps on strad, An app by slug, A console page, A web page"),
+                .list("Apps found on strad", discovered.map { "\($0.title ?? $0.slug) (\($0.slug))\(model.home.contains(slug: $0.slug) ? ", already on the home screen" : "")" }),
+                .text("Discovery", discovering ? "asking strad" : (discoverError ?? (model.signedIn ? "done" : "signed out"))),
+            ]))
             .navigationTitle("Add")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

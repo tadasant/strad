@@ -18,6 +18,20 @@ enum AppConfiguration {
         HomeScreen.seedSlugs(from: Bundle.main.object(forInfoDictionaryKey: "StradDefaultApps") as? String)
     }
 
+    /// The Zimmer button's server, from `ZIMMER_DEFAULT_BASE_URL` (empty in every build here;
+    /// Settings takes it).
+    static var zimmerDefaultBaseURL: URL? {
+        ServerURL.parse(Bundle.main.object(forInfoDictionaryKey: "ZimmerDefaultBaseURL") as? String)
+    }
+
+    /// A client id Zimmer has built in for this app, from `ZIMMER_OAUTH_CLIENT_ID`. Empty:
+    /// the app registers itself (RFC 7591) on every connect.
+    static var zimmerClientID: String? {
+        let raw = (Bundle.main.object(forInfoDictionaryKey: "ZimmerOAuthClientID") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? nil : raw
+    }
+
     static var environment: BuildEnvironment {
         BuildEnvironment(label: Bundle.main.object(forInfoDictionaryKey: "StradBuildEnvironment") as? String)
     }

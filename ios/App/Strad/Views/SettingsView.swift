@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
+    @ObservedObject private var zimmer = ZimmerModel.shared
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var addressError: String?
@@ -37,6 +38,8 @@ struct SettingsView: View {
                     }
                 }
 
+                ZimmerSettingsSection()
+
                 Section {
                     Toggle("Open web pages in Safari", isOn: $model.openWebInSafari)
                 } footer: {
@@ -52,6 +55,16 @@ struct SettingsView: View {
                     if model.isFixture { LabeledContent("Data", value: "fixture") }
                 }
             }
+            .screenContext(ScreenContext(screenID: "settings", title: "Settings", fields: [
+                .text("View", "SettingsView (ios/App/Strad/Views/SettingsView.swift)"),
+                .text("Sections", "Your strad, Sign-in, Zimmer, Open web pages in Safari, This build"),
+                .text("strad gateway", model.serverURL?.host ?? "none set"),
+                .text("Signed in to strad", model.signedIn ? "yes" : "no"),
+                .text("Zimmer", zimmer.connected ? "connected to \(zimmer.baseURL?.host ?? "")" : "not connected"),
+                .text("Zimmer button shown", zimmer.showButton ? "yes" : "no"),
+                .text("Open web pages in Safari", model.openWebInSafari ? "on" : "off"),
+                .text("Build", "\(AppConfiguration.version), \(AppConfiguration.environment.rawValue)"),
+            ]))
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

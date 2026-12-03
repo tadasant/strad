@@ -78,6 +78,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 }
 
 final class SceneDelegate: NSObject, UIWindowSceneDelegate {
+    /// The Zimmer button's window, over every screen (`ZimmerOverlay`). SwiftUI still makes
+    /// the app's own window for this scene; this adds one above it.
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        ZimmerOverlay.install(in: windowScene)
+    }
+
     func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem) async -> Bool {
         guard let url = QuickActions.url(of: shortcutItem) else { return false }
         PendingLink.set(url)

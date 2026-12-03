@@ -44,6 +44,10 @@ struct EditHomeView: View {
                 }
             }
             .environment(\.editMode, .constant(.active))
+            .screenContext(ScreenContext(screenID: "edit-home", title: "Edit the home screen", fields: [
+                .text("View", "EditHomeView (ios/App/Strad/Views/EditHomeView.swift): reorder, remove, rename, add"),
+                .list("Tiles, in order", model.home.tiles.map { "\($0.title) (\(TileView.describe($0)))" }),
+            ]))
             .navigationTitle("Edit")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

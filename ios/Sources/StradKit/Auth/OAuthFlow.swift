@@ -20,22 +20,19 @@ import Foundation
 /// This type is the protocol half and does no I/O of its own; `AuthSession` sends what it
 /// builds, and the sheet is the app's.
 public struct OAuthFlow: Sendable {
+    /// The scheme of every callback the app takes, strad's and Zimmer's alike. The two are
+    /// told apart by path (`OAuthClient.redirectURI`).
     public static let callbackScheme = "com.tadasant.strad"
-    public static let redirectURI = "com.tadasant.strad:/oauth/callback"
-    public static let clientName = "strad for iOS"
-    /// The whole of the client's ceiling: the consent screen lists every slug it reaches,
-    /// ticked, and the human unticks what the phone should not reach. `mcp` rather than one
-    /// `slug:` per tile so that adding an app on the phone needs no second consent, and so
-    /// the app picker can list the apps the grant reaches.
-    public static let scope = "mcp"
 
-    public let origin: URL
+    public let server: OAuthServer
+    public let client: OAuthClient
     public let clientID: String
     public let pkce: PKCEPair
     public let state: String
 
-    public init(origin: URL, clientID: String, pkce: PKCEPair = .generate(), state: String = PKCEPair.randomState()) {
-        self.origin = origin
+    public init(server: OAuthServer, client: OAuthClient, clientID: String, pkce: PKCEPair = .generate(), state: String = PKCEPair.randomState()) {
+        self.server = server
+        self.client = client
         self.clientID = clientID
         self.pkce = pkce
         self.state = state
@@ -47,17 +44,18 @@ public struct OAuthFlow: Sendable {
         ServerURL.join(origin, "mcp").absoluteString
     }
 
-    /// The registration request.
-    public static func registrationRequest(origin: URL) -> HTTPRequest {
+    /// The registration request (RFC 7591), or nil where the server runs none.
+    public static func registrationRequest(server: OAuthServer, client: OAuthClient) -> HTTPRequest? {
+        guard let endpoint = server.registrationEndpoint else { return nil }
         let body: [String: Any] = [
-            "client_name": clientName,
-            "redirect_uris": [redirectURI],
+            "client_name": client.name,
+            "redirect_uris": [client.redirectURI],
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
             "token_endpoint_auth_method": "none",
         ]
         return HTTPRequest(
-            url: ServerURL.join(origin, "oauth/register"),
+            url: endpoint,
             method: "POST",
             headers: ["Content-Type": "application/json", "Accept": "application/json"],
             body: try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
@@ -65,11 +63,14 @@ public struct OAuthFlow: Sendable {
     }
 
     /// The `client_id` from a registration response.
-    public static func clientID(fromRegistration response: HTTPResponse) throws -> String {
+    public static func clientID(fromRegistration response: HTTPResponse, client: OAuthClient) throws -> String {
         guard (200..<300).contains(response.statusCode) else {
             let body = try? JSONDecoder().decode(OAuthErrorBody.self, from: response.body)
             if response.statusCode == 404 {
-                throw StradError.signIn("This strad does not run its own sign-in for apps (auth.mcpOAuth is off, or dynamic registration is).")
+                throw StradError.signIn(client.noRegistrationMessage)
+            }
+            if body?.error == "invalid_redirect_uri" || body?.error == "invalid_client_metadata" {
+                throw StradError.signIn(client.redirectRefusedMessage + (body?.error_description.map { " (\($0))" } ?? ""))
             }
             throw StradError.http(status: response.statusCode, message: body?.error_description ?? body?.error)
         }
@@ -82,16 +83,16 @@ public struct OAuthFlow: Sendable {
 
     /// The URL to open in the sign-in sheet.
     public var authorizeURL: URL {
-        var components = URLComponents(url: ServerURL.join(origin, "oauth/authorize"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [
+        var components = URLComponents(url: server.authorizationEndpoint, resolvingAgainstBaseURL: false)!
+        components.queryItems = (components.queryItems ?? []) + [
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "client_id", value: clientID),
-            URLQueryItem(name: "redirect_uri", value: Self.redirectURI),
+            URLQueryItem(name: "redirect_uri", value: client.redirectURI),
             URLQueryItem(name: "code_challenge", value: pkce.challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "state", value: state),
-            URLQueryItem(name: "resource", value: Self.resource(for: origin)),
-            URLQueryItem(name: "scope", value: Self.scope),
+            URLQueryItem(name: "resource", value: server.resource),
+            URLQueryItem(name: "scope", value: client.scope),
         ]
         // `+` is a space to a form decoder; the sealed client id is base64url and never has
         // one, but a value that did must not change meaning on the way.
@@ -99,11 +100,12 @@ public struct OAuthFlow: Sendable {
         return components.url!
     }
 
-    /// The code from the callback the sheet returned, after checking it is ours: the scheme,
-    /// `state`, and — strad always sends it (RFC 9207) — `iss`, which must be the origin this
-    /// sign-in started at.
+    /// The code from the callback the sheet returned, after checking it is ours: the scheme
+    /// and path of THIS client's redirect, `state`, and `iss` (RFC 9207, which both strad
+    /// and Zimmer always send), which must be the issuer this sign-in started at.
     public func code(fromCallback url: URL) throws -> String {
         guard url.scheme?.lowercased() == Self.callbackScheme,
+              url.path == client.redirectPath,
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
         else { throw StradError.signIn("Sign-in came back to the wrong place.") }
         let query = Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
@@ -114,7 +116,7 @@ public struct OAuthFlow: Sendable {
         if let error = query["error"] {
             throw StradError.signIn(error == "access_denied" ? "Sign-in was declined." : (query["error_description"] ?? error))
         }
-        guard let issuer = query["iss"], ServerURL.origin(of: URL(string: issuer)) == ServerURL.origin(of: origin) else {
+        guard let issuer = query["iss"], OAuthDiscovery.sameIssuer(issuer, server.issuer.absoluteString) else {
             throw StradError.signIn("Sign-in came back from a different server.")
         }
         guard let code = query["code"], !code.isEmpty else {
@@ -124,40 +126,117 @@ public struct OAuthFlow: Sendable {
     }
 
     public func tokenRequest(code: String) -> HTTPRequest {
-        Self.formRequest(origin: origin, path: "oauth/token", fields: [
+        Self.formRequest(url: server.tokenEndpoint, fields: [
             "grant_type": "authorization_code",
             "client_id": clientID,
             "code": code,
             "code_verifier": pkce.verifier,
-            "redirect_uri": Self.redirectURI,
-            "resource": Self.resource(for: origin),
+            "redirect_uri": client.redirectURI,
+            "resource": server.resource,
         ])
     }
 
-    public static func refreshRequest(origin: URL, clientID: String, refreshToken: String) -> HTTPRequest {
-        formRequest(origin: origin, path: "oauth/token", fields: [
+    public static func refreshRequest(server: OAuthServer, clientID: String, refreshToken: String) -> HTTPRequest {
+        formRequest(url: server.tokenEndpoint, fields: [
             "grant_type": "refresh_token",
             "client_id": clientID,
             "refresh_token": refreshToken,
-            "resource": resource(for: origin),
+            "resource": server.resource,
         ])
     }
 
-    public static func revokeRequest(origin: URL, clientID: String, token: String) -> HTTPRequest {
-        formRequest(origin: origin, path: "oauth/revoke", fields: ["client_id": clientID, "token": token])
+    /// RFC 7009, or nil where the server publishes no revocation endpoint.
+    public static func revokeRequest(server: OAuthServer, clientID: String, token: String) -> HTTPRequest? {
+        guard let endpoint = server.revocationEndpoint else { return nil }
+        return formRequest(url: endpoint, fields: ["client_id": clientID, "token": token])
     }
 
-    static func formRequest(origin: URL, path: String, fields: [String: String]) -> HTTPRequest {
+    static func formRequest(url: URL, fields: [String: String]) -> HTTPRequest {
         // RFC 3986 unreserved, ASCII only.
         let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         let body = fields.keys.sorted().map { key in
             "\(key)=\(fields[key]!.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
         }.joined(separator: "&")
         return HTTPRequest(
-            url: ServerURL.join(origin, path),
+            url: url,
             method: "POST",
             headers: ["Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"],
             body: Data(body.utf8)
+        )
+    }
+}
+
+/// Who the app is, to one authorization server: the name it registers under, its redirect,
+/// the scope it asks for, and what to say when the server will not have it.
+public struct OAuthClient: Hashable, Sendable {
+    public var name: String
+    /// `com.tadasant.strad:<path>` — a private-use scheme (RFC 8252 §7.1), never in
+    /// `CFBundleURLTypes`: `ASWebAuthenticationSession` hands the callback straight back.
+    public var redirectURI: String
+    public var scope: String
+    /// A client id the server already knows (a built-in native client), in place of
+    /// registering. Nil registers afresh on every sign-in.
+    public var fixedClientID: String?
+    public var noRegistrationMessage: String
+    public var redirectRefusedMessage: String
+
+    public init(name: String, redirectURI: String, scope: String, fixedClientID: String? = nil, noRegistrationMessage: String, redirectRefusedMessage: String) {
+        self.name = name
+        self.redirectURI = redirectURI
+        self.scope = scope
+        self.fixedClientID = fixedClientID
+        self.noRegistrationMessage = noRegistrationMessage
+        self.redirectRefusedMessage = redirectRefusedMessage
+    }
+
+    var redirectPath: String {
+        URL(string: redirectURI)?.path ?? ""
+    }
+
+    /// The app, to strad's own authorization server.
+    public static let strad = OAuthClient(
+        name: "strad for iOS",
+        redirectURI: "com.tadasant.strad:/oauth/callback",
+        // The whole of the client's ceiling: the consent screen lists every slug it reaches,
+        // ticked, and the human unticks what the phone should not reach. `mcp` rather than one
+        // `slug:` per tile so that adding an app on the phone needs no second consent, and so
+        // the app picker can list the apps the grant reaches.
+        scope: "mcp",
+        noRegistrationMessage: "This strad does not run its own sign-in for apps (auth.mcpOAuth is off, or dynamic registration is).",
+        redirectRefusedMessage: "This strad refused the app's sign-in callback."
+    )
+}
+
+/// The endpoints of one authorization server, and the resource its tokens are bound to.
+/// strad's are fixed paths on the gateway (`strad(origin:)`); Zimmer's are discovered
+/// (`OAuthDiscovery`). Kept with the tokens, so a refresh and a sign-out reach the server
+/// the sign-in did.
+public struct OAuthServer: Codable, Hashable, Sendable {
+    public var issuer: URL
+    public var authorizationEndpoint: URL
+    public var tokenEndpoint: URL
+    public var registrationEndpoint: URL?
+    public var revocationEndpoint: URL?
+    public var resource: String
+
+    public init(issuer: URL, authorizationEndpoint: URL, tokenEndpoint: URL, registrationEndpoint: URL?, revocationEndpoint: URL?, resource: String) {
+        self.issuer = issuer
+        self.authorizationEndpoint = authorizationEndpoint
+        self.tokenEndpoint = tokenEndpoint
+        self.registrationEndpoint = registrationEndpoint
+        self.revocationEndpoint = revocationEndpoint
+        self.resource = resource
+    }
+
+    /// strad's server: `src/auth/mcp-oauth/`, at fixed paths on the gateway's origin.
+    public static func strad(origin: URL) -> OAuthServer {
+        OAuthServer(
+            issuer: origin,
+            authorizationEndpoint: ServerURL.join(origin, "oauth/authorize"),
+            tokenEndpoint: ServerURL.join(origin, "oauth/token"),
+            registrationEndpoint: ServerURL.join(origin, "oauth/register"),
+            revocationEndpoint: ServerURL.join(origin, "oauth/revoke"),
+            resource: OAuthFlow.resource(for: origin)
         )
     }
 }

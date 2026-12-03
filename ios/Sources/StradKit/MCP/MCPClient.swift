@@ -67,7 +67,7 @@ public protocol MCPCaller: Sendable {
 public actor MCPHTTPClient: MCPCaller {
     public typealias TokenSource = @Sendable (_ forceRefresh: Bool) async throws -> String
 
-    private let origin: URL
+    private let url: URL
     private let servers: [String]
     private let transport: HTTPTransport
     private let token: TokenSource
@@ -78,7 +78,13 @@ public actor MCPHTTPClient: MCPCaller {
     public static let protocolVersion = "2025-06-18"
 
     public init(origin: URL, servers: [String], transport: HTTPTransport, token: @escaping TokenSource) {
-        self.origin = origin
+        self.init(url: Self.endpoint(origin: origin, servers: servers), servers: servers, transport: transport, token: token)
+    }
+
+    /// Any MCP endpoint, as is — Zimmer's `/mcp?tool_groups=…` for the Zimmer button.
+    /// `servers` only names what a `424` was about.
+    public init(url: URL, servers: [String] = [], transport: HTTPTransport, token: @escaping TokenSource) {
+        self.url = url
         self.servers = servers
         self.transport = transport
         self.token = token
@@ -167,7 +173,7 @@ public actor MCPHTTPClient: MCPCaller {
             ]
             if let sessionID { headers["Mcp-Session-Id"] = sessionID }
             let request = HTTPRequest(
-                url: Self.endpoint(origin: origin, servers: servers),
+                url: url,
                 method: "POST",
                 headers: headers,
                 body: Data(body.jsonString.utf8)

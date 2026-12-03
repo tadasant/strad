@@ -2,10 +2,10 @@ import XCTest
 @testable import StradKit
 
 final class OAuthFlowTests: XCTestCase {
-    let flow = OAuthFlow(origin: origin, clientID: "sealed.client-id_1", pkce: PKCEPair(verifier: "v", challenge: "c"), state: "st")
+    let flow = OAuthFlow(server: .strad(origin: origin), client: .strad, clientID: "sealed.client-id_1", pkce: PKCEPair(verifier: "v", challenge: "c"), state: "st")
 
     func test_registration_asks_for_one_private_use_redirect_as_a_public_client() throws {
-        let request = OAuthFlow.registrationRequest(origin: origin)
+        let request = try XCTUnwrap(OAuthFlow.registrationRequest(server: .strad(origin: origin), client: .strad))
         XCTAssertEqual(request.url.absoluteString, "https://strad.example.com/oauth/register")
         let body = try XCTUnwrap(JSONValue.parse(request.body ?? Data()))
         XCTAssertEqual(body["redirect_uris"], .array([.string("com.tadasant.strad:/oauth/callback")]))
@@ -14,12 +14,15 @@ final class OAuthFlowTests: XCTestCase {
     }
 
     func test_a_registration_answer_and_a_strad_that_runs_no_oauth() throws {
-        XCTAssertEqual(try OAuthFlow.clientID(fromRegistration: json(201, #"{"client_id":"abc"}"#)), "abc")
-        XCTAssertThrowsError(try OAuthFlow.clientID(fromRegistration: json(404, "{}"))) { error in
+        XCTAssertEqual(try OAuthFlow.clientID(fromRegistration: json(201, #"{"client_id":"abc"}"#), client: .strad), "abc")
+        XCTAssertThrowsError(try OAuthFlow.clientID(fromRegistration: json(404, "{}"), client: .strad)) { error in
             XCTAssertTrue("\(error)".contains("auth.mcpOAuth"))
         }
-        XCTAssertThrowsError(try OAuthFlow.clientID(fromRegistration: json(400, #"{"error":"invalid_redirect_uri","error_description":"nope"}"#))) { error in
+        XCTAssertThrowsError(try OAuthFlow.clientID(fromRegistration: json(400, #"{"error":"invalid_request","error_description":"nope"}"#), client: .strad)) { error in
             XCTAssertEqual(error as? StradError, .http(status: 400, message: "nope"))
+        }
+        XCTAssertThrowsError(try OAuthFlow.clientID(fromRegistration: json(400, #"{"error":"invalid_redirect_uri","error_description":"custom schemes"}"#), client: .zimmer())) { error in
+            XCTAssertTrue("\(error)".contains("custom schemes"))
         }
     }
 
@@ -45,6 +48,8 @@ final class OAuthFlowTests: XCTestCase {
             "com.tadasant.strad:/oauth/callback?code=K&state=st&iss=https%3A%2F%2Fevil.example.com",
             "com.tadasant.strad:/oauth/callback?code=K&state=st",
             "com.tadasant.strad:/oauth/callback?state=st&iss=https%3A%2F%2Fstrad.example.com",
+            // Zimmer's callback path is not strad's: one sign-in cannot finish the other.
+            "com.tadasant.strad:/zimmer/oauth/callback?code=K&state=st&iss=https%3A%2F%2Fstrad.example.com",
         ]
         for raw in refusals {
             XCTAssertThrowsError(try flow.code(fromCallback: URL(string: raw)!), raw)

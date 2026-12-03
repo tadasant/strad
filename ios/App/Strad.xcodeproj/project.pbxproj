@@ -14,7 +14,9 @@
 // THREE CONFIGURATIONS. `Staging` is `Debug` plus `STRAD_BUILD_ENVIRONMENT = staging`, so a
 // build pointed at a staging gateway says so. `STRAD_DEFAULT_BASE_URL` and
 // `STRAD_DEFAULT_APPS` are empty here and passed on the command line by `ios/bin/build-app`,
-// `ios/bin/ui-test` and `ios/bin/testflight`.
+// `ios/bin/ui-test` and `ios/bin/testflight`. `ZIMMER_DEFAULT_BASE_URL` (the Zimmer button's
+// server) and `ZIMMER_OAUTH_CLIENT_ID` (a client id Zimmer has built in for this app; empty
+// registers one) are empty everywhere; Settings takes the address on the phone.
 //
 // TWO TARGETS. `StradUITests` drives the app on a booted simulator against its debug
 // fixture. It is deliberately NOT in the `Strad` scheme's testables.
@@ -307,6 +309,8 @@
 				STRAD_BUILD_ENVIRONMENT = development;
 				STRAD_DEFAULT_APPS = "";
 				STRAD_DEFAULT_BASE_URL = "";
+				ZIMMER_DEFAULT_BASE_URL = "";
+				ZIMMER_OAUTH_CLIENT_ID = "";
 				PRODUCT_BUNDLE_IDENTIFIER = com.tadasant.strad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -338,6 +342,8 @@
 				STRAD_BUILD_ENVIRONMENT = "";
 				STRAD_DEFAULT_APPS = "";
 				STRAD_DEFAULT_BASE_URL = "";
+				ZIMMER_DEFAULT_BASE_URL = "";
+				ZIMMER_OAUTH_CLIENT_ID = "";
 				PRODUCT_BUNDLE_IDENTIFIER = com.tadasant.strad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -390,6 +396,8 @@
 				STRAD_BUILD_ENVIRONMENT = staging;
 				STRAD_DEFAULT_APPS = "";
 				STRAD_DEFAULT_BASE_URL = "";
+				ZIMMER_DEFAULT_BASE_URL = "";
+				ZIMMER_OAUTH_CLIENT_ID = "";
 				PRODUCT_BUNDLE_IDENTIFIER = com.tadasant.strad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
