@@ -96,11 +96,49 @@ there once. That sign-in is separate from Safari's.
 **Settings → Open web pages in Safari** opens the console and links in Safari
 instead, signed in as Safari is.
 
+## The Zimmer button
+
+A small Zimmer button floats in a corner of every screen: the home screen, an
+open app, Settings, the editor, the console. Tap it, type or say what you want,
+and send. The app starts a [Zimmer](https://github.com/tadasant/zimmer) Quick
+Router session with your words and a description of the screen you were on, and
+links to the session. The point is to look at a screen and ask for it to change.
+
+- **One button, its own window.** It sits in a window above the app's, so it is
+  over sheets and full-screen apps too, and touches anywhere else go straight
+  through. Drag it anywhere; it settles against the nearer side and stays where
+  you left it. **Settings → Zimmer → Show the Zimmer button** hides it.
+- **What the screen says about itself.** Every screen declares an id (`home`,
+  `settings`, `app:<slug>`), a title, and a few labelled fields: the tiles in
+  order, whether you are signed in, which app is open and its status. An open
+  app's page also gives its visible text, read when you tap the button. The
+  console is Safari's view, which the app cannot read, so it gives only which
+  console page is open.
+- **What never goes.** A value a screen marks as a credential is never read.
+  Everything else is checked against credential shapes (tokens, keys, PEM blocks,
+  `password=…`, URL query strings) and those are removed on the phone. Each field
+  and the whole description are capped. The sheet shows exactly what Zimmer will
+  see, and **Include this screen** leaves it out.
+- **Voice stays on the phone.** The mic uses on-device speech recognition only.
+  Where the phone has no on-device model for the language, the mic says so rather
+  than sending audio to Apple.
+- **Connecting.** **Settings → Zimmer** (or the button itself, the first time)
+  takes Zimmer's https address and connects over OAuth: the app finds Zimmer's
+  sign-in through its published metadata, registers, and opens Zimmer's consent
+  page in the system sheet. The token is kept in this device's Keychain and
+  refreshed as it expires. **Disconnect Zimmer** revokes it. Zimmer is reached
+  over the tailnet, so Tailscale has to be on.
+
+[Known limitations](/limitations/) has what this costs, including that Zimmer
+has to accept the app's sign-in redirect before Connect works.
+
 ## Settings
 
 - **Your strad**: the gateway's https address. A TestFlight build comes with one.
 - **Sign-in**: sign in, or sign out, which revokes the phone's refresh token at
   strad.
+- **Zimmer**: Zimmer's address, connect or disconnect, and whether the Zimmer
+  button shows.
 - **This build**: the version, the environment it was built for, and the gateway
   it is talking to.
 

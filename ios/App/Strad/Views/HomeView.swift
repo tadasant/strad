@@ -61,12 +61,13 @@ struct HomeView: View {
                         .accessibilityIdentifier("settings")
                 }
             }
+            .screenContext(screenContext)
             .sheet(isPresented: $editing) { EditHomeView() }
             .sheet(isPresented: $settings) { SettingsView() }
             .fullScreenCover(item: $model.presented) { presented in
                 switch presented {
                 case let .app(tile): AppScreen(tile: tile)
-                case let .web(url): SafariView(url: url).ignoresSafeArea()
+                case let .web(url): SafariView(url: url).ignoresSafeArea().screenContext(.web(url, base: model.serverURL))
                 }
             }
             .alert("strad", isPresented: Binding(get: { model.signInError != nil }, set: { if !$0 { model.signInError = nil } })) {
@@ -75,6 +76,30 @@ struct HomeView: View {
                 Text(model.signInError ?? "")
             }
         }
+    }
+}
+
+extension HomeView {
+    /// For the Zimmer button: the tiles in order, and whether strad is signed in.
+    private var screenContext: ScreenContext {
+        ScreenContext(screenID: "home", title: "strad home screen", fields: [
+            .text("View", "HomeView (ios/App/Strad/Views/HomeView.swift): a grid of tiles, then an Add tile"),
+            .text("Signed in to strad", model.signedIn ? "yes" : "no"),
+            .text("Gateway", model.serverURL?.host ?? "none set"),
+            .list("Tiles, in order", model.home.tiles.map { "\($0.title) (\(TileView.describe($0)))" }),
+        ])
+    }
+}
+
+extension ScreenContext {
+    /// A console page or a web page, open in the in-app browser. The app cannot read the
+    /// page (`SFSafariViewController` is out of process), so this is only where it is.
+    static func web(_ url: URL, base: URL?) -> ScreenContext {
+        let isConsole = base.map { ServerURL.origin(of: $0) == ServerURL.origin(of: url) } ?? false
+        return ScreenContext(screenID: isConsole ? "console:\(url.path.isEmpty ? "/" : url.path)" : "web", title: isConsole ? "strad console" : (url.host ?? "Web page"), fields: [
+            .text("View", "SafariView (ios/App/Strad/Views/SafariView.swift), an in-app browser the app cannot read"),
+            .text(isConsole ? "Console page" : "Page", isConsole ? (url.path.isEmpty ? "/" : url.path) : "\(url.host ?? "")\(url.path)"),
+        ])
     }
 }
 
@@ -105,7 +130,9 @@ struct TileView: View {
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.hairline))
     }
 
-    private var subtitle: String {
+    private var subtitle: String { Self.describe(tile) }
+
+    static func describe(_ tile: Tile) -> String {
         switch tile.kind {
         case let .app(slug): return slug
         case let .console(path): return "console · \(path)"

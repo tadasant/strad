@@ -14,6 +14,8 @@ struct AppScreen: View {
     @State private var link: OpenedLink?
     /// Automatic reloads after the page's process died, this time the app was opened.
     @State private var crashReloads = 0
+    /// Reads the page's visible text when the Zimmer button opens.
+    @State private var probe = ScreenContentProbe()
 
     struct OpenedLink: Identifiable {
         let url: URL
@@ -37,6 +39,7 @@ struct AppScreen: View {
                         app: app,
                         caller: caller,
                         theme: colorScheme == .dark ? "dark" : "light",
+                        probe: probe,
                         openLink: { url in show(url) },
                         onTerminate: {
                             // One automatic reload. A page that kills its process every time it
@@ -86,7 +89,26 @@ struct AppScreen: View {
             }
         }
         .task { await load() }
-        .sheet(item: $link) { opened in SafariView(url: opened.url).ignoresSafeArea() }
+        .screenContext(screenContext, probe: probe)
+        .sheet(item: $link) { opened in
+            SafariView(url: opened.url).ignoresSafeArea().screenContext(.web(opened.url, base: model.serverURL))
+        }
+    }
+
+    /// For the Zimmer button: which app, and how far it got. The page's own text is read by
+    /// `probe` when the button opens.
+    private var screenContext: ScreenContext {
+        let status: String
+        switch state {
+        case .loading: status = "opening"
+        case let .ready(app, _): status = "open" + (app.title.map { ", the app calls itself \"\($0)\"" } ?? "")
+        case let .failed(message, _): status = "failed: \(message)"
+        }
+        return ScreenContext(screenID: "app:\(tile.slug ?? tile.id)", title: title, fields: [
+            .text("View", "AppScreen (ios/App/Strad/Views/AppScreen.swift), hosting the MCP App that the strad server \(tile.slug ?? "?") ships (its ui:// page, in a sandboxed web view)"),
+            .text("App slug", tile.slug ?? "?"),
+            .text("Status", status),
+        ])
     }
 
     /// One link at a time, and none while one is up: a page cannot stack browsers on the
@@ -147,6 +169,8 @@ struct AppWebView: UIViewRepresentable {
     let app: MCPApp
     let caller: MCPCaller
     let theme: String
+    /// Pointed at this web view, so the Zimmer button can read what the page shows.
+    let probe: ScreenContentProbe
     let openLink: @MainActor (URL) -> Void
     /// The page's web content process died: the bridge is closed, so load the app again.
     let onTerminate: @MainActor () -> Void
@@ -171,10 +195,29 @@ struct AppWebView: UIViewRepresentable {
         webView.isOpaque = false
         webView.backgroundColor = .clear
         context.coordinator.start(webView: webView, app: app, caller: caller, theme: theme)
+        probe.read = { [weak webView] in
+            guard let webView else { return [] }
+            return await Self.visibleText(of: webView).map { [.text("Text on the app's page", $0)] } ?? []
+        }
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {}
+
+    /// The page's rendered text (`innerText`: what is drawn, never what is typed into a
+    /// field), at most 4,000 characters. Read from the host in a content world of the app's
+    /// own, not through the bridge, so the page neither sees the request nor can answer it
+    /// with a getter of its own.
+    @MainActor
+    static func visibleText(of webView: WKWebView) async -> String? {
+        let script = "(document.body ? document.body.innerText : '').slice(0, 4000)"
+        return await withCheckedContinuation { continuation in
+            webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
+                let text = (try? result.get() as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                continuation.resume(returning: text?.isEmpty == false ? text : nil)
+            }
+        }
+    }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: AppBridge.handlerName)

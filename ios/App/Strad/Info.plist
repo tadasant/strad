@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   Hand-written (GENERATE_INFOPLIST_FILE is off), so every key here is one somebody chose —
-  the Zimmer app's Info.plist, less what this app does not do (no CarPlay, no microphone,
-  no background audio, no push).
+  the Zimmer app's Info.plist, less what this app does not do (no CarPlay, no background
+  audio, no push).
 
   * The bundle identity keys, as build-setting references. `ios/bin/testflight check`
     asserts each against the archived app.
@@ -18,9 +18,14 @@
     variables. Settings and the tile editor change both on the phone.
   * `StradBuildEnvironment` — `production`, `staging` or `development`; a label, never a
     hostname. Empty or unrecognised reads as production.
+  * `ZimmerDefaultBaseURL`, `ZimmerOAuthClientID` — the Zimmer button's server and, when
+    Zimmer has one built in for this app, its client id; both empty, Settings takes the
+    address. `NSSpeechRecognitionUsageDescription` and `NSMicrophoneUsageDescription` are
+    the button's dictation, which runs on the device only (`SpeechDictation`).
   * `CFBundleURLTypes` — the `strad:` scheme, for the app's own links
     (`strad://app/<slug>`, `strad://console/…`, `strad://tile/<id>`). The sign-in callback,
-    `com.tadasant.strad:`, is NOT registered here: `ASWebAuthenticationSession` hands it
+    `com.tadasant.strad:` (strad's `/oauth/callback` and Zimmer's `/zimmer/oauth/callback`),
+    is NOT registered here: `ASWebAuthenticationSession` hands it
     straight back to the sheet that asked, and registering it would let any link on the
     phone deliver a "callback" into the app.
 -->
@@ -63,6 +68,14 @@
 	<string>$(STRAD_DEFAULT_BASE_URL)</string>
 	<key>StradDefaultApps</key>
 	<string>$(STRAD_DEFAULT_APPS)</string>
+	<key>ZimmerDefaultBaseURL</key>
+	<string>$(ZIMMER_DEFAULT_BASE_URL)</string>
+	<key>ZimmerOAuthClientID</key>
+	<string>$(ZIMMER_OAUTH_CLIENT_ID)</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>The Zimmer button turns what you say into text, on this iPhone. Nothing you say is sent anywhere until you tap send.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>The Zimmer button listens while you hold the mic, to type what you say.</string>
 	<key>StradBuildEnvironment</key>
 	<string>$(STRAD_BUILD_ENVIRONMENT)</string>
 	<key>UILaunchScreen</key>

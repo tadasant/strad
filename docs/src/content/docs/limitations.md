@@ -5494,3 +5494,27 @@ uploads are skipped until the repository's `testflight` environment holds an App
 Store Connect key, and placing it is a human's step.
 
 See `HACKS.md` #181.
+
+---
+
+### 182. The iOS app's Zimmer button: a redirect Zimmer must admit, and context in the prompt
+
+The [Zimmer button](/operate/ios-app/#the-zimmer-button) connects the phone to a
+Zimmer over OAuth and sends `quick_router` what you said and a description of the
+screen you were on.
+
+- **Zimmer has to accept the app's redirect.** Zimmer's dynamic registration
+  refuses custom schemes. Until it admits
+  `com.tadasant.strad:/zimmer/oauth/callback`, or builds in a client id for the
+  app, Connect fails and says why.
+- **The screen goes in the prompt**, as a delimited block marked as data, because
+  that works with any Zimmer. A structured argument is one line away once
+  `quick_router` takes one.
+- **Redaction is by shape.** A value a screen marks as a credential is never read.
+  Everything else is checked against credential shapes, so a secret with no
+  recognisable shape could pass. The sheet shows what will be sent, and
+  **Include this screen** leaves it out.
+- **The grant reaches all of Zimmer's `/mcp`.** The connection asks for the
+  `sessions` tool group, which is a narrowing, not a boundary.
+
+See `HACKS.md` #182.
