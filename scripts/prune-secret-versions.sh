@@ -71,6 +71,9 @@ for s in $secrets; do
     failed=$((failed + 1))
     continue
   fi
+  # gcloud prints the state in lowercase (`enabled`) while the API's enum is
+  # uppercase; compare on one spelling.
+  listing=$(printf '%s\n' "$listing" | tr '[:lower:]' '[:upper:]')
   keep=$(printf '%s\n' "$listing" | awk -F'\t' '$1 ~ /^[0-9]+$/ && $2 == "ENABLED" { print $1 }' | sort -n | tail -1)
   if [ -z "$keep" ]; then
     echo "$s: no ENABLED version; skipped"

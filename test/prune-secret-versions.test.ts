@@ -51,7 +51,8 @@ case "$cmd" in
       list)
         name="\${positional[1]}"
         [ "\${STUB_FAIL_LIST:-}" = "$name" ] && { echo "ERROR: PERMISSION_DENIED" >&2; exit 1; }
-        sort -rn "$(f "$name")" ;;
+        # Lowercase, as real gcloud prints it.
+        sort -rn "$(f "$name")" | tr '[:upper:]' '[:lower:]' ;;
       destroy)
         v="\${positional[1]}"
         [ "\${STUB_FAIL_DESTROY:-}" = "$secret:$v" ] && { echo "ERROR: PERMISSION_DENIED" >&2; exit 1; }

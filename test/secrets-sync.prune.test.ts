@@ -107,7 +107,8 @@ case "$cmd" in
             k=$((n - 1)); awk -v v="$k" -F'\t' -v OFS='\t' '$1==v{$2="DESTROYED"}1' "$(f "$name")" > "$(f "$name").tmp" && mv "$(f "$name").tmp" "$(f "$name")"
           fi
         fi
-        if [ "\${STUB_HIDE_NEWEST:-}" = "$name" ]; then sort -rn "$(f "$name")" | tail -n +2; else sort -rn "$(f "$name")"; fi ;;
+        # Lowercase, as real gcloud prints the state.
+        if [ "\${STUB_HIDE_NEWEST:-}" = "$name" ]; then sort -rn "$(f "$name")" | tail -n +2; else sort -rn "$(f "$name")"; fi | tr '[:upper:]' '[:lower:]' ;;
       destroy)
         v="\${positional[1]}"; name="$secret"
         [ "\${STUB_FAIL_DESTROY:-}" = "$name:$v" ] && { echo "ERROR: PERMISSION_DENIED (stub)" >&2; exit 1; }
