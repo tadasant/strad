@@ -9196,44 +9196,36 @@ and the PR that added the app carries an on-phone checklist for that build.
 **Undo.** Remove the bullets above as each runs on a device, and this entry when
 the last one has.
 
-## 182. The iOS app's Zimmer button sends screen context as text, redacted by pattern, to a Zimmer that must admit its redirect
+## 182. The iOS app's Zimmer button sends screen context redacted by pattern, and has met Zimmer only in tests
 
 **What.** The iOS app (`ios/`) has a Zimmer button over every screen
-(`ios/App/Strad/Zimmer/`). It connects to a Zimmer as an OAuth public client of
-Zimmer's own authorization server, discovered through Zimmer's RFC 9728 and RFC
-8414 documents (`OAuthDiscovery`), registered with the redirect
-`com.tadasant.strad:/zimmer/oauth/callback` unless the build names a client id
-Zimmer has built in (`ZIMMER_OAUTH_CLIENT_ID`). A tap calls Zimmer's
-`quick_router` on `/mcp?tool_groups=sessions` with what the person said and a
-description of the screen they were on.
+(`ios/App/Strad/Zimmer/`). It signs in to a Zimmer as `strad-ios`, the OAuth
+client Zimmer builds in for this app (never registered: Zimmer refuses a custom
+scheme from a registered client), with the fixed redirect
+`com.tadasant.strad:/zimmer/oauth/callback`, PKCE S256 and endpoints discovered
+through Zimmer's RFC 9728 and RFC 8414 documents (`OAuthDiscovery`). The grant is
+quick-router-only (`zimmer:quick-router-only`). A tap calls `quick_router` with the
+person's words as `prompt` and the screen as the structured `screen_context`
+(`source_app`, `screen_id`, `screen_title`, `deep_link`, `contents`), which Zimmer
+renders in a fenced, untrusted block ahead of the words.
 
-**Why it is shaped this way, and what it costs.**
+**What it costs.**
 
-- **Zimmer has to admit the redirect.** Zimmer's dynamic registration refuses
-  custom schemes; only its own app's built-in client may use one. Until Zimmer
-  accepts this app's native redirect, or builds in a client for it, Connect fails
-  with a message that names the redirect. Nothing on strad's side changes when it
-  does.
-- **The screen context is a delimited block of text** (`ScreenContextBlock.text`)
-  in `quick_router`'s existing `context` argument. Zimmer folds it into the
-  router's prompt, marked as data, and keeps the person's words apart as the
-  original prompt. The router reads a block of text, not fields. When
-  `quick_router` takes a structured screen context, `QuickRouterCall.delivery` is
-  the one line that changes.
 - **Redaction is by shape, after a structural rule.** A screen marks a value it
-  shows as a credential `.secret`, and that value is never read. Everything else,
-  including an app page's visible text, passes `SecretRedactor`, which removes
-  what LOOKS like a credential. A credential with no recognisable shape (a short
-  password typed into a page's text, say) would pass. The sheet shows exactly what
-  will be sent before anything is, and "Include this screen" leaves it out.
-- **The grant is not scoped to `quick_router`.** A Zimmer OAuth token opens all of
-  Zimmer's `/mcp`; `?tool_groups=sessions` narrows the connection, and that is an
-  affordance, not a boundary. The refresh token sits in this device's Keychain
-  only.
+  shows as a credential `.secret`; such a screen sends no `contents` at all, only
+  where the person was. Everything else, including an app page's visible text,
+  passes `SecretRedactor`, which removes what LOOKS like a credential. A credential
+  with no recognisable shape (a short password in a page's text, say) would pass.
+  The sheet shows exactly what will be sent, and "Include this screen" leaves it
+  out.
+- **It has met Zimmer only in tests.** The sign-in, the consent page and a real
+  `quick_router` call are written against Zimmer's documented contract
+  (tadasant/zimmer `docs/.../extend/native-app-quick-router.md`) and tested against
+  scripted responses and an in-memory fixture. The built-in client exists only once
+  that Zimmer change is deployed; before then Connect fails at Zimmer's authorize
+  page.
 - **The console's page is not read.** It is in `SFSafariViewController`, out of the
   app's process, so the button sends only which console page is open.
 
-**Undo.** When Zimmer admits the redirect (or names a client id), drop the first
-bullet. When `quick_router` takes a structured context, switch
-`QuickRouterCall.delivery` and drop the second. When Zimmer can issue a grant
-scoped to `quick_router`, ask for it and drop the fourth.
+**Undo.** Drop the second bullet once the button has started a real session on a
+phone.

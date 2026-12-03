@@ -99,7 +99,7 @@ extension ScreenContext {
         return ScreenContext(screenID: isConsole ? "console:\(url.path.isEmpty ? "/" : url.path)" : "web", title: isConsole ? "strad console" : (url.host ?? "Web page"), fields: [
             .text("View", "SafariView (ios/App/Strad/Views/SafariView.swift), an in-app browser the app cannot read"),
             .text(isConsole ? "Console page" : "Page", isConsole ? (url.path.isEmpty ? "/" : url.path) : "\(url.host ?? "")\(url.path)"),
-        ])
+        ], deepLink: isConsole ? StradLink.console(path: url.path.isEmpty ? "/" : url.path).url.absoluteString : nil)
     }
 }
 

@@ -41,7 +41,7 @@ final class ZimmerButtonUITests: XCTestCase {
         if done.waitForExistence(timeout: 3) { done.tap() }
         let preview = app.staticTexts["zimmer-preview"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
-        XCTAssertTrue(preview.label.contains("screen_id: home"))
+        XCTAssertTrue(preview.label.contains(#""screen_id" : "home""#), preview.label)
         XCTAssertTrue(preview.label.contains("Trip board") || preview.label.contains("trip-board"))
         photograph("zimmer-sheet-home")
 
@@ -66,7 +66,8 @@ final class ZimmerButtonUITests: XCTestCase {
         button.tap()
         let preview = app.staticTexts["zimmer-preview"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
-        XCTAssertTrue(preview.label.contains("screen_id: app:trip-board"), preview.label)
+        XCTAssertTrue(preview.label.contains(#""screen_id" : "app:trip-board""#), preview.label)
+        XCTAssertTrue(preview.label.contains("strad://app/trip-board"), "the app's deep link: \(preview.label)")
         XCTAssertTrue(preview.label.contains("Coast trail loop"), "the page's own text is read: \(preview.label)")
         photograph("zimmer-sheet-app")
         app.buttons["zimmer-close"].tap()

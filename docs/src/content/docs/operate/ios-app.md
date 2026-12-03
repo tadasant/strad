@@ -123,15 +123,19 @@ links to the session. The point is to look at a screen and ask for it to change.
   Where the phone has no on-device model for the language, the mic says so rather
   than sending audio to Apple.
 - **Connecting.** **Settings → Zimmer** (or the button itself, the first time)
-  takes Zimmer's https address and connects over OAuth: the app finds Zimmer's
-  sign-in through its published metadata, registers, and opens Zimmer's consent
-  page in the system sheet. The token is kept in this device's Keychain and
-  refreshed as it expires. **Disconnect Zimmer** forgets it on the phone and revokes it at Zimmer, which
-  publishes a revocation endpoint. Zimmer is reached
-  over the tailnet, so Tailscale has to be on.
+  takes Zimmer's https address and connects over OAuth as `strad-ios`, the client
+  Zimmer builds in for this app. The app finds Zimmer's sign-in through its
+  published metadata and opens Zimmer's consent page in the system sheet. The
+  grant reaches Zimmer's Quick Router and nothing else. The token is kept in this
+  device's Keychain and refreshed as it expires. **Disconnect Zimmer** forgets it
+  on the phone and revokes it at Zimmer. Zimmer is reached over the tailnet, so
+  Tailscale has to be on.
+- **What Zimmer receives.** Your words, as the request, and the screen as
+  structured context: the app, the screen's id and title, a link that reopens it
+  (`strad://app/<slug>` for an app), and its fields. Zimmer shows the router the
+  screen as data, fenced off ahead of your words.
 
-[Known limitations](/limitations/) has what this costs, including that Zimmer
-has to accept the app's sign-in redirect before Connect works.
+[Known limitations](/limitations/) has what this costs.
 
 ## Settings
 
