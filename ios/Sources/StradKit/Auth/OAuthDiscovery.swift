@@ -7,8 +7,9 @@ import Foundation
 /// strad's own server is at fixed paths (`OAuthServer.strad(origin:)`) and is not
 /// discovered. Zimmer's is: its `/mcp` publishes
 /// `/.well-known/oauth-protected-resource/mcp`, whose `authorization_servers` is the
-/// issuer, whose `/.well-known/oauth-authorization-server` lists `/oauth/register`,
-/// `/oauth/authorize`, `/oauth/token` and `/oauth/revoke`.
+/// issuer, whose `/.well-known/oauth-authorization-server` lists `/oauth/authorize`,
+/// `/oauth/token` and `/oauth/revoke` (and `/oauth/register`, which the Zimmer button does
+/// not use: it signs in as Zimmer's built-in `strad-ios`).
 ///
 /// Everything it returns is https. A document that names a plaintext endpoint, an issuer
 /// that is not the one asked for (RFC 8414 §3.3), or no S256 is refused: the token and the

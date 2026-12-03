@@ -60,12 +60,13 @@ public struct ScreenContext: Hashable, Sendable {
         var out: [Field] = []
         for field in fields {
             let label = Self.clip(SecretRedactor.redact(field.label), 80)
-            guard budget > label.count else { break }
+            // A `.secret` field is kept whatever the budget: it carries no value, and its
+            // presence is what stops the screen's contents being sent at all.
             guard let raw = field.value else {
                 out.append(Field(label: label, value: nil))
-                budget -= label.count + SecretRedactor.marker.count
                 continue
             }
+            guard budget > label.count else { continue }
             let value = Self.clip(SecretRedactor.redact(raw), min(Self.fieldLimit, budget - label.count))
             out.append(Field(label: label, value: value))
             budget -= label.count + value.count
@@ -74,7 +75,8 @@ public struct ScreenContext: Hashable, Sendable {
             screenID: Self.clip(SecretRedactor.redact(screenID), 120),
             title: Self.clip(SecretRedactor.redact(title), 120),
             fields: out,
-            deepLink: deepLink.map { Self.clip(SecretRedactor.redact($0), 2_048) }
+            // A clipped link is a broken one: over Zimmer's 2,048 it is dropped instead.
+            deepLink: deepLink.map(SecretRedactor.redact).flatMap { $0.count <= 2_048 ? $0 : nil }
         )
     }
 
