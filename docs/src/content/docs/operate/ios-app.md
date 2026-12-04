@@ -139,6 +139,35 @@ links to the session. The point is to look at a screen and ask for it to change.
 
 [Known limitations](/limitations/) has what this costs.
 
+## Zimmer client certificate
+
+Zimmer's MCP endpoint is behind Cloudflare Access, and Access admits a phone that
+presents a client certificate its CA signed. So a stolen Zimmer token is no use
+without the phone: the certificate's key is made in the phone's Secure Enclave
+and cannot leave it.
+
+To enrol a phone, in **Settings → Zimmer client certificate**:
+
+1. Check the name (`strad-ios-<device>`; iOS reports most phones as "iPhone", so
+   make it yours) and tap **Generate certificate request**. The phone makes the
+   key and a PKCS#10 request for it.
+2. **Share request** or **Copy request**, and send it to whoever runs the CA.
+3. When the signed certificate comes back (PEM or DER), **Import signed
+   certificate…** from Files or **Paste signed certificate**. The phone checks it
+   was issued for its own key before keeping it.
+
+The row then shows the certificate's name, its issuer and when it expires. Every
+call the app makes to Zimmer presents it, to the Zimmer address in Settings and
+to no other server. Generating a request again reuses the key, which is how a
+certificate is renewed. **Remove certificate and key** deletes both, for good.
+
+**Import .p12 for testing…** takes a PKCS#12 bundle and its password instead, for
+a key made somewhere else. It replaces a Secure Enclave certificate, and the
+reverse.
+
+When Zimmer's edge turns a call away, the Zimmer button says whether that is a
+missing, expired or untrusted certificate.
+
 ## Settings
 
 - **Your strad**: the gateway's https address. A TestFlight build comes with one.
@@ -146,6 +175,8 @@ links to the session. The point is to look at a screen and ask for it to change.
   strad.
 - **Zimmer**: Zimmer's address, connect or disconnect, and whether the Zimmer
   button shows.
+- **Zimmer client certificate**: whether one is installed, its name and expiry,
+  and generate a request, import a certificate or a .p12, or remove it.
 - **This build**: the version, the environment it was built for, and the gateway
   it is talking to.
 

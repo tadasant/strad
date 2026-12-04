@@ -20,12 +20,14 @@ ios/
     Auth/                    OAuth against strad's /mcp authorization server (DCR, PKCE,
                              a pure-Swift SHA-256), the token lifecycle
     Apps/                    The MCP Apps host rules the console enforces, and the bridge
+    ClientCertificate/       Zimmer's client certificate: DER, the PKCS#10 request, the
+                             X.509 read, where it is presented
     Configuration/           ServerURL, BuildEnvironment
     Home/                    Tile, HomeScreen, StradLink
     MCP/                     JSONValue, the Streamable HTTP MCP client
     Networking/              HTTPTransport, StradError
     Support/                 FixtureStrad (the UI tests' in-memory strad)
-  Sources/StradPlatform/     Apple-only adapters (the Keychain), behind #if canImport
+  Sources/StradPlatform/     Apple-only adapters (the Keychain, the Secure Enclave), behind #if canImport
   Tests/StradKitTests/       XCTest, run on Linux and macOS
   App/Strad.xcodeproj/       hand-written project: 2 targets, 3 configurations, 3 shared schemes
   App/Strad/                 SwiftUI app, Info.plist, privacy manifest, assets
@@ -249,6 +251,51 @@ with what the person said and what is on the screen. Logic in
 
 `HACKS.md` #182 is what it costs.
 
+### The client certificate
+
+Zimmer's `/mcp` stays behind Cloudflare Access, which admits a request that
+presents a client certificate its CA signed, so a stolen Zimmer token is useless
+without the phone. Logic in `Sources/StradKit/ClientCertificate/` (tested on
+Linux), the Keychain in `Sources/StradPlatform/KeychainClientCertificateStore.swift`,
+the screen in `App/Strad/Zimmer/ZimmerClientCertificateSection.swift`.
+
+- **One config spot.** `ClientCertificateProfile`: the CN (`strad-ios-<device>`,
+  folded to `a-z0-9-`, 64 bytes at most), the Keychain label and key tag. The key
+  is P-256 because that is the only curve the Secure Enclave has. Where it is
+  presented is `ClientCertificateScope`: the Zimmer origin in Settings, exactly.
+- **The key** is made by the Secure Enclave, `WhenUnlockedThisDeviceOnly` +
+  `privateKeyUsage`, so it never leaves the chip, a backup or the phone.
+- **The request** (`CertificateSigningRequest`) is PKCS#10 built here, in DER,
+  around the key's public point; the Secure Enclave signs the
+  `CertificationRequestInfo` (`ecdsaSignatureMessageX962SHA256`). A test checks it
+  is byte-for-byte what OpenSSL makes for the same key and name, and another runs
+  the whole enrolment through a real OpenSSL CA where `openssl` is installed.
+- **The certificate** (PEM, first block, or DER) is read by `X509Certificate` for
+  its CN, issuer, validity and key, and refused unless it is P-256, for THIS key,
+  and unexpired (`ClientCertificateEnrollment.check`). It is stored with the same
+  label and accessibility, and the Keychain pairs it with the key into a
+  `SecIdentity`, found again by the certificate's exact bytes.
+- **Presentation.** `URLSessionTransport(clientCertificate:)` answers a task's
+  `NSURLAuthenticationMethodClientCertificate` challenge through
+  `ClientCertificatePresenter`: `.useCredential` with
+  `URLCredential(identity:certificates:persistence:)` when the challenge is https
+  on the scoped host and port, `.performDefaultHandling` (no certificate) for every
+  other host, method or scheme, and the identity is not even read for those.
+  `ZimmerModel`'s one transport carries every request the app makes to Zimmer: the
+  `quick_router` call, discovery, `/oauth/token` and `/oauth/revoke`. strad's own
+  transport has no presenter. `ASWebAuthenticationSession` is the system browser
+  and cannot present it.
+- **PKCS#12** (`SecPKCS12Import`) is the testing path, stored under its own label
+  and replacing a Secure Enclave certificate, and the reverse.
+- **Refusals.** A 3xx or 403 from Zimmer is Access, not Zimmer
+  (`ClientCertificateEnrollment.explainRefusal`), and the sheet says whether the
+  certificate is missing, expired or not trusted.
+- **The fixture** has no Secure Enclave (a simulator has none): its key is a fixed
+  point and its signature a placeholder. `-StradFixtureClientCertificate installed`
+  starts it installed.
+
+`HACKS.md` #183 is what it costs.
+
 ## Running the checks
 
 Every check is a script, and every CI step is one line that calls it. Each script
@@ -334,6 +381,10 @@ browser signed in to Tadas's Apple ID, which an agent does not sign in to.
 6. After the first build processes, add internal testers in TestFlight.
 
 ## What is not verified
+
+- **The client certificate on a device.** The Secure Enclave key, the Keychain
+  identity, the PKCS#12 import and a real Cloudflare Access handshake. CI proves
+  the request and the certificate parsing against OpenSSL, and the host scoping.
 
 - **The Zimmer button against a real Zimmer.** The OAuth connection, the consent
   page and a real `quick_router`; and on-device dictation, which a simulator does

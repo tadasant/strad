@@ -9262,3 +9262,38 @@ renders in a fenced, untrusted block ahead of the words.
 
 **Undo.** Drop the second bullet once the button has started a real session on a
 phone.
+
+## 183. The iOS app's Zimmer client certificate is enrolled by hand, and has met Cloudflare Access only in tests
+
+**What.** Zimmer's `/mcp` stays behind Cloudflare Access, and Access admits a
+request that presents a client certificate its CA signed, so a stolen Zimmer
+token is useless without the phone. The iOS app (`ios/`) makes a P-256 key in the
+Secure Enclave (`StradPlatform.KeychainClientCertificateStore`), builds a PKCS#10
+request for it (`StradKit.CertificateSigningRequest`, `CN=strad-ios-<device>`),
+pairs the certificate the CA signs with that key into a Keychain identity, and
+presents the identity on a client-certificate challenge from the configured
+Zimmer origin and no other host (`ClientCertificateScope`,
+`ClientCertificatePresenter`). A PKCS#12 import is the testing path. Every
+choice a change of contract would move is in `ClientCertificateProfile`.
+
+**What it costs.**
+
+- **Enrolment is a person's step, per phone.** The phone shares its request; a
+  human has the private CA sign it and sends the certificate back to the phone.
+  There is no enrolment endpoint, and no automation reaches into a phone's Secure
+  Enclave. It recurs when the certificate expires: the same key, a fresh request,
+  a fresh certificate.
+- **It has met Access only in tests.** The request is byte-for-byte what OpenSSL
+  makes for the same key and name, and a request this code builds passes
+  `openssl req -verify` and round-trips through an OpenSSL CA, on Linux and macOS
+  CI. The Secure Enclave key, the Keychain identity and a real Access handshake
+  have run on no device. A simulator has no Secure Enclave, so the UI tests drive
+  an in-memory store.
+- **The sign-in sheet does not present it.** `ASWebAuthenticationSession` is the
+  system browser, which cannot use the app's Keychain identity. Zimmer's authorize
+  page is reached through Access's own login there, as before; the OAuth calls the
+  app makes itself (discovery, `/oauth/token`, `/oauth/revoke`) are opened through
+  Access separately, and present the certificate anyway.
+
+**Undo.** Drop the second bullet once a phone has called `quick_router` through
+Access with its certificate.

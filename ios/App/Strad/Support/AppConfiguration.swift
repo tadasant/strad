@@ -69,10 +69,18 @@ enum AppConfiguration {
         guard let i = args.firstIndex(of: "-StradFixtureOpen"), i + 1 < args.count else { return nil }
         return args[i + 1]
     }
+    /// `-StradFixtureClientCertificate installed`: the fixture's Zimmer client certificate
+    /// starts installed. Without it, the fixture starts with none.
+    static var fixtureClientCertificateInstalled: Bool {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-StradFixtureClientCertificate"), i + 1 < args.count else { return false }
+        return args[i + 1] == "installed"
+    }
     #else
     static var isFixture: Bool { false }
     static var fixtureSlugs: [String] { [] }
     static var fixtureSeed: [String]? { nil }
     static var fixtureOpen: String? { nil }
+    static var fixtureClientCertificateInstalled: Bool { false }
     #endif
 }

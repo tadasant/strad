@@ -42,15 +42,23 @@ public struct HTTPResponse: Hashable, Sendable {
 
 /// The production transport. Follows no redirect: nothing the app calls on strad
 /// redirects, and a 302 from `/mcp` would only ever be a proxy in the way.
+///
+/// `clientCertificate` is how Zimmer's transport answers Cloudflare Access's request for
+/// the phone's certificate; it presents only to the host its scope admits. Without one, a
+/// client-certificate challenge goes on without a certificate, as it always has.
 public struct URLSessionTransport: HTTPTransport {
     private let session: URLSession
 
-    public init(timeout: TimeInterval = 60) {
+    public init(timeout: TimeInterval = 60, clientCertificate: ClientCertificatePresenter? = nil) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeout
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false
-        self.session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        self.session = URLSession(
+            configuration: configuration,
+            delegate: TransportDelegate(clientCertificate: clientCertificate),
+            delegateQueue: nil
+        )
     }
 
     public func send(_ request: HTTPRequest) async throws -> HTTPResponse {
@@ -80,7 +88,28 @@ public struct URLSessionTransport: HTTPTransport {
     }
 }
 
-final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+/// Refuses every redirect, and answers authentication challenges through the presenter.
+final class TransportDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    let clientCertificate: ClientCertificatePresenter?
+
+    init(clientCertificate: ClientCertificatePresenter?) {
+        self.clientCertificate = clientCertificate
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        guard let clientCertificate else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        let (disposition, credential) = clientCertificate.answer(challenge)
+        completionHandler(disposition, credential)
+    }
+
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
