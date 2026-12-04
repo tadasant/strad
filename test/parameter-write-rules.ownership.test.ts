@@ -63,6 +63,9 @@ describe("the write rules have one implementation, and both trees use it", () =>
     "IamBinding",
     "IamPolicy",
     "withSecretAccessor",
+    "ListedSecretVersion",
+    "supersededSecretVersions",
+    "PRUNE_LIMIT_PER_ROTATE",
   ];
 
   it("owns every name the write rules declare", () => {

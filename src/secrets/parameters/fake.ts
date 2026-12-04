@@ -41,8 +41,14 @@ export interface FakeGcp {
   };
   /** The Parameter Manager map: parameterId -> { labels, versions }. */
   parameters: Map<string, FakeParameter>;
-  /** The Secret Manager map: secretId -> string[] (versions, newest last). */
+  /**
+   * The Secret Manager map: secretId -> string[] (versions, newest last).
+   * Version `n` is index `n - 1`; a DESTROYED version keeps its slot with its
+   * bytes replaced by `""`, as Google keeps the version and drops the payload.
+   */
   secrets: Map<string, string[]>;
+  /** secretId -> the version numbers `:destroy` has destroyed. */
+  destroyedVersions: Map<string, Set<number>>;
   /**
    * The Secret Manager IAM map: secretId -> bindings.
    *
@@ -168,6 +174,7 @@ export const WRITE_ONLY_CONSOLE_PERMISSIONS: readonly string[] = Object.freeze([
   "secretmanager.secrets.getIamPolicy",
   "secretmanager.secrets.setIamPolicy",
   "secretmanager.versions.add",
+  "secretmanager.versions.destroy",
   "secretmanager.versions.list",
   "parametermanager.parameters.create",
   "parametermanager.parameters.delete",
@@ -247,6 +254,12 @@ export interface FakeGcpOptions {
    */
   snapshotTtlMs?: number;
   now?: () => number;
+  /**
+   * The most Secret Manager versions one `versions` list page returns. Unset,
+   * a page holds whatever the caller asked for. A small value is how a test
+   * proves a client follows `nextPageToken` rather than reading page one.
+   */
+  smVersionsPageSize?: number;
 }
 
 export function createFakeGcp(opts: FakeGcpOptions = {}): FakeGcp {
@@ -254,6 +267,7 @@ export function createFakeGcp(opts: FakeGcpOptions = {}): FakeGcp {
   let versionSeq = 0;
   const parameters = new Map<string, FakeParameter>();
   const secrets = new Map<string, string[]>();
+  const destroyedVersions = new Map<string, Set<number>>();
   const secretPolicies = new Map<string, FakeBinding[]>();
   const secretLabels = new Map<string, Record<string, string>>();
   const denied = new Set<string>();
@@ -638,11 +652,48 @@ export function createFakeGcp(opts: FakeGcpOptions = {}): FakeGcp {
     if (tail.length === 1 && tail[0] === "versions" && method === "GET") {
       const versions = secrets.get(id);
       if (!versions) throw new HttpError(404);
+      must(caller, "secretmanager.versions.list");
+      const gone = destroyedVersions.get(id);
+      const all = versions.map((_, i) => ({
+        name: `${secretsParent}/${id}/versions/${i + 1}`,
+        state: gone?.has(i + 1) ? "DESTROYED" : "ENABLED",
+      }));
+      // Newest first, as Google lists them.
+      all.reverse();
+      const start = Number(q.get("pageToken") ?? "0");
+      const size = Math.min(
+        Number(q.get("pageSize") ?? all.length) || all.length,
+        opts.smVersionsPageSize ?? Infinity,
+      );
+      const end = start + size;
       return json(200, {
-        versions: versions.map((_, i) => ({
-          name: `${secretsParent}/${id}/versions/${i + 1}`,
-          state: "ENABLED",
-        })),
+        versions: all.slice(start, end),
+        ...(end < all.length ? { nextPageToken: String(end) } : {}),
+      });
+    }
+    // versions/{n}:destroy — irreversible at Google, and modelled that way: the
+    // slot stays (version numbers are never reused) and the bytes go. Google
+    // refuses a second destroy of the same version, so the fake does too, and a
+    // client that does not skip DESTROYED versions fails here.
+    if (
+      tail.length === 2 &&
+      tail[0] === "versions" &&
+      (tail[1] ?? "").endsWith(":destroy") &&
+      method === "POST"
+    ) {
+      must(caller, "secretmanager.versions.destroy");
+      const versions = secrets.get(id);
+      const n = Number(tail[1]!.slice(0, -":destroy".length));
+      if (!versions || !Number.isInteger(n) || n < 1 || n > versions.length)
+        throw new HttpError(404);
+      const gone = destroyedVersions.get(id) ?? new Set<number>();
+      if (gone.has(n)) throw new HttpError(400);
+      gone.add(n);
+      destroyedVersions.set(id, gone);
+      versions[n - 1] = "";
+      return json(200, {
+        name: `${secretsParent}/${id}/versions/${n}`,
+        state: "DESTROYED",
       });
     }
     // The secret's METADATA: name and labels, never a version or a value.
@@ -656,6 +707,7 @@ export function createFakeGcp(opts: FakeGcpOptions = {}): FakeGcp {
     if (tail.length === 0 && method === "DELETE") {
       if (!secrets.has(id)) throw new HttpError(404);
       secrets.delete(id);
+      destroyedVersions.delete(id);
       secretLabels.delete(id);
       // An IAM policy does not outlive its resource.
       secretPolicies.delete(id);
@@ -721,6 +773,7 @@ export function createFakeGcp(opts: FakeGcpOptions = {}): FakeGcp {
     },
     parameters,
     secrets,
+    destroyedVersions,
     secretPolicies,
     secretLabels,
     denied,

@@ -623,8 +623,11 @@ async function depositIntoStore(
       }
       // The parameter keeps its version — its `__REF__` names the secret's
       // `latest` — and the bytes land as a new Secret Manager version, which
-      // is what the receipt reports.
-      const rotated = await client.rotate(target, parsed.value);
+      // is what the receipt reports. The versions it supersedes are kept: the
+      // store is another system's, and its reader owns their lifecycle.
+      const rotated = await client.rotate(target, parsed.value, {
+        keepSuperseded: true,
+      });
       const prefix = target.slice(0, target.lastIndexOf("/") + 1);
       const meta = (await client.list(prefix)).find((p) => p.path === target);
       stored(

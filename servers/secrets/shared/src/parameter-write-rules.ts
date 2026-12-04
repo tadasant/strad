@@ -39,6 +39,12 @@
  *   called `:render`, so every render is `400 SECRET_REFERENCE_ERROR` until that
  *   principal holds `secretAccessor` on the secret. Whichever half wrote the
  *   parameter has to add the binding, and has to add the same one.
+ * - **The prune.** A secret rotate adds a Secret Manager version and nothing
+ *   reads the one it replaced, but Secret Manager bills every version that is
+ *   not `DESTROYED`. So each writer destroys the superseded ones after its add —
+ *   and `:destroy` is irreversible, so which versions count as superseded is a
+ *   rule both halves must state identically. A writer that disagreed would
+ *   destroy the version another writer just made live.
  *
  * ## What belongs here
  *
@@ -165,4 +171,61 @@ export function withSecretAccessor(
   if (binding) binding.members.push(principal);
   else bindings.push({ role: SECRET_ACCESSOR_ROLE, members: [principal] });
   return { ...policy, bindings };
+}
+
+/**
+ * The most versions one rotate destroys.
+ *
+ * The prune runs inside the write, and a write has callers with deadlines: a
+ * bundle's `/_strad/params` client gives up after a few seconds and reports a
+ * live value as failed. So a secret with a long backlog is cleared a slice per
+ * rotate, OLDEST first — each rotate adds one version and destroys up to this
+ * many — and `scripts/prune-secret-versions.sh` is the one-off for the rest.
+ */
+export const PRUNE_LIMIT_PER_ROTATE = 10;
+
+/** One Secret Manager version, as a `versions.list` page describes it. */
+export interface ListedSecretVersion {
+  name?: string;
+  /** `ENABLED`, `DISABLED` or `DESTROYED`. */
+  state?: string;
+}
+
+/**
+ * The secret version numbers to `:destroy` after an `:addVersion` returned
+ * `added` (its resource name, `…/secrets/{id}/versions/{n}`).
+ *
+ * Every listed version numbered BELOW `n` that is not already `DESTROYED`.
+ * Never `n` itself, and never anything above it. That second half is the
+ * concurrency rule: Secret Manager numbers versions in the order the adds land,
+ * so a version above `n` was added by a writer that ran AFTER this one, and its
+ * value is the one `versions/latest` serves. Two racing rotates therefore
+ * cannot destroy each other's live version — the later one may destroy the
+ * earlier one's, which is correct, because the earlier one is already
+ * superseded.
+ *
+ * An `added` that does not end in a version number destroys nothing: without
+ * knowing which version is live, there is no safe line to draw. A listed name
+ * that does not parse is skipped, never guessed at. `DISABLED` versions are
+ * destroyed too — Secret Manager bills them, and a disable is not a rollback
+ * anything here performs. At most `PRUNE_LIMIT_PER_ROTATE` come back, the
+ * oldest.
+ */
+export function supersededSecretVersions(
+  listed: ListedSecretVersion[],
+  added: string | undefined,
+): string[] {
+  const keep = /\/versions\/(\d+)$/.exec(added ?? "")?.[1];
+  if (!keep) return [];
+  const below = Number(keep);
+  const out: string[] = [];
+  for (const v of listed) {
+    if (v.state === "DESTROYED") continue;
+    const n = /\/versions\/(\d+)$/.exec(v.name ?? "")?.[1];
+    if (n === undefined || Number(n) >= below) continue;
+    out.push(n);
+  }
+  return out
+    .sort((a, b) => Number(a) - Number(b))
+    .slice(0, PRUNE_LIMIT_PER_ROTATE);
 }

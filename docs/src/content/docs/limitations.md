@@ -2922,31 +2922,35 @@ Platform plan`, on a slug read straight off the pricing page.
 
 ---
 
-### 76. Superseded Secret Manager versions are pruned by one writer of three
+### 76. Superseded Secret Manager versions are pruned only once the writer may destroy them
 
-`secrets-sync.yml` destroys every superseded version of a `strad-staging-*`
-secret after it adds a new one, so each of those secrets carries exactly one live
-version — Secret Manager bills every version that is not `DESTROYED`, a disabled
-one included, and every consumer reads `versions/latest`.
+Every writer of Secret Manager versions destroys the versions it superseded
+after a successful add: `secrets-sync.yml`, the console's rotate, the parameter
+write-back route, core persisting a rotated refresh token, and the `secrets` MCP
+server's write tools. Each secret settles at one live version. Secret Manager
+bills every version that is not `DESTROYED`, a disabled one included, and every
+consumer reads `versions/latest`. A rotate destroys only versions numbered below
+its own, so two concurrent rotates never destroy each other's live version.
 
-That workflow is one of three writers of Secret Manager versions in this repo and
-the only one that cleans up. The console's rotate (and the parameter write-back
-route behind it) and the `secrets` MCP server's write tools both add a version to
-the `strad-secrets-*` project and leave the one they superseded enabled. A
-credential rotated through either accumulates one billed version per rotation,
-and the old value stays readable by anything holding `secretAccessor` on that
-secret.
+**It needs a grant.** Destroying needs `secretmanager.versions.destroy`. The
+console admin's custom role and the service account behind `GCP_SA_KEY` are
+granted it by hand ([Secrets IAM](/operate/secrets-iam/#a-rotate-destroys-what-it-superseded)).
+Until then the console, write-back and MCP prunes log a warning and emit
+`strad.secret_versions_pruned` with `failed` and `status: 403`, and the rotate
+still succeeds. The sync workflow goes red on the destroys after the values are
+live.
 
-**A precondition.** Destroying needs `secretmanager.versions.destroy` on the
-service account behind `GCP_SA_KEY`, and nothing in this repo records which role
-that account holds. If it lacks the permission, a sync run adds every new version
-(the values are live) and then fails red on the destroys, naming the secrets
-whose superseded versions remain. Nothing is destroyed that should not be; the
-run is red until the grant is made.
+**The backlog stays until something clears it.** Versions stored before the
+prune shipped are destroyed when their secret next rotates, or by one hand-run
+pass of `scripts/prune-secret-versions.sh --apply` per project. A rotate destroys at most ten versions, the oldest, so a long backlog clears over several rotates.
+
+A custody deposit into a declared deposit store does not prune: it writes a
+store outside strad's namespaces, whose reader owns the lifecycle.
 
 **How you would know.** `gcloud secrets versions list` on a `strad-secrets-*`
-secret shows more than one `ENABLED` version. A red `Secrets sync (staging)` run
-whose errors read `could not destroy version`.
+secret shows more than one `ENABLED` version. `strad.secret_versions_pruned`
+events with `failed` above zero. A red `Secrets sync (staging)` run whose errors
+read `could not destroy version`.
 
 See `HACKS.md` #76.
 

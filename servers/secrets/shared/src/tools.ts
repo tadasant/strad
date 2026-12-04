@@ -285,8 +285,8 @@ export function toolDefinitions(
     gated.push({
       name: "set_parameter_value",
       description:
-        "Rotate an existing parameter: store a new value as a new version. The previous version " +
-        "is retained by the store. The parameter must already exist and be inside a managed namespace, " +
+        "Rotate an existing parameter: store a new value as a new version. A plain parameter's " +
+        "previous version is retained; a secret's superseded values are destroyed. The parameter must already exist and be inside a managed namespace, " +
         "and the store that namespace addresses must permit writes.",
       inputSchema: {
         type: "object",

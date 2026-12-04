@@ -4,6 +4,7 @@ import { createParameterWriteBack } from "../src/http/params.ts";
 import {
   gatewayParameterPath,
   oauthParameterPath,
+  parameterId,
   parameterPath,
   ParameterStoreError,
   type ParameterResolver,
@@ -388,6 +389,101 @@ describe("createParameterWriteBack: prod's IAM split (strad#398)", () => {
       { reason: "no_reader" },
     ]);
     expect(await noReader.fake.store.reveal(OAUTH_PATH)).toBe("rt-0");
+  });
+});
+
+describe("createParameterWriteBack: refreshes do not pile up Secret Manager versions (strad#241)", () => {
+  const OAUTH_PATH = oauthParameterPath("test", "granola", VARIABLE);
+  const reader = (fake: FakeGcp) => fake.storeAs(RESOLVER_PERMISSIONS);
+  /** Secret Manager versions of the parameter that are not DESTROYED. */
+  const live = (fake: FakeGcp, path: string) => {
+    const id = parameterId(path);
+    const gone = fake.destroyedVersions.get(id) ?? new Set<number>();
+    return (fake.secrets.get(id) ?? []).filter((_, i) => !gone.has(i + 1))
+      .length;
+  };
+
+  it("each rotation destroys the version it superseded, so one version stays billed", async () => {
+    // A provider that rotates its refresh token on every exchange — the shape
+    // of the connectors whose versions grew by about a dozen a day in prod.
+    const h = harness("gcp-parameter-store", undefined, {
+      admin: (fake) => fake.storeAs(WRITE_ONLY_CONSOLE_PERMISSIONS),
+      reader,
+    });
+    await h.fake.store.create({
+      path: OAUTH_PATH,
+      secret: true,
+      value: "rt-0",
+    });
+    let current = "rt-0";
+    for (const next of ["rt-1", "rt-2", "rt-3"]) {
+      const prev = current;
+      await h.writeBack("granola", VARIABLE, next, (c) => c === prev);
+      current = next;
+    }
+
+    expect(await h.fake.store.reveal(OAUTH_PATH)).toBe("rt-3");
+    expect(h.fake.secrets.get(parameterId(OAUTH_PATH))).toHaveLength(4);
+    expect(live(h.fake, OAUTH_PATH)).toBe(1);
+    expect(h.events("strad.param_written")).toHaveLength(3);
+    expect(h.events("strad.secret_versions_pruned")).toEqual([
+      { evt: "strad.secret_versions_pruned", destroyed: 1, failed: 0 },
+      { evt: "strad.secret_versions_pruned", destroyed: 1, failed: 0 },
+      { evt: "strad.secret_versions_pruned", destroyed: 1, failed: 0 },
+    ]);
+  });
+
+  it("without the destroy grant the rotation still lands, and the 403 is a warning and an event", async () => {
+    // Prod until a human adds secretmanager.versions.destroy to the console role.
+    const withoutDestroy = WRITE_ONLY_CONSOLE_PERMISSIONS.filter(
+      (p) => p !== "secretmanager.versions.destroy",
+    );
+    const h = harness("gcp-parameter-store", undefined, {
+      admin: (fake) => fake.storeAs(withoutDestroy),
+      reader,
+    });
+    await h.fake.store.create({
+      path: OAUTH_PATH,
+      secret: true,
+      value: "rt-0",
+    });
+    await h.writeBack("granola", VARIABLE, "rt-1", (c) => c === "rt-0");
+
+    expect(await h.fake.store.reveal(OAUTH_PATH)).toBe("rt-1");
+    expect(live(h.fake, OAUTH_PATH)).toBe(2);
+    expect(h.events("strad.param_written")).toHaveLength(1);
+    expect(h.events("strad.param_write_failed")).toEqual([]);
+    expect(h.events("strad.secret_versions_pruned")).toEqual([
+      {
+        evt: "strad.secret_versions_pruned",
+        destroyed: 0,
+        failed: 1,
+        status: 403,
+      },
+    ]);
+    expect(h.warnings().join("\n")).toMatch(
+      /could not destroy superseded version 1/,
+    );
+    // Neither value is in the warning.
+    expect(h.warnings().join("\n")).not.toMatch(/rt-[01]/);
+  });
+
+  it("a rotation after the grant lands clears every version the earlier ones left", async () => {
+    const h = harness("gcp-parameter-store");
+    await h.fake.store.create({
+      path: OAUTH_PATH,
+      secret: true,
+      value: "rt-0",
+    });
+    h.fake.denied.add("secretmanager.versions.destroy");
+    await h.writeBack("granola", VARIABLE, "rt-1", (c) => c === "rt-0");
+    await h.writeBack("granola", VARIABLE, "rt-2", (c) => c === "rt-1");
+    expect(live(h.fake, OAUTH_PATH)).toBe(3);
+
+    h.fake.denied.delete("secretmanager.versions.destroy");
+    await h.writeBack("granola", VARIABLE, "rt-3", (c) => c === "rt-2");
+    expect(live(h.fake, OAUTH_PATH)).toBe(1);
+    expect(await h.fake.store.reveal(OAUTH_PATH)).toBe("rt-3");
   });
 });
 

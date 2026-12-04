@@ -145,10 +145,16 @@ export interface ParameterAdmin {
    * version. A client that knows which Secret Manager version now holds a
    * secret's bytes returns it (`"2"`), so a caller can confirm a rotation by
    * version rather than by reading the value.
+   *
+   * A secret rotate then destroys the Secret Manager versions it superseded,
+   * best effort (`supersededSecretVersions` in write-rules.ts).
+   * `keepSuperseded` skips that, for a write into a store whose reader owns
+   * its own version lifecycle — a custody deposit into a declared deposit store.
    */
   rotate(
     path: string,
     value: string,
+    opts?: { keepSuperseded?: boolean },
   ): Promise<{ valueVersion?: string } | void>;
   setNote(path: string, note: string): Promise<void>;
   /**

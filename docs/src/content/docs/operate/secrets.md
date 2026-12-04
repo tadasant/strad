@@ -365,6 +365,15 @@ and reveal exactly as before. They are upgraded automatically the first time the
 rotated: the envelope gains its `encoding` before the new bytes are written, so a
 rotate that half-fails reads as a loud error rather than as a plausible wrong value.
 
+**A rotate keeps one Secret Manager version.** After the new bytes land, the
+rotate destroys every version of that secret numbered below the new one. Every
+`__REF__` reads `versions/latest`, so nothing reads a superseded version, and
+Secret Manager bills each one until it is `DESTROYED`. A connector that rotates
+its refresh token on every exchange would otherwise add a billed version per
+refresh. The destroy is best effort: without `secretmanager.versions.destroy` it
+logs a warning and the rotate still succeeds. See
+[Secrets IAM](/operate/secrets-iam/#a-rotate-destroys-what-it-superseded).
+
 :::note[A structural value seeds and renders. This is measured, not argued]
 `STRAD_TOKENS` — a JSON array of token records, packed with `"`, `[`, `]`, `{` and
 `}` — is seeded as a secret parameter in `strad-secrets-staging` and renders. The

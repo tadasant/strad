@@ -4073,40 +4073,57 @@ touching the network.
 
 ---
 
-## 76. Superseded Secret Manager versions are pruned by one writer of three
+## 76. Superseded Secret Manager versions are pruned only once the writer may destroy them
 
-**What.** `.github/workflows/secrets-sync.yml` destroys every superseded version
-of a `strad-staging-*` secret after it adds a new one, so each of those secrets
-carries exactly one live version. Secret Manager bills every version that is not
-`DESTROYED` — a disabled one still counts — and every consumer reads
-`versions/latest`, so a superseded version is pure cost and a stale copy of a
-credential (tadasant/strad#240).
+**What.** Every writer of Secret Manager versions in this repo destroys the
+versions it superseded after a successful add, so each secret settles at one
+live version. Secret Manager bills every version that is not `DESTROYED`, a
+disabled one included, and every consumer reads `versions/latest`, so a
+superseded version is pure cost and a stale copy of a credential
+(tadasant/strad#240, tadasant/strad#241).
 
-**Why it is a hack.** The sync workflow is one of three things in this repo that
-add Secret Manager versions, and the only one that cleans up after itself:
+- `.github/workflows/secrets-sync.yml` prunes each `strad-staging-*` secret it
+  writes.
+- `src/secrets/parameters/gcp.ts` `rotate()` prunes after its `:addVersion`. This
+  is the console's rotate, the parameter write-back route, and core persisting a
+  refresh token a self-refreshing connector rotated. That last one was the
+  growth: about a dozen new versions a day in `strad-secrets-prod`.
+- `servers/secrets/shared/src/write-client.ts` does the same for the `secrets`
+  MCP server's write tools.
 
-- `src/secrets/parameters/gcp.ts` — `rotate()`, behind the console's rotate and
-  the parameter write-back route — POSTs `:addVersion` to the `strad-secrets-*`
-  project and never destroys the version it superseded.
-- `servers/secrets/shared/src/write-client.ts` — the `secrets` MCP server's
-  write tools — the same shape, the same project.
+The two TypeScript writers share one rule, `supersededSecretVersions` in
+`src/secrets/parameters/write-rules.ts`: destroy only versions numbered below
+the one just added, so concurrent rotates never destroy each other's live
+version.
 
-So a credential rotated through the console or the MCP server accumulates one
-enabled version per rotation, and the old value stays readable by anything that
-holds `secretAccessor` on that secret. Tracked in tadasant/strad#241.
+**Why it is a hack.** The prune depends on IAM grants this repo cannot make.
 
-**A precondition the first run depends on.** Destroying needs
-`secretmanager.versions.destroy` on the service account behind `GCP_SA_KEY`, and
-this repo does not record which role that account holds. If it is only
-`secretVersionAdder` plus `secretAccessor`, the first sync after this landed adds
-every new version (the values go live) and then fails red on every destroy,
-leaving the superseded versions in place. Tracked in tadasant/strad#242.
+- The console admin needs `secretmanager.versions.destroy`. The custom
+  `stradSecretsConsoleSm` role did not carry it, and adding it is a
+  `gcloud iam roles update` a human runs per project (`docs/.../operate/secrets-iam.md`,
+  "A rotate destroys what it superseded"). Until then every TypeScript prune
+  403s. That costs a warning and a `strad.secret_versions_pruned` event with
+  `failed`, never the write. The versions keep piling up as they did before.
+- The service account behind `GCP_SA_KEY` needs the same for the sync workflow
+  (tadasant/strad#242). Without it the sync run goes red on the destroys after
+  the values are live.
+- The versions stored before the prune shipped only go away when their secret
+  rotates again or when a human runs `scripts/prune-secret-versions.sh --apply`
+  against the project. That is a one-off step run by hand.
 
-**Undo.** Give both TypeScript clients the same post-add prune (list, destroy
-every version other than the one just added that is not already `DESTROYED`),
-teach their fakes the `:destroy` verb, and add `versions.destroy` to the custom
-console role in `docs/.../operate/secrets-iam.md`. Then record `GCP_SA_KEY`'s
-role next to the other principals on that page.
+A custody deposit into a declared deposit store does not prune, in either
+format: `src/http/deposit.ts` passes `keepSuperseded` to `rotate()`, and
+`src/secrets/secret-manager-deposit.ts` never destroys. It is create-only unless
+the entry says `replace: true`, it writes a store outside strad's namespaces,
+and that store's reader owns its version lifecycle.
+
+Each rotate destroys at most `PRUNE_LIMIT_PER_ROTATE` (ten) versions, oldest
+first, because the prune runs inside the write and a bundle's `/_strad/params`
+call has a deadline of a few seconds. A secret with a long backlog clears over
+several rotates.
+
+**Undo.** Make the grants and run the backlog pass once per project. Then this
+entry describes nothing beyond the deposit exception.
 
 ---
 

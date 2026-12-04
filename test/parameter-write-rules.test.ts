@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   nextVersionId,
   rankVersions,
+  supersededSecretVersions,
+  PRUNE_LIMIT_PER_ROTATE,
   versionIdOf,
   withSecretAccessor,
   SECRET_ACCESSOR_ROLE,
@@ -185,5 +187,76 @@ describe("withSecretAccessor", () => {
     expect(policy.bindings).toEqual([
       { role: SECRET_ACCESSOR_ROLE, members: ["user:a@b.c"] },
     ]);
+  });
+});
+
+describe("supersededSecretVersions — what a rotate may destroy", () => {
+  const P = "projects/123/secrets/s";
+  const v = (n: number, state = "ENABLED") => ({
+    name: `${P}/versions/${n}`,
+    state,
+  });
+
+  it("destroys everything below the version just added", () => {
+    expect(
+      supersededSecretVersions(
+        [v(1), v(2, "DISABLED"), v(3)],
+        `${P}/versions/3`,
+      ),
+    ).toEqual(["1", "2"]);
+  });
+
+  it("never the version just added, and never one added after it", () => {
+    // A writer that raced this one and landed later owns `versions/latest`.
+    // Destroying it would leave every reader on a destroyed version.
+    expect(
+      supersededSecretVersions([v(4), v(5), v(6), v(7)], `${P}/versions/5`),
+    ).toEqual(["4"]);
+  });
+
+  it("skips versions already DESTROYED — Google refuses a second destroy", () => {
+    expect(
+      supersededSecretVersions(
+        [v(1, "DESTROYED"), v(2, "DESTROYED"), v(3), v(4)],
+        `${P}/versions/4`,
+      ),
+    ).toEqual(["3"]);
+  });
+
+  it("compares numerically, not as strings", () => {
+    expect(
+      supersededSecretVersions([v(9), v(10), v(11)], `${P}/versions/10`),
+    ).toEqual(["9"]);
+  });
+
+  it("destroys nothing when it cannot tell which version is live", () => {
+    expect(supersededSecretVersions([v(1), v(2)], undefined)).toEqual([]);
+    expect(supersededSecretVersions([v(1), v(2)], "")).toEqual([]);
+    expect(
+      supersededSecretVersions([v(1), v(2)], `${P}/versions/latest`),
+    ).toEqual([]);
+  });
+
+  it("skips a listed version whose name does not parse", () => {
+    expect(
+      supersededSecretVersions(
+        [{ state: "ENABLED" }, { name: `${P}/versions/x` }, v(1)],
+        `${P}/versions/2`,
+      ),
+    ).toEqual(["1"]);
+  });
+});
+
+describe("supersededSecretVersions — the per-rotate cap", () => {
+  it("returns at most PRUNE_LIMIT_PER_ROTATE, the oldest", () => {
+    const P = "projects/123/secrets/s";
+    const listed = Array.from({ length: 30 }, (_, i) => ({
+      name: `${P}/versions/${30 - i}`,
+      state: "ENABLED",
+    }));
+    const out = supersededSecretVersions(listed, `${P}/versions/30`);
+    expect(out).toHaveLength(PRUNE_LIMIT_PER_ROTATE);
+    expect(out[0]).toBe("1");
+    expect(out.at(-1)).toBe(String(PRUNE_LIMIT_PER_ROTATE));
   });
 });

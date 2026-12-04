@@ -15,9 +15,11 @@ import {
 import {
   nextVersionId,
   rankVersions,
+  supersededSecretVersions,
   versionIdOf,
   withSecretAccessor,
   type IamPolicy,
+  type ListedSecretVersion,
 } from "./parameter-write-rules.js";
 import { tokenMinter, type ServiceAccount } from "./google-auth.js";
 
@@ -120,6 +122,56 @@ export function createWriteClient(cfg: WriteClientConfig): ParametersWriter {
 
   const pm = (m: string, p: string, b?: unknown) => call(pmBase, m, p, b);
   const sm = (m: string, p: string, b?: unknown) => call(smBase, m, p, b);
+
+  /**
+   * Destroy the Secret Manager versions a rotate just superseded. Best effort:
+   * never throws, because the value it follows is already live.
+   *
+   * The same prune `src/secrets/parameters/gcp.ts` runs, for the same reason —
+   * Secret Manager bills every version that is not `DESTROYED`, and nothing
+   * reads a superseded one. WHICH versions is `supersededSecretVersions`
+   * (vendored from `src/secrets/parameters/write-rules.ts`): strictly below the
+   * one just added, so two racing writers cannot destroy each other's live
+   * version. A 403 stops at the first version — the credential lacks
+   * `secretmanager.versions.destroy` and the rest would 403 alike — and is a
+   * stderr line, not a failed tool call.
+   */
+  async function pruneSuperseded(id: string, added: string): Promise<void> {
+    try {
+      const listed: ListedSecretVersion[] = [];
+      let pageToken: string | undefined;
+      do {
+        const qs = new URLSearchParams({ pageSize: "100" });
+        if (pageToken) qs.set("pageToken", pageToken);
+        const page = (await sm(
+          "GET",
+          `${smParent}/secrets/${id}/versions?${qs}`,
+        )) as { versions?: ListedSecretVersion[]; nextPageToken?: string };
+        listed.push(...(page?.versions ?? []));
+        pageToken = page?.nextPageToken;
+      } while (pageToken);
+      for (const n of supersededSecretVersions(listed, added)) {
+        try {
+          await sm("POST", `${smParent}/secrets/${id}/versions/${n}:destroy`, {});
+        } catch (err) {
+          // Already destroyed by a racing rotate (400), or gone (404).
+          if (
+            err instanceof ParameterManagerError &&
+            (err.status === 400 || err.status === 404)
+          )
+            continue;
+          console.error(
+            `[secrets] could not destroy superseded version ${n} of ${id}: ${(err as Error).message}`,
+          );
+          if (err instanceof ParameterManagerError && err.status === 403) break;
+        }
+      }
+    } catch (err) {
+      console.error(
+        `[secrets] could not list the versions of ${id} to prune them: ${(err as Error).message}`,
+      );
+    }
+  }
 
   /**
    * The greatest `v{n}` among a parameter's ENABLED versions.
@@ -374,16 +426,17 @@ export function createWriteClient(cfg: WriteClientConfig): ParametersWriter {
         if (upgraded) {
           await addVersion(id, { ...prev, encoding: SECRET_VALUE_ENCODING });
         }
+        let added: { name?: unknown } | undefined;
         try {
           // A secret's bytes go to Secret Manager; the envelope's ref is unchanged
           // because it points at `versions/latest`.
-          await sm("POST", `${smParent}/secrets/${id}:addVersion`, {
+          added = (await sm("POST", `${smParent}/secrets/${id}:addVersion`, {
             payload: {
               data: Buffer.from(encodeSecretValue(value), "utf8").toString(
                 "base64",
               ),
             },
-          });
+          })) as { name?: unknown } | undefined;
         } catch (err) {
           // Put the envelope back, so a failed second write does not strand the
           // parameter declaring an encoding its bytes do not have. Same rollback
@@ -391,6 +444,12 @@ export function createWriteClient(cfg: WriteClientConfig): ParametersWriter {
           if (upgraded) await addVersion(id, prev).catch(() => {});
           throw err;
         }
+        // Outside the try: the value is live from here, and nothing the prune
+        // does may roll the envelope back or fail the tool call.
+        await pruneSuperseded(
+          id,
+          typeof added?.name === "string" ? added.name : "",
+        ).catch(() => {});
         return;
       }
       await addVersion(id, { ...prev, value });

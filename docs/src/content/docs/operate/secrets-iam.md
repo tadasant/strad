@@ -29,18 +29,18 @@ human commands.
 Derived from `src/secrets/parameters/gcp.ts`, not from the role names. This is the
 table the grants below are built from.
 
-| Console operation     | API calls                                                                                                                       | Permissions required                                                                                                                                                          |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list(namespace)`     | PM `parameters.list`, `…/versions` list, `…/versions/{v}` GET                                                                   | `parametermanager.parameters.list`, `parametermanager.parameterVersions.list`, `parametermanager.parameterVersions.get`                                                       |
-| `create` — non-secret | PM parameter POST, PM version POST                                                                                              | `parametermanager.parameters.create`, `parametermanager.parameterVersions.create`                                                                                             |
-| `create` — secret     | SM `secrets` POST, SM `:addVersion`, PM parameter POST, PM parameter GET, SM `:getIamPolicy` + `:setIamPolicy`, PM version POST | + `secretmanager.secrets.create`, `secretmanager.versions.add`, `parametermanager.parameters.get`, `secretmanager.secrets.getIamPolicy`, `secretmanager.secrets.setIamPolicy` |
-| `rotate` — non-secret | PM version GET + POST                                                                                                           | as create, non-secret                                                                                                                                                         |
-| `rotate` — secret     | PM versions list + version GET, SM `:addVersion`                                                                                | `parametermanager.parameterVersions.list`, `…get`, `secretmanager.versions.add`                                                                                               |
-| `setNote`             | PM version GET + POST                                                                                                           | as create, non-secret                                                                                                                                                         |
-| **`reveal` — secret** | PM version GET, then **SM `versions/latest:access`**                                                                            | **`secretmanager.versions.access`** ← the one prod must not hold, on top of the PM reads                                                                                      |
-| `reveal` — non-secret | PM version GET only                                                                                                             | `parametermanager.parameterVersions.get`                                                                                                                                      |
-| `destroy`             | PM parameter GET, versions list + DELETE, parameter DELETE, SM secret DELETE                                                    | `parametermanager.parameters.get`, `…parameters.delete`, `…parameterVersions.list`, `…parameterVersions.delete`, `secretmanager.secrets.delete`                               |
-| **`resolve`**         | the `list` row, then **PM `…/versions/{v}:render`** per parameter                                                               | **`parametermanager.parameterVersions.render`** ← the resolver's whole reason to exist, on top of the PM reads                                                                |
+| Console operation     | API calls                                                                                                                       | Permissions required                                                                                                                                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `list(namespace)`     | PM `parameters.list`, `…/versions` list, `…/versions/{v}` GET                                                                   | `parametermanager.parameters.list`, `parametermanager.parameterVersions.list`, `parametermanager.parameterVersions.get`                                                                                            |
+| `create` — non-secret | PM parameter POST, PM version POST                                                                                              | `parametermanager.parameters.create`, `parametermanager.parameterVersions.create`                                                                                                                                  |
+| `create` — secret     | SM `secrets` POST, SM `:addVersion`, PM parameter POST, PM parameter GET, SM `:getIamPolicy` + `:setIamPolicy`, PM version POST | + `secretmanager.secrets.create`, `secretmanager.versions.add`, `parametermanager.parameters.get`, `secretmanager.secrets.getIamPolicy`, `secretmanager.secrets.setIamPolicy`                                      |
+| `rotate` — non-secret | PM version GET + POST                                                                                                           | as create, non-secret                                                                                                                                                                                              |
+| `rotate` — secret     | PM versions list + version GET, SM `:addVersion`, then SM versions list + `versions/{n}:destroy` per superseded version         | `parametermanager.parameterVersions.list`, `…get`, `secretmanager.versions.add`, `secretmanager.versions.list`, `secretmanager.versions.destroy` (best effort; see [below](#a-rotate-destroys-what-it-superseded)) |
+| `setNote`             | PM version GET + POST                                                                                                           | as create, non-secret                                                                                                                                                                                              |
+| **`reveal` — secret** | PM version GET, then **SM `versions/latest:access`**                                                                            | **`secretmanager.versions.access`** ← the one prod must not hold, on top of the PM reads                                                                                                                           |
+| `reveal` — non-secret | PM version GET only                                                                                                             | `parametermanager.parameterVersions.get`                                                                                                                                                                           |
+| `destroy`             | PM parameter GET, versions list + DELETE, parameter DELETE, SM secret DELETE                                                    | `parametermanager.parameters.get`, `…parameters.delete`, `…parameterVersions.list`, `…parameterVersions.delete`, `secretmanager.secrets.delete`                                                                    |
+| **`resolve`**         | the `list` row, then **PM `…/versions/{v}:render`** per parameter                                                               | **`parametermanager.parameterVersions.render`** ← the resolver's whole reason to exist, on top of the PM reads                                                                                                     |
 
 Two things fall out of this table, and both matter:
 
@@ -273,6 +273,9 @@ includedPermissions:
   - secretmanager.secrets.setIamPolicy
   - secretmanager.versions.add
   - secretmanager.versions.list
+  # A rotate destroys the versions it superseded. Destroy removes bytes and
+  # reads none. See "A rotate destroys what it superseded" below.
+  - secretmanager.versions.destroy
 YAML
 gcloud iam roles create stradSecretsConsoleSm \
   --project="${PROJECT}" --file=/tmp/strad-console-sm.yaml
@@ -353,6 +356,88 @@ A `403` from either command is not an answer about the grant. It means the Cloud
 Resource Manager API is not enabled on the project — the `gcloud services enable`
 line above — or that this credential has no access to the project at all. It is the
 same 403 the runtime probe reports as "capability unverified".
+
+## A rotate destroys what it superseded
+
+A secret rotate adds a Secret Manager version, then lists the secret's versions
+and destroys every one numbered below the version it just added that is not
+already `DESTROYED`. Every `__REF__` reads `versions/latest`, so nothing reads a
+superseded version, but Secret Manager bills every version that is not
+`DESTROYED`, disabled ones included. A connector whose provider rotates its
+refresh token on every exchange writes a new version on every refresh. Without
+the destroy, each refresh is one more billed version, kept forever. The
+rotated-away credential also stays readable through `versions/{n}:access`.
+
+Four paths rotate a secret, and all four prune:
+
+| Who                                              | Identity                                                     | Project                 |
+| ------------------------------------------------ | ------------------------------------------------------------ | ----------------------- |
+| the console's rotate, `/ui/secrets`              | the console admin, `strad-secrets-admin@…`                   | each `strad-secrets-*`  |
+| core persisting a rotated refresh token          | the same console admin (`storeForPath` resolves the console) | the token's store       |
+| the parameter write-back route, `/_strad/params` | the same console admin                                       | the parameter's store   |
+| the `secrets` MCP server's write tools           | that store's MCP credential, `strad-secrets-viewer@…`        | staging only, by design |
+
+So the grant is per **console admin**, once per project. The staging MCP
+credential holds `roles/secretmanager.admin` (§2), which already carries
+`secretmanager.versions.destroy`. Prod's MCP credential writes nothing and needs
+nothing.
+
+**Never destroys the live version, and never a racing writer's.** Secret Manager
+numbers versions in the order the adds land. A rotate destroys only versions
+numbered BELOW its own, so a version added later by a concurrent rotate is never
+touched, and that later rotate destroys this one's in turn. The rule is
+`supersededSecretVersions` in `src/secrets/parameters/write-rules.ts`, vendored
+into the `secrets` server so both writers draw the same line.
+
+**Without the grant, nothing breaks.** The destroy is best effort, after the new
+value is already live. A `403` stops the prune for that secret, logs
+`could not destroy superseded version …` and emits
+`strad.secret_versions_pruned` with `failed` and `status: 403`. The rotate still
+succeeds and the write-back still reports `strad.param_written`. The versions
+pile up as they did before. After the grant, each rotate destroys up to ten of
+the oldest, so a rotating secret works through its backlog ten versions at a
+time. The cap is `PRUNE_LIMIT_PER_ROTATE`: the prune runs inside the write, and
+a bundle's `/_strad/params` call gives up after a few seconds.
+
+**The grant.** Where the console runs on the custom role from §1, add the one
+permission to it. `roles/secretmanager.admin` already carries it, so if
+`gcloud iam roles update` reports the role does not exist in a project, that
+project's console is still on the broad role and needs nothing.
+
+```bash
+for PROJECT in strad-secrets-prod strad-secrets-staging; do
+  gcloud iam roles update stradSecretsConsoleSm --project="${PROJECT}" \
+    --add-permissions=secretmanager.versions.destroy
+done
+```
+
+**Audit assertion.** Run as the console's key; it must list the permission.
+
+```bash
+PROJECT=strad-secrets-prod
+curl -sS -X POST \
+  "https://cloudresourcemanager.googleapis.com/v1/projects/${PROJECT}:testIamPermissions" \
+  -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+  -H "Content-Type: application/json" \
+  -d '{"permissions":["secretmanager.versions.destroy"]}'
+```
+
+**The backlog.** A secret that keeps rotating clears its own backlog, ten
+versions per rotate. For the versions already stored, and for secrets that
+never rotate again,
+`scripts/prune-secret-versions.sh` does one pass over a project. It keeps the
+newest `ENABLED` version of each secret, destroys every non-`DESTROYED` version
+below it, and skips a secret with no `ENABLED` version and any secret not
+labelled `managed-by=strad` (`--include-unlabelled` widens that). It is a dry run unless
+given `--apply`, and running it twice destroys nothing the second time:
+
+```bash
+scripts/prune-secret-versions.sh --project strad-secrets-prod           # read it
+scripts/prune-secret-versions.sh --project strad-secrets-prod --apply   # then destroy
+```
+
+Run it as a human holding `secretmanager.versions.list` and
+`secretmanager.versions.destroy` on the project. No strad process runs it.
 
 ## The custody deposit route needs no grant of its own
 
