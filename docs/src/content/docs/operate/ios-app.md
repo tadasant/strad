@@ -139,6 +139,43 @@ links to the session. The point is to look at a screen and ask for it to change.
 
 [Known limitations](/limitations/) has what this costs.
 
+## Zimmer client certificate
+
+Zimmer's MCP endpoint is behind Cloudflare Access, and Access admits a phone that
+presents a client certificate its CA signed. So a stolen Zimmer token is no use
+without the phone: the certificate's key is made in the phone's Secure Enclave
+and cannot leave it. With no certificate installed, the app behaves as it always
+has.
+
+To enrol a phone, in **Settings → Zimmer client certificate**:
+
+1. Enter your name and check the device's. The app shows the name the request
+   will carry, `strad-ios-<person>-<device>-<yyyymm>`.
+2. Tap **Generate certificate request**. The phone makes a new key and a request
+   for it.
+3. **Share request** or **Copy request**, and send it to whoever runs the CA.
+4. When the signed certificate comes back as PEM, **Paste signed certificate**, or
+   **Open signed certificate** from Files (`.pem` or `.crt`). The phone checks it
+   was issued for that key and that name, and is in date, before keeping it.
+
+The row then shows the certificate's name, its issuer and when it expires. Every
+call the app makes to Zimmer presents it, to Zimmer's own hosts and no other
+server, on every connection. The app keeps no cookies for Zimmer, so no cookie
+can stand in for the certificate.
+
+The CA signs for a year. In the last 30 days the row turns orange and the button
+reads **Renew: generate a new request**: a new key under the same name, signed
+and installed the same way. The old certificate keeps working until the new one
+is in. **Remove certificates and keys** deletes everything, for good.
+
+**Import .p12 for testing…** takes a PKCS#12 bundle and its password instead, for
+a key made somewhere else. It replaces a Secure Enclave certificate, and the
+reverse.
+
+When Access turns a Zimmer call away, the Zimmer button says whether that is a
+missing, expired or untrusted certificate, rather than asking you to sign in
+again.
+
 ## Settings
 
 - **Your strad**: the gateway's https address. A TestFlight build comes with one.
@@ -146,6 +183,9 @@ links to the session. The point is to look at a screen and ask for it to change.
   strad.
 - **Zimmer**: Zimmer's address, connect or disconnect, and whether the Zimmer
   button shows.
+- **Zimmer client certificate**: whether one is installed, its name and expiry,
+  and generate or renew a request, install the signed certificate or a .p12, or
+  remove them.
 - **This build**: the version, the environment it was built for, and the gateway
   it is talking to.
 

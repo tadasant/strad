@@ -20,12 +20,14 @@ ios/
     Auth/                    OAuth against strad's /mcp authorization server (DCR, PKCE,
                              a pure-Swift SHA-256), the token lifecycle
     Apps/                    The MCP Apps host rules the console enforces, and the bridge
+    ClientCertificate/       Zimmer's client certificate: DER, the PKCS#10 request, the
+                             X.509 read, where it is presented
     Configuration/           ServerURL, BuildEnvironment
     Home/                    Tile, HomeScreen, StradLink
     MCP/                     JSONValue, the Streamable HTTP MCP client
     Networking/              HTTPTransport, StradError
     Support/                 FixtureStrad (the UI tests' in-memory strad)
-  Sources/StradPlatform/     Apple-only adapters (the Keychain), behind #if canImport
+  Sources/StradPlatform/     Apple-only adapters (the Keychain, the Secure Enclave), behind #if canImport
   Tests/StradKitTests/       XCTest, run on Linux and macOS
   App/Strad.xcodeproj/       hand-written project: 2 targets, 3 configurations, 3 shared schemes
   App/Strad/                 SwiftUI app, Info.plist, privacy manifest, assets
@@ -249,6 +251,80 @@ with what the person said and what is on the screen. Logic in
 
 `HACKS.md` #182 is what it costs.
 
+### The client certificate
+
+Zimmer's `/mcp` stays behind Cloudflare Access, which admits a request that
+presents a client certificate its CA signed, so a stolen Zimmer token is useless
+without the phone. Logic in `Sources/StradKit/ClientCertificate/` (tested on
+Linux), the Keychain in `Sources/StradPlatform/KeychainClientCertificateStore.swift`,
+the screen in `App/Strad/Zimmer/ZimmerClientCertificateSection.swift`. It is the
+CA's contract, and every part of it the CA decides is in one place,
+`ClientCertificateProfile`.
+
+- **The name** is exactly `CN=strad-ios-<person>-<device>-<yyyymm>` (the month in
+  UTC) and no other subject attribute, or the CA's signer refuses the request.
+  After `strad-ios-` it is 1 to 48 of `a-z`, `0-9` and `-`; a long device name is
+  cut first, then the person. A renewal keeps the installed certificate's name.
+- **The key** is P-256, made by the Secure Enclave, with `privateKeyUsage` access
+  control at `AfterFirstUnlockThisDeviceOnly`: no prompt per request, never in a
+  backup, never on another phone. Every request makes a NEW key (a renewal too),
+  tagged `keyTagPrefix.<id>`, so the installed certificate keeps serving until its
+  replacement is installed. A request for the same name while one is pending
+  reuses that key, so sharing it twice is harmless.
+- **The request** (`CertificateSigningRequest`) is PKCS#10 built here, in DER,
+  around the key's public point; the Secure Enclave signs the
+  `CertificationRequestInfo` (`ecdsaSignatureMessageX962SHA256`, ecdsa-with-SHA256).
+  A test checks it is byte-for-byte what OpenSSL makes for the same key and name,
+  and another runs the whole enrolment through a real OpenSSL CA where `openssl` is
+  installed. It leaves the phone by the share sheet or the clipboard.
+- **The certificate** comes back as PEM, pasted or opened from Files (`.pem`,
+  `.crt`; DER is read too). `X509Certificate` reads its CN, issuer, validity and
+  key, and `ClientCertificateEnrollment.check` refuses it unless it is P-256, for
+  the pending request's key, naming the request's CN, and in date. It is added in
+  the app's default access group, which is the key's too (the app signs no
+  `keychain-access-groups`), and the Keychain pairs the two into a `SecIdentity`,
+  found again by the certificate's exact bytes. Then the previous key and
+  certificate are deleted. `ClientCertificateRecord`, one generic-password item,
+  remembers the key ids, the pending name and the installed certificate.
+- **Presentation.** `URLSessionTransport(clientCertificate:)` answers a task's
+  `NSURLAuthenticationMethodClientCertificate` challenge through
+  `ClientCertificatePresenter`: `.useCredential` with
+  `URLCredential(identity:certificates: nil, persistence: .forSession)` when the
+  challenge is https on port 443 from one of `ClientCertificateProfile.hosts`
+  (Zimmer's production and staging hosts and their Access edge hosts), and
+  `.performDefaultHandling` (no certificate) for anything else; the identity is
+  not even read then. Never Zimmer's native-app hosts, never strad, never the
+  address typed into Settings. That list is the one place this directory writes a
+  hostname, on purpose: where a certificate goes must not follow a setting.
+  `ZimmerModel`'s transport is Zimmer's own URLSession and carries every request
+  the app makes to Zimmer: `quick_router`, discovery, `/oauth/token`,
+  `/oauth/revoke`. `ASWebAuthenticationSession` is the system browser and cannot
+  present it.
+- **No cookies.** Every `URLSessionTransport` has no cookie jar at all
+  (`httpCookieStorage = nil`, `httpShouldSetCookies = false`, accept policy
+  `.never`): Access mints a `CF_Authorization` cookie on a request it admits, and a
+  kept one would let later requests through without the certificate.
+- **Refusals.** Zimmer's own 401 carries `WWW-Authenticate: Bearer …
+resource_metadata=`; Access's 401 does not, and Access also answers 403 or a
+  redirect; Zimmer's own 403 carries a `Bearer` challenge, and Access's does not.
+  With a certificate installed, `MCPHTTPClient`'s
+  `distinguishEdgeRefusals` turns those into `StradError.edgeRefused` instead of a
+  token refresh, and the sheet says whether the certificate is missing, expired or
+  not trusted. With none, nothing changes: every 401 refreshes once, as before.
+- **Expiry.** The CA signs for 365 days. Settings warns in the last 30
+  (`ClientCertificateProfile.renewalWarning`) and offers the renewal.
+- **PKCS#12** (`SecPKCS12Import`) is the testing path, stored under its own label
+  and replacing a Secure Enclave certificate, and the reverse.
+- **HTTP/3.** Zimmer's host advertises HTTP/3, and a client certificate over
+  HTTP/3 through Access is unconfirmed. URLSession has no public switch that turns
+  HTTP/3 off for a session, so nothing here forces HTTP/1.1 or HTTP/2; it is
+  checked when the server side is turned on.
+- **The fixture** has no Secure Enclave (a simulator has none): its key is a fixed
+  point and its signature a placeholder. `-StradFixtureClientCertificate
+installed` (or `expiring`) starts it with a certificate.
+
+`HACKS.md` #184 is what it costs.
+
 ## Running the checks
 
 Every check is a script, and every CI step is one line that calls it. Each script
@@ -279,7 +355,8 @@ toolchain.
 `STRAD_BUILD_ENVIRONMENT=staging`, and keeps `DEBUG` so the fixture exists. One
 bundle id for all of them: `com.tadasant.strad`.
 
-**No hostname is written in this directory's source.** The gateway a build opens
+**No hostname is written in this directory's source**, except the client
+certificate's host list (above), on purpose. The gateway a build opens
 on is `STRAD_DEFAULT_BASE_URL` (→ `StradDefaultBaseURL`), passed by `--base-url`
 or by `testflight.yml` from `STRAD_IOS_BASE_URL`, https only. Settings lets a
 person type another. `StradBuildEnvironment` is a label shown as a strip on
@@ -334,6 +411,10 @@ browser signed in to Tadas's Apple ID, which an agent does not sign in to.
 6. After the first build processes, add internal testers in TestFlight.
 
 ## What is not verified
+
+- **The client certificate on a device.** The Secure Enclave key, the Keychain
+  identity, the PKCS#12 import and a real Cloudflare Access handshake. CI proves
+  the request and the certificate parsing against OpenSSL, and the host scoping.
 
 - **The Zimmer button against a real Zimmer.** The OAuth connection, the consent
   page and a real `quick_router`; and on-device dictation, which a simulator does

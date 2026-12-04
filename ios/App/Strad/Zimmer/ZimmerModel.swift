@@ -18,6 +18,8 @@ final class ZimmerModel: ObservableObject {
     @Published private(set) var connected = false
     @Published private(set) var connecting = false
     @Published var connectError: String?
+    /// The phone's client certificate for Zimmer's edge (Settings → Zimmer client certificate).
+    @Published private(set) var certificateState: ClientCertificateState = .none
     /// Settings → "Show the Zimmer button". On by default.
     @Published var showButton: Bool {
         // A fixture run keeps it in memory, so one run's choice never hides the button from
@@ -30,6 +32,12 @@ final class ZimmerModel: ObservableObject {
     private let transport: HTTPTransport
     private let auth: AuthSession
     private let fixture = FixtureZimmer()
+    /// Zimmer's `/mcp` stays behind Cloudflare Access, which admits this phone by the client
+    /// certificate whose key is in its Secure Enclave. Every request to Zimmer (the MCP call,
+    /// and the OAuth discovery, token and revoke calls, which Access lets through anyway)
+    /// goes through `transport`, Zimmer's own URLSession with no cookie jar, which presents
+    /// it to `ClientCertificateProfile.hosts` only.
+    let certificates: ClientCertificateStore
 
     private enum Keys {
         static let server = "zimmer.server"
@@ -39,7 +47,13 @@ final class ZimmerModel: ObservableObject {
     init(isFixture: Bool = AppConfiguration.isFixture) {
         self.isFixture = isFixture
         self.defaults = isFixture ? UserDefaults(suiteName: "strad.fixture") ?? .standard : .standard
-        self.transport = URLSessionTransport()
+        let certificates: ClientCertificateStore = isFixture
+            ? FixtureClientCertificateStore(start: AppConfiguration.fixtureClientCertificate)
+            : KeychainClientCertificateStore()
+        self.certificates = certificates
+        self.transport = URLSessionTransport(clientCertificate: ClientCertificatePresenter {
+            certificates.credential()
+        })
         self.auth = AuthSession(
             store: isFixture ? InMemoryTokenStore() : KeychainTokenStore(account: "zimmer.sign-in"),
             transport: transport,
@@ -52,6 +66,7 @@ final class ZimmerModel: ObservableObject {
             baseURL = baseURL ?? FixtureZimmer.origin
             connected = true
         }
+        certificateState = certificates.state()
         Task { await refreshConnected() }
     }
 
@@ -116,7 +131,13 @@ final class ZimmerModel: ObservableObject {
                 throw StradError.signIn("Connect this phone to \(baseURL.host ?? "Zimmer") first.")
             }
             let auth = self.auth
-            caller = MCPHTTPClient(url: ZimmerConnection.endpoint(origin: baseURL), transport: transport) { forceRefresh in
+            refreshCertificateState()
+            // Only with a certificate installed does an Access refusal get its own answer;
+            // without one, every 401 is Zimmer's and refreshes once, as it always has.
+            caller = MCPHTTPClient(
+                url: ZimmerConnection.endpoint(origin: baseURL), transport: transport,
+                distinguishEdgeRefusals: certificateState.installed != nil
+            ) { forceRefresh in
                 forceRefresh ? try await auth.refresh().accessToken : try await auth.accessToken()
             }
         }
@@ -126,7 +147,37 @@ final class ZimmerModel: ObservableObject {
         } catch StradError.unauthorized {
             await refreshConnected()
             throw StradError.signIn("Zimmer no longer accepts this phone's connection. Connect again.")
+        } catch let StradError.edgeRefused(status) {
+            refreshCertificateState()
+            throw StradError.signIn(ClientCertificateEnrollment.explainRefusal(status: status, state: certificateState))
         }
+    }
+
+    // MARK: The client certificate
+
+    func refreshCertificateState() {
+        certificateState = certificates.state()
+    }
+
+    /// A PEM request for a new Secure Enclave key under `commonName`.
+    func certificateRequest(commonName: String) throws -> String {
+        defer { refreshCertificateState() }
+        return try certificates.certificateRequest(commonName: commonName)
+    }
+
+    func installCertificate(_ data: Data) throws {
+        defer { refreshCertificateState() }
+        _ = try certificates.installCertificate(data)
+    }
+
+    func importPKCS12(_ data: Data, password: String) throws {
+        defer { refreshCertificateState() }
+        _ = try certificates.importPKCS12(data, password: password)
+    }
+
+    func removeCertificate() {
+        certificates.remove()
+        refreshCertificateState()
     }
 
     static func describe(_ error: Error) -> String {

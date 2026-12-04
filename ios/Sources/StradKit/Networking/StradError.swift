@@ -20,6 +20,9 @@ public enum StradError: Error, Equatable, Sendable, CustomStringConvertible {
     case noApp(slug: String)
     /// No strad address is configured.
     case noServer
+    /// An edge in front of the server (Cloudflare Access, in front of Zimmer) turned the
+    /// request away before the server saw it: not a sign-in problem.
+    case edgeRefused(status: Int)
 
     public var description: String {
         switch self {
@@ -32,6 +35,7 @@ public enum StradError: Error, Equatable, Sendable, CustomStringConvertible {
         case let .notEntitled(slug): return "This sign-in does not reach \(slug). Sign in again and leave it ticked."
         case let .noApp(slug): return "\(slug) ships no app."
         case .noServer: return "Set the address of your strad in Settings."
+        case let .edgeRefused(status): return "The server's edge turned the request away (\(status))."
         }
     }
 }
