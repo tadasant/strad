@@ -235,6 +235,7 @@ export const VENDORED = [
       "servers/whatsapp/shared/src/state-store.ts",
       "servers/bundle-api/fork/slack/src/events/state-store.ts",
       "servers/messenger/shared/src/state-store.ts",
+      "servers/icloud-photos/shared/src/state-store.ts",
       "images/bundle-google/src/events/state-store.ts",
     ],
   },

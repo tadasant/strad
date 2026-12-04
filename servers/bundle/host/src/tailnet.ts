@@ -216,7 +216,7 @@ const defaultBackoff = (n: number): number =>
 /**
  * One supervised `tailscaled` and the `up` that joins it. A crash or a failed
  * join is retried with backoff, forever, and reported on `/healthz`; it never
- * takes the bundle down — the thirty-one mounts that do not use the tailnet
+ * takes the bundle down — the thirty-two mounts that do not use the tailnet
  * keep serving, and the ssh tree reports a tailnet host as unreachable.
  */
 export class TailnetSidecar {

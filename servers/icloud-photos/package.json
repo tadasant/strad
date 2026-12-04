@@ -1,0 +1,15 @@
+{
+  "name": "icloud-photos",
+  "version": "0.1.0",
+  "private": true,
+  "description": "strad's iCloud Photos MCP server — read-only access to one Apple account's photo library through iCloud's web services, with the trusted session sealed in strad's shared state store. A tree in the strad bundle image.",
+  "type": "module",
+  "workspaces": [
+    "shared"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace shared",
+    "test": "npm run test --workspace shared"
+  },
+  "license": "MIT"
+}

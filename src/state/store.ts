@@ -8,6 +8,7 @@
  *   {bucket}/whatsapp/prod-tadas/…   a second WhatsApp account
  *   {bucket}/slack-events/…          the Slack events ingest (fork/slack)
  *   {bucket}/messenger/prod/…        the Messenger bridge (servers/messenger)
+ *   {bucket}/icloud-photos/prod/…    the iCloud Photos session (servers/icloud-photos)
  *
  * WHAT IS SHARED, AND WHAT IS NOT.
  *
