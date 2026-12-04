@@ -18,10 +18,10 @@
 # Forty-two of the forty-six land on twenty-nine upstream mounts inside the
 # one bundle image, because capability variants share a mount; the other four
 # (`zimmer-secrets`, `whatsapp-zimmer`, and the two Messenger slugs) run that
-# same image on three bundles of their own. The image serves forty-two mounts: `/x-twitter`,
+# same image on three bundles of their own. The image serves forty-three mounts: `/x-twitter`,
 # `/google-search-console`,
 # `/google-sheets`, `/grafana`, `/victorialogs`, `/glitchtip`, `/vendor-billing`, `/postgres`,
-# `/hatchbox`, `/google-drive`, `/aws-device-farm` and `/ssh` are in it with no staging slug pointing at any of them — every SSH host is a store-served
+# `/hatchbox`, `/google-drive`, `/aws-device-farm`, `/icloud-photos` and `/ssh` are in it with no staging slug pointing at any of them — every SSH host is a store-served
 # instance at `/_instance/ssh/{slug}` rather than the conventional `/ssh`, and
 # none is configured here because the hosts it exists for are production's;
 # `grafana-registry` is served by a per-slug instance at `/grafana-registry`, not
@@ -222,7 +222,7 @@ roles:
 
 bundles:
   # THE bundle. One image, one component, and twenty-eight of the image's
-  # forty-two upstream MCP servers — the bundle-api fleet, the Google
+  # forty-three upstream MCP servers — the bundle-api fleet, the Google
   # servers, 1Password (with the `op` CLI baked in), telegram, liveoak,
   # airtable, flightaware, digitalocean, hetzner, image-diff, svg-tracer, diet-tracker and the
   # three browser servers, which share ONE Chromium (never one per server: see
@@ -236,7 +236,7 @@ bundles:
   # staging slug uses yet, `/aws-device-farm`, whose AWS credential does
   # not exist yet, `/whatsapp`, whose one slug is served from
   # `bundle-whatsapp`, and `/ssh`, whose hosts are store-served instances.
-  # The PROCESS registers all forty-two either way — including `/telegram`,
+  # The PROCESS registers all forty-three either way — including `/telegram`,
   # `/liveoak`, `/airtable`, `/flightaware`, `/digitalocean` and `/hetzner`,
   # whose slugs are disabled until their secrets are seeded — which is what the
   # sizing below is about.
