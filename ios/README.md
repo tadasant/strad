@@ -306,7 +306,8 @@ CA's contract, and every part of it the CA decides is in one place,
   kept one would let later requests through without the certificate.
 - **Refusals.** Zimmer's own 401 carries `WWW-Authenticate: Bearer …
 resource_metadata=`; Access's 401 does not, and Access also answers 403 or a
-  redirect. With a certificate installed or requested, `MCPHTTPClient`'s
+  redirect; Zimmer's own 403 carries a `Bearer` challenge, and Access's does not.
+  With a certificate installed, `MCPHTTPClient`'s
   `distinguishEdgeRefusals` turns those into `StradError.edgeRefused` instead of a
   token refresh, and the sheet says whether the certificate is missing, expired or
   not trusted. With none, nothing changes: every 401 refreshes once, as before.

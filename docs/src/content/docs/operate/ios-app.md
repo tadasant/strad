@@ -160,8 +160,8 @@ To enrol a phone, in **Settings → Zimmer client certificate**:
 
 The row then shows the certificate's name, its issuer and when it expires. Every
 call the app makes to Zimmer presents it, to Zimmer's own hosts and no other
-server, and the app keeps no cookies for Zimmer, so Access checks the certificate
-on every request.
+server, on every connection. The app keeps no cookies for Zimmer, so no cookie
+can stand in for the certificate.
 
 The CA signs for a year. In the last 30 days the row turns orange and the button
 reads **Renew: generate a new request**: a new key under the same name, signed

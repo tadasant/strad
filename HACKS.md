@@ -9287,8 +9287,7 @@ contract decides is in `ClientCertificateProfile`.
   30 days ahead, and a renewal is a new key under the same name.
 - **It has met Access only in tests.** The request is byte-for-byte what OpenSSL
   makes for the same key and name, and a request this code builds passes
-  `openssl req -verify` and round-trips through an OpenSSL CA, on Linux and macOS
-  CI. The Secure Enclave key, the Keychain identity and a real Access handshake
+  `openssl req -verify` and round-trips through an OpenSSL CA in the Linux CI job. The Secure Enclave key, the Keychain identity and a real Access handshake
   have run on no device. A simulator has no Secure Enclave, so the UI tests drive
   an in-memory store.
 - **HTTP/3 is unconfirmed.** Zimmer's host advertises HTTP/3, and URLSession has

@@ -341,6 +341,10 @@ final class ClientCertificateTests: XCTestCase {
         XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(status: 401, wwwAuthenticate: nil))
         XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(status: 401, wwwAuthenticate: "Bearer realm=\"x\""))
         XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(status: 403, wwwAuthenticate: nil))
+        XCTAssertFalse(
+            ClientCertificateEnrollment.isEdgeRefusal(status: 403, wwwAuthenticate: #"Bearer error="insufficient_scope", scope="mcp""#),
+            "Zimmer's own 403 is Zimmer's, and keeps its words"
+        )
         XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(status: 302, wwwAuthenticate: nil))
         for status in [200, 202, 400, 404, 424, 429, 500] {
             XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(status: status, wwwAuthenticate: nil), "\(status)")
@@ -387,6 +391,23 @@ final class ClientCertificateTests: XCTestCase {
             XCTAssertEqual(error as? StradError, .unauthorized)
         }
         XCTAssertEqual(refreshes.count, 1)
+    }
+
+    func test_with_edge_refusals_accesss_login_redirect_and_403_are_edge_and_zimmers_403_is_not() async throws {
+        for (response, expected) in [
+            (HTTPResponse(statusCode: 302, headers: ["Location": "https://example.cloudflareaccess.com/cdn-cgi/access/login"]), StradError.edgeRefused(status: 302)),
+            (HTTPResponse(statusCode: 403, body: Data("Forbidden".utf8)), StradError.edgeRefused(status: 403)),
+            (HTTPResponse(statusCode: 403, headers: ["WWW-Authenticate": #"Bearer error="insufficient_scope""#, "content-type": "application/json"],
+                          body: Data(#"{"error":{"message":"not in your grant"}}"#.utf8)), StradError.http(status: 403, message: "not in your grant")),
+        ] {
+            let client = MCPHTTPClient(url: URL(string: "https://zimmer.tadasant.com/mcp")!, transport: ScriptedTransport { _ in response }, distinguishEdgeRefusals: true) { _ in "T" }
+            do {
+                _ = try await client.callTool(name: "quick_router", arguments: [:])
+                XCTFail("\(response.statusCode) is an error")
+            } catch {
+                XCTAssertEqual(error as? StradError, expected)
+            }
+        }
     }
 
     func test_without_edge_refusals_every_401_refreshes_as_before() async throws {

@@ -268,14 +268,17 @@ public enum ClientCertificateEnrollment {
 
     /// Whether a response is Cloudflare Access turning the request away, rather than Zimmer.
     /// Zimmer's own 401 always carries `WWW-Authenticate: Bearer … resource_metadata=…`
-    /// (RFC 9728); Access's never does. Access also answers with a redirect to its login page
-    /// (the transport follows none) or a 403.
+    /// (RFC 9728), and its own 403 (`insufficient_scope`) a `Bearer` challenge; Access's carry
+    /// neither. Access also answers with a redirect to its login page (the transport follows
+    /// none).
     public static func isEdgeRefusal(status: Int, wwwAuthenticate: String?) -> Bool {
+        let header = (wwwAuthenticate ?? "").lowercased()
         switch status {
         case 401:
-            let header = (wwwAuthenticate ?? "").lowercased()
             return !(header.contains("bearer") && header.contains("resource_metadata="))
-        case 403, 300..<400:
+        case 403:
+            return !header.contains("bearer")
+        case 300..<400:
             return true
         default:
             return false

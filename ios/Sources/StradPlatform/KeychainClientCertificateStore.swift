@@ -30,6 +30,9 @@ public final class KeychainClientCertificateStore: ClientCertificateStore, @unch
     private let service: String
     private let account = "zimmer.client-certificate"
     private let lock = NSLock()
+    /// The last identity found, by its certificate's bytes: `credential()` runs on every TLS
+    /// handshake, and listing the Keychain's identities each time is wasted work.
+    private var cachedIdentity: (der: Data, identity: SecIdentity)?
     private static let log = Logger(subsystem: "com.tadasant.strad", category: "client-certificate")
 
     public init(label: String = ClientCertificateProfile.keychainLabel, service: String = "com.tadasant.strad") {
@@ -98,7 +101,9 @@ public final class KeychainClientCertificateStore: ClientCertificateStore, @unch
             ] as CFDictionary, nil)
             guard status == errSecSuccess || status == errSecDuplicateItem else { throw ClientCertificateError.keychain(status) }
             guard identity(for: der) != nil else {
-                deleteCertificate(der)
+                // Only a certificate this call added is taken back out: a duplicate is one
+                // that was already there.
+                if status == errSecSuccess { deleteCertificate(der) }
                 Self.log.error("certificate stored but the Keychain paired no identity with it")
                 throw ClientCertificateError.wrongKey
             }
@@ -136,14 +141,19 @@ public final class KeychainClientCertificateStore: ClientCertificateStore, @unch
         guard now >= certificate.notBefore else { throw ClientCertificateError.notYetValid(certificate.notBefore) }
         guard now <= certificate.notAfter else { throw ClientCertificateError.expired(certificate.notAfter) }
         return try lock.withLock {
-            removeAll()
+            // Add first and check it took, so a failed import leaves what was installed alone.
             let added = SecItemAdd([
                 kSecValueRef as String: identity,
                 kSecAttrLabel as String: pkcs12Label,
                 kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
             ] as CFDictionary, nil)
-            guard added == errSecSuccess else { throw ClientCertificateError.keychain(added) }
-            try saveRecord(ClientCertificateRecord(installed: .init(keyID: nil, source: .pkcs12, certificate: der)))
+            guard added == errSecSuccess || added == errSecDuplicateItem else { throw ClientCertificateError.keychain(added) }
+            guard self.identity(for: der) != nil else { throw ClientCertificateError.pkcs12("the Keychain kept no identity from it") }
+            var record = loadRecord()
+            if let previous = record.installed, previous.certificate != der { retire(previous) }
+            if let pending = record.pending { deleteKey(pending.keyID) }
+            record = ClientCertificateRecord(installed: .init(keyID: nil, source: .pkcs12, certificate: der))
+            try saveRecord(record)
             return InstalledClientCertificate(certificate, source: .pkcs12)
         }
     }
@@ -154,7 +164,7 @@ public final class KeychainClientCertificateStore: ClientCertificateStore, @unch
 
     public func credential() -> URLCredential? {
         lock.withLock {
-            guard let installed = loadRecord().installed, let identity = identity(for: installed.certificate) else { return nil }
+            guard let installed = loadRecord().installed, let identity = self.identity(for: installed.certificate) else { return nil }
             return URLCredential(identity: identity, certificates: nil, persistence: .forSession)
         }
     }
@@ -218,6 +228,7 @@ public final class KeychainClientCertificateStore: ClientCertificateStore, @unch
     /// rather than on attributes, so an identity some other code put in this app's Keychain
     /// is never the one presented.
     private func identity(for der: Data) -> SecIdentity? {
+        if let cachedIdentity, cachedIdentity.der == der { return cachedIdentity.identity }
         var items: CFTypeRef?
         let status = SecItemCopyMatching([
             kSecClass as String: kSecClassIdentity,
@@ -229,7 +240,10 @@ public final class KeychainClientCertificateStore: ClientCertificateStore, @unch
             let identity = entry as! SecIdentity
             var certificate: SecCertificate?
             SecIdentityCopyCertificate(identity, &certificate)
-            if let certificate, SecCertificateCopyData(certificate) as Data == der { return identity }
+            if let certificate, SecCertificateCopyData(certificate) as Data == der {
+                cachedIdentity = (der, identity)
+                return identity
+            }
         }
         return nil
     }
@@ -239,10 +253,18 @@ public final class KeychainClientCertificateStore: ClientCertificateStore, @unch
         SecItemDelete([kSecClass as String: kSecClassCertificate, kSecValueRef as String: certificate] as CFDictionary)
     }
 
+    /// Delete a certificate that is no longer the installed one, and its key: a Secure
+    /// Enclave key by its tag, an imported key through its identity (never by label, which
+    /// the identity replacing it shares).
     private func retire(_ installed: ClientCertificateRecord.Installed) {
+        if installed.source == .pkcs12, let identity = self.identity(for: installed.certificate) {
+            var key: SecKey?
+            SecIdentityCopyPrivateKey(identity, &key)
+            if let key { SecItemDelete([kSecClass as String: kSecClassKey, kSecValueRef as String: key] as CFDictionary) }
+        }
+        cachedIdentity = nil
         deleteCertificate(installed.certificate)
         if let keyID = installed.keyID { deleteKey(keyID) }
-        if installed.source == .pkcs12 { deletePKCS12() }
     }
 
     private func deletePKCS12() {
@@ -252,6 +274,7 @@ public final class KeychainClientCertificateStore: ClientCertificateStore, @unch
     }
 
     private func removeAll() {
+        cachedIdentity = nil
         // Every key and certificate this feature made carries the label.
         SecItemDelete([kSecClass as String: kSecClassKey, kSecAttrLabel as String: label] as CFDictionary)
         SecItemDelete([kSecClass as String: kSecClassCertificate, kSecAttrLabel as String: label] as CFDictionary)

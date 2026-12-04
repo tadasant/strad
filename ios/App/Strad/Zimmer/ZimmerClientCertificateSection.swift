@@ -15,11 +15,14 @@ import UniformTypeIdentifiers
 struct ZimmerClientCertificateSection: View {
     @ObservedObject private var zimmer = ZimmerModel.shared
     @AppStorage("zimmer.clientCertificate.person") private var person = ""
-    @State private var device = ClientCertificateProfile.fold(UIDevice.current.name)
+    /// iOS 16 and later report "iPhone" as every phone's name without an entitlement this
+    /// app does not hold, so a generic name starts the field empty for the person to fill.
+    @State private var device = Self.defaultDevice
     @State private var request: String?
     @State private var message: String?
     @State private var failure: String?
-    @State private var importing: ImportKind?
+    @State private var importing = false
+    @State private var importKind = ImportKind.certificate
     @State private var pkcs12: Data?
     @State private var pkcs12Password = ""
     @State private var confirmingRemove = false
@@ -74,10 +77,10 @@ struct ZimmerClientCertificateSection: View {
             if zimmer.certificateState.pendingCommonName != nil {
                 Button("Paste signed certificate", action: paste)
                     .accessibilityIdentifier("client-cert-paste")
-                Button("Open signed certificate (.pem, .crt)…") { importing = .certificate }
+                Button("Open signed certificate (.pem, .crt)…") { startImport(.certificate) }
                     .accessibilityIdentifier("client-cert-import")
             }
-            Button("Import .p12 for testing…") { importing = .pkcs12 }
+            Button("Import .p12 for testing…") { startImport(.pkcs12) }
                 .accessibilityIdentifier("client-cert-import-p12")
             if pkcs12 != nil {
                 SecureField(".p12 password", text: $pkcs12Password)
@@ -97,16 +100,16 @@ struct ZimmerClientCertificateSection: View {
             Text("Zimmer's MCP endpoint is behind Cloudflare Access, which admits this phone by a certificate its CA signed. Each request makes a key in this phone's Secure Enclave that never leaves it. Share the request with the CA, then paste or open the certificate it returns. Only Zimmer's own hosts are ever shown it.")
         }
         .onAppear { zimmer.refreshCertificateState() }
+        // `importKind` is never cleared by the picker closing, so the result goes where the
+        // button that opened it said.
         .fileImporter(
-            isPresented: Binding(get: { importing != nil }, set: { if !$0 { importing = nil } }),
-            allowedContentTypes: importing == .pkcs12 ? [.pkcs12] : Self.certificateTypes
+            isPresented: $importing,
+            allowedContentTypes: importKind == .pkcs12 ? [.pkcs12] : Self.certificateTypes
         ) { result in
-            let kind = importing
-            importing = nil
             switch result {
             case let .success(url):
                 guard let data = read(url) else { return }
-                if kind == .pkcs12 {
+                if importKind == .pkcs12 {
                     pkcs12 = data
                     show("Enter the .p12's password, then install it.")
                 } else {
@@ -125,6 +128,16 @@ struct ZimmerClientCertificateSection: View {
         } message: {
             Text("The keys are deleted and cannot be recovered. Zimmer's edge will turn this phone away until a new certificate is installed.")
         }
+    }
+
+    private static var defaultDevice: String {
+        let folded = ClientCertificateProfile.fold(UIDevice.current.name)
+        return ["iphone", "ipad", "ipod-touch"].contains(folded) ? "" : folded
+    }
+
+    private func startImport(_ kind: ImportKind) {
+        importKind = kind
+        importing = true
     }
 
     private static let certificateTypes: [UTType] = [

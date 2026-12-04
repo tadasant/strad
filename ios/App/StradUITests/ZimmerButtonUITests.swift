@@ -143,7 +143,7 @@ final class ZimmerButtonUITests: XCTestCase {
         app.launch()
         let name = app.descendants(matching: .any)["client-cert-cn"]
         XCTAssertTrue(openCertificateSection(app, waitingFor: name))
-        XCTAssertTrue(app.staticTexts["strad-ios-fixture-iphone-202612"].exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'strad-ios-fixture-iphone-'")).firstMatch.exists)
         XCTAssertTrue(app.descendants(matching: .any)["client-cert-expiry"].exists)
         XCTAssertTrue(app.staticTexts["Secure Enclave, this phone only"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["client-cert-renew-warning"].exists)

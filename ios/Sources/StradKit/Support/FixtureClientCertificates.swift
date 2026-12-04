@@ -28,10 +28,11 @@ public final class FixtureClientCertificateStore: ClientCertificateStore, @unche
             current = .none
         case .installed, .expiring:
             let days: TimeInterval = start == .installed ? 300 : 12
+            let issued = today.addingTimeInterval(-30 * 86_400)
             current = ClientCertificateState(installed: InstalledClientCertificate(
-                commonName: "strad-ios-fixture-iphone-202612",
+                commonName: ClientCertificateProfile.commonName(person: "fixture", device: "iphone", date: issued),
                 issuer: "strad fixture CA",
-                notBefore: today.addingTimeInterval(-30 * 86_400),
+                notBefore: issued,
                 notAfter: today.addingTimeInterval(days * 86_400),
                 source: .secureEnclave
             ))
