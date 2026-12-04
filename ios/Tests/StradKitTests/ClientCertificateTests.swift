@@ -288,6 +288,14 @@ final class ClientCertificateTests: XCTestCase {
         XCTAssertEqual(asked.count, 0)
     }
 
+    func test_only_the_certificate_hosts_are_fronted_by_the_edge() {
+        XCTAssertTrue(ClientCertificateEnrollment.isFrontedByEdge(URL(string: "https://zimmer.tadasant.com/mcp?tool_groups=sessions")!))
+        XCTAssertTrue(ClientCertificateEnrollment.isFrontedByEdge(URL(string: "https://Staging.Zimmer.Tadasant.com/mcp")!))
+        XCTAssertFalse(ClientCertificateEnrollment.isFrontedByEdge(URL(string: "https://zimmer.example/mcp")!))
+        XCTAssertFalse(ClientCertificateEnrollment.isFrontedByEdge(URL(string: "http://zimmer.tadasant.com/mcp")!))
+        XCTAssertFalse(ClientCertificateEnrollment.isFrontedByEdge(URL(string: "https://zimmer.tadasant.com:8443/mcp")!))
+    }
+
     func test_the_scope_is_exact_and_case_insensitive() {
         let scope = ClientCertificateScope(hosts: ["Zimmer.Example"])
         XCTAssertTrue(scope.admits(scheme: "HTTPS", host: "zimmer.example", port: 443))
@@ -356,6 +364,7 @@ final class ClientCertificateTests: XCTestCase {
         let current = InstalledClientCertificate(commonName: "strad-ios-x", issuer: nil, notBefore: now, notAfter: now.addingTimeInterval(86_400), source: .secureEnclave)
         let expired = InstalledClientCertificate(commonName: "strad-ios-x", issuer: nil, notBefore: now, notAfter: now.addingTimeInterval(-1), source: .secureEnclave)
         XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 401, state: ClientCertificateState(pendingCommonName: "strad-ios-x"), now: now).contains("none is installed"))
+        XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 401, state: .none, now: now).contains("connecting again will not help"))
         XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 403, state: ClientCertificateState(installed: expired), now: now).contains("expired"))
         XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 401, state: ClientCertificateState(installed: current), now: now).contains("even with"))
     }

@@ -88,7 +88,7 @@ public actor MCPHTTPClient: MCPCaller {
     /// `distinguishEdgeRefusals`: a 401 without the server's own `Bearer … resource_metadata=`
     /// challenge, a 403 or a redirect is an edge in front of it turning the request away
     /// (`ClientCertificateEnrollment.isEdgeRefusal`), and is `StradError.edgeRefused` rather
-    /// than a token refresh and "sign in again". Off, every 401 refreshes once, as before.
+    /// than a token refresh and "sign in again". Off (the default, and strad's own client), every 401 refreshes once.
     public init(
         url: URL, servers: [String] = [], transport: HTTPTransport,
         distinguishEdgeRefusals: Bool = false, token: @escaping TokenSource

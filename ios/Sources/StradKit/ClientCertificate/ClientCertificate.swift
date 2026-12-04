@@ -266,6 +266,14 @@ public enum ClientCertificateEnrollment {
         guard now <= certificate.notAfter else { throw ClientCertificateError.expired(certificate.notAfter) }
     }
 
+    /// Whether `url` is on a host Access fronts (the certificate's own scope), so that a
+    /// refusal from it may be Access's. A Zimmer typed into Settings that is not on one has
+    /// no Access in front of it, and its redirects and 403s are its own.
+    public static func isFrontedByEdge(_ url: URL, scope: ClientCertificateScope = ClientCertificateScope()) -> Bool {
+        guard let host = url.host else { return false }
+        return scope.admits(scheme: url.scheme, host: host, port: url.port ?? 443)
+    }
+
     /// Whether a response is Cloudflare Access turning the request away, rather than Zimmer.
     /// Zimmer's own 401 always carries `WWW-Authenticate: Bearer … resource_metadata=…`
     /// (RFC 9728), and its own 403 (`insufficient_scope`) a `Bearer` challenge; Access's carry
@@ -289,12 +297,12 @@ public enum ClientCertificateEnrollment {
     /// not "sign in again".
     public static func explainRefusal(status: Int, state: ClientCertificateState, now: Date = Date()) -> String {
         guard let installed = state.installed else {
-            return "Zimmer's edge turned the call away (\(status)). It admits this phone by its client certificate, and none is installed yet: Settings → Zimmer client certificate."
+            return "Zimmer's edge (Cloudflare Access) turned the call away (\(status)) before it reached Zimmer, so connecting again will not help. The edge admits this phone only by a client certificate, and none is installed: Settings → Zimmer client certificate."
         }
         if installed.isExpired(at: now) {
-            return "Zimmer's edge turned the call away (\(status)). This phone's client certificate has expired: renew it in Settings → Zimmer client certificate."
+            return "Zimmer's edge (Cloudflare Access) turned the call away (\(status)) before it reached Zimmer. This phone's client certificate has expired: renew it in Settings → Zimmer client certificate."
         }
-        return "Zimmer's edge turned the call away (\(status)) even with this phone's client certificate. It may not be from the CA Zimmer's edge trusts, or the edge may not ask for it yet."
+        return "Zimmer's edge (Cloudflare Access) turned the call away (\(status)) before it reached Zimmer, even with this phone's client certificate. It may not be from the CA Zimmer's edge trusts, or the edge may not ask for it yet."
     }
 }
 
