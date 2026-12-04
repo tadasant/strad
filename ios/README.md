@@ -307,10 +307,12 @@ CA's contract, and every part of it the CA decides is in one place,
 - **Refusals.** Zimmer's own 401 carries `WWW-Authenticate: Bearer …
 resource_metadata=`; Access's 401 does not, and Access also answers 403 or a
   redirect; Zimmer's own 403 carries a `Bearer` challenge, and Access's does not.
-  With a certificate installed, `MCPHTTPClient`'s
-  `distinguishEdgeRefusals` turns those into `StradError.edgeRefused` instead of a
-  token refresh, and the sheet says whether the certificate is missing, expired or
-  not trusted. With none, nothing changes: every 401 refreshes once, as before.
+  `ZimmerModel` always sets `MCPHTTPClient`'s `distinguishEdgeRefusals`, which
+  turns those into `StradError.edgeRefused` instead of a token refresh, and the
+  sheet says whether the certificate is missing, expired or not trusted. It does
+  not wait for a certificate to be installed: before one is, an Access 401 counted
+  as Zimmer's spent a refresh and told the person to connect again, which cannot
+  get past the edge.
 - **Expiry.** The CA signs for 365 days. Settings warns in the last 30
   (`ClientCertificateProfile.renewalWarning`) and offers the renewal.
 - **PKCS#12** (`SecPKCS12Import`) is the testing path, stored under its own label

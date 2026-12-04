@@ -132,11 +132,13 @@ final class ZimmerModel: ObservableObject {
             }
             let auth = self.auth
             refreshCertificateState()
-            // Only with a certificate installed does an Access refusal get its own answer;
-            // without one, every 401 is Zimmer's and refreshes once, as it always has.
+            // An Access refusal gets its own answer whether or not a certificate is
+            // installed: Zimmer's own 401 always carries its `resource_metadata` challenge,
+            // and Access's never does. Counted as Zimmer's, it would burn a refresh and ask
+            // the person to connect again, which cannot get past the edge.
             caller = MCPHTTPClient(
                 url: ZimmerConnection.endpoint(origin: baseURL), transport: transport,
-                distinguishEdgeRefusals: certificateState.installed != nil
+                distinguishEdgeRefusals: true
             ) { forceRefresh in
                 forceRefresh ? try await auth.refresh().accessToken : try await auth.accessToken()
             }

@@ -289,7 +289,7 @@ public enum ClientCertificateEnrollment {
     /// not "sign in again".
     public static func explainRefusal(status: Int, state: ClientCertificateState, now: Date = Date()) -> String {
         guard let installed = state.installed else {
-            return "Zimmer's edge turned the call away (\(status)). It admits this phone by its client certificate, and none is installed yet: Settings → Zimmer client certificate."
+            return "Zimmer's edge (Cloudflare Access) turned the call away (\(status)) before it reached Zimmer, so connecting again will not help. The edge admits this phone only by a client certificate, and none is installed: Settings → Zimmer client certificate."
         }
         if installed.isExpired(at: now) {
             return "Zimmer's edge turned the call away (\(status)). This phone's client certificate has expired: renew it in Settings → Zimmer client certificate."

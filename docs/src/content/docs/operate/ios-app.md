@@ -144,8 +144,8 @@ links to the session. The point is to look at a screen and ask for it to change.
 Zimmer's MCP endpoint is behind Cloudflare Access, and Access admits a phone that
 presents a client certificate its CA signed. So a stolen Zimmer token is no use
 without the phone: the certificate's key is made in the phone's Secure Enclave
-and cannot leave it. With no certificate installed, the app behaves as it always
-has.
+and cannot leave it. With no certificate installed, the app sends no
+certificate, and a call Access turns away fails there.
 
 To enrol a phone, in **Settings → Zimmer client certificate**:
 
@@ -172,9 +172,12 @@ is in. **Remove certificates and keys** deletes everything, for good.
 a key made somewhere else. It replaces a Secure Enclave certificate, and the
 reverse.
 
-When Access turns a Zimmer call away, the Zimmer button says whether that is a
-missing, expired or untrusted certificate, rather than asking you to sign in
-again.
+When Access turns a Zimmer call away, the Zimmer button says so, and whether that
+is a missing, expired or untrusted certificate, rather than asking you to connect
+to Zimmer again — with or without a certificate installed. Zimmer's own 401
+carries a `Bearer … resource_metadata=` challenge and Access's does not, so the
+two are told apart by the response alone. "Zimmer no longer accepts this phone's
+connection" is only ever Zimmer itself refusing the token.
 
 ## Settings
 

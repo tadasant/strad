@@ -356,6 +356,7 @@ final class ClientCertificateTests: XCTestCase {
         let current = InstalledClientCertificate(commonName: "strad-ios-x", issuer: nil, notBefore: now, notAfter: now.addingTimeInterval(86_400), source: .secureEnclave)
         let expired = InstalledClientCertificate(commonName: "strad-ios-x", issuer: nil, notBefore: now, notAfter: now.addingTimeInterval(-1), source: .secureEnclave)
         XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 401, state: ClientCertificateState(pendingCommonName: "strad-ios-x"), now: now).contains("none is installed"))
+        XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 401, state: .none, now: now).contains("connecting again will not help"))
         XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 403, state: ClientCertificateState(installed: expired), now: now).contains("expired"))
         XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 401, state: ClientCertificateState(installed: current), now: now).contains("even with"))
     }
