@@ -174,7 +174,8 @@ reverse.
 
 When Access turns a Zimmer call away, the Zimmer button says so, and whether that
 is a missing, expired or untrusted certificate, rather than asking you to connect
-to Zimmer again — with or without a certificate installed. Zimmer's own 401
+to Zimmer again — with or without a certificate installed, on the Zimmer hosts Access
+fronts (the hosts the certificate goes to). Zimmer's own 401
 carries a `Bearer … resource_metadata=` challenge and Access's does not, so the
 two are told apart by the response alone. "Zimmer no longer accepts this phone's
 connection" is only ever Zimmer itself refusing the token.

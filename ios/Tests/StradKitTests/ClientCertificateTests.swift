@@ -288,6 +288,14 @@ final class ClientCertificateTests: XCTestCase {
         XCTAssertEqual(asked.count, 0)
     }
 
+    func test_only_the_certificate_hosts_are_fronted_by_the_edge() {
+        XCTAssertTrue(ClientCertificateEnrollment.isFrontedByEdge(URL(string: "https://zimmer.tadasant.com/mcp?tool_groups=sessions")!))
+        XCTAssertTrue(ClientCertificateEnrollment.isFrontedByEdge(URL(string: "https://Staging.Zimmer.Tadasant.com/mcp")!))
+        XCTAssertFalse(ClientCertificateEnrollment.isFrontedByEdge(URL(string: "https://zimmer.example/mcp")!))
+        XCTAssertFalse(ClientCertificateEnrollment.isFrontedByEdge(URL(string: "http://zimmer.tadasant.com/mcp")!))
+        XCTAssertFalse(ClientCertificateEnrollment.isFrontedByEdge(URL(string: "https://zimmer.tadasant.com:8443/mcp")!))
+    }
+
     func test_the_scope_is_exact_and_case_insensitive() {
         let scope = ClientCertificateScope(hosts: ["Zimmer.Example"])
         XCTAssertTrue(scope.admits(scheme: "HTTPS", host: "zimmer.example", port: 443))

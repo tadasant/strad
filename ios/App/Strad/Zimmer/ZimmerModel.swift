@@ -131,14 +131,15 @@ final class ZimmerModel: ObservableObject {
                 throw StradError.signIn("Connect this phone to \(baseURL.host ?? "Zimmer") first.")
             }
             let auth = self.auth
-            refreshCertificateState()
-            // An Access refusal gets its own answer whether or not a certificate is
-            // installed: Zimmer's own 401 always carries its `resource_metadata` challenge,
-            // and Access's never does. Counted as Zimmer's, it would burn a refresh and ask
-            // the person to connect again, which cannot get past the edge.
+            let endpoint = ZimmerConnection.endpoint(origin: baseURL)
+            // On a host Access fronts, an Access refusal gets its own answer whether or not
+            // a certificate is installed: Zimmer's own 401 always carries its
+            // `resource_metadata` challenge, and Access's never does. Counted as Zimmer's, it
+            // would spend a refresh and ask the person to connect again, which cannot get
+            // past the edge. Any other Zimmer has no Access in front, and every 401 is its own.
             caller = MCPHTTPClient(
-                url: ZimmerConnection.endpoint(origin: baseURL), transport: transport,
-                distinguishEdgeRefusals: true
+                url: endpoint, transport: transport,
+                distinguishEdgeRefusals: ClientCertificateEnrollment.isFrontedByEdge(endpoint)
             ) { forceRefresh in
                 forceRefresh ? try await auth.refresh().accessToken : try await auth.accessToken()
             }
