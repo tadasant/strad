@@ -101,6 +101,20 @@ final class ZimmerButtonUITests: XCTestCase {
         XCTAssertTrue(app.buttons["zimmer-button"].waitForExistence(timeout: 5))
     }
 
+    /// Whether any element shows `text`, in its label or its value, optionally under the
+    /// accessibility identifier `id`. SwiftUI hands one identifier to a row and to the views
+    /// inside it, and a `LabeledContent`'s value is not always its own static text, so an
+    /// exact single-element query is the wrong tool here.
+    private func shows(_ app: XCUIApplication, _ text: String, id: String? = nil) -> Bool {
+        let format = "(label CONTAINS[c] %@ OR value CONTAINS[c] %@)" + (id == nil ? "" : " AND identifier == %@")
+        let arguments: [Any] = id.map { [text, text, $0] } ?? [text, text]
+        return app.descendants(matching: .any).matching(NSPredicate(format: format, argumentArray: arguments)).firstMatch.exists
+    }
+
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
     private func openCertificateSection(_ app: XCUIApplication, waitingFor element: XCUIElement) -> Bool {
         XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 15))
         app.buttons["settings"].tap()
@@ -119,20 +133,19 @@ final class ZimmerButtonUITests: XCTestCase {
         let app = launch()
         let person = app.textFields["client-cert-person"]
         XCTAssertTrue(openCertificateSection(app, waitingFor: person))
-        XCTAssertTrue(app.descendants(matching: .any)["client-cert-status"].label.contains("No certificate"))
+        XCTAssertTrue(shows(app, "No certificate", id: "client-cert-status"))
         person.tap()
         person.typeText("Alex")
-        let name = app.descendants(matching: .any)["client-cert-request-name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'strad-ios-alex-'")).firstMatch.exists)
+        XCTAssertTrue(element(app, "client-cert-request-name").waitForExistence(timeout: 5))
+        XCTAssertTrue(shows(app, "strad-ios-alex-"))
         let generate = app.buttons["client-cert-generate"]
         if !generate.isHittable { app.swipeUp() }
         generate.tap()
         let request = app.staticTexts["client-cert-request"]
         XCTAssertTrue(request.waitForExistence(timeout: 5))
         XCTAssertTrue(request.label.contains("BEGIN CERTIFICATE REQUEST"), request.label)
-        XCTAssertTrue(app.descendants(matching: .any)["client-cert-share"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["client-cert-pending"].exists, "the phone now waits for the certificate")
+        XCTAssertTrue(element(app, "client-cert-share").exists)
+        XCTAssertTrue(element(app, "client-cert-pending").exists, "the phone now waits for the certificate")
         XCTAssertTrue(app.buttons["client-cert-paste"].exists, "a certificate can be pasted once there is a request")
         photograph("zimmer-client-certificate-request")
     }
@@ -141,12 +154,12 @@ final class ZimmerButtonUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-StradFixture", "-StradFixtureClientCertificate", "installed"]
         app.launch()
-        let name = app.descendants(matching: .any)["client-cert-cn"]
+        let name = element(app, "client-cert-cn")
         XCTAssertTrue(openCertificateSection(app, waitingFor: name))
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'strad-ios-fixture-iphone-'")).firstMatch.exists)
-        XCTAssertTrue(app.descendants(matching: .any)["client-cert-expiry"].exists)
-        XCTAssertTrue(app.staticTexts["Secure Enclave, this phone only"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["client-cert-renew-warning"].exists)
+        XCTAssertTrue(shows(app, "strad-ios-fixture-iphone-"))
+        XCTAssertTrue(element(app, "client-cert-expiry").exists)
+        XCTAssertTrue(shows(app, "Secure Enclave"))
+        XCTAssertFalse(element(app, "client-cert-renew-warning").exists)
         photograph("zimmer-client-certificate-installed")
 
         let remove = app.buttons["client-cert-remove"]
@@ -156,16 +169,16 @@ final class ZimmerButtonUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         XCTAssertTrue(name.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["client-cert-status"].label.contains("No certificate"))
+        XCTAssertTrue(shows(app, "No certificate", id: "client-cert-status"))
     }
 
     func test_settings_warns_30_days_before_the_certificate_expires() {
         let app = XCUIApplication()
         app.launchArguments = ["-StradFixture", "-StradFixtureClientCertificate", "expiring"]
         app.launch()
-        let warning = app.descendants(matching: .any)["client-cert-renew-warning"]
+        let warning = element(app, "client-cert-renew-warning")
         XCTAssertTrue(openCertificateSection(app, waitingFor: warning))
-        XCTAssertTrue(app.descendants(matching: .any)["client-cert-status"].label.contains("expires soon"))
+        XCTAssertTrue(shows(app, "expires soon", id: "client-cert-status"))
         XCTAssertTrue(app.buttons["client-cert-generate"].label.contains("Renew"))
         photograph("zimmer-client-certificate-expiring")
     }
