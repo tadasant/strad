@@ -9269,31 +9269,39 @@ phone.
 request that presents a client certificate its CA signed, so a stolen Zimmer
 token is useless without the phone. The iOS app (`ios/`) makes a P-256 key in the
 Secure Enclave (`StradPlatform.KeychainClientCertificateStore`), builds a PKCS#10
-request for it (`StradKit.CertificateSigningRequest`, `CN=strad-ios-<device>`),
-pairs the certificate the CA signs with that key into a Keychain identity, and
-presents the identity on a client-certificate challenge from the configured
-Zimmer origin and no other host (`ClientCertificateScope`,
-`ClientCertificatePresenter`). A PKCS#12 import is the testing path. Every
-choice a change of contract would move is in `ClientCertificateProfile`.
+request for it (`StradKit.CertificateSigningRequest`,
+`CN=strad-ios-<person>-<device>-<yyyymm>`), pairs the certificate the CA signs
+with that key into a Keychain identity, and presents the identity on a
+client-certificate challenge from Zimmer's production and staging hosts and no
+other (`ClientCertificateScope`, `ClientCertificatePresenter`). Zimmer's
+transport keeps no cookies, so Access's `CF_Authorization` cookie can never stand
+in for the certificate. A PKCS#12 import is the testing path. Everything the CA's
+contract decides is in `ClientCertificateProfile`.
 
 **What it costs.**
 
-- **Enrolment is a person's step, per phone.** The phone shares its request; a
-  human has the private CA sign it and sends the certificate back to the phone.
-  There is no enrolment endpoint, and no automation reaches into a phone's Secure
-  Enclave. It recurs when the certificate expires: the same key, a fresh request,
-  a fresh certificate.
+- **Enrolment is a person's step, per phone, every year.** The phone shares its
+  request; a human has the private CA sign it and sends the certificate back to
+  the phone. There is no enrolment endpoint, and no automation reaches into a
+  phone's Secure Enclave. The CA signs for 365 days, so it recurs: Settings warns
+  30 days ahead, and a renewal is a new key under the same name.
 - **It has met Access only in tests.** The request is byte-for-byte what OpenSSL
   makes for the same key and name, and a request this code builds passes
   `openssl req -verify` and round-trips through an OpenSSL CA, on Linux and macOS
   CI. The Secure Enclave key, the Keychain identity and a real Access handshake
   have run on no device. A simulator has no Secure Enclave, so the UI tests drive
   an in-memory store.
+- **HTTP/3 is unconfirmed.** Zimmer's host advertises HTTP/3, and URLSession has
+  no public switch to keep one session off it. Whether Access asks for and checks
+  a client certificate over HTTP/3 is settled when the server side is turned on.
 - **The sign-in sheet does not present it.** `ASWebAuthenticationSession` is the
   system browser, which cannot use the app's Keychain identity. Zimmer's authorize
   page is reached through Access's own login there, as before; the OAuth calls the
   app makes itself (discovery, `/oauth/token`, `/oauth/revoke`) are opened through
   Access separately, and present the certificate anyway.
+- **The host list is in source.** `ClientCertificateProfile.hosts` names Zimmer's
+  four hosts, the one place `ios/` writes a hostname, because where a certificate
+  goes must not follow a setting. A new Zimmer host is an app release.
 
 **Undo.** Drop the second bullet once a phone has called `quick_router` through
 Access with its certificate.

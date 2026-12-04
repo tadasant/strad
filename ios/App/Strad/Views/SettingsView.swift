@@ -76,12 +76,12 @@ struct SettingsView: View {
     }
 
     private static func describe(_ state: ClientCertificateState) -> String {
-        switch state {
-        case .none: return "none"
-        case .awaitingCertificate: return "key made, waiting for the signed certificate"
-        case let .installed(certificate):
-            return "installed: \(certificate.commonName ?? "no name"), expires \(certificate.notAfter.formatted(date: .abbreviated, time: .omitted))"
+        var parts: [String] = []
+        if let certificate = state.installed {
+            parts.append("installed: \(certificate.commonName ?? "no name"), expires \(certificate.notAfter.formatted(date: .abbreviated, time: .omitted))")
         }
+        if let pending = state.pendingCommonName { parts.append("request pending for \(pending)") }
+        return parts.isEmpty ? "none" : parts.joined(separator: "; ")
     }
 
     private func save() {

@@ -4,16 +4,18 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// Settings → Zimmer client certificate: whether one is installed, its name and expiry, and
-/// the four things a person does with it — make a request for the CA, install what the CA
-/// signs, import a .p12 for testing, remove it.
+/// what a person does with it — make a request for the CA, install the certificate it
+/// signs, renew, import a .p12 for testing, remove.
 ///
 /// Zimmer's `/mcp` is behind Cloudflare Access, which admits this phone by a certificate its
-/// CA signed, so a stolen Zimmer token is useless without the phone. The logic is StradKit's
-/// (`ClientCertificateProfile`, `CertificateSigningRequest`, `X509Certificate`), tested on
-/// Linux; the Keychain and the Secure Enclave are `StradPlatform`'s.
+/// CA signed, so a stolen Zimmer token is useless without the phone. The rules are StradKit's
+/// (`ClientCertificateProfile`, `CertificateSigningRequest`, `X509Certificate`,
+/// `ClientCertificateEnrollment`), tested on Linux; the Keychain and the Secure Enclave are
+/// `StradPlatform`'s.
 struct ZimmerClientCertificateSection: View {
     @ObservedObject private var zimmer = ZimmerModel.shared
-    @State private var commonName = ClientCertificateProfile.commonName(deviceName: UIDevice.current.name)
+    @AppStorage("zimmer.clientCertificate.person") private var person = ""
+    @State private var device = ClientCertificateProfile.fold(UIDevice.current.name)
     @State private var request: String?
     @State private var message: String?
     @State private var failure: String?
@@ -24,15 +26,34 @@ struct ZimmerClientCertificateSection: View {
 
     private enum ImportKind { case certificate, pkcs12 }
 
+    /// The name a new request is made under: a renewal keeps the installed certificate's.
+    private var commonName: String? {
+        if let installed = zimmer.certificateState.installed?.commonName, ClientCertificateProfile.isValidCommonName(installed) {
+            return installed
+        }
+        return ClientCertificateProfile.commonName(person: person, device: device, date: Date())
+    }
+
     var body: some View {
         Section {
             status
-            TextField("strad-ios-iphone", text: $commonName)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .accessibilityIdentifier("client-cert-common-name")
-            Button("Generate certificate request", action: generate)
-                .disabled(commonName.isEmpty)
+            if zimmer.certificateState.installed == nil {
+                TextField("Your name, like alex", text: $person)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("client-cert-person")
+                TextField("This device, like iphone-16", text: $device)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("client-cert-device")
+            }
+            if let commonName {
+                LabeledContent("Request name", value: commonName)
+                    .font(.footnote)
+                    .accessibilityIdentifier("client-cert-request-name")
+            }
+            Button(zimmer.certificateState.installed == nil ? "Generate certificate request" : "Renew: generate a new request", action: generate)
+                .disabled(commonName == nil)
                 .accessibilityIdentifier("client-cert-generate")
             if let request {
                 Text(request)
@@ -40,7 +61,7 @@ struct ZimmerClientCertificateSection: View {
                     .lineLimit(4)
                     .textSelection(.enabled)
                     .accessibilityIdentifier("client-cert-request")
-                ShareLink(item: request, subject: Text("Certificate request: \(commonName)")) {
+                ShareLink(item: request, subject: Text("Certificate request: \(commonName ?? "")")) {
                     Label("Share request", systemImage: "square.and.arrow.up")
                 }
                 .accessibilityIdentifier("client-cert-share")
@@ -50,11 +71,11 @@ struct ZimmerClientCertificateSection: View {
                 } label: { Label("Copy request", systemImage: "doc.on.doc") }
                     .accessibilityIdentifier("client-cert-copy")
             }
-            if zimmer.certificateState != .none {
-                Button("Import signed certificate…") { importing = .certificate }
-                    .accessibilityIdentifier("client-cert-import")
+            if zimmer.certificateState.pendingCommonName != nil {
                 Button("Paste signed certificate", action: paste)
                     .accessibilityIdentifier("client-cert-paste")
+                Button("Open signed certificate (.pem, .crt)…") { importing = .certificate }
+                    .accessibilityIdentifier("client-cert-import")
             }
             Button("Import .p12 for testing…") { importing = .pkcs12 }
                 .accessibilityIdentifier("client-cert-import-p12")
@@ -64,8 +85,8 @@ struct ZimmerClientCertificateSection: View {
                 Button("Install .p12", action: installPKCS12)
                     .accessibilityIdentifier("client-cert-p12-install")
             }
-            if zimmer.certificateState != .none {
-                Button("Remove certificate and key", role: .destructive) { confirmingRemove = true }
+            if !zimmer.certificateState.isEmpty {
+                Button("Remove certificates and keys", role: .destructive) { confirmingRemove = true }
                     .accessibilityIdentifier("client-cert-remove")
             }
             if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
@@ -73,12 +94,12 @@ struct ZimmerClientCertificateSection: View {
         } header: {
             Text("Zimmer client certificate")
         } footer: {
-            Text(footer)
+            Text("Zimmer's MCP endpoint is behind Cloudflare Access, which admits this phone by a certificate its CA signed. Each request makes a key in this phone's Secure Enclave that never leaves it. Share the request with the CA, then paste or open the certificate it returns. Only Zimmer's own hosts are ever shown it.")
         }
         .onAppear { zimmer.refreshCertificateState() }
         .fileImporter(
             isPresented: Binding(get: { importing != nil }, set: { if !$0 { importing = nil } }),
-            allowedContentTypes: importing == .pkcs12 ? [.pkcs12] : [.x509Certificate, .text, .data]
+            allowedContentTypes: importing == .pkcs12 ? [.pkcs12] : Self.certificateTypes
         ) { result in
             let kind = importing
             importing = nil
@@ -95,48 +116,59 @@ struct ZimmerClientCertificateSection: View {
                 fail(error.localizedDescription)
             }
         }
-        .confirmationDialog("Remove this phone's Zimmer certificate?", isPresented: $confirmingRemove, titleVisibility: .visible) {
+        .confirmationDialog("Remove this phone's Zimmer certificates?", isPresented: $confirmingRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive) {
                 zimmer.removeCertificate()
                 request = nil
-                show("Removed. The Secure Enclave key is gone, so a new request needs a new certificate.")
+                show("Removed. The keys are gone, so the next request needs a new certificate.")
             }
         } message: {
-            Text("The key is deleted and cannot be recovered. Zimmer's edge will turn this phone away until a new certificate is installed.")
+            Text("The keys are deleted and cannot be recovered. Zimmer's edge will turn this phone away until a new certificate is installed.")
         }
     }
 
+    private static let certificateTypes: [UTType] = [
+        UTType(filenameExtension: "pem"), UTType(filenameExtension: "crt"), .x509Certificate,
+    ].compactMap { $0 }
+
     @ViewBuilder private var status: some View {
-        switch zimmer.certificateState {
-        case .none:
-            Label("No certificate", systemImage: "xmark.seal").foregroundStyle(.secondary)
-                .accessibilityIdentifier("client-cert-status")
-        case .awaitingCertificate:
-            Label("Key made. Waiting for the signed certificate", systemImage: "hourglass")
-                .accessibilityIdentifier("client-cert-status")
-        case let .installed(certificate):
-            let expired = certificate.isExpired(at: Date())
-            Label(expired ? "Certificate expired" : "Certificate installed", systemImage: expired ? "exclamationmark.triangle" : "checkmark.seal")
-                .foregroundStyle(expired ? .red : .green)
-                .accessibilityIdentifier("client-cert-status")
+        let state = zimmer.certificateState
+        if let certificate = state.installed {
+            let now = Date()
+            let expired = certificate.isExpired(at: now)
+            let soon = certificate.expiresSoon(at: now)
+            Label(
+                expired ? "Certificate expired" : soon ? "Certificate expires soon" : "Certificate installed",
+                systemImage: expired || soon ? "exclamationmark.triangle" : "checkmark.seal"
+            )
+            .foregroundStyle(expired ? Color.red : soon ? Color.orange : Color.green)
+            .accessibilityIdentifier("client-cert-status")
             LabeledContent("Name", value: certificate.commonName ?? "none")
                 .accessibilityIdentifier("client-cert-cn")
             LabeledContent("Expires", value: certificate.notAfter.formatted(date: .abbreviated, time: .shortened))
-                .foregroundStyle(expired ? .red : .primary)
+                .foregroundStyle(expired ? Color.red : soon ? Color.orange : Color.primary)
                 .accessibilityIdentifier("client-cert-expiry")
+            if soon {
+                Text("Renew it now: generate a new request, have the CA sign it, and install the result. This one keeps working until then.")
+                    .font(.footnote).foregroundStyle(.orange)
+                    .accessibilityIdentifier("client-cert-renew-warning")
+            }
             if let issuer = certificate.issuer { LabeledContent("Issued by", value: issuer) }
             LabeledContent("Key", value: certificate.source == .secureEnclave ? "Secure Enclave, this phone only" : "Imported .p12 (testing)")
+        } else if state.pendingCommonName == nil {
+            Label("No certificate", systemImage: "xmark.seal").foregroundStyle(.secondary)
+                .accessibilityIdentifier("client-cert-status")
+        }
+        if let pending = state.pendingCommonName {
+            Label("Request made for \(pending). Waiting for the signed certificate", systemImage: "hourglass")
+                .accessibilityIdentifier("client-cert-pending")
         }
     }
 
-    private var footer: String {
-        let host = zimmer.baseURL?.host ?? "your Zimmer"
-        return "Zimmer's MCP endpoint is behind Cloudflare Access, which admits this phone by a certificate its CA signed. The key is made in this phone's Secure Enclave and never leaves it. Send the request to the CA, then install the certificate it returns. Presented to \(host) only."
-    }
-
     private func generate() {
+        guard let commonName else { return }
         do {
-            request = try zimmer.certificateRequest(commonName: commonName.trimmingCharacters(in: .whitespaces))
+            request = try zimmer.certificateRequest(commonName: commonName)
             show("Request made. Share it with the CA, or copy it.")
         } catch {
             fail(error)

@@ -74,6 +74,7 @@ public actor MCPHTTPClient: MCPCaller {
     private var nextID = 1
     private var initialized = false
     private var sessionID: String?
+    private let distinguishEdgeRefusals: Bool
 
     public static let protocolVersion = "2025-06-18"
 
@@ -83,10 +84,19 @@ public actor MCPHTTPClient: MCPCaller {
 
     /// Any MCP endpoint, as is — Zimmer's `/mcp?tool_groups=…` for the Zimmer button.
     /// `servers` only names what a `424` was about.
-    public init(url: URL, servers: [String] = [], transport: HTTPTransport, token: @escaping TokenSource) {
+    ///
+    /// `distinguishEdgeRefusals`: a 401 without the server's own `Bearer … resource_metadata=`
+    /// challenge, a 403 or a redirect is an edge in front of it turning the request away
+    /// (`ClientCertificateEnrollment.isEdgeRefusal`), and is `StradError.edgeRefused` rather
+    /// than a token refresh and "sign in again". Off, every 401 refreshes once, as before.
+    public init(
+        url: URL, servers: [String] = [], transport: HTTPTransport,
+        distinguishEdgeRefusals: Bool = false, token: @escaping TokenSource
+    ) {
         self.url = url
         self.servers = servers
         self.transport = transport
+        self.distinguishEdgeRefusals = distinguishEdgeRefusals
         self.token = token
     }
 
@@ -179,6 +189,10 @@ public actor MCPHTTPClient: MCPCaller {
                 body: Data(body.jsonString.utf8)
             )
             let response = try await transport.send(request)
+            if distinguishEdgeRefusals,
+               ClientCertificateEnrollment.isEdgeRefusal(status: response.statusCode, wwwAuthenticate: response.headers["www-authenticate"]) {
+                throw StradError.edgeRefused(status: response.statusCode)
+            }
             if response.statusCode == 401, !retried {
                 retried = true
                 continue

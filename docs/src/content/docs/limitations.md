@@ -5533,13 +5533,16 @@ Zimmer's MCP endpoint is behind Cloudflare Access, which admits the
 [iOS app](/operate/ios-app/#zimmer-client-certificate) by a client certificate
 whose key is in the phone's Secure Enclave.
 
-- **Enrolment is by hand, per phone.** The phone makes the request; a person has
-  the CA sign it and installs the result. It repeats when the certificate expires.
+- **Enrolment is by hand, per phone, every year.** The phone makes the request; a
+  person has the CA sign it and installs the result. The certificate lasts a year,
+  and the app warns 30 days ahead.
 - **It has run against Access only in tests.** The request matches OpenSSL's byte
   for byte and round-trips through an OpenSSL CA in CI. The Secure Enclave key and
-  a real Access handshake have run on no device.
+  a real Access handshake have run on no device, and whether the handshake works
+  over HTTP/3 is not yet known.
 - **The sign-in sheet does not present it.** The system browser cannot use the
   app's Keychain identity, so Zimmer's authorize page goes through Access's own
   login, as before.
+- **The hosts are fixed in the app.** A new Zimmer host needs an app release.
 
 See `HACKS.md` #183.

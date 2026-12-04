@@ -75,11 +75,16 @@ final class ClientCertificateTests: XCTestCase {
         XCTAssertThrowsError(try CertificateSigningRequest(commonName: "strad-ios-x", publicKey: Array(repeating: 4, count: 64)))
     }
 
-    func test_the_request_refuses_an_empty_or_overlong_common_name() throws {
+    func test_the_request_refuses_a_name_the_ca_signer_would() throws {
         let point = FixtureClientCertificateStore.publicKey
-        XCTAssertThrowsError(try CertificateSigningRequest(commonName: "", publicKey: point))
-        XCTAssertThrowsError(try CertificateSigningRequest(commonName: String(repeating: "a", count: 65), publicKey: point))
-        XCTAssertNoThrow(try CertificateSigningRequest(commonName: String(repeating: "a", count: 64), publicKey: point))
+        for bad in ["", "strad-ios-", "strad-ios-" + String(repeating: "a", count: 49), "strad-ios-Alex-iphone-202612",
+                    "strad-ios-alex iphone", "strad-ios-alex_iphone", "other-alex-iphone-202612", "strad-ios-é"] {
+            XCTAssertThrowsError(try CertificateSigningRequest(commonName: bad, publicKey: point), bad) {
+                XCTAssertEqual($0 as? ClientCertificateError, .badCommonName(bad))
+            }
+        }
+        XCTAssertNoThrow(try CertificateSigningRequest(commonName: "strad-ios-" + String(repeating: "a", count: 48), publicKey: point))
+        XCTAssertNoThrow(try CertificateSigningRequest(commonName: "strad-ios-x", publicKey: point))
     }
 
     func test_a_signer_that_returns_anything_but_a_der_ecdsa_signature_makes_no_request() throws {
@@ -90,14 +95,33 @@ final class ClientCertificateTests: XCTestCase {
 
     // MARK: The common name
 
-    func test_the_common_name_is_the_prefix_and_the_device_name_folded() {
-        XCTAssertEqual(ClientCertificateProfile.commonName(deviceName: "Tadas's iPhone 16 Pro"), "strad-ios-tadas-s-iphone-16-pro")
-        XCTAssertEqual(ClientCertificateProfile.commonName(deviceName: "iPhone"), "strad-ios-iphone")
-        XCTAssertEqual(ClientCertificateProfile.commonName(deviceName: "  —  "), "strad-ios-iphone")
-        XCTAssertEqual(ClientCertificateProfile.commonName(deviceName: "Žemaitė’s phone"), "strad-ios-emait-s-phone")
-        let long = ClientCertificateProfile.commonName(deviceName: String(repeating: "abc-", count: 40))
-        XCTAssertLessThanOrEqual(long.utf8.count, 64)
-        XCTAssertFalse(long.hasSuffix("-"))
+    func test_the_common_name_is_person_device_and_month() {
+        let december = utc("2026-12-04T01:44:00Z")
+        XCTAssertEqual(ClientCertificateProfile.commonName(person: "Alex", device: "iPhone 16 Pro", date: december), "strad-ios-alex-iphone-16-pro-202612")
+        XCTAssertEqual(ClientCertificateProfile.commonName(person: " alex ", device: "Alex's iPhone", date: utc("2027-01-31T23:59:59Z")), "strad-ios-alex-alex-s-iphone-202701")
+        // The month is UTC's, not the phone's.
+        XCTAssertEqual(ClientCertificateProfile.commonName(person: "a", device: "b", date: utc("2026-11-30T23:30:00Z")), "strad-ios-a-b-202611")
+        XCTAssertNil(ClientCertificateProfile.commonName(person: "", device: "iphone", date: december))
+        XCTAssertNil(ClientCertificateProfile.commonName(person: "alex", device: " — ", date: december))
+        XCTAssertEqual(ClientCertificateProfile.fold("Žemaitė’s phone"), "emait-s-phone")
+    }
+
+    func test_a_long_person_and_device_are_cut_to_48_device_first() {
+        let december = utc("2026-12-04T00:00:00Z")
+        for (person, device) in [
+            ("alex", String(repeating: "device-", count: 10)),
+            (String(repeating: "person", count: 10), "iphone"),
+            (String(repeating: "p", count: 60), String(repeating: "d", count: 60)),
+        ] {
+            let name = ClientCertificateProfile.commonName(person: person, device: device, date: december)!
+            XCTAssertTrue(ClientCertificateProfile.isValidCommonName(name), name)
+            XCTAssertTrue(name.hasSuffix("-202612"), name)
+            XCTAssertFalse(name.contains("--"), name)
+        }
+        XCTAssertEqual(
+            ClientCertificateProfile.commonName(person: "alex", device: String(repeating: "d", count: 60), date: december),
+            "strad-ios-alex-" + String(repeating: "d", count: 36) + "-202612"
+        )
     }
 
     // MARK: The certificate
@@ -145,26 +169,53 @@ final class ClientCertificateTests: XCTestCase {
         let leaf = try X509Certificate.parse(Self.leafDER)
         let point = try opensslParts().point
         let now = utc("2027-01-01T00:00:00Z")
-        XCTAssertNoThrow(try ClientCertificateEnrollment.check(leaf, publicKey: point, now: now))
+        let name = "strad-ios-test"
+        XCTAssertNoThrow(try ClientCertificateEnrollment.check(leaf, publicKey: point, commonName: name, now: now))
         let other = try X509Certificate.parse(Data(Self.otherPEM.utf8))
-        XCTAssertThrowsError(try ClientCertificateEnrollment.check(other, publicKey: point, now: now)) {
+        XCTAssertThrowsError(try ClientCertificateEnrollment.check(other, publicKey: point, commonName: name, now: now)) {
             XCTAssertEqual($0 as? ClientCertificateError, .wrongKey)
         }
-        XCTAssertThrowsError(try ClientCertificateEnrollment.check(try X509Certificate.parse(Self.rsaDER), publicKey: point, now: now)) {
+        XCTAssertThrowsError(try ClientCertificateEnrollment.check(try X509Certificate.parse(Self.rsaDER), publicKey: point, commonName: name, now: now)) {
             XCTAssertEqual($0 as? ClientCertificateError, .notP256)
         }
-        XCTAssertThrowsError(try ClientCertificateEnrollment.check(leaf, publicKey: point, now: utc("2037-01-01T00:00:00Z"))) {
+        XCTAssertThrowsError(try ClientCertificateEnrollment.check(leaf, publicKey: point, commonName: "strad-ios-someone-else", now: now)) {
+            XCTAssertEqual($0 as? ClientCertificateError, .wrongCommonName(expected: "strad-ios-someone-else", got: "strad-ios-test"))
+        }
+        XCTAssertThrowsError(try ClientCertificateEnrollment.check(leaf, publicKey: point, commonName: name, now: utc("2026-11-30T23:59:59Z"))) {
+            XCTAssertEqual($0 as? ClientCertificateError, .notYetValid(leaf.notBefore))
+        }
+        XCTAssertThrowsError(try ClientCertificateEnrollment.check(leaf, publicKey: point, commonName: name, now: utc("2037-01-01T00:00:00Z"))) {
             XCTAssertEqual($0 as? ClientCertificateError, .expired(leaf.notAfter))
         }
+    }
+
+    func test_the_renewal_warning_is_the_last_30_days() {
+        let end = utc("2027-12-01T00:00:00Z")
+        let installed = InstalledClientCertificate(commonName: nil, issuer: nil, notBefore: utc("2026-12-01T00:00:00Z"), notAfter: end, source: .secureEnclave)
+        XCTAssertFalse(installed.expiresSoon(at: end.addingTimeInterval(-31 * 86_400)))
+        XCTAssertTrue(installed.expiresSoon(at: end.addingTimeInterval(-30 * 86_400)))
+        XCTAssertTrue(installed.expiresSoon(at: end))
+        XCTAssertFalse(installed.expiresSoon(at: end.addingTimeInterval(1)), "past the end it is expired, not soon")
+        XCTAssertTrue(installed.isExpired(at: end.addingTimeInterval(1)))
+    }
+
+    func test_the_record_round_trips_through_json() throws {
+        let record = ClientCertificateRecord(
+            pending: .init(keyID: "k2", commonName: "strad-ios-a-b-202612"),
+            installed: .init(keyID: "k1", source: .secureEnclave, certificate: Self.leafDER)
+        )
+        let back = try JSONDecoder().decode(ClientCertificateRecord.self, from: JSONEncoder().encode(record))
+        XCTAssertEqual(back, record)
+        XCTAssertEqual(ClientCertificateRecord.keyTag("k2"), "com.tadasant.strad.zimmer-client-key.k2")
     }
 
     func test_the_fixture_store_walks_none_then_awaiting_then_refuses_a_foreign_certificate() throws {
         let store = FixtureClientCertificateStore()
         XCTAssertEqual(store.state(), .none)
-        XCTAssertThrowsError(try store.installCertificate(Self.leafDER)) { XCTAssertEqual($0 as? ClientCertificateError, .noKey) }
-        let pem = try store.certificateRequest(commonName: "strad-ios-fixture")
+        XCTAssertThrowsError(try store.installCertificate(Self.leafDER)) { XCTAssertEqual($0 as? ClientCertificateError, .noRequest) }
+        let pem = try store.certificateRequest(commonName: "strad-ios-test")
         XCTAssertTrue(pem.contains("BEGIN CERTIFICATE REQUEST"))
-        XCTAssertEqual(store.state(), .awaitingCertificate)
+        XCTAssertEqual(store.state(), ClientCertificateState(pendingCommonName: "strad-ios-test"))
         XCTAssertThrowsError(try store.installCertificate(Self.leafDER)) { XCTAssertEqual($0 as? ClientCertificateError, .wrongKey) }
         store.remove()
         XCTAssertEqual(store.state(), .none)
@@ -190,26 +241,29 @@ final class ClientCertificateTests: XCTestCase {
         func bump() { lock.withLock { n += 1 } }
     }
 
-    private func presenter(origin: String?, asked: Asked) -> ClientCertificatePresenter {
-        ClientCertificatePresenter(scope: ClientCertificateScope(origin: origin.flatMap(ServerURL.parse))) {
+    private func presenter(asked: Asked) -> ClientCertificatePresenter {
+        ClientCertificatePresenter {
             asked.bump()
             return URLCredential(user: "stand-in-for-the-identity", password: "", persistence: .none)
         }
     }
 
-    func test_the_configured_zimmer_gets_the_certificate() {
+    func test_zimmers_production_and_staging_hosts_get_the_certificate() {
         let asked = Asked()
-        let presenter = presenter(origin: "https://zimmer.tadasant.com", asked: asked)
+        let presenter = presenter(asked: asked)
         let (disposition, credential) = presenter.answer(challenge(host: "zimmer.tadasant.com"))
         XCTAssertEqual(disposition, .useCredential)
         XCTAssertEqual(credential?.user, "stand-in-for-the-identity")
-        XCTAssertEqual(presenter.answer(challenge(host: "ZIMMER.tadasant.com")).0, .useCredential, "host names are case-insensitive")
-        XCTAssertEqual(asked.count, 2)
+        for host in ["zimmer-edge.tadasant.com", "staging.zimmer.tadasant.com", "zimmer-staging-edge.tadasant.com", "ZIMMER.tadasant.com"] {
+            XCTAssertEqual(presenter.answer(challenge(host: host)).0, .useCredential, host)
+        }
+        XCTAssertEqual(asked.count, 5)
+        XCTAssertEqual(ClientCertificateProfile.hosts.count, 4, "a host added here is a decision: say so in the PR")
     }
 
     func test_every_other_host_gets_nothing_and_the_identity_is_never_even_read() {
         let asked = Asked()
-        let presenter = presenter(origin: "https://zimmer.tadasant.com", asked: asked)
+        let presenter = presenter(asked: asked)
         let refused = [
             challenge(host: "strad.tadasant.com"),
             challenge(host: "evil.example"),
@@ -219,6 +273,9 @@ final class ClientCertificateTests: XCTestCase {
             challenge(host: "tadasant.com"),
             challenge(host: "zimmer.tadasant.com."),
             challenge(host: "zimmer.tadasant.com", port: 8443),
+            challenge(host: "zimmer-app.example"),
+            challenge(host: "zimmer.example.ts.net"),
+            challenge(host: "edge.zimmer.tadasant.com"),
             challenge(host: "zimmer.tadasant.com", port: 80, scheme: "http"),
             challenge(host: "zimmer.tadasant.com", method: "NSURLAuthenticationMethodServerTrust"),
             challenge(host: "zimmer.tadasant.com", method: "NSURLAuthenticationMethodHTTPBasic"),
@@ -231,14 +288,12 @@ final class ClientCertificateTests: XCTestCase {
         XCTAssertEqual(asked.count, 0)
     }
 
-    func test_no_zimmer_address_presents_to_no_one_and_a_changed_address_moves_the_scope() {
-        let asked = Asked()
-        let presenter = presenter(origin: nil, asked: asked)
-        XCTAssertEqual(presenter.answer(challenge(host: "zimmer.tadasant.com")).0, .performDefaultHandling)
-        presenter.scope.set(origin: ServerURL.parse("https://zimmer.example.ts.net:8443"))
-        XCTAssertEqual(presenter.answer(challenge(host: "zimmer.example.ts.net", port: 8443)).0, .useCredential)
-        XCTAssertEqual(presenter.answer(challenge(host: "zimmer.example.ts.net")).0, .performDefaultHandling)
-        XCTAssertEqual(presenter.answer(challenge(host: "zimmer.tadasant.com")).0, .performDefaultHandling)
+    func test_the_scope_is_exact_and_case_insensitive() {
+        let scope = ClientCertificateScope(hosts: ["Zimmer.Example"])
+        XCTAssertTrue(scope.admits(scheme: "HTTPS", host: "zimmer.example", port: 443))
+        XCTAssertFalse(scope.admits(scheme: "https", host: "zimmer.example", port: 444))
+        XCTAssertFalse(scope.admits(scheme: nil, host: "zimmer.example", port: 443))
+        XCTAssertFalse(scope.admits(scheme: "https", host: "x.zimmer.example", port: 443))
     }
 
     #if canImport(Security)
@@ -248,7 +303,7 @@ final class ClientCertificateTests: XCTestCase {
     #endif
 
     func test_without_an_identity_the_challenge_goes_on_without_one() {
-        let presenter = ClientCertificatePresenter(scope: ClientCertificateScope(origin: ServerURL.parse("https://zimmer.tadasant.com"))) { nil }
+        let presenter = ClientCertificatePresenter { nil }
         let (disposition, credential) = presenter.answer(challenge(host: "zimmer.tadasant.com"))
         XCTAssertEqual(disposition, .performDefaultHandling)
         XCTAssertNil(credential)
@@ -256,7 +311,7 @@ final class ClientCertificateTests: XCTestCase {
 
     func test_the_transport_delegate_answers_through_the_presenter() {
         let asked = Asked()
-        let delegate = TransportDelegate(clientCertificate: presenter(origin: "https://zimmer.tadasant.com", asked: asked))
+        let delegate = TransportDelegate(clientCertificate: presenter(asked: asked))
         let session = URLSession(configuration: .ephemeral)
         let task = session.dataTask(with: URL(string: "https://zimmer.tadasant.com/mcp")!)
         let answers = Answers()
@@ -280,16 +335,81 @@ final class ClientCertificateTests: XCTestCase {
 
     // MARK: What the person is told
 
+    func test_an_access_refusal_is_told_apart_from_zimmers_own_401() {
+        let zimmer = #"Bearer error="invalid_token", resource_metadata="https://zimmer.tadasant.com/.well-known/oauth-protected-resource/mcp""#
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(status: 401, wwwAuthenticate: zimmer))
+        XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(status: 401, wwwAuthenticate: nil))
+        XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(status: 401, wwwAuthenticate: "Bearer realm=\"x\""))
+        XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(status: 403, wwwAuthenticate: nil))
+        XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(status: 302, wwwAuthenticate: nil))
+        for status in [200, 202, 400, 404, 424, 429, 500] {
+            XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(status: status, wwwAuthenticate: nil), "\(status)")
+        }
+    }
+
     func test_an_edge_refusal_names_the_certificate_state() {
         let now = utc("2027-01-01T00:00:00Z")
         let current = InstalledClientCertificate(commonName: "strad-ios-x", issuer: nil, notBefore: now, notAfter: now.addingTimeInterval(86_400), source: .secureEnclave)
         let expired = InstalledClientCertificate(commonName: "strad-ios-x", issuer: nil, notBefore: now, notAfter: now.addingTimeInterval(-1), source: .secureEnclave)
-        XCTAssertNil(ClientCertificateEnrollment.explainRefusal(status: 500, state: .none, now: now))
-        XCTAssertNil(ClientCertificateEnrollment.explainRefusal(status: 404, state: .none, now: now))
-        XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 302, state: .none, now: now)!.contains("none is installed"))
-        XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 403, state: .awaitingCertificate, now: now)!.contains("none is installed"))
-        XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 403, state: .installed(expired), now: now)!.contains("expired"))
-        XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 403, state: .installed(current), now: now)!.contains("even with"))
+        XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 401, state: ClientCertificateState(pendingCommonName: "strad-ios-x"), now: now).contains("none is installed"))
+        XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 403, state: ClientCertificateState(installed: expired), now: now).contains("expired"))
+        XCTAssertTrue(ClientCertificateEnrollment.explainRefusal(status: 401, state: ClientCertificateState(installed: current), now: now).contains("even with"))
+    }
+
+    func test_with_edge_refusals_on_an_access_401_is_not_a_token_refresh() async throws {
+        let refreshes = Asked()
+        let edge = ScriptedTransport { _ in json(401, "{}") }
+        let client = MCPHTTPClient(url: ZimmerConnection.endpoint(origin: URL(string: "https://zimmer.tadasant.com")!), transport: edge, distinguishEdgeRefusals: true) { force in
+            if force { refreshes.bump() }
+            return "T"
+        }
+        do {
+            _ = try await client.callTool(name: "quick_router", arguments: [:])
+            XCTFail("an edge refusal is an error")
+        } catch {
+            XCTAssertEqual(error as? StradError, .edgeRefused(status: 401))
+        }
+        XCTAssertEqual(refreshes.count, 0, "Access's 401 says nothing about the token")
+        XCTAssertEqual(edge.requests.count, 1)
+
+        // Zimmer's own 401 still refreshes once, and a second one is "sign in again".
+        let zimmer = ScriptedTransport { _ in
+            HTTPResponse(statusCode: 401, headers: ["WWW-Authenticate": #"Bearer error="invalid_token", resource_metadata="https://z/.well-known/oauth-protected-resource""#])
+        }
+        let signedOut = MCPHTTPClient(url: URL(string: "https://zimmer.tadasant.com/mcp")!, transport: zimmer, distinguishEdgeRefusals: true) { force in
+            if force { refreshes.bump() }
+            return "T"
+        }
+        do {
+            _ = try await signedOut.callTool(name: "quick_router", arguments: [:])
+            XCTFail()
+        } catch {
+            XCTAssertEqual(error as? StradError, .unauthorized)
+        }
+        XCTAssertEqual(refreshes.count, 1)
+    }
+
+    func test_without_edge_refusals_every_401_refreshes_as_before() async throws {
+        let refreshes = Asked()
+        let edge = ScriptedTransport { _ in json(401, "{}") }
+        let client = MCPHTTPClient(url: URL(string: "https://zimmer.tadasant.com/mcp")!, transport: edge) { force in
+            if force { refreshes.bump() }
+            return "T"
+        }
+        do {
+            _ = try await client.callTool(name: "quick_router", arguments: [:])
+            XCTFail()
+        } catch {
+            XCTAssertEqual(error as? StradError, .unauthorized)
+        }
+        XCTAssertEqual(refreshes.count, 1)
+    }
+
+    func test_the_transport_keeps_no_cookie_jar() {
+        let configuration = URLSessionTransport.configuration(timeout: 60)
+        XCTAssertNil(configuration.httpCookieStorage, "Access's CF_Authorization cookie must never be kept")
+        XCTAssertFalse(configuration.httpShouldSetCookies)
+        XCTAssertEqual(configuration.httpCookieAcceptPolicy, .never)
     }
 
     // MARK: End to end, against OpenSSL
@@ -342,8 +462,8 @@ final class ClientCertificateTests: XCTestCase {
         let certificate = try X509Certificate.parse(try Data(contentsOf: URL(fileURLWithPath: path("phone.pem"))))
         XCTAssertEqual(certificate.subjectCommonName, "strad-ios-roundtrip")
         XCTAssertEqual(certificate.issuerCommonName, "roundtrip CA")
-        XCTAssertNoThrow(try ClientCertificateEnrollment.check(certificate, publicKey: point))
-        XCTAssertThrowsError(try ClientCertificateEnrollment.check(certificate, publicKey: FixtureClientCertificateStore.publicKey))
+        XCTAssertNoThrow(try ClientCertificateEnrollment.check(certificate, publicKey: point, commonName: "strad-ios-roundtrip"))
+        XCTAssertThrowsError(try ClientCertificateEnrollment.check(certificate, publicKey: FixtureClientCertificateStore.publicKey, commonName: "strad-ios-roundtrip"))
     }
 }
 

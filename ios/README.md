@@ -257,42 +257,70 @@ Zimmer's `/mcp` stays behind Cloudflare Access, which admits a request that
 presents a client certificate its CA signed, so a stolen Zimmer token is useless
 without the phone. Logic in `Sources/StradKit/ClientCertificate/` (tested on
 Linux), the Keychain in `Sources/StradPlatform/KeychainClientCertificateStore.swift`,
-the screen in `App/Strad/Zimmer/ZimmerClientCertificateSection.swift`.
+the screen in `App/Strad/Zimmer/ZimmerClientCertificateSection.swift`. It is the
+CA's contract, and every part of it the CA decides is in one place,
+`ClientCertificateProfile`.
 
-- **One config spot.** `ClientCertificateProfile`: the CN (`strad-ios-<device>`,
-  folded to `a-z0-9-`, 64 bytes at most), the Keychain label and key tag. The key
-  is P-256 because that is the only curve the Secure Enclave has. Where it is
-  presented is `ClientCertificateScope`: the Zimmer origin in Settings, exactly.
-- **The key** is made by the Secure Enclave, `WhenUnlockedThisDeviceOnly` +
-  `privateKeyUsage`, so it never leaves the chip, a backup or the phone.
+- **The name** is exactly `CN=strad-ios-<person>-<device>-<yyyymm>` (the month in
+  UTC) and no other subject attribute, or the CA's signer refuses the request.
+  After `strad-ios-` it is 1 to 48 of `a-z`, `0-9` and `-`; a long device name is
+  cut first, then the person. A renewal keeps the installed certificate's name.
+- **The key** is P-256, made by the Secure Enclave, with `privateKeyUsage` access
+  control at `AfterFirstUnlockThisDeviceOnly`: no prompt per request, never in a
+  backup, never on another phone. Every request makes a NEW key (a renewal too),
+  tagged `keyTagPrefix.<id>`, so the installed certificate keeps serving until its
+  replacement is installed. A request for the same name while one is pending
+  reuses that key, so sharing it twice is harmless.
 - **The request** (`CertificateSigningRequest`) is PKCS#10 built here, in DER,
   around the key's public point; the Secure Enclave signs the
-  `CertificationRequestInfo` (`ecdsaSignatureMessageX962SHA256`). A test checks it
-  is byte-for-byte what OpenSSL makes for the same key and name, and another runs
-  the whole enrolment through a real OpenSSL CA where `openssl` is installed.
-- **The certificate** (PEM, first block, or DER) is read by `X509Certificate` for
-  its CN, issuer, validity and key, and refused unless it is P-256, for THIS key,
-  and unexpired (`ClientCertificateEnrollment.check`). It is stored with the same
-  label and accessibility, and the Keychain pairs it with the key into a
-  `SecIdentity`, found again by the certificate's exact bytes.
+  `CertificationRequestInfo` (`ecdsaSignatureMessageX962SHA256`, ecdsa-with-SHA256).
+  A test checks it is byte-for-byte what OpenSSL makes for the same key and name,
+  and another runs the whole enrolment through a real OpenSSL CA where `openssl` is
+  installed. It leaves the phone by the share sheet or the clipboard.
+- **The certificate** comes back as PEM, pasted or opened from Files (`.pem`,
+  `.crt`; DER is read too). `X509Certificate` reads its CN, issuer, validity and
+  key, and `ClientCertificateEnrollment.check` refuses it unless it is P-256, for
+  the pending request's key, naming the request's CN, and in date. It is added in
+  the app's default access group, which is the key's too (the app signs no
+  `keychain-access-groups`), and the Keychain pairs the two into a `SecIdentity`,
+  found again by the certificate's exact bytes. Then the previous key and
+  certificate are deleted. `ClientCertificateRecord`, one generic-password item,
+  remembers the key ids, the pending name and the installed certificate.
 - **Presentation.** `URLSessionTransport(clientCertificate:)` answers a task's
   `NSURLAuthenticationMethodClientCertificate` challenge through
   `ClientCertificatePresenter`: `.useCredential` with
-  `URLCredential(identity:certificates:persistence:)` when the challenge is https
-  on the scoped host and port, `.performDefaultHandling` (no certificate) for every
-  other host, method or scheme, and the identity is not even read for those.
-  `ZimmerModel`'s one transport carries every request the app makes to Zimmer: the
-  `quick_router` call, discovery, `/oauth/token` and `/oauth/revoke`. strad's own
-  transport has no presenter. `ASWebAuthenticationSession` is the system browser
-  and cannot present it.
+  `URLCredential(identity:certificates: nil, persistence: .forSession)` when the
+  challenge is https on port 443 from one of `ClientCertificateProfile.hosts`
+  (Zimmer's production and staging hosts and their Access edge hosts), and
+  `.performDefaultHandling` (no certificate) for anything else; the identity is
+  not even read then. Never Zimmer's native-app hosts, never strad, never the
+  address typed into Settings. That list is the one place this directory writes a
+  hostname, on purpose: where a certificate goes must not follow a setting.
+  `ZimmerModel`'s transport is Zimmer's own URLSession and carries every request
+  the app makes to Zimmer: `quick_router`, discovery, `/oauth/token`,
+  `/oauth/revoke`. `ASWebAuthenticationSession` is the system browser and cannot
+  present it.
+- **No cookies.** Every `URLSessionTransport` has no cookie jar at all
+  (`httpCookieStorage = nil`, `httpShouldSetCookies = false`, accept policy
+  `.never`): Access mints a `CF_Authorization` cookie on a request it admits, and a
+  kept one would let later requests through without the certificate.
+- **Refusals.** Zimmer's own 401 carries `WWW-Authenticate: Bearer …
+resource_metadata=`; Access's 401 does not, and Access also answers 403 or a
+  redirect. With a certificate installed or requested, `MCPHTTPClient`'s
+  `distinguishEdgeRefusals` turns those into `StradError.edgeRefused` instead of a
+  token refresh, and the sheet says whether the certificate is missing, expired or
+  not trusted. With none, nothing changes: every 401 refreshes once, as before.
+- **Expiry.** The CA signs for 365 days. Settings warns in the last 30
+  (`ClientCertificateProfile.renewalWarning`) and offers the renewal.
 - **PKCS#12** (`SecPKCS12Import`) is the testing path, stored under its own label
   and replacing a Secure Enclave certificate, and the reverse.
-- **Refusals.** A 3xx or 403 from Zimmer is Access, not Zimmer
-  (`ClientCertificateEnrollment.explainRefusal`), and the sheet says whether the
-  certificate is missing, expired or not trusted.
+- **HTTP/3.** Zimmer's host advertises HTTP/3, and a client certificate over
+  HTTP/3 through Access is unconfirmed. URLSession has no public switch that turns
+  HTTP/3 off for a session, so nothing here forces HTTP/1.1 or HTTP/2; it is
+  checked when the server side is turned on.
 - **The fixture** has no Secure Enclave (a simulator has none): its key is a fixed
-  point and its signature a placeholder. `-StradFixtureClientCertificate installed`
-  starts it installed.
+  point and its signature a placeholder. `-StradFixtureClientCertificate
+installed` (or `expiring`) starts it with a certificate.
 
 `HACKS.md` #183 is what it costs.
 
@@ -326,7 +354,8 @@ toolchain.
 `STRAD_BUILD_ENVIRONMENT=staging`, and keeps `DEBUG` so the fixture exists. One
 bundle id for all of them: `com.tadasant.strad`.
 
-**No hostname is written in this directory's source.** The gateway a build opens
+**No hostname is written in this directory's source**, except the client
+certificate's host list (above), on purpose. The gateway a build opens
 on is `STRAD_DEFAULT_BASE_URL` (→ `StradDefaultBaseURL`), passed by `--base-url`
 or by `testflight.yml` from `STRAD_IOS_BASE_URL`, https only. Settings lets a
 person type another. `StradBuildEnvironment` is a label shown as a strip on

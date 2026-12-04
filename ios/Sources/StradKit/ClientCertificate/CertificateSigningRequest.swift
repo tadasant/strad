@@ -18,8 +18,8 @@ public struct CertificateSigningRequest: Sendable {
         guard publicKey.count == 65, publicKey.first == 0x04 else {
             throw DERError("the public key is not an uncompressed P-256 point (65 bytes, 0x04 first)")
         }
-        guard !commonName.isEmpty, commonName.utf8.count <= ClientCertificateProfile.maxCommonNameLength else {
-            throw DERError("the common name must be 1 to \(ClientCertificateProfile.maxCommonNameLength) bytes")
+        guard ClientCertificateProfile.isValidCommonName(commonName) else {
+            throw ClientCertificateError.badCommonName(commonName)
         }
         self.commonName = commonName
         self.publicKey = publicKey
