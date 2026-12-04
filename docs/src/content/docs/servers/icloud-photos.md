@@ -1,0 +1,181 @@
+---
+title: iCloud Photos
+description: How strad reads one Apple account's iCloud Photos library — newest first, one photo at a time as Apple's own JPEG — with the Apple ID signed in once by a human and the trusted session sealed in strad's state store.
+---
+
+Take a picture on the phone, and a minute or two later an agent can look at it.
+That is the job, and it decides the design: the server has to be reachable
+whenever an agent is, so it runs in strad, not on a laptop.
+
+`icloud-photos` is strad's own MCP server. The source is in
+`servers/icloud-photos/`, and it is mounted at `/icloud-photos` inside the bundle
+image. It is read-only: nothing in it can delete, upload, edit, favourite or move
+a photo.
+
+:::caution
+Apple publishes no API for a personal photo library. This server signs in the way
+iCloud.com does in a browser, and Apple can change that at any time. Nothing here
+has run against Apple's real servers yet. See
+[What has and has not been proven](#what-has-and-has-not-been-proven).
+:::
+
+## Tools
+
+| Tool                | Group    | What it does                                                                                           |
+| ------------------- | -------- | ------------------------------------------------------------------------------------------------------ |
+| `get_status`        | readonly | signed in or not, when the trust runs out, any code pending; `check: true` also asks Apple             |
+| `list_photos`       | readonly | newest first by when they were taken; `since` (`"30m"`, `"2h"`, an ISO time), `album_id`, a cursor      |
+| `get_photo`         | readonly | one photo as a JPEG image block — `thumb`, `medium` (default) or `large` — plus its details              |
+| `list_albums`       | readonly | the library's own albums and folders                                                                   |
+| `start_login`       | admin    | sign in with the stored Apple ID and password; Apple texts a six-digit code                            |
+| `submit_login_code` | admin    | answer the code; the session is trusted for about two months                                           |
+| `logout`            | admin    | delete the sealed session and any pending sign-in                                                      |
+
+An item in `list_photos` carries `photo_id`, `taken_at` (UTC), `taken_at_local`,
+`minutes_ago`, `added_at`, `filename`, `kind` (`photo`, `live_photo`, `video`),
+the original's size, `favorite` and `edited`. Hidden and Recently Deleted items
+are never listed, and `get_photo` refuses them.
+
+## Why cloud, and not the Mac
+
+Two places hold the library: iCloud, and the Photos library on a Mac that syncs
+it. strad-hostd already reads the Mac's Messages database, so the second was
+possible. It was not chosen.
+
+- **Freshness.** A photo reaches iCloud when the phone uploads it — usually within
+  a minute or two on Wi-Fi or cellular. The Mac then has to download it, which it
+  only does while awake and online. iCloud is one hop; the Mac is two.
+- **Reachability.** iCloud is always up. A laptop is asleep, closed or on a plane
+  at exactly the moments "the picture I just took while I was out" comes up.
+- **Permissions.** Reading the Photos library on the Mac needs Full Disk Access or
+  a Photos grant for strad-hostd, and a library set to "Optimize Mac Storage" keeps
+  only thumbnails for most photos.
+
+The Mac route stays the fallback if Apple closes the web route, or if the account
+turns on Advanced Data Protection and leaves web access off.
+
+## How it signs in
+
+The Apple ID and its password are secrets a human seeds once in strad's console.
+No tool takes them, the password is never returned, and `get_status` shows the
+Apple ID only masked (`t•••@example.com`).
+
+1. **SRP.** `start_login` signs in to `idmsa.apple.com` with Secure Remote
+   Password. What crosses the wire is a proof derived from the password, never the
+   password.
+2. **SMS code.** Apple wants a second factor, and this server asks for it by text
+   message to the account's trusted phone number. (A browser asks a trusted
+   device over a separate websocket protocol, which this server does not
+   implement.) A human reads the code and calls `submit_login_code` with it from
+   the console playground on the admin slug, within 15 minutes.
+3. **Trust.** The server asks Apple to trust the session. Apple answers with a
+   trust token it honours for about two months, and `get_status` reports roughly
+   when that runs out.
+
+What a sign-in mints — the iCloud cookies, the session token and the trust token —
+is sealed with AES-256-GCM under `ICLOUD_PHOTOS_STATE_ENCRYPTION_KEY` into
+`{prefix}/session.sealed` in strad's [state store](/operate/state-store/). A
+sign-in waiting for its code is `{prefix}/login.sealed`, so the code can be
+answered on whichever container the next call lands on.
+
+### After that, it is silent
+
+Reads use the sealed session. When its cookies lapse, the session token buys new
+ones; when that lapses too, the server signs in again with the password and the
+trust token, which Apple accepts without a code. That silent sign-in is claimed
+in the sealed session before it runs, so it happens at most once every ten
+minutes across every instance — a failed one counts too — and Apple may email the
+account about each one. If Apple refuses the password (it was changed), the server
+records that and stops rather than trying it again: a stale password retried on
+every read is how an Apple ID gets locked.
+
+When Apple stops honouring the trust token, reads stop. The session records
+`reauthRequired`, so every container refuses at once without asking Apple, and
+**nothing texts the phone** until a human runs `start_login` again.
+
+## Advanced Data Protection
+
+With Advanced Data Protection on, the library is end-to-end encrypted and web
+access is off by default. To use this server the account needs **Settings →
+[name] → iCloud → Access iCloud Data on the Web** turned on, and a trusted device
+has to approve the server's session once. `submit_login_code` asks Apple to send
+that approval prompt when it sees ADP — a read never prompts the account's
+devices — and reads ask Apple for the session's Photos keys, at most once a minute,
+when the library refuses them. Without web access, this server cannot read the
+library at all; that is what ADP is for.
+
+## Photos are Apple's own JPEGs
+
+Apple stores JPEG renditions beside every original: a thumbnail of about 360
+pixels and a medium of roughly 1–2 thousand pixels on the long edge, and an
+edited photo carries its edited renditions. `get_photo` returns those, so a HEIC
+original never needs converting and an edit is what the agent sees. Over about
+3.7 MB — 5 MB once base64-encoded, the most a client takes — it falls back to a
+smaller rendition. A video or Live Photo comes back as its
+still frame.
+
+The download goes to the signed link iCloud hands out, on
+`*.icloud-content.com` only, with no cookies — the link is its own credential and
+never appears in a tool result or a log line.
+
+## Configuration
+
+| Variable                             | Secret | What                                                                              |
+| ------------------------------------ | ------ | --------------------------------------------------------------------------------- |
+| `ICLOUD_PHOTOS_APPLE_ID`             | yes    | the Apple ID's email address                                                      |
+| `ICLOUD_PHOTOS_PASSWORD`             | yes    | the Apple ID's own password; an app-specific password cannot sign in to iCloud.com |
+| `ICLOUD_PHOTOS_STATE_ENCRYPTION_KEY` | yes    | 32 random bytes (`openssl rand -base64 32`); seals the session                    |
+| `ICLOUD_PHOTOS_STATE_PREFIX`         | no     | the folder in the state bucket, under `icloud-photos/`; default `icloud-photos`   |
+| `STRAD_STATE_GCS_*`                  | —      | the deployment's shared state store                                               |
+
+With any of them missing the mount still lists its seven tools, degraded, and
+every call names what is missing. One account per deployment: the conventional
+mount is one Apple ID.
+
+A deployment that serves it gives agents a reader slug whose `tools:` allow list
+is the four readonly names, and humans an admin slug with no policy:
+
+```yaml
+servers:
+  - slug: icloud-photos-tadas
+    kind: supplementary-image
+    title: iCloud Photos (read-only)
+    image: ghcr.io/tadasant/strad-bundle:latest
+    bundle: bundle
+    path: /icloud-photos
+    entitlements: [admin]
+    env: &icloud-photos-env
+      ICLOUD_PHOTOS_APPLE_ID: "${ICLOUD_PHOTOS_APPLE_ID}"
+      ICLOUD_PHOTOS_PASSWORD: "${ICLOUD_PHOTOS_PASSWORD}"
+      ICLOUD_PHOTOS_STATE_ENCRYPTION_KEY: "${ICLOUD_PHOTOS_STATE_ENCRYPTION_KEY}"
+      ICLOUD_PHOTOS_STATE_PREFIX: icloud-photos/prod
+      STRAD_STATE_GCS_BUCKET: "${STRAD_STATE_GCS_BUCKET}"
+      STRAD_STATE_GCS_CLIENT_EMAIL: "${STRAD_STATE_GCS_CLIENT_EMAIL}"
+      STRAD_STATE_GCS_PRIVATE_KEY: "${STRAD_STATE_GCS_PRIVATE_KEY}"
+    tools:
+      allow: [get_status, list_photos, get_photo, list_albums]
+  - slug: icloud-photos-tadas-admin
+    kind: supplementary-image
+    title: iCloud Photos (sign-in)
+    image: ghcr.io/tadasant/strad-bundle:latest
+    bundle: bundle
+    path: /icloud-photos
+    entitlements: [admin]
+    env: *icloud-photos-env
+```
+
+## What has and has not been proven
+
+Proven, against a fake Apple in `servers/icloud-photos/shared/test/`: the SRP
+arithmetic (against vectors computed independently from pysrp's formulas, and
+against a fake identity service that holds only a verifier), the code answered on
+a different instance than the one that asked, a revoked trust stopping every
+instance without a text, the silent re-sign-in, the ADP key request, newest-first
+paging and `since`, rendition fallback, and that CloudKit receives only queries,
+lookups and counts.
+
+Not proven until the first real sign-in: that Apple still offers SMS for this
+account's two-factor, the exact shape of Apple's trusted-phone and code-check
+answers, how long the trust lasts in practice, and that the CloudKit index names
+and fields (taken from pyicloud and icloudpd, both MIT) are what Apple serves
+today. See [limitation #183](/limitations/#183-icloud-photos-signs-in-the-way-a-browser-does-and-has-met-only-a-fake-apple).

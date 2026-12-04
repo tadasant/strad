@@ -392,7 +392,7 @@ one (hack #4).
 **✅ RESOLVED.** Core presents the internal token to every `supplementary-image`
 component, and the `strad-bundle` host refuses a mount request without it.
 
-**What.** The `strad-bundle` container — forty-two mounts, and every upstream
+**What.** The `strad-bundle` container — forty-three mounts, and every upstream
 credential behind them — serves every mount unauthenticated. Its only protection
 is the network boundary: an internal-only App Platform component
 (`internal_ports: [8080]`, no public route), reachable by core over the private
@@ -789,10 +789,10 @@ still what makes prod's read-only variants read-only.
 policies) → confirm → _then_ delete the per-server images, their workflows and the
 toggle plumbing.
 
-## 24. Forty-two servers share one process, and one Chromium
+## 24. Forty-three servers share one process, and one Chromium
 
-The collapsed bundle is one container running forty-two MCP servers and one
-headless Chromium. An OOM there is a forty-two-server outage; it used to be a
+The collapsed bundle is one container running forty-three MCP servers and one
+headless Chromium. An OOM there is a forty-three-server outage; it used to be a
 one-server outage.
 
 Mitigated where it could be:
@@ -2662,7 +2662,7 @@ both `infra/strad.staging.yaml` and `strad.config.example.yaml` — plus the cou
 in `servers/bundle/scripts/smoke.mjs`, `test/staging-config.test.ts` and
 `.github/workflows/ci.yml`.
 
-## 56. Per-slug box names are emitted for every server; nineteen of thirty-one trees can read one
+## 56. Per-slug box names are emitted for every server; twenty of thirty-two trees can read one
 
 **What.** Every enabled `supplementary-image` server's resolved `env:` is emitted
 onto its bundle TWICE: under the bare name it always had, and under
@@ -3789,7 +3789,7 @@ behaviour, which is the pre-change one.
 a listed parameter current in a supplementary container's `process.env` without a
 redeploy. What it cannot do is make the MCP server inside that container LOOK at
 the new value. That is a property of the upstream, and this image runs
-forty-two of them, most written by other people.
+forty-three of them, most written by other people.
 
 The split is real and it is not subtle:
 
@@ -9063,7 +9063,7 @@ interface if the sheet turns out too slow.
   (`src/config/reach.ts`): every server on one component shares one
   `process.env`, and so one `STRAD_INTERNAL_TOKEN`. Until now the only
   flow-through sources ran on `bundle-internal`, which hosts strad's own code
-  alone. On `bundle`, any of the forty-two mounts — most of them vendored
+  alone. On `bundle`, any of the forty-three mounts — most of them vendored
   upstream code — could call `/_strad/reach/diet-tracker/mcp` and read or append
   to the one pinned spreadsheet. The grant is narrow (four Sheets tools, one
   spreadsheet), and the data is a food diary, but it is standing authority that
@@ -9262,3 +9262,38 @@ renders in a fenced, untrusted block ahead of the words.
 
 **Undo.** Drop the second bullet once the button has started a real session on a
 phone.
+
+## 183. iCloud Photos signs in the way a browser does, and has met only a fake Apple
+
+**What.** `servers/icloud-photos` reads one Apple account's photo library through
+iCloud.com's own web services: SRP at `idmsa.apple.com`, an SMS two-factor code,
+`2sv/trust`, `setup.icloud.com` `accountLogin`, and CloudKit's
+`com.apple.photos.cloud` database. Apple documents none of it. The widget key,
+header set, index record types (`CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted`
+and friends) and field names were taken from pyicloud and icloudpd (both MIT; not
+linked, nothing copied but protocol facts).
+
+- **SMS only.** Apple's trusted-device prompt for a browser runs over a websocket
+  "bridge" with its own signing (pyicloud's `hsa2_bridge.py`, ~2,400 lines). This
+  server asks Apple to text the code instead (`PUT /verify/phone`).
+- **The Apple ID's own password is in the store.** An app-specific password cannot
+  sign in to iCloud.com, and a silent re-sign-in with the trust token needs the
+  password. It sits beside every other bundle credential, on the bundle container.
+- **Every two months a human signs in.** Apple's trust token lasts about that long.
+- **Nothing has run against Apple.** The suites drive a fake Apple that does the
+  server half of SRP, and the SRP client is checked against vectors computed
+  independently from pysrp's formulas. Apple's real trusted-phone and code-check
+  answers, its CloudKit fields, and the trust lifetime are unproven.
+
+**Why.** Apple publishes no Photos API, and the alternative — strad-hostd reading
+the Photos library on the owner's Mac — is reachable only while the laptop is
+awake, and one sync hop staler. The task was "an agent can see the photo I took
+two minutes ago, whether or not my laptop is on".
+
+**What it costs.** Apple can break the sign-in or the index names at any time, and
+the first sign of it is a tool error. Each silent re-sign-in may send the account
+a "new sign-in" email. The bundle container holds an Apple ID password.
+
+**Undo.** Remove the bullets as the first real sign-in proves them. If Apple closes
+the web route, the fallback is a strad-hostd Photos server on the Mac (the shape of
+the Messages server), and this entry is resolved by deleting the tree.

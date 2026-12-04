@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * bundle — THE strad supplementary image. All 42 MCP servers (42
+ * bundle — THE strad supplementary image. All 43 MCP servers (43
  * mounts, see `buildMounts`), one container, one process, one Chromium, and one
  * mcp-grafana and one mcp-victorialogs child per mount that uses them. The
  * gateway's config names more SLUGS than that — 46 supplementary-image entries
@@ -11,7 +11,7 @@
  * is named by none BY DESIGN: every SSH host is its own store-served instance
  * at `/_instance/ssh/{slug}`, and the conventional mount is the degraded one.
  *
- * FORTY-TWO IS THE FLOOR, not a constant. Fourteen trees (telegram,
+ * FORTY-THREE IS THE FLOOR, not a constant. Fourteen trees (telegram,
  * remote-filesystem, google-sheets, google-search-console, google-drive, google-calendar, gmail,
  * google-docs, grafana, victorialogs, glitchtip, postgres, hatchbox,
  * onepassword) mount ONE INSTANCE PER SLUG the environment carries
@@ -24,7 +24,7 @@
  * a URL and token IS one GlitchTip, a database URI IS one Postgres database, an app id IS one Hatchbox app (one slug per tier), and a 1Password service-account token
  * IS one 1Password account at one vault scope, so each extra account is another
  * mount here. The conventional path is always mounted, so a config that asks for
- * none of this sees exactly the forty-two it saw before.
+ * none of this sees exactly the forty-three it saw before.
  *
  * STORE-SERVED INSTANCES are the other way in, and the one that needs no deploy.
  * A strad server on `path: /_instance/{tree}/{slug}` puts nothing on this
@@ -36,7 +36,7 @@
  * and on the first request for one this process does not hold yet, which is what
  * makes a slug created at runtime servable on that request.
  *
- * FORTY-TWO of those are on one component. The other two each run this same
+ * FORTY-THREE of those are on one component. The other two each run this same
  * image on a component of their own. `zimmer-secrets` is one, and what makes it
  * one is the SLUG rather than the store: a second entitlement and a second
  * console page. `whatsapp-zimmer` is the other, on `bundle-whatsapp`, because
@@ -68,8 +68,8 @@
  * Capability variants (gmail-ro, gmail-rw) are two strad slugs pointing at the
  * SAME path here. This host neither knows nor cares that they exist.
  *
- * BLAST RADIUS, honestly. Forty-two servers share a process. A crash is
- * a 42-server outage, not a 1-server outage. Everything below that CAN be made
+ * BLAST RADIUS, honestly. Forty-three servers share a process. A crash is
+ * a 43-server outage, not a 1-server outage. Everything below that CAN be made
  * survivable is: a browser server whose login fails is marked degraded rather
  * than killing the container (the standalone images exit — correct for them,
  * catastrophic here); a dead Chromium is relaunched on next use; an unhandled
@@ -374,6 +374,8 @@ async function buildMounts(): Promise<Mount[]> {
   mounts.push(await loadAwsDeviceFarm());
 
   mounts.push(await loadLiveOak());
+
+  mounts.push(await loadICloudPhotos());
 
   // ssh: one instance per HOST, and ONLY as a store-served instance (see
   // INSTANCE_BUILDERS). The conventional `/ssh` lists the tools and can never
@@ -1728,7 +1730,7 @@ async function loadXTwitter(): Promise<Mount> {
     // The client caches its OAuth provider for the host process, so the factory
     // is built once here and memoised inside registerHandlers. Building it
     // LAZILY matters: `createXClientFromEnv` throws when no X credential is
-    // configured at all, and a throw at boot would take all forty-two mounts down
+    // configured at all, and a throw at boot would take all forty-three mounts down
     // over one unconfigured server.
     register: (s) =>
       created.registerHandlers(s, () =>
@@ -2244,6 +2246,35 @@ async function loadLiveOak(): Promise<Mount> {
     degraded: missingCredentialsDegraded(mod.missingCredentials(env)),
     register: (s) => created.registerHandlers(s),
     download: created.handleDownload,
+  };
+}
+
+/**
+ * icloud-photos — strad's own iCloud Photos server, read-only: the newest
+ * photos in one Apple account's library, and one of them as Apple's own JPEG.
+ *
+ * MOUNTED EVEN WITH NO CREDENTIAL, degraded, like liveoak: every call then
+ * names the missing variables. Nothing touches Apple or GCS until a tool is
+ * called, and the session it reads is the sealed object in the shared state
+ * bucket — so, unlike messenger, every instance of every container can serve
+ * it, and there is no process to supervise and no instance limit.
+ */
+async function loadICloudPhotos(): Promise<Mount> {
+  const mod = (await loadFromTree("icloud-photos", "shared/build/index.js")) as {
+    createMCPServer: (options: { version: string; env: NodeJS.ProcessEnv }) => Created;
+    missingCredentials: (env?: NodeJS.ProcessEnv) => string[];
+  };
+
+  const env = slugEnvView(process.env, "icloud-photos");
+  const created = mod.createMCPServer({ version: VERSION, env });
+
+  return {
+    slug: "icloud-photos",
+    tree: "icloud-photos",
+    serverName: "strad-icloud-photos",
+    capabilities: { tools: {} },
+    degraded: missingCredentialsDegraded(mod.missingCredentials(env)),
+    register: (s) => created.registerHandlers(s),
   };
 }
 
@@ -2962,7 +2993,7 @@ async function main(): Promise<void> {
   //
   // NOT AWAITED, and that is deliberate. A pass is one sequential read per
   // listed variable, each with its own timeout, so awaiting it would put a slow
-  // or unreachable core directly in front of `listen()` below — forty-two
+  // or unreachable core directly in front of `listen()` below — forty-three
   // mounts held off serving because one credential could not be re-read. The
   // container starting with the value the deploy baked is exactly the behaviour
   // every deployment has today, so falling back to it costs nothing; blocking
@@ -2975,7 +3006,7 @@ async function main(): Promise<void> {
   // STORE-SERVED INSTANCES — the mounts no deploy named. See the header.
   //
   // The first sync is NOT awaited, for the reason the refresh pass above is
-  // not: a slow core must not stand in front of `listen()` for forty-two
+  // not: a slow core must not stand in front of `listen()` for forty-three
   // mounts that need nothing from it. A request that arrives before the sync
   // lands takes the miss path in the route below, which syncs then.
   const instances = createInstanceReconciler<Mount>({
@@ -3028,7 +3059,7 @@ async function main(): Promise<void> {
   const internalOnly = requireInternalToken(process.env, timingSafeEqual);
 
   // Liveness for App Platform. Reports every mount and whether it is degraded —
-  // with 42 servers behind one health check, "ok: true" alone is not information.
+  // with 43 servers behind one health check, "ok: true" alone is not information.
   //
   // Deliberately OUTSIDE `internalOnly`. The platform's health prober holds no
   // token, and a 401 here is a component App Platform takes out of service — an
@@ -3252,8 +3283,8 @@ async function main(): Promise<void> {
     });
   });
 
-  // One stray rejection from one of forty-two servers must not kill the other
-  // forty. The standalone images exit here (correct, when the process IS the
+  // One stray rejection from one of forty-three servers must not kill the other
+  // forty-two. The standalone images exit here (correct, when the process IS the
   // server); this one logs.
   process.on("unhandledRejection", (reason) => {
     logError("unhandledRejection", reason);

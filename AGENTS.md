@@ -153,7 +153,8 @@ does not use it.
     (`STRAD_STATE_GCS_*`, a folder per consumer under its own root, a key per
     consumer) — into `servers/whatsapp/shared/src/state-store.ts`,
     `servers/bundle-api/fork/slack/src/events/state-store.ts`,
-    `servers/messenger/shared/src/state-store.ts` and
+    `servers/messenger/shared/src/state-store.ts`,
+    `servers/icloud-photos/shared/src/state-store.ts` and
     `images/bundle-google/src/events/state-store.ts`. Core does not run
     it; it lives under `src/` so the root `tsc`, ESLint and Vitest cover the one
     copy that is edited. A drift is two servers disagreeing about the bucket they
@@ -266,6 +267,7 @@ not a confession.
 | `servers/bill-spend/**` — a tool, the write's body shapes, the read-back rule                                                        | `servers/bill-spend.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                  |
 | `servers/aws-device-farm/**` — a tool, the driving wire, the cost model                                                              | `servers/aws-device-farm.md`, `servers/aws-device-farm-setup.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                         |
 | `servers/liveoak/**` — a tool, the login or device flow, what the bank's API is sent                                                 | `servers/liveoak.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                     |
+| `servers/icloud-photos/**` — a tool, the sign-in steps, the sealed session, what CloudKit is sent                                    | `servers/icloud-photos.md`, `limitations.md`, `servers/icloud-photos/README.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                            |
 | `servers/ssh/**` — a tool, the host-key pin, what an SSH slug may be entitled to                                                     | `servers/ssh.md`, `limitations.md`, `strad.config.example.yaml`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                            |
 | `servers/image-tools/**` — a tool, the URL guard, a bound in `limits.ts`, the alignment                                              | `servers/image-tools.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                 |
 | `servers/nutrition-facts/**` — a tool, a pinned source, the matching or range rules, the FatSecret budget                            | `servers/nutrition-facts.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                             |
@@ -325,8 +327,8 @@ numbers describe "how many servers," and they count different things:
 | The number | What it counts                                                                                     |
 | ---------- | -------------------------------------------------------------------------------------------------- |
 | **3**      | App Platform components: `core`, `bundle`, `bundle-zimmer-secrets`                                 |
-| **31**     | dependency trees the bundle Dockerfile builds into `/app/trees`                                    |
-| **42**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
+| **32**     | dependency trees the bundle Dockerfile builds into `/app/trees`                                    |
+| **43**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
 | **46**     | `supplementary-image` entries in `infra/strad.staging.yaml` (capability variants included)         |
 | **49**     | total server slugs in staging (46 + `echo` builtin + `deepwiki` remote-http + `anki` local-tunnel) |
 
@@ -395,8 +397,8 @@ slop behind when you fix a stale fact.
   "did I typo a key" is answered here, by `scripts/check-config.ts`.
 - `src/deploy/appspec.ts` — turns the config into a DigitalOcean App Platform spec.
   The server list decides the container topology.
-- `servers/bundle/` — one image, 42 mounted MCP servers, one shared Chromium,
-  assembled from THIRTY-ONE independently-built dependency trees.
+- `servers/bundle/` — one image, 43 mounted MCP servers, one shared Chromium,
+  assembled from THIRTY-TWO independently-built dependency trees.
 - `servers/remote-filesystem/` — strad's own artifact store, behind the
   `remote-filesystem-tmp-public` slug. `is_sensitive` picks the KIND of link;
   GCS's 7-day V4 ceiling is why the 14-day default is signed with V2.
@@ -452,6 +454,14 @@ slop behind when you fix a stale fact.
   in GCS, and the bank's Apiture API is sent GET and nothing else. The wire was
   read out of the portal's public JavaScript and has met only fakes in CI —
   `HACKS.md` #116.
+- `servers/icloud-photos/` — strad's own iCloud Photos server, READ-ONLY: the
+  newest photos in one Apple account's library, and one of them as Apple's own
+  JPEG rendition (no HEIC decoding). It signs in the way iCloud.com does — SRP,
+  an SMS code a human types on the admin slug, then `2sv/trust` — and seals the
+  trusted session in the shared state store, so every instance reads with it and
+  re-signs in silently with the trust token for about two months. A revoked
+  trust stops every instance without texting anyone. Met only a fake Apple —
+  `HACKS.md` #183.
 - `servers/airtable/`, `servers/flightaware/`, `servers/digitalocean/` — strad's
   own servers over three HTTPS APIs, one static key each, mounted through one
   host loader. airtable keeps the npx package's sixteen tool and argument names;

@@ -120,6 +120,7 @@ export default defineConfig({
             { label: "MCP Events (draft)", slug: "servers/events" },
             { label: "BILL Spend & Expense", slug: "servers/bill-spend" },
             { label: "LiveOak Bank", slug: "servers/liveoak" },
+            { label: "iCloud Photos", slug: "servers/icloud-photos" },
             { label: "SSH", slug: "servers/ssh" },
             { label: "Airtable", slug: "servers/airtable" },
             { label: "FlightAware AeroAPI", slug: "servers/flightaware" },

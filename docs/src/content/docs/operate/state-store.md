@@ -8,13 +8,14 @@ has to remember something across a restart keeps it in **one GCS bucket**: the
 state store. There is one bucket and one service account for a deployment.
 Each server gets its own folder and its own encryption key.
 
-| Consumer                                                       | Folder: the root, or one under it                   | Its own key                         | Folder variable             |
-| -------------------------------------------------------------- | --------------------------------------------------- | ----------------------------------- | --------------------------- |
-| [WhatsApp](/servers/whatsapp/) bridge                          | `whatsapp` (`whatsapp/prod`, `whatsapp/staging`)    | `WHATSAPP_STATE_ENCRYPTION_KEY`     | `WHATSAPP_STATE_PREFIX`     |
-| [Slack events](/servers/events/) ingest                        | `slack-events`                                      | `SLACK_EVENTS_STATE_ENCRYPTION_KEY` | `SLACK_EVENTS_STATE_PREFIX` |
-| [Messenger](/servers/messenger/) bridge                        | `messenger` (`messenger/prod`, `messenger/staging`) | `MESSENGER_STATE_ENCRYPTION_KEY`    | `MESSENGER_STATE_PREFIX`    |
-| [Gmail events](/servers/events/#gmail-message_received) ingest | `gmail-events/<slug>`                               | `GMAIL_EVENTS_STATE_ENCRYPTION_KEY` | `GMAIL_EVENTS_STATE_PREFIX` |
-| Core's [OAuth grant records](/auth/overview/#grant-records)    | `mcp-oauth/<gateway.env>`                           | derived from the OAuth key          | none                        |
+| Consumer                                                       | Folder: the root, or one under it                   | Its own key                          | Folder variable              |
+| -------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------ | ---------------------------- |
+| [WhatsApp](/servers/whatsapp/) bridge                          | `whatsapp` (`whatsapp/prod`, `whatsapp/staging`)    | `WHATSAPP_STATE_ENCRYPTION_KEY`      | `WHATSAPP_STATE_PREFIX`      |
+| [Slack events](/servers/events/) ingest                        | `slack-events`                                      | `SLACK_EVENTS_STATE_ENCRYPTION_KEY`  | `SLACK_EVENTS_STATE_PREFIX`  |
+| [Messenger](/servers/messenger/) bridge                        | `messenger` (`messenger/prod`, `messenger/staging`) | `MESSENGER_STATE_ENCRYPTION_KEY`     | `MESSENGER_STATE_PREFIX`     |
+| [iCloud Photos](/servers/icloud-photos/) session               | `icloud-photos` (`icloud-photos/prod`)              | `ICLOUD_PHOTOS_STATE_ENCRYPTION_KEY` | `ICLOUD_PHOTOS_STATE_PREFIX` |
+| [Gmail events](/servers/events/#gmail-message_received) ingest | `gmail-events/<slug>`                               | `GMAIL_EVENTS_STATE_ENCRYPTION_KEY`  | `GMAIL_EVENTS_STATE_PREFIX`  |
+| Core's [OAuth grant records](/auth/overview/#grant-records)    | `mcp-oauth/<gateway.env>`                           | derived from the OAuth key           | none                         |
 
 The [WhatsApp `message_received` event](/servers/events/#whatsapp-message_received)
 is not a consumer of its own. Its buffer and webhook registry are
@@ -66,7 +67,7 @@ Each consumer's **key** belongs in that consumer's own namespace,
 
 **A folder cannot leave its consumer's root.** The WhatsApp bridge refuses a
 prefix that is not `whatsapp` or `whatsapp/…`, the Messenger bridge one
-outside `messenger/`, the Slack ingest one outside `slack-events/`, and a Gmail events ingest one outside `gmail-events/`. The check runs at boot and names the variable, so no
+outside `messenger/`, the iCloud Photos server one outside `icloud-photos/`, the Slack ingest one outside `slack-events/`, and a Gmail events ingest one outside `gmail-events/`. The check runs at boot and names the variable, so no
 configuration can point one server at another's objects.
 
 **Every consumer has its own key.** A WhatsApp key together with its state is
