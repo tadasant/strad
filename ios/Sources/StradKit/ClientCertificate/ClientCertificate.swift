@@ -34,9 +34,10 @@ public enum ClientCertificateProfile {
     ]
 
     /// Zimmer's own production and staging hosts, each with the edge host Access serves it on:
-    /// the Access-mTLS design, which is off at the edge and whose refusal is Access's 401. A
-    /// build whose `ZIMMER_MCP_BASE_URL` is Zimmer's own address presents the certificate there
-    /// and reads Access's refusals.
+    /// the Access-mTLS design, which is off at the edge and whose refusal is Access's 401. Only
+    /// the MCP call's URLSession presents a certificate, so these see one only from a build
+    /// whose `ZIMMER_MCP_BASE_URL` sends `/mcp` to one of them, and that build reads Access's
+    /// refusals. Zimmer's OAuth calls present none.
     public static let accessHosts: Set<String> = [
         "zimmer.tadasant.com",
         "zimmer-edge.tadasant.com",
@@ -105,7 +106,9 @@ public enum ClientCertificateProfile {
 
     /// A renewal's name: the installed name's person and device under THIS month. The edge
     /// pins by label, and the label's month is the month the certificate is requested, so a
-    /// renewal is a new label. Nil when the installed name is not one the edge takes.
+    /// renewal is a new label. A re-request in the installed certificate's own month (after a
+    /// revocation, say) gives the same label back; the person edits it before sharing. Nil
+    /// when the installed name is not one the edge takes.
     public static func renewalCommonName(of installed: String, date: Date) -> String? {
         guard isValidCommonName(installed) else { return nil }
         var base = label(of: installed)

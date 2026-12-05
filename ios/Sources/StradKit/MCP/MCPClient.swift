@@ -193,6 +193,12 @@ public actor MCPHTTPClient: MCPCaller {
             if ClientCertificateEnrollment.isEdgeRefusal(response, edge: edge) {
                 throw StradError.edgeRefused(status: response.statusCode)
             }
+            // Behind zone mTLS the edge passed the certificate, and Zimmer refused the Host it
+            // was reached on. A `Bearer` challenge would make it a token problem instead.
+            if edge == .zoneMTLS, ClientCertificateEnrollment.isUnlistedHostRefusal(response),
+               !(response.headers["www-authenticate"] ?? "").lowercased().contains("bearer") {
+                throw StradError.hostNotAllowed(host: url.host ?? "its MCP host")
+            }
             if response.statusCode == 401, !retried {
                 retried = true
                 continue

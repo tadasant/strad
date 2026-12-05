@@ -519,6 +519,35 @@ final class ClientCertificateTests: XCTestCase {
         }
     }
 
+    func test_behind_zone_mtls_only_an_empty_or_blocked_host_403_is_an_unlisted_host() async throws {
+        let mcp = URL(string: "https://zimmer-mcp.tadasant.com/mcp")!
+        for (response, expected) in [
+            (HTTPResponse(statusCode: 403, headers: ["cf-ray": "x", "server": "cloudflare"]), StradError.hostNotAllowed(host: "zimmer-mcp.tadasant.com")),
+            (HTTPResponse(statusCode: 403, headers: ["content-type": "text/html"], body: Data("<h1>Blocked hosts: zimmer-mcp.tadasant.com</h1>".utf8)),
+             StradError.hostNotAllowed(host: "zimmer-mcp.tadasant.com")),
+            // Zimmer's own JSON error is Zimmer's, with no message the client can read: never the host list.
+            (Self.zimmer403NoChallenge, StradError.http(status: 403, message: nil)),
+            // A Bearer challenge is a token problem, even on an empty body.
+            (HTTPResponse(statusCode: 403, headers: ["WWW-Authenticate": #"Bearer error="insufficient_scope""#]), StradError.http(status: 403, message: nil)),
+        ] {
+            let client = MCPHTTPClient(url: mcp, transport: ScriptedTransport { _ in response }, edge: .zoneMTLS) { _ in "T" }
+            do {
+                _ = try await client.callTool(name: "quick_router", arguments: [:])
+                XCTFail("a 403 is an error")
+            } catch {
+                XCTAssertEqual(error as? StradError, expected, "\(response.headers) \(String(decoding: response.body, as: UTF8.self))")
+            }
+        }
+        // Off zone mTLS an empty 403 is just a 403.
+        let plain = MCPHTTPClient(url: URL(string: "https://zimmer.example/mcp")!, transport: ScriptedTransport { _ in HTTPResponse(statusCode: 403) }) { _ in "T" }
+        do {
+            _ = try await plain.callTool(name: "quick_router", arguments: [:])
+            XCTFail()
+        } catch {
+            XCTAssertEqual(error as? StradError, .http(status: 403, message: nil))
+        }
+    }
+
     func test_behind_zone_mtls_a_waf_403_is_not_a_refresh_and_zimmers_401_still_is() async throws {
         let refreshes = Asked()
         for blocked in [Self.wafHTML, Self.wafJSON] {

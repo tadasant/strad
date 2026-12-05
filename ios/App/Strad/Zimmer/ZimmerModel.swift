@@ -128,7 +128,6 @@ final class ZimmerModel: ObservableObject {
         guard let baseURL else { throw StradError.signIn("Set Zimmer's address first.") }
         let caller: MCPCaller
         var edge = ZimmerEdge.none
-        var mcpHost: String?
         if isFixture {
             caller = fixture
         } else {
@@ -148,7 +147,6 @@ final class ZimmerModel: ObservableObject {
             // Zimmer's, it would spend a refresh and ask the person to connect again, which
             // cannot get past the edge. Any other Zimmer has no edge in front, and every 401
             // is its own.
-            mcpHost = route.endpoint.host
             caller = MCPHTTPClient(url: route.endpoint, transport: mcpTransport, edge: route.edge) { forceRefresh in
                 forceRefresh ? try await auth.refresh().accessToken : try await auth.accessToken()
             }
@@ -159,9 +157,9 @@ final class ZimmerModel: ObservableObject {
         } catch StradError.unauthorized {
             await refreshConnected()
             throw StradError.signIn("Zimmer no longer accepts this phone's connection. Connect again.")
-        } catch let StradError.http(status, message) where edge == .zoneMTLS && status == 403 && message == nil {
+        } catch let StradError.hostNotAllowed(host) {
             // The edge passed the certificate; Zimmer refused the host it was reached on.
-            throw StradError.signIn(ClientCertificateEnrollment.explainUnlistedHost(mcpHost ?? "its MCP host"))
+            throw StradError.signIn(ClientCertificateEnrollment.explainUnlistedHost(host))
         } catch let StradError.edgeRefused(status) {
             refreshCertificateState()
             throw StradError.signIn(ClientCertificateEnrollment.explainRefusal(status: status, edge: edge, state: certificateState))

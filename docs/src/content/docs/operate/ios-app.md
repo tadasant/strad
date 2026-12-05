@@ -193,7 +193,8 @@ list), rather than asking you to connect to Zimmer again. The edge's refusal is 
 403, and Cloudflare's block page or JSON (`cloudflare_error`) is told apart from
 Zimmer's own 403, which carries a `Bearer` challenge, Zimmer's JSON error, or
 Rails' "Blocked hosts" page. An empty 403 is Zimmer not listing its MCP host (a
-server setting), and the button says that instead of blaming the certificate. A `cf-ray` header proves nothing on its own:
+server setting), and the Zimmer sheet says that instead of blaming the
+certificate. A `cf-ray` header proves nothing on its own:
 Zimmer's answers come through Cloudflare too. A 401 on the MCP host is always
 Zimmer's, a token problem. "Zimmer no longer accepts this phone's
 connection" is only ever Zimmer itself refusing the token.

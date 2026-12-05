@@ -340,7 +340,9 @@ CA's contract, and every part of it the CA decides is in one place,
     (`"cloudflare_error": true`) is the edge's; a 403 with Zimmer's `Bearer`
     challenge, Zimmer's JSON error, or Rails' "Blocked hosts" page (a missing
     `Host` rewrite) is Zimmer's. An EMPTY 403 is Rails refusing a Host not on
-    `ZIMMER_ALLOWED_HOSTS`, a server setting
+    `ZIMMER_ALLOWED_HOSTS`, a server setting, and so is the "Blocked hosts" page;
+    unless it carries a `Bearer` challenge, `MCPHTTPClient` throws
+    `StradError.hostNotAllowed` for it
     (`ClientCertificateEnrollment.isUnlistedHostRefusal`), and the sheet says so
     rather than blaming the certificate. Any other 403 is the edge's. A 401 or
     a redirect is never this edge's: it has no login redirect and sends no 401,
