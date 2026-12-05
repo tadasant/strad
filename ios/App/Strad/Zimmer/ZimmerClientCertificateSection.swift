@@ -30,10 +30,12 @@ struct ZimmerClientCertificateSection: View {
 
     private enum ImportKind { case certificate, pkcs12 }
 
-    /// The name a new request is made under: a renewal keeps the installed certificate's.
+    /// The name a new request is made under: a renewal keeps the installed certificate's person
+    /// and device under this month, a new label (the edge pins by label).
     private var commonName: String? {
-        if let installed = zimmer.certificateState.installed?.commonName, ClientCertificateProfile.isValidCommonName(installed) {
-            return installed
+        if let installed = zimmer.certificateState.installed?.commonName,
+           let renewal = ClientCertificateProfile.renewalCommonName(of: installed, date: Date()) {
+            return renewal
         }
         return ClientCertificateProfile.commonName(person: person, device: device, date: Date())
     }
@@ -55,6 +57,9 @@ struct ZimmerClientCertificateSection: View {
                 LabeledContent("Request name", value: commonName)
                     .font(.footnote)
                     .accessibilityIdentifier("client-cert-request-name")
+                LabeledContent("Label", value: ClientCertificateProfile.label(of: commonName))
+                    .font(.footnote)
+                    .accessibilityIdentifier("client-cert-request-label")
             }
             Button(zimmer.certificateState.installed == nil ? "Generate certificate request" : "Renew: generate a new request", action: generate)
                 .disabled(commonName == nil)
@@ -65,7 +70,7 @@ struct ZimmerClientCertificateSection: View {
                     .lineLimit(4)
                     .textSelection(.enabled)
                     .accessibilityIdentifier("client-cert-request")
-                ShareLink(item: request, subject: Text("Certificate request: \(commonName ?? "")")) {
+                ShareLink(item: request, subject: Text("Certificate request, label \(commonName.map(ClientCertificateProfile.label(of:)) ?? "")")) {
                     Label("Share request", systemImage: "square.and.arrow.up")
                 }
                 .accessibilityIdentifier("client-cert-share")

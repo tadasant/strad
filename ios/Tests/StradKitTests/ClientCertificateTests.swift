@@ -106,6 +106,27 @@ final class ClientCertificateTests: XCTestCase {
         XCTAssertEqual(ClientCertificateProfile.fold("Žemaitė’s phone"), "emait-s-phone")
     }
 
+    func test_a_name_is_the_edges_label_behind_the_prefix() {
+        XCTAssertTrue(ClientCertificateProfile.isValidCommonName("strad-ios-tadas-iphone-202612"))
+        XCTAssertFalse(ClientCertificateProfile.isValidCommonName("strad-ios--tadas"), "a label starts with a letter or a digit")
+        XCTAssertFalse(ClientCertificateProfile.isValidCommonName("strad-ios-"))
+        XCTAssertFalse(ClientCertificateProfile.isValidCommonName("strad-ios-Tadas"))
+        XCTAssertEqual(ClientCertificateProfile.label(of: "strad-ios-tadas-iphone-202612"), "tadas-iphone-202612")
+    }
+
+    func test_a_renewal_is_a_new_label_for_this_month() {
+        let november = utc("2027-11-15T00:00:00Z")
+        XCTAssertEqual(ClientCertificateProfile.renewalCommonName(of: "strad-ios-tadas-iphone-202612", date: november), "strad-ios-tadas-iphone-202711")
+        // A name without a month gets one.
+        XCTAssertEqual(ClientCertificateProfile.renewalCommonName(of: "strad-ios-tadas-iphone", date: november), "strad-ios-tadas-iphone-202711")
+        // A long name is cut to fit, never past 48 after the prefix.
+        let long = "strad-ios-" + String(repeating: "a", count: 41) + "-202612"
+        let renewed = ClientCertificateProfile.renewalCommonName(of: long, date: november)!
+        XCTAssertTrue(ClientCertificateProfile.isValidCommonName(renewed), renewed)
+        XCTAssertTrue(renewed.hasSuffix("-202711"), renewed)
+        XCTAssertNil(ClientCertificateProfile.renewalCommonName(of: "not-a-strad-name", date: november))
+    }
+
     func test_a_long_person_and_device_are_cut_to_48_device_first() {
         let december = utc("2026-12-04T00:00:00Z")
         for (person, device) in [
@@ -443,8 +464,16 @@ final class ClientCertificateTests: XCTestCase {
     func test_behind_zone_mtls_the_wafs_403_is_the_edges_and_zimmers_own_403_is_zimmers() {
         XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(Self.wafHTML, edge: .zoneMTLS))
         XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(Self.wafJSON, edge: .zoneMTLS))
-        XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(HTTPResponse(statusCode: 403, headers: ["cf-ray": "x"]), edge: .zoneMTLS),
-                      "an empty 403 with no Bearer challenge and no Zimmer body is not Zimmer's")
+        // The edge contract: an EMPTY 403 is Rails refusing a Host it does not list, a server
+        // setting. Anything else with no Zimmer marker is the edge's.
+        let unlisted = HTTPResponse(statusCode: 403, headers: ["cf-ray": "x", "server": "cloudflare"])
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(unlisted, edge: .zoneMTLS))
+        XCTAssertTrue(ClientCertificateEnrollment.isUnlistedHostRefusal(unlisted))
+        XCTAssertTrue(ClientCertificateEnrollment.isUnlistedHostRefusal(HTTPResponse(statusCode: 403, body: Data(" \n".utf8))))
+        XCTAssertFalse(ClientCertificateEnrollment.isUnlistedHostRefusal(Self.wafHTML))
+        XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(HTTPResponse(statusCode: 403, headers: ["cf-ray": "x"], body: Data("Forbidden".utf8)), edge: .zoneMTLS),
+                      "a 403 with a body but no Zimmer marker is the edge's")
+        XCTAssertTrue(ClientCertificateEnrollment.explainUnlistedHost("zimmer-mcp.tadasant.com").contains("not this phone's certificate"))
         XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(Self.zimmer403, edge: .zoneMTLS), "cf-ray is on Zimmer's answers too")
         XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(Self.zimmer403NoChallenge, edge: .zoneMTLS))
         // Cloudflare's block body wins even if a challenge header somehow rides along.

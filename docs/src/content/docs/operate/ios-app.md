@@ -165,8 +165,9 @@ To enrol a phone, in **Settings → Zimmer client certificate**:
 2. Tap **Generate certificate request**. The phone makes a new key and a request
    for it.
 3. **Share request** or **Copy request**, and send it to whoever enrols phones.
-   They have Cloudflare's managed CA sign it and add its fingerprint to the
-   edge's list. The key never leaves the phone.
+   The app shows the request's **label** (the name without `strad-ios-`), which
+   is what the edge enrols. They have Cloudflare's managed CA sign it and pin its
+   fingerprint at the edge. The key never leaves the phone.
 4. When the signed certificate comes back as PEM, **Paste signed certificate**, or
    **Open signed certificate** from Files (`.pem` or `.crt`). The phone checks it
    was issued for that key and that name, and is in date, before keeping it.
@@ -177,8 +178,8 @@ server, on every connection. The app keeps no cookies for Zimmer, so no cookie
 can stand in for the certificate.
 
 The CA signs for a year. In the last 30 days the row turns orange and the button
-reads **Renew: generate a new request**: a new key under the same name, signed
-and installed the same way. The old certificate keeps working until the new one
+reads **Renew: generate a new request**: a new key under a new label (your
+person and device, this month), signed and installed the same way. The old certificate keeps working until the new one
 is in. **Remove certificates and keys** deletes everything, for good.
 
 **Import .p12 for testing…** takes a PKCS#12 bundle and its password instead, for
@@ -191,7 +192,8 @@ one, or has one the edge does not allow (not from its CA, revoked, or not on its
 list), rather than asking you to connect to Zimmer again. The edge's refusal is a
 403, and Cloudflare's block page or JSON (`cloudflare_error`) is told apart from
 Zimmer's own 403, which carries a `Bearer` challenge, Zimmer's JSON error, or
-Rails' "Blocked hosts" page. A `cf-ray` header proves nothing on its own:
+Rails' "Blocked hosts" page. An empty 403 is Zimmer not listing its MCP host (a
+server setting), and the button says that instead of blaming the certificate. A `cf-ray` header proves nothing on its own:
 Zimmer's answers come through Cloudflare too. A 401 on the MCP host is always
 Zimmer's, a token problem. "Zimmer no longer accepts this phone's
 connection" is only ever Zimmer itself refusing the token.

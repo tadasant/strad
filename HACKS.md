@@ -9332,18 +9332,21 @@ contract decides is in `ClientCertificateProfile`.
   tadasant-internal's edge config, outside this repo and outside the app. There
   is no enrolment endpoint, and no automation reaches into a phone's Secure
   Enclave. The certificate lasts a year, so it recurs: Settings warns 30 days
-  ahead, and a renewal is a new key under the same name.
+  ahead, and a renewal is a new key under a new label for the current month.
 - **It has met the edge only in tests.** The request is byte-for-byte what OpenSSL
   makes for the same key and name, and a request this code builds passes
   `openssl req -verify` and round-trips through an OpenSSL CA in the Linux CI job,
   P-256 and an RSA CA shaped like Cloudflare's managed one (CRLF PEM, the CA after
   the leaf). The Secure Enclave key, the Keychain identity, a real handshake, a
-  real WAF 403 and the `Host` rewrite have run on no device. A simulator has no
-  Secure Enclave, so the UI tests drive an in-memory store.
+  real WAF 403, the `Host` rewrite and the separate MCP URLSession (which keeps
+  HTTP/2 from coalescing `/mcp` onto the certificate-less connection to Zimmer's
+  address) have run on no device. A simulator has no Secure Enclave, so the UI
+  tests drive an in-memory store.
 - **The WAF's 403 is recognised by its shape.** Cloudflare's block page or its JSON
   (`cloudflare_error`) is the edge's; a 403 with Zimmer's `Bearer` challenge, its
   JSON error, or Rails' "Blocked hosts" page (a missing `Host` rewrite) is
-  Zimmer's; a 403 with none of these is the edge's. A 401 or a redirect on the MCP
+  Zimmer's; an empty 403 is Rails refusing a Host not on `ZIMMER_ALLOWED_HOSTS`,
+  reported as a server setting; any other 403 is the edge's. A 401 or a redirect on the MCP
   host is never the edge's. `cf-ray` decides nothing, since Zimmer's answers carry
   it too. A custom WAF response shaped like Zimmer's JSON error would be read as
   Zimmer's.

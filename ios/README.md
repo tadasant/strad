@@ -280,7 +280,12 @@ CA's contract, and every part of it the CA decides is in one place,
 - **The name** is exactly `CN=strad-ios-<person>-<device>-<yyyymm>` (the month in
   UTC) and no other subject attribute, or the CA's signer refuses the request.
   After `strad-ios-` it is 1 to 48 of `a-z`, `0-9` and `-`; a long device name is
-  cut first, then the person. A renewal keeps the installed certificate's name.
+  cut first, then the person. What follows `strad-ios-` is the edge's device
+  label (`^[a-z0-9][a-z0-9-]{0,47}$`), shown beside the request, because the
+  edge's enrolment is keyed by it and pins the certificate it issues. A renewal
+  keeps the installed name's person and device under this month
+  (`ClientCertificateProfile.renewalCommonName`): a new label, as the edge
+  requires.
 - **The key** is P-256, made by the Secure Enclave, with `privateKeyUsage` access
   control at `AfterFirstUnlockThisDeviceOnly`: no prompt per request, never in a
   backup, never on another phone. Every request makes a NEW key (a renewal too),
@@ -314,10 +319,13 @@ CA's contract, and every part of it the CA decides is in one place,
   not even read then. Never Zimmer's native-app hosts, never strad, never the
   address typed into Settings. That list is the one place this directory writes a
   hostname, on purpose: where a certificate goes must not follow a setting.
-  `ZimmerModel`'s transport is Zimmer's own URLSession and carries every request
-  the app makes to Zimmer: `quick_router`, discovery, `/oauth/token`,
-  `/oauth/revoke`. `ASWebAuthenticationSession` is the system browser and cannot
-  present it.
+  `ZimmerModel` keeps TWO URLSessions for Zimmer. The MCP call has one of its own,
+  which presents the certificate; discovery, `/oauth/token` and `/oauth/revoke`
+  go on the other, which presents none. Zimmer's address and its MCP host are
+  both `*.tadasant.com` on Cloudflare, so one session could coalesce `/mcp` onto
+  the HTTP/2 connection opened to Zimmer's address without a certificate, and
+  every call would be the WAF's 403; sessions never share connections.
+  `ASWebAuthenticationSession` is the system browser and cannot present it.
 - **No cookies.** Every `URLSessionTransport` has no cookie jar at all
   (`httpCookieStorage = nil`, `httpShouldSetCookies = false`, accept policy
   `.never`): Access mints a `CF_Authorization` cookie on a request it admits, and a
@@ -331,7 +339,10 @@ CA's contract, and every part of it the CA decides is in one place,
     "Sorry, you have been blocked", "Cloudflare Ray ID") or JSON
     (`"cloudflare_error": true`) is the edge's; a 403 with Zimmer's `Bearer`
     challenge, Zimmer's JSON error, or Rails' "Blocked hosts" page (a missing
-    `Host` rewrite) is Zimmer's; a 403 with none of these is the edge's. A 401 or
+    `Host` rewrite) is Zimmer's. An EMPTY 403 is Rails refusing a Host not on
+    `ZIMMER_ALLOWED_HOSTS`, a server setting
+    (`ClientCertificateEnrollment.isUnlistedHostRefusal`), and the sheet says so
+    rather than blaming the certificate. Any other 403 is the edge's. A 401 or
     a redirect is never this edge's: it has no login redirect and sends no 401,
     so a 401 is a token problem and refreshes once. `cf-ray` alone decides
     nothing: Zimmer's answers come through Cloudflare too. The sheet says whether the phone has no certificate, is waiting on

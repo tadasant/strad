@@ -87,11 +87,40 @@ public enum ClientCertificateProfile {
     }
 
     /// Whether the CA's signer would take this common name.
+    /// The suffix is the edge's device LABEL, `^[a-z0-9][a-z0-9-]{0,47}$`: it starts with a
+    /// letter or a digit.
     public static func isValidCommonName(_ name: String) -> Bool {
         guard name.hasPrefix(commonNamePrefix) else { return false }
         let suffix = name.dropFirst(commonNamePrefix.count)
+        guard let first = suffix.unicodeScalars.first, first != "-" else { return false }
         return (1...maxSuffixLength).contains(suffix.count)
             && suffix.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+    }
+
+    /// The edge's device label: the common name without `strad-ios-`. The request is shown
+    /// with it, because the edge's enrolment PR is keyed by it.
+    public static func label(of commonName: String) -> String {
+        commonName.hasPrefix(commonNamePrefix) ? String(commonName.dropFirst(commonNamePrefix.count)) : commonName
+    }
+
+    /// A renewal's name: the installed name's person and device under THIS month. The edge
+    /// pins by label, and the label's month is the month the certificate is requested, so a
+    /// renewal is a new label. Nil when the installed name is not one the edge takes.
+    public static func renewalCommonName(of installed: String, date: Date) -> String? {
+        guard isValidCommonName(installed) else { return nil }
+        var base = label(of: installed)
+        if let dash = base.lastIndex(of: "-"),
+           base[base.index(after: dash)...].count == 6,
+           base[base.index(after: dash)...].allSatisfy(\.isNumber) {
+            base = String(base[..<dash])
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let parts = calendar.dateComponents([.year, .month], from: date)
+        let month = String(format: "%04d%02d", parts.year ?? 0, parts.month ?? 0)
+        base = trimHyphens(String(base.prefix(maxSuffixLength - month.count - 1)))
+        guard !base.isEmpty else { return nil }
+        return commonNamePrefix + base + "-" + month
     }
 
     /// Lower-cased, every run of anything but `a-z0-9` folded to one `-`, no hyphen at
@@ -259,7 +288,8 @@ public protocol ClientCertificateStore: Sendable {
     /// A PEM request for a NEW Secure Enclave key, under `commonName`. A pending request for
     /// the same name is returned again on the same key, so sharing it twice is harmless; a
     /// different name replaces it. An installed certificate keeps serving meanwhile, which is
-    /// how a renewal works: a new key, the same name.
+    /// how a renewal works: a new key, and a new name for this month
+    /// (`ClientCertificateProfile.renewalCommonName`).
     func certificateRequest(commonName: String) throws -> String
     /// Pair the CA's certificate (PEM, or DER) with the pending request's key, and retire
     /// whatever was installed before.
@@ -321,13 +351,29 @@ public enum ClientCertificateEnrollment {
                 if isCloudflareBlock(response) { return true }
                 if (challenge ?? "").lowercased().contains("bearer") { return false }
                 if isZimmerJSONError(response) || isRailsBlockedHost(response) { return false }
-                return true
+                // An empty 403 is Rails refusing a Host it does not list (`ZIMMER_ALLOWED_HOSTS`):
+                // a server setting, not this phone's certificate.
+                return !isUnlistedHostRefusal(response)
             default:
                 // The WAF refuses with a 403 and nothing else: this edge has no login redirect
                 // and sends no 401, so a 401 or a redirect here is Zimmer's (or its proxy's).
                 return false
             }
         }
+    }
+
+    /// Zimmer's own refusal of the MCP host: Rails answers a Host it does not list with an
+    /// empty 403 in production (and the "Blocked hosts" page in development). A server
+    /// setting, never the phone's certificate.
+    public static func isUnlistedHostRefusal(_ response: HTTPResponse) -> Bool {
+        guard response.statusCode == 403 else { return false }
+        let body = String(decoding: response.body, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return body.isEmpty || isRailsBlockedHost(response)
+    }
+
+    /// What to tell the person when Zimmer refused its own MCP host.
+    public static func explainUnlistedHost(_ host: String) -> String {
+        "Zimmer turned the call away at \(host) (403) because that host is not on its list of allowed hosts. That is a server setting, not this phone's certificate or its connection."
     }
 
     /// Rails' `ActionDispatch::HostAuthorization` page ("Blocked hosts: …"): Zimmer refusing a

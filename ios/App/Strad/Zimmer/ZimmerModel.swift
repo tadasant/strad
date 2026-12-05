@@ -29,14 +29,19 @@ final class ZimmerModel: ObservableObject {
 
     let isFixture: Bool
     private let defaults: UserDefaults
+    /// Zimmer's OAuth calls (discovery, `/oauth/token`, `/oauth/revoke`) on Zimmer's address,
+    /// which asks for no certificate, so this session presents none.
     private let transport: HTTPTransport
+    /// The MCP call alone, on its own URLSession. Zimmer's address and its zone-mTLS host are
+    /// both under `*.tadasant.com` and both Cloudflare, so one session could coalesce `/mcp`
+    /// onto the HTTP/2 connection opened to Zimmer's address without a certificate, and every
+    /// call would be the WAF's 403. Sessions never share connections. This one presents the
+    /// certificate to `ClientCertificateProfile.hosts` only, and keeps no cookies.
+    private let mcpTransport: HTTPTransport
     private let auth: AuthSession
     private let fixture = FixtureZimmer()
     /// Zimmer's `/mcp` is reached on its zone-mTLS host (`ZimmerRoute`), whose edge admits this
-    /// phone by the client certificate whose key is in its Secure Enclave. Every request to
-    /// Zimmer (the MCP call there, and the OAuth discovery, token and revoke calls on Zimmer's
-    /// own address) goes through `transport`, Zimmer's own URLSession with no cookie jar,
-    /// which presents it to `ClientCertificateProfile.hosts` only.
+    /// phone by the client certificate whose key is in its Secure Enclave.
     let certificates: ClientCertificateStore
 
     private enum Keys {
@@ -51,7 +56,8 @@ final class ZimmerModel: ObservableObject {
             ? FixtureClientCertificateStore(start: AppConfiguration.fixtureClientCertificate)
             : KeychainClientCertificateStore()
         self.certificates = certificates
-        self.transport = URLSessionTransport(clientCertificate: ClientCertificatePresenter {
+        self.transport = URLSessionTransport()
+        self.mcpTransport = URLSessionTransport(clientCertificate: ClientCertificatePresenter {
             certificates.credential()
         })
         self.auth = AuthSession(
@@ -122,6 +128,7 @@ final class ZimmerModel: ObservableObject {
         guard let baseURL else { throw StradError.signIn("Set Zimmer's address first.") }
         let caller: MCPCaller
         var edge = ZimmerEdge.none
+        var mcpHost: String?
         if isFixture {
             caller = fixture
         } else {
@@ -141,7 +148,8 @@ final class ZimmerModel: ObservableObject {
             // Zimmer's, it would spend a refresh and ask the person to connect again, which
             // cannot get past the edge. Any other Zimmer has no edge in front, and every 401
             // is its own.
-            caller = MCPHTTPClient(url: route.endpoint, transport: transport, edge: route.edge) { forceRefresh in
+            mcpHost = route.endpoint.host
+            caller = MCPHTTPClient(url: route.endpoint, transport: mcpTransport, edge: route.edge) { forceRefresh in
                 forceRefresh ? try await auth.refresh().accessToken : try await auth.accessToken()
             }
         }
@@ -151,6 +159,9 @@ final class ZimmerModel: ObservableObject {
         } catch StradError.unauthorized {
             await refreshConnected()
             throw StradError.signIn("Zimmer no longer accepts this phone's connection. Connect again.")
+        } catch let StradError.http(status, message) where edge == .zoneMTLS && status == 403 && message == nil {
+            // The edge passed the certificate; Zimmer refused the host it was reached on.
+            throw StradError.signIn(ClientCertificateEnrollment.explainUnlistedHost(mcpHost ?? "its MCP host"))
         } catch let StradError.edgeRefused(status) {
             refreshCertificateState()
             throw StradError.signIn(ClientCertificateEnrollment.explainRefusal(status: status, edge: edge, state: certificateState))

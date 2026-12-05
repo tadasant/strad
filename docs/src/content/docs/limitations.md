@@ -5570,8 +5570,9 @@ Secure Enclave.
   keeps the token for Zimmer's own `/mcp` valid on the MCP host) have run on no
   device, and whether the handshake works over HTTP/3 is not yet known.
 - **The WAF's refusal is recognised by its shape.** A 403 with Cloudflare's block
-  page or JSON, or a 403 with none of Zimmer's `Bearer` challenge, its JSON error
-  or Rails' "Blocked hosts" page, is read as the edge's. A WAF rule given a
+  page or JSON, or a 403 with a body and none of Zimmer's `Bearer` challenge, its
+  JSON error or Rails' "Blocked hosts" page, is read as the edge's. An empty 403
+  is read as Zimmer not listing its MCP host. A WAF rule given a
   custom response that looks like Zimmer's JSON would read as Zimmer's.
 - **The sign-in sheet does not present it.** The system browser cannot use the
   app's Keychain identity. It does not need to: sign-in stays on Zimmer's
