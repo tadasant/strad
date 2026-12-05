@@ -32,11 +32,11 @@ final class ZimmerModel: ObservableObject {
     private let transport: HTTPTransport
     private let auth: AuthSession
     private let fixture = FixtureZimmer()
-    /// Zimmer's `/mcp` stays behind Cloudflare Access, which admits this phone by the client
-    /// certificate whose key is in its Secure Enclave. Every request to Zimmer (the MCP call,
-    /// and the OAuth discovery, token and revoke calls, which Access lets through anyway)
-    /// goes through `transport`, Zimmer's own URLSession with no cookie jar, which presents
-    /// it to `ClientCertificateProfile.hosts` only.
+    /// Zimmer's `/mcp` is reached on its zone-mTLS host (`ZimmerRoute`), whose edge admits this
+    /// phone by the client certificate whose key is in its Secure Enclave. Every request to
+    /// Zimmer (the MCP call there, and the OAuth discovery, token and revoke calls on Zimmer's
+    /// own address) goes through `transport`, Zimmer's own URLSession with no cookie jar,
+    /// which presents it to `ClientCertificateProfile.hosts` only.
     let certificates: ClientCertificateStore
 
     private enum Keys {
@@ -121,6 +121,7 @@ final class ZimmerModel: ObservableObject {
     func send(_ call: QuickRouterCall) async throws -> QuickRouterOutcome {
         guard let baseURL else { throw StradError.signIn("Set Zimmer's address first.") }
         let caller: MCPCaller
+        var edge = ZimmerEdge.none
         if isFixture {
             caller = fixture
         } else {
@@ -131,16 +132,16 @@ final class ZimmerModel: ObservableObject {
                 throw StradError.signIn("Connect this phone to \(baseURL.host ?? "Zimmer") first.")
             }
             let auth = self.auth
-            let endpoint = ZimmerConnection.endpoint(origin: baseURL)
-            // On a host Access fronts, an Access refusal gets its own answer whether or not
-            // a certificate is installed: Zimmer's own 401 always carries its
-            // `resource_metadata` challenge, and Access's never does. Counted as Zimmer's, it
-            // would spend a refresh and ask the person to connect again, which cannot get
-            // past the edge. Any other Zimmer has no Access in front, and every 401 is its own.
-            caller = MCPHTTPClient(
-                url: endpoint, transport: transport,
-                distinguishEdgeRefusals: ClientCertificateEnrollment.isFrontedByEdge(endpoint)
-            ) { forceRefresh in
+            // Only the MCP call moves to the zone-mTLS host; the grant, discovery and the
+            // session links stay on `baseURL`.
+            let route = ZimmerConnection.route(origin: baseURL, mcpOverride: AppConfiguration.zimmerMCPBaseURL)
+            edge = route.edge
+            // Behind an edge, its refusal gets its own answer whether or not a certificate is
+            // installed: the zone-mTLS WAF's 403, or Access's 401, is not Zimmer's. Counted as
+            // Zimmer's, it would spend a refresh and ask the person to connect again, which
+            // cannot get past the edge. Any other Zimmer has no edge in front, and every 401
+            // is its own.
+            caller = MCPHTTPClient(url: route.endpoint, transport: transport, edge: route.edge) { forceRefresh in
                 forceRefresh ? try await auth.refresh().accessToken : try await auth.accessToken()
             }
         }
@@ -152,7 +153,7 @@ final class ZimmerModel: ObservableObject {
             throw StradError.signIn("Zimmer no longer accepts this phone's connection. Connect again.")
         } catch let StradError.edgeRefused(status) {
             refreshCertificateState()
-            throw StradError.signIn(ClientCertificateEnrollment.explainRefusal(status: status, state: certificateState))
+            throw StradError.signIn(ClientCertificateEnrollment.explainRefusal(status: status, edge: edge, state: certificateState))
         }
     }
 

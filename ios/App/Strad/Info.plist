@@ -20,7 +20,10 @@
     hostname. Empty or unrecognised reads as production.
   * `ZimmerDefaultBaseURL`, `ZimmerOAuthClientID` — the Zimmer button's server (empty;
     Settings takes the address) and the client Zimmer builds in for this app
-    (`strad-ios`). `NSSpeechRecognitionUsageDescription` and `NSMicrophoneUsageDescription` are
+    (`strad-ios`).
+  * `ZimmerMCPBaseURL` — where the button's `/mcp` goes (empty: the zone-mTLS host the
+    certificate profile names for Zimmer's address; OAuth stays on Zimmer's address).
+    `NSSpeechRecognitionUsageDescription` and `NSMicrophoneUsageDescription` are
     the button's dictation, which runs on the device only (`SpeechDictation`).
   * `CFBundleURLTypes` — the `strad:` scheme, for the app's own links
     (`strad://app/<slug>`, `strad://console/…`, `strad://tile/<id>`). The sign-in callback,
@@ -70,6 +73,8 @@
 	<string>$(STRAD_DEFAULT_APPS)</string>
 	<key>ZimmerDefaultBaseURL</key>
 	<string>$(ZIMMER_DEFAULT_BASE_URL)</string>
+	<key>ZimmerMCPBaseURL</key>
+	<string>$(ZIMMER_MCP_BASE_URL)</string>
 	<key>ZimmerOAuthClientID</key>
 	<string>$(ZIMMER_OAUTH_CLIENT_ID)</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

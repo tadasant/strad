@@ -20,8 +20,8 @@ public enum StradError: Error, Equatable, Sendable, CustomStringConvertible {
     case noApp(slug: String)
     /// No strad address is configured.
     case noServer
-    /// An edge in front of the server (Cloudflare Access, in front of Zimmer) turned the
-    /// request away before the server saw it: not a sign-in problem.
+    /// An edge in front of the server (Cloudflare, in front of Zimmer's `/mcp`: Access, or the
+    /// zone-mTLS WAF) turned the request away before the server saw it: not a sign-in problem.
     case edgeRefused(status: Int)
 
     public var description: String {

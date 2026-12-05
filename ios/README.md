@@ -241,6 +241,18 @@ with what the person said and what is on the screen. Logic in
   which strad's sign-in refuses by path and vice versa. The grant is
   quick-router-only. Refresh tokens rotate on every use and the new one is kept.
   `/mcp?tool_groups=sessions`.
+- **Where each call goes.** `ZimmerConnection.route` splits Zimmer's address from
+  its MCP host (`ZimmerRoute`). Discovery, the sheet, `/oauth/token`,
+  `/oauth/revoke`, the stored grant and session links stay on the address; only
+  the MCP POST goes to the zone-mTLS host `ClientCertificateProfile.zoneMTLSHosts`
+  names for it (`zimmer.tadasant.com` → `zimmer-mcp.tadasant.com`,
+  `staging.zimmer.tadasant.com` → `zimmer-staging-mcp.tadasant.com`). The edge
+  rewrites `Host` to the address, so the token's resource stays `<address>/mcp`
+  and nothing about the token changes. Any other address keeps `/mcp` on itself.
+  `ZIMMER_MCP_BASE_URL` (→ `ZimmerMCPBaseURL`, empty in every configuration)
+  overrides the MCP host for Zimmer's own addresses only, so a build setting never
+  sends another Zimmer's token elsewhere; set to Zimmer's own address, it keeps
+  `/mcp` there.
 - **Dictation.** `SpeechDictation`: `SFSpeechRecognizer` with
   `requiresOnDeviceRecognition`, off where no on-device model exists. Its audio
   tap and result handler are built in nonisolated functions, because Swift 6
@@ -253,9 +265,12 @@ with what the person said and what is on the screen. Logic in
 
 ### The client certificate
 
-Zimmer's `/mcp` stays behind Cloudflare Access, which admits a request that
-presents a client certificate its CA signed, so a stolen Zimmer token is useless
-without the phone. Logic in `Sources/StradKit/ClientCertificate/` (tested on
+Zimmer's `/mcp` is reached on its own host, where Cloudflare's zone-level mTLS
+asks every handshake for a client certificate and a WAF rule refuses (403) any
+request without a verified, unrevoked, fingerprint-pinned one from Cloudflare's
+managed CA, so a stolen Zimmer token is useless without the phone. The managed CA
+signs the phone's CSR through Cloudflare's API and returns a PEM leaf, which is
+installed exactly as any CA's would be. Logic in `Sources/StradKit/ClientCertificate/` (tested on
 Linux), the Keychain in `Sources/StradPlatform/KeychainClientCertificateStore.swift`,
 the screen in `App/Strad/Zimmer/ZimmerClientCertificateSection.swift`. It is the
 CA's contract, and every part of it the CA decides is in one place,
@@ -291,7 +306,9 @@ CA's contract, and every part of it the CA decides is in one place,
   `ClientCertificatePresenter`: `.useCredential` with
   `URLCredential(identity:certificates: nil, persistence: .forSession)` when the
   challenge is https on port 443 from one of `ClientCertificateProfile.hosts`
-  (Zimmer's production and staging hosts and their Access edge hosts), and
+  (Zimmer's two zone-mTLS MCP hosts, and its production and staging hosts and
+  their Access edge hosts from the Access-mTLS design, switched off at the edge),
+  and
   `.performDefaultHandling` (no certificate) for anything else; the identity is
   not even read then. Never Zimmer's native-app hosts, never strad, never the
   address typed into Settings. That list is the one place this directory writes a
@@ -303,24 +320,38 @@ CA's contract, and every part of it the CA decides is in one place,
 - **No cookies.** Every `URLSessionTransport` has no cookie jar at all
   (`httpCookieStorage = nil`, `httpShouldSetCookies = false`, accept policy
   `.never`): Access mints a `CF_Authorization` cookie on a request it admits, and a
-  kept one would let later requests through without the certificate.
-- **Refusals.** Zimmer's own 401 carries `WWW-Authenticate: Bearer …
+  kept one would let later requests through without the certificate. The
+  zone-mTLS host mints none, and the rule costs nothing there.
+- **Refusals.** `ZimmerRoute.edge` (`ClientCertificateEnrollment.edge(for:)`)
+  says which edge fronts the MCP host, and `MCPHTTPClient(edge:)` turns that
+  edge's refusal into `StradError.edgeRefused` instead of a token refresh
+  (`ClientCertificateEnrollment.isEdgeRefusal(_:edge:)`):
+  - `.zoneMTLS`: the WAF answers 403. Cloudflare's block page (`cf-error-details`,
+    "Sorry, you have been blocked", "Cloudflare Ray ID") or JSON
+    (`"cloudflare_error": true`) is the edge's; a 403 with Zimmer's `Bearer`
+    challenge or Zimmer's JSON error is Zimmer's; a 403 with neither is the
+    edge's. `cf-ray` alone decides nothing: Zimmer's answers come through
+    Cloudflare too. A 401 is Zimmer's only with its `Bearer … resource_metadata=`
+    challenge. The sheet says whether the phone has no certificate, is waiting on
+    one (not enrolled), has an expired one, or has one the edge does not allow.
+  - `.access`: Zimmer's own 401 carries `WWW-Authenticate: Bearer …
 resource_metadata=`; Access's 401 does not, and Access also answers 403 or a
-  redirect; Zimmer's own 403 carries a `Bearer` challenge, and Access's does not.
-  On a host Access fronts (`ClientCertificateEnrollment.isFrontedByEdge`, the
-  certificate's own scope), `ZimmerModel` sets `MCPHTTPClient`'s
-  `distinguishEdgeRefusals`, which turns those into `StradError.edgeRefused`
-  instead of a token refresh, and the sheet says whether the certificate is
-  missing, expired or not trusted. It does so with or without a certificate
-  installed: counted as Zimmer's, an Access 401 would spend a refresh and ask the
-  person to connect again, which cannot get past the edge. A Zimmer on any other
-  host has no Access in front, and every 401 there refreshes once.
+    redirect; Zimmer's own 403 carries a `Bearer` challenge, and Access's does
+    not. The sheet says whether the certificate is missing, expired or not
+    trusted.
+  - `.none`: any other Zimmer has no edge in front, and every 401 there
+    refreshes once.
+
+  Either edge's refusal is read as such with or without a certificate installed:
+  counted as Zimmer's, it would spend a refresh and ask the person to connect
+  again, which cannot get past the edge.
+
 - **Expiry.** The CA signs for 365 days. Settings warns in the last 30
   (`ClientCertificateProfile.renewalWarning`) and offers the renewal.
 - **PKCS#12** (`SecPKCS12Import`) is the testing path, stored under its own label
   and replacing a Secure Enclave certificate, and the reverse.
-- **HTTP/3.** Zimmer's host advertises HTTP/3, and a client certificate over
-  HTTP/3 through Access is unconfirmed. URLSession has no public switch that turns
+- **HTTP/3.** The zone advertises HTTP/3, and a client certificate over HTTP/3
+  through the edge is unconfirmed. URLSession has no public switch that turns
   HTTP/3 off for a session, so nothing here forces HTTP/1.1 or HTTP/2; it is
   checked when the server side is turned on.
 - **The fixture** has no Secure Enclave (a simulator has none): its key is a fixed
@@ -417,8 +448,11 @@ browser signed in to Tadas's Apple ID, which an agent does not sign in to.
 ## What is not verified
 
 - **The client certificate on a device.** The Secure Enclave key, the Keychain
-  identity, the PKCS#12 import and a real Cloudflare Access handshake. CI proves
-  the request and the certificate parsing against OpenSSL, and the host scoping.
+  identity, the PKCS#12 import, a real handshake with the zone-mTLS edge, its WAF
+  403, and its `Host` rewrite keeping Zimmer's token valid on the MCP host. CI
+  proves the request and the certificate parsing against OpenSSL (including an
+  RSA CA shaped like Cloudflare's managed one), the host split and scoping, and
+  the refusal reading against recorded-shape responses.
 
 - **The Zimmer button against a real Zimmer.** The OAuth connection, the consent
   page and a real `quick_router`; and on-device dictation, which a simulator does

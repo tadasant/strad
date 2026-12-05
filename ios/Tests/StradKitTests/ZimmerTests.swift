@@ -172,6 +172,98 @@ final class ZimmerSignInTests: XCTestCase {
     }
 }
 
+/// Zimmer's address keeps OAuth; only `/mcp` moves to the zone-mTLS host.
+final class ZimmerRouteTests: XCTestCase {
+    let production = URL(string: "https://zimmer.tadasant.com")!
+    let staging = URL(string: "https://staging.zimmer.tadasant.com")!
+
+    func test_zimmers_own_hosts_send_mcp_to_their_zone_mtls_host() {
+        let prod = ZimmerConnection.route(origin: production)
+        XCTAssertEqual(prod.origin, production)
+        XCTAssertEqual(prod.endpoint.absoluteString, "https://zimmer-mcp.tadasant.com/mcp?tool_groups=sessions")
+        XCTAssertEqual(prod.edge, .zoneMTLS)
+        let stage = ZimmerConnection.route(origin: staging)
+        XCTAssertEqual(stage.endpoint.absoluteString, "https://zimmer-staging-mcp.tadasant.com/mcp?tool_groups=sessions")
+        XCTAssertEqual(stage.edge, .zoneMTLS)
+    }
+
+    func test_any_other_zimmer_keeps_mcp_on_its_own_address_and_ignores_the_override() {
+        let other = ZimmerConnection.route(origin: zimmer, mcpOverride: URL(string: "https://zimmer-mcp.tadasant.com")!)
+        XCTAssertEqual(other.mcpOrigin, zimmer, "a build setting never sends another Zimmer's token elsewhere")
+        XCTAssertEqual(other.endpoint.absoluteString, "https://zimmer.example.ts.net/mcp?tool_groups=sessions")
+        XCTAssertEqual(other.edge, ZimmerEdge.none)
+        XCTAssertEqual(ZimmerConnection.route(origin: URL(string: "https://zimmer.tadasant.com:8443")!).edge, ZimmerEdge.none)
+        XCTAssertEqual(ZimmerConnection.route(origin: URL(string: "https://zimmer-mcp.tadasant.com")!).mcpOrigin.host, "zimmer-mcp.tadasant.com",
+                       "the mcp host is not itself an origin with a split")
+    }
+
+    func test_the_override_moves_mcp_for_zimmers_own_hosts_only() {
+        let back = ZimmerConnection.route(origin: production, mcpOverride: production)
+        XCTAssertEqual(back.endpoint.absoluteString, "https://zimmer.tadasant.com/mcp?tool_groups=sessions")
+        XCTAssertEqual(back.edge, .access, "pointed back at Zimmer's address, Access's refusals read as before")
+        let elsewhere = ZimmerConnection.route(origin: production, mcpOverride: URL(string: "https://zimmer-mcp-canary.example")!)
+        XCTAssertEqual(elsewhere.endpoint.host, "zimmer-mcp-canary.example")
+        XCTAssertEqual(elsewhere.edge, ZimmerEdge.none, "a host off the certificate's list gets no certificate and no edge reading")
+    }
+
+    /// The whole split, end to end: discovery, the sheet, the token exchange and the grant all
+    /// on Zimmer's address; the MCP call, with the token issued for `<address>/mcp`, on the
+    /// zone-mTLS host.
+    func test_sign_in_stays_on_zimmers_address_and_only_the_mcp_call_moves() async throws {
+        let transport = ScriptedTransport { request in
+            switch (request.url.host, request.url.path) {
+            case ("zimmer.tadasant.com", "/.well-known/oauth-protected-resource/mcp"):
+                return json(200, #"{"resource":"https://zimmer.tadasant.com/mcp","authorization_servers":["https://zimmer.tadasant.com"]}"#)
+            case ("zimmer.tadasant.com", "/.well-known/oauth-authorization-server"):
+                return json(200, """
+                {"issuer":"https://zimmer.tadasant.com",
+                 "authorization_endpoint":"https://zimmer.tadasant.com/oauth/authorize",
+                 "token_endpoint":"https://zimmer.tadasant.com/oauth/token",
+                 "revocation_endpoint":"https://zimmer.tadasant.com/oauth/revoke",
+                 "code_challenge_methods_supported":["S256"]}
+                """)
+            case ("zimmer.tadasant.com", "/oauth/token"):
+                return json(200, #"{"access_token":"zmr_oat_phone","refresh_token":"R","expires_in":3600}"#)
+            case ("zimmer-mcp.tadasant.com", "/mcp"):
+                let id = JSONValue.parse(request.body ?? Data())?["id"]?.intValue ?? 0
+                return json(200, #"{"jsonrpc":"2.0","id":\#(id),"result":{"content":[]}}"#)
+            default:
+                return json(404, "{}")
+            }
+        }
+        let session = AuthSession(store: InMemoryTokenStore(), transport: transport, client: .zimmer(), locate: OAuthDiscovery.discover)
+        try await session.signIn(origin: production) { url in
+            XCTAssertEqual(url.host, "zimmer.tadasant.com")
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            XCTAssertEqual(items.first { $0.name == "resource" }?.value, "https://zimmer.tadasant.com/mcp", "the token is for Zimmer's own /mcp")
+            let state = items.first { $0.name == "state" }!.value!
+            return URL(string: "\(ZimmerConnection.redirectURI)?code=K&state=\(state)&iss=https://zimmer.tadasant.com")!
+        }
+        let signedIn = await session.isSignedIn(to: production)
+        XCTAssertTrue(signedIn, "the grant is held for Zimmer's address, not the mcp host")
+
+        let route = ZimmerConnection.route(origin: production)
+        let client = MCPHTTPClient(url: route.endpoint, transport: transport, edge: route.edge) { force in
+            force ? try await session.refresh().accessToken : try await session.accessToken()
+        }
+        _ = try await client.callTool(name: QuickRouterCall.toolName, arguments: [:])
+
+        let hosts = transport.requests.map { "\($0.method) \($0.url.host ?? "")\($0.url.path)" }
+        XCTAssertEqual(Array(hosts.prefix(3)), [
+            "GET zimmer.tadasant.com/.well-known/oauth-protected-resource/mcp",
+            "GET zimmer.tadasant.com/.well-known/oauth-authorization-server",
+            "POST zimmer.tadasant.com/oauth/token",
+        ])
+        let mcpCalls = transport.requests.dropFirst(3)
+        XCTAssertFalse(mcpCalls.isEmpty)
+        for call in mcpCalls {
+            XCTAssertEqual(call.url.host, "zimmer-mcp.tadasant.com")
+            XCTAssertEqual(call.url.path, "/mcp")
+            XCTAssertEqual(call.headers["Authorization"], "Bearer zmr_oat_phone")
+        }
+    }
+}
+
 final class SecretRedactorTests: XCTestCase {
     func test_credential_shapes_are_removed() {
         let cases = [

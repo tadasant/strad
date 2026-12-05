@@ -6,13 +6,15 @@ import FoundationNetworking
 
 /// The phone's client certificate for Zimmer: the one place its shape is decided.
 ///
-/// Zimmer's `/mcp` stays behind Cloudflare Access, and Access admits a request that presents
-/// a client certificate its CA signed. So a stolen Zimmer token is useless without this
-/// phone: the private key is made in the Secure Enclave and cannot leave it.
+/// Zimmer's `/mcp` is reached on its own hostname, `zimmer-mcp.tadasant.com`, where
+/// Cloudflare's edge asks every handshake for a client certificate from Cloudflare's managed
+/// CA and a WAF rule refuses any request without a verified, unrevoked, pinned one. So a
+/// stolen Zimmer token is useless without this phone: the private key is made in the Secure
+/// Enclave and cannot leave it.
 ///
-/// Everything the CA's contract decides is here: the key (P-256, the only curve the Secure
-/// Enclave has), the subject's common name, the hosts it is presented to, when to warn
-/// before it expires, and the Keychain names.
+/// Everything the edge's contract decides is here: the key (P-256, the only curve the Secure
+/// Enclave has), the subject's common name, the hosts it is presented to, which Zimmer's
+/// `/mcp` moves to which host, when to warn before it expires, and the Keychain names.
 public enum ClientCertificateProfile {
     /// The subject is exactly `CN=strad-ios-<person>-<device>-<yyyymm>` and nothing else: the
     /// CA's signer refuses a request with any other subject attribute.
@@ -20,19 +22,36 @@ public enum ClientCertificateProfile {
     /// What follows the prefix: 1 to 48 of `a-z`, `0-9` and `-`.
     public static let maxSuffixLength = 48
 
-    /// The hosts the certificate is presented to, and the only ones: Zimmer's production and
-    /// staging hosts, each with the edge host Access serves it on. Never Zimmer's native-app
-    /// hosts, never strad, never a page an app or a link opens, and never whatever address
-    /// was typed into Settings, so no other server ever learns which phone this is.
-    ///
-    /// This is the one place a hostname is written in `ios/` source, on purpose: where a
-    /// certificate goes must not follow a setting.
-    public static let hosts: Set<String> = [
+    /// Zimmer's `/mcp` hosts behind zone-level mTLS, keyed by the Zimmer they serve. Only
+    /// `/mcp` is routed there, and the edge rewrites `Host` to the key, so Zimmer sees the
+    /// request as its own `/mcp` and the token it issued for `<key>/mcp` is the one to send.
+    /// Discovery, the sign-in sheet, `/oauth/token`, `/oauth/revoke` and session pages stay on
+    /// the key (`ZimmerRoute`). There is no Cloudflare Access app on these hosts: a refusal is
+    /// the WAF's 403.
+    public static let zoneMTLSHosts: [String: String] = [
+        "zimmer.tadasant.com": "zimmer-mcp.tadasant.com",
+        "staging.zimmer.tadasant.com": "zimmer-staging-mcp.tadasant.com",
+    ]
+
+    /// Zimmer's own production and staging hosts, each with the edge host Access serves it on:
+    /// the Access-mTLS design (switched off at the edge), whose refusal is Access's 401. Kept
+    /// so a build pointed back at it (`ZIMMER_MCP_BASE_URL` set to Zimmer's own address) still
+    /// presents the certificate and reads Access's refusals as before.
+    public static let accessHosts: Set<String> = [
         "zimmer.tadasant.com",
         "zimmer-edge.tadasant.com",
         "staging.zimmer.tadasant.com",
         "zimmer-staging-edge.tadasant.com",
     ]
+
+    /// The hosts the certificate is presented to, and the only ones: Zimmer's zone-mTLS `/mcp`
+    /// hosts and the Access hosts above. Never Zimmer's native-app hosts, never strad, never a
+    /// page an app or a link opens, and never whatever address was typed into Settings or
+    /// passed as a build setting, so no other server ever learns which phone this is.
+    ///
+    /// This is the one place a hostname is written in `ios/` source, on purpose: where a
+    /// certificate goes must not follow a setting.
+    public static let hosts: Set<String> = accessHosts.union(zoneMTLSHosts.values)
 
     /// The CA signs for 365 days; Settings warns this long before the end.
     public static let renewalWarning: TimeInterval = 30 * 24 * 60 * 60
@@ -266,12 +285,69 @@ public enum ClientCertificateEnrollment {
         guard now <= certificate.notAfter else { throw ClientCertificateError.expired(certificate.notAfter) }
     }
 
-    /// Whether `url` is on a host Access fronts (the certificate's own scope), so that a
-    /// refusal from it may be Access's. A Zimmer typed into Settings that is not on one has
-    /// no Access in front of it, and its redirects and 403s are its own.
+    /// Whether `url` is on a host the certificate's edge fronts (the certificate's own scope),
+    /// so that a refusal from it may be the edge's. A Zimmer typed into Settings that is not
+    /// on one has no edge in front of it, and its redirects and 403s are its own.
     public static func isFrontedByEdge(_ url: URL, scope: ClientCertificateScope = ClientCertificateScope()) -> Bool {
-        guard let host = url.host else { return false }
-        return scope.admits(scheme: url.scheme, host: host, port: url.port ?? 443)
+        edge(for: url, scope: scope) != .none
+    }
+
+    /// Which edge fronts `url`: zone mTLS (`ClientCertificateProfile.zoneMTLSHosts`' values),
+    /// Access (the rest of the certificate's scope), or none.
+    public static func edge(for url: URL, scope: ClientCertificateScope = ClientCertificateScope()) -> ZimmerEdge {
+        guard let host = url.host, scope.admits(scheme: url.scheme, host: host, port: url.port ?? 443) else { return .none }
+        let mtls = Set(ClientCertificateProfile.zoneMTLSHosts.values)
+        return mtls.contains(host.lowercased()) ? .zoneMTLS : .access
+    }
+
+    /// Whether `response` is the edge in front of the server turning the request away, rather
+    /// than the server. Off an edge, never. Behind Access, `isEdgeRefusal(status:wwwAuthenticate:)`.
+    /// Behind zone mTLS, the WAF refuses with a 403, and Zimmer's own answers are told apart
+    /// by what Zimmer always sends: a 401 with its `Bearer … resource_metadata=` challenge,
+    /// a 403 with a `Bearer` challenge or Zimmer's own JSON error body. `cf-ray` is on every
+    /// answer through Cloudflare, Zimmer's too, so it decides nothing alone; Cloudflare's own
+    /// block body (its HTML page, or its JSON with `cloudflare_error`) is the edge's, whatever
+    /// else the answer carries.
+    public static func isEdgeRefusal(_ response: HTTPResponse, edge: ZimmerEdge) -> Bool {
+        let challenge = response.headers["www-authenticate"]
+        switch edge {
+        case .none:
+            return false
+        case .access:
+            return isEdgeRefusal(status: response.statusCode, wwwAuthenticate: challenge)
+        case .zoneMTLS:
+            switch response.statusCode {
+            case 403:
+                if isCloudflareBlock(response) { return true }
+                if (challenge ?? "").lowercased().contains("bearer") { return false }
+                return !isZimmerJSONError(response)
+            case 401, 300..<400:
+                return isEdgeRefusal(status: response.statusCode, wwwAuthenticate: challenge)
+            default:
+                return false
+            }
+        }
+    }
+
+    /// Cloudflare's own block answer: its HTML error page (`Cloudflare Ray ID`, `cf-error-details`,
+    /// "Sorry, you have been blocked"), or its JSON error (`"cloudflare_error": true`), which it
+    /// sends a client asking for JSON. Zimmer's answers carry none of these.
+    public static func isCloudflareBlock(_ response: HTTPResponse) -> Bool {
+        if let doc = JSONValue.parse(response.body), doc["cloudflare_error"]?.boolValue == true { return true }
+        let text = String(decoding: response.body.prefix(64 * 1024), as: UTF8.self).lowercased()
+        return text.contains("cf-error-details")
+            || text.contains("cloudflare ray id")
+            || text.contains("sorry, you have been blocked")
+            || text.contains("attention required! | cloudflare")
+    }
+
+    /// Zimmer's own error body: a JSON object carrying an `error` (a string, or an object with
+    /// a `message`), as its `/mcp` and OAuth routes answer.
+    static func isZimmerJSONError(_ response: HTTPResponse) -> Bool {
+        guard (response.headers["content-type"] ?? "").lowercased().contains("json"),
+              let doc = JSONValue.parse(response.body), let error = doc["error"]
+        else { return false }
+        return error.stringValue != nil || error["message"]?.stringValue != nil
     }
 
     /// Whether a response is Cloudflare Access turning the request away, rather than Zimmer.
@@ -293,9 +369,10 @@ public enum ClientCertificateEnrollment {
         }
     }
 
-    /// What to tell the person when Access turned a Zimmer call away: a certificate problem,
+    /// What to tell the person when the edge turned a Zimmer call away: a certificate problem,
     /// not "sign in again".
-    public static func explainRefusal(status: Int, state: ClientCertificateState, now: Date = Date()) -> String {
+    public static func explainRefusal(status: Int, edge: ZimmerEdge = .access, state: ClientCertificateState, now: Date = Date()) -> String {
+        if edge == .zoneMTLS { return explainWAFRefusal(status: status, state: state, now: now) }
         guard let installed = state.installed else {
             return "Zimmer's edge (Cloudflare Access) turned the call away (\(status)) before it reached Zimmer, so connecting again will not help. The edge admits this phone only by a client certificate, and none is installed: Settings → Zimmer client certificate."
         }
@@ -304,6 +381,33 @@ public enum ClientCertificateEnrollment {
         }
         return "Zimmer's edge (Cloudflare Access) turned the call away (\(status)) before it reached Zimmer, even with this phone's client certificate. It may not be from the CA Zimmer's edge trusts, or the edge may not ask for it yet."
     }
+
+    /// The zone-mTLS edge's refusal: Cloudflare's WAF admits only a certificate its managed CA
+    /// signed, still valid, not revoked, and whose fingerprint is on the edge's list.
+    static func explainWAFRefusal(status: Int, state: ClientCertificateState, now: Date) -> String {
+        let lead = "Zimmer's edge (Cloudflare) refused the call (\(status)) before it reached Zimmer, so connecting again will not help."
+        guard let installed = state.installed else {
+            if let pending = state.pendingCommonName {
+                return "\(lead) This phone is not enrolled yet: its request for \(pending) is waiting for a signed certificate. Install it in Settings → Zimmer client certificate."
+            }
+            return "\(lead) The edge admits this phone only by a client certificate, and none is installed: Settings → Zimmer client certificate."
+        }
+        if installed.isExpired(at: now) {
+            return "\(lead) This phone's client certificate has expired: renew it in Settings → Zimmer client certificate."
+        }
+        return "\(lead) This phone's client certificate is not allowed there: it may not be signed by the edge's CA, it may have been revoked, or its fingerprint may not be on the edge's list yet."
+    }
+}
+
+/// The edge in front of a Zimmer `/mcp` host, which decides what its refusal looks like.
+public enum ZimmerEdge: String, Equatable, Sendable {
+    /// No edge the app knows: every 401 and 403 is the server's own.
+    case none
+    /// Cloudflare Access with an mTLS policy: a refusal is Access's 401, its 403 or a redirect.
+    case access
+    /// Zone-level mTLS with a WAF rule, on a hostname with no Access app: a refusal is the
+    /// WAF's 403.
+    case zoneMTLS
 }
 
 /// What the Keychain store remembers between launches, beside the keys and certificates

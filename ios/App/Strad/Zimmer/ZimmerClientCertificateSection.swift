@@ -7,8 +7,9 @@ import UniformTypeIdentifiers
 /// what a person does with it — make a request for the CA, install the certificate it
 /// signs, renew, import a .p12 for testing, remove.
 ///
-/// Zimmer's `/mcp` is behind Cloudflare Access, which admits this phone by a certificate its
-/// CA signed, so a stolen Zimmer token is useless without the phone. The rules are StradKit's
+/// Zimmer's `/mcp` is reached on its own host, where Cloudflare's edge admits this phone only
+/// by a certificate Cloudflare's managed CA signed for it, so a stolen Zimmer token is useless
+/// without the phone. The rules are StradKit's
 /// (`ClientCertificateProfile`, `CertificateSigningRequest`, `X509Certificate`,
 /// `ClientCertificateEnrollment`), tested on Linux; the Keychain and the Secure Enclave are
 /// `StradPlatform`'s.
@@ -97,7 +98,7 @@ struct ZimmerClientCertificateSection: View {
         } header: {
             Text("Zimmer client certificate")
         } footer: {
-            Text("Zimmer's MCP endpoint is behind Cloudflare Access, which admits this phone by a certificate its CA signed. Each request makes a key in this phone's Secure Enclave that never leaves it. Share the request with the CA, then paste or open the certificate it returns. Only Zimmer's own hosts are ever shown it.")
+            Text("Zimmer's MCP endpoint is behind Cloudflare's edge, which admits this phone only by a certificate Cloudflare's CA signed for it. Each request makes a key in this phone's Secure Enclave that never leaves it. Share the request with whoever enrols phones, then paste or open the certificate that comes back. Only Zimmer's own hosts are ever shown it.")
         }
         .onAppear { zimmer.refreshCertificateState() }
         // `importKind` is never cleared by the picker closing, so the result goes where the

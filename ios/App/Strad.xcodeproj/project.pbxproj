@@ -17,6 +17,8 @@
 // `ios/bin/ui-test` and `ios/bin/testflight`. `ZIMMER_DEFAULT_BASE_URL` (the Zimmer button's
 // server) is empty everywhere, and Settings takes the address on the phone.
 // `ZIMMER_OAUTH_CLIENT_ID` is `strad-ios`, the client Zimmer builds in for this app.
+// `ZIMMER_MCP_BASE_URL` is empty everywhere: the button's `/mcp` goes to the zone-mTLS host
+// `ClientCertificateProfile.zoneMTLSHosts` names for Zimmer's address.
 //
 // TWO TARGETS. `StradUITests` drives the app on a booted simulator against its debug
 // fixture. It is deliberately NOT in the `Strad` scheme's testables.
@@ -310,6 +312,7 @@
 				STRAD_DEFAULT_APPS = "";
 				STRAD_DEFAULT_BASE_URL = "";
 				ZIMMER_DEFAULT_BASE_URL = "";
+				ZIMMER_MCP_BASE_URL = "";
 				ZIMMER_OAUTH_CLIENT_ID = "strad-ios";
 				PRODUCT_BUNDLE_IDENTIFIER = com.tadasant.strad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -343,6 +346,7 @@
 				STRAD_DEFAULT_APPS = "";
 				STRAD_DEFAULT_BASE_URL = "";
 				ZIMMER_DEFAULT_BASE_URL = "";
+				ZIMMER_MCP_BASE_URL = "";
 				ZIMMER_OAUTH_CLIENT_ID = "strad-ios";
 				PRODUCT_BUNDLE_IDENTIFIER = com.tadasant.strad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -397,6 +401,7 @@
 				STRAD_DEFAULT_APPS = "";
 				STRAD_DEFAULT_BASE_URL = "";
 				ZIMMER_DEFAULT_BASE_URL = "";
+				ZIMMER_MCP_BASE_URL = "";
 				ZIMMER_OAUTH_CLIENT_ID = "strad-ios";
 				PRODUCT_BUNDLE_IDENTIFIER = com.tadasant.strad;
 				PRODUCT_NAME = "$(TARGET_NAME)";
