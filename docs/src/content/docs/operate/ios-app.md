@@ -155,7 +155,8 @@ Only `/mcp` moves. Connecting (Zimmer's discovery documents, its sign-in page,
 and the token is the one Zimmer issued for its own `/mcp`: the edge hands the
 call to Zimmer under Zimmer's own hostname. Any other Zimmer address keeps `/mcp`
 on that address. A build can move it with `ZIMMER_MCP_BASE_URL`, for Zimmer's own
-hosts only; set to Zimmer's own address, it keeps `/mcp` there.
+hosts only and only to a host the app already names; any other value is ignored.
+Set to Zimmer's own address, it keeps `/mcp` there.
 
 To enrol a phone, in **Settings → Zimmer client certificate**:
 
@@ -164,7 +165,8 @@ To enrol a phone, in **Settings → Zimmer client certificate**:
 2. Tap **Generate certificate request**. The phone makes a new key and a request
    for it.
 3. **Share request** or **Copy request**, and send it to whoever enrols phones.
-   They have Cloudflare's managed CA sign it, and the key never leaves the phone.
+   They have Cloudflare's managed CA sign it and add its fingerprint to the
+   edge's list. The key never leaves the phone.
 4. When the signed certificate comes back as PEM, **Paste signed certificate**, or
    **Open signed certificate** from Files (`.pem` or `.crt`). The phone checks it
    was issued for that key and that name, and is in date, before keeping it.
@@ -188,13 +190,13 @@ phone has no certificate, is waiting on one (not enrolled yet), has an expired
 one, or has one the edge does not allow (not from its CA, revoked, or not on its
 list), rather than asking you to connect to Zimmer again. The edge's refusal is a
 403, and Cloudflare's block page or JSON (`cloudflare_error`) is told apart from
-Zimmer's own 403, which carries a `Bearer` challenge or Zimmer's JSON error. A
-`cf-ray` header proves nothing on its own: Zimmer's answers come through
-Cloudflare too. Zimmer's own 401 carries a `Bearer … resource_metadata=`
-challenge and is still a token problem. "Zimmer no longer accepts this phone's
+Zimmer's own 403, which carries a `Bearer` challenge, Zimmer's JSON error, or
+Rails' "Blocked hosts" page. A `cf-ray` header proves nothing on its own:
+Zimmer's answers come through Cloudflare too. A 401 on the MCP host is always
+Zimmer's, a token problem. "Zimmer no longer accepts this phone's
 connection" is only ever Zimmer itself refusing the token.
 
-A build pointed back at Zimmer's own address, where Cloudflare Access with a
+A build pointed at Zimmer's own address, where Cloudflare Access with a
 certificate policy is the edge, reads Access's 401 the same way.
 
 ## Settings

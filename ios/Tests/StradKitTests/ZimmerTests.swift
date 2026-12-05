@@ -202,8 +202,17 @@ final class ZimmerRouteTests: XCTestCase {
         XCTAssertEqual(back.endpoint.absoluteString, "https://zimmer.tadasant.com/mcp?tool_groups=sessions")
         XCTAssertEqual(back.edge, .access, "pointed back at Zimmer's address, Access's refusals read as before")
         let elsewhere = ZimmerConnection.route(origin: production, mcpOverride: URL(string: "https://zimmer-mcp-canary.example")!)
-        XCTAssertEqual(elsewhere.endpoint.host, "zimmer-mcp-canary.example")
-        XCTAssertEqual(elsewhere.edge, ZimmerEdge.none, "a host off the certificate's list gets no certificate and no edge reading")
+        XCTAssertEqual(elsewhere.endpoint.host, "zimmer-mcp.tadasant.com", "an override off the certificate's list never receives Zimmer's token")
+        XCTAssertEqual(elsewhere.edge, .zoneMTLS)
+        let toStaging = ZimmerConnection.route(origin: staging, mcpOverride: URL(string: "https://zimmer-staging-edge.tadasant.com")!)
+        XCTAssertEqual(toStaging.endpoint.host, "zimmer-staging-edge.tadasant.com")
+        XCTAssertEqual(toStaging.edge, .access)
+    }
+
+    func test_an_explicit_443_is_still_zimmers_own_address() {
+        let route = ZimmerConnection.route(origin: URL(string: "https://zimmer.tadasant.com:443")!)
+        XCTAssertEqual(route.endpoint.absoluteString, "https://zimmer-mcp.tadasant.com/mcp?tool_groups=sessions")
+        XCTAssertEqual(route.edge, .zoneMTLS)
     }
 
     /// The whole split, end to end: discovery, the sheet, the token exchange and the grant all

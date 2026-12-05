@@ -250,9 +250,10 @@ with what the person said and what is on the screen. Logic in
   rewrites `Host` to the address, so the token's resource stays `<address>/mcp`
   and nothing about the token changes. Any other address keeps `/mcp` on itself.
   `ZIMMER_MCP_BASE_URL` (→ `ZimmerMCPBaseURL`, empty in every configuration)
-  overrides the MCP host for Zimmer's own addresses only, so a build setting never
-  sends another Zimmer's token elsewhere; set to Zimmer's own address, it keeps
-  `/mcp` there.
+  overrides the MCP host for Zimmer's own addresses only, and only with a host on
+  the certificate's list (`ClientCertificateProfile.hosts`); any other value is
+  ignored, so a build setting never sends a Zimmer token to a host the source does
+  not name. Set to Zimmer's own address, it keeps `/mcp` there.
 - **Dictation.** `SpeechDictation`: `SFSpeechRecognizer` with
   `requiresOnDeviceRecognition`, off where no on-device model exists. Its audio
   tap and result handler are built in nonisolated functions, because Swift 6
@@ -329,10 +330,11 @@ CA's contract, and every part of it the CA decides is in one place,
   - `.zoneMTLS`: the WAF answers 403. Cloudflare's block page (`cf-error-details`,
     "Sorry, you have been blocked", "Cloudflare Ray ID") or JSON
     (`"cloudflare_error": true`) is the edge's; a 403 with Zimmer's `Bearer`
-    challenge or Zimmer's JSON error is Zimmer's; a 403 with neither is the
-    edge's. `cf-ray` alone decides nothing: Zimmer's answers come through
-    Cloudflare too. A 401 is Zimmer's only with its `Bearer … resource_metadata=`
-    challenge. The sheet says whether the phone has no certificate, is waiting on
+    challenge, Zimmer's JSON error, or Rails' "Blocked hosts" page (a missing
+    `Host` rewrite) is Zimmer's; a 403 with none of these is the edge's. A 401 or
+    a redirect is never this edge's: it has no login redirect and sends no 401,
+    so a 401 is a token problem and refreshes once. `cf-ray` alone decides
+    nothing: Zimmer's answers come through Cloudflare too. The sheet says whether the phone has no certificate, is waiting on
     one (not enrolled), has an expired one, or has one the edge does not allow.
   - `.access`: Zimmer's own 401 carries `WWW-Authenticate: Bearer …
 resource_metadata=`; Access's 401 does not, and Access also answers 403 or a

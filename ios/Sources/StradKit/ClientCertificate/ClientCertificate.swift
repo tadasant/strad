@@ -34,9 +34,9 @@ public enum ClientCertificateProfile {
     ]
 
     /// Zimmer's own production and staging hosts, each with the edge host Access serves it on:
-    /// the Access-mTLS design (switched off at the edge), whose refusal is Access's 401. Kept
-    /// so a build pointed back at it (`ZIMMER_MCP_BASE_URL` set to Zimmer's own address) still
-    /// presents the certificate and reads Access's refusals as before.
+    /// the Access-mTLS design, which is off at the edge and whose refusal is Access's 401. A
+    /// build whose `ZIMMER_MCP_BASE_URL` is Zimmer's own address presents the certificate there
+    /// and reads Access's refusals.
     public static let accessHosts: Set<String> = [
         "zimmer.tadasant.com",
         "zimmer-edge.tadasant.com",
@@ -320,20 +320,28 @@ public enum ClientCertificateEnrollment {
             case 403:
                 if isCloudflareBlock(response) { return true }
                 if (challenge ?? "").lowercased().contains("bearer") { return false }
-                return !isZimmerJSONError(response)
-            case 401, 300..<400:
-                return isEdgeRefusal(status: response.statusCode, wwwAuthenticate: challenge)
+                if isZimmerJSONError(response) || isRailsBlockedHost(response) { return false }
+                return true
             default:
+                // The WAF refuses with a 403 and nothing else: this edge has no login redirect
+                // and sends no 401, so a 401 or a redirect here is Zimmer's (or its proxy's).
                 return false
             }
         }
+    }
+
+    /// Rails' `ActionDispatch::HostAuthorization` page ("Blocked hosts: …"): Zimmer refusing a
+    /// `Host` it does not serve, which is what a missing or wrong `Host` rewrite at the edge
+    /// looks like from the phone. Zimmer's, not a certificate problem.
+    static func isRailsBlockedHost(_ response: HTTPResponse) -> Bool {
+        String(decoding: response.body.prefix(64 * 1024), as: UTF8.self).lowercased().contains("blocked host")
     }
 
     /// Cloudflare's own block answer: its HTML error page (`Cloudflare Ray ID`, `cf-error-details`,
     /// "Sorry, you have been blocked"), or its JSON error (`"cloudflare_error": true`), which it
     /// sends a client asking for JSON. Zimmer's answers carry none of these.
     public static func isCloudflareBlock(_ response: HTTPResponse) -> Bool {
-        if let doc = JSONValue.parse(response.body), doc["cloudflare_error"]?.boolValue == true { return true }
+        if let doc = JSONValue.parse(response.body) { return doc["cloudflare_error"]?.boolValue == true }
         let text = String(decoding: response.body.prefix(64 * 1024), as: UTF8.self).lowercased()
         return text.contains("cf-error-details")
             || text.contains("cloudflare ray id")

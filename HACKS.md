@@ -9309,10 +9309,9 @@ fingerprint-pinned one from Cloudflare's managed CA, so a stolen Zimmer token is
 useless without the phone. Only `/mcp` moves (`ZimmerRoute`): discovery, the
 sign-in sheet, `/oauth/token`, `/oauth/revoke` and the grant stay on Zimmer's
 address, and the edge rewrites `Host` to it, so the token issued for Zimmer's own
-`/mcp` is the one sent. The Access-mTLS design that preceded it is switched off
-at the edge; its hosts stay in the certificate's scope, so a build whose
-`ZIMMER_MCP_BASE_URL` points back at Zimmer's address reads Access's 401 as
-before. The iOS app (`ios/`) makes a P-256 key in the
+`/mcp` is the one sent. The Access-mTLS design is off at the edge; its hosts
+stay in the certificate's scope, so a build whose `ZIMMER_MCP_BASE_URL` points
+at Zimmer's address reads Access's 401. The iOS app (`ios/`) makes a P-256 key in the
 Secure Enclave (`StradPlatform.KeychainClientCertificateStore`), builds a PKCS#10
 request for it (`StradKit.CertificateSigningRequest`,
 `CN=strad-ios-<person>-<device>-<yyyymm>`), pairs the certificate the CA signs
@@ -9327,21 +9326,27 @@ contract decides is in `ClientCertificateProfile`.
 
 - **Enrolment is a person's step, per phone, every year.** The phone shares its
   request; a human has Cloudflare's managed CA sign it through the API and sends
-  the leaf back to the phone. There is no enrolment endpoint, and no automation reaches into a
-  phone's Secure Enclave. The CA signs for 365 days, so it recurs: Settings warns
-  30 days ahead, and a renewal is a new key under the same name.
+  the leaf back to the phone. The WAF rule pins fingerprints, so every enrolment
+  and every renewal (a new key is a new certificate) also adds that fingerprint to
+  the edge's list, and revoking a phone removes it. Both are edge changes in
+  tadasant-internal's edge config, outside this repo and outside the app. There
+  is no enrolment endpoint, and no automation reaches into a phone's Secure
+  Enclave. The certificate lasts a year, so it recurs: Settings warns 30 days
+  ahead, and a renewal is a new key under the same name.
 - **It has met the edge only in tests.** The request is byte-for-byte what OpenSSL
   makes for the same key and name, and a request this code builds passes
   `openssl req -verify` and round-trips through an OpenSSL CA in the Linux CI job,
   P-256 and an RSA CA shaped like Cloudflare's managed one (CRLF PEM, the CA after
   the leaf). The Secure Enclave key, the Keychain identity, a real handshake, a
-  real WAF 403 and the `Host` rewrite have run on no device.
+  real WAF 403 and the `Host` rewrite have run on no device. A simulator has no
+  Secure Enclave, so the UI tests drive an in-memory store.
 - **The WAF's 403 is recognised by its shape.** Cloudflare's block page or its JSON
-  (`cloudflare_error`) is the edge's; a 403 with Zimmer's `Bearer` challenge or its
-  JSON error is Zimmer's; a 403 with neither is the edge's. `cf-ray` decides
-  nothing, since Zimmer's answers carry it too. A custom WAF response shaped like
-  Zimmer's JSON error would be read as Zimmer's. A simulator has no Secure Enclave, so the UI tests drive
-  an in-memory store.
+  (`cloudflare_error`) is the edge's; a 403 with Zimmer's `Bearer` challenge, its
+  JSON error, or Rails' "Blocked hosts" page (a missing `Host` rewrite) is
+  Zimmer's; a 403 with none of these is the edge's. A 401 or a redirect on the MCP
+  host is never the edge's. `cf-ray` decides nothing, since Zimmer's answers carry
+  it too. A custom WAF response shaped like Zimmer's JSON error would be read as
+  Zimmer's.
 - **HTTP/3 is unconfirmed.** The zone advertises HTTP/3, and URLSession has no
   public switch to keep one session off it. Whether the edge asks for and checks a
   client certificate over HTTP/3 is settled when the server side is turned on.
@@ -9352,8 +9357,9 @@ contract decides is in `ClientCertificateProfile`.
   four Access-era hosts and its two MCP hosts, the one place `ios/` writes a
   hostname, because where a certificate goes must not follow a setting. A new
   Zimmer host, or a renamed MCP host, is an app release. `ZIMMER_MCP_BASE_URL`
-  moves `/mcp` for Zimmer's own addresses only, and a host it names that is off
-  the list gets no certificate.
+  moves `/mcp` for Zimmer's own addresses only, and only to a host on that list;
+  any other value is ignored, so no build setting sends a Zimmer token to a host
+  the source does not name.
 
 **Undo.** Drop the "met the edge only in tests" bullet once a phone has called
 `quick_router` through the MCP host with its certificate.

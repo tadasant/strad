@@ -50,17 +50,20 @@ public enum ZimmerConnection {
     /// Where each Zimmer call goes for the Zimmer at `origin` (Settings' address).
     ///
     /// `mcpOverride` is a build's `ZIMMER_MCP_BASE_URL`. It is honoured only for a Zimmer the
-    /// certificate profile knows (`ClientCertificateProfile.zoneMTLSHosts`' keys), so a build
-    /// setting can never send a token for a Zimmer typed into Settings to another host. Set it
-    /// to Zimmer's own address to keep `/mcp` there (the Access path); leave it empty for the
-    /// profile's zone-mTLS host.
+    /// certificate profile knows (`ClientCertificateProfile.zoneMTLSHosts`' keys), and only when
+    /// it names a host on the certificate's list (`ClientCertificateProfile.hosts`), so a build
+    /// setting can never send a Zimmer token to a host this file does not name. Any other
+    /// override is ignored. Set it to Zimmer's own address to keep `/mcp` there (the Access
+    /// path); leave it empty for the profile's zone-mTLS host.
     public static func route(origin: URL, mcpOverride: URL? = nil) -> ZimmerRoute {
         let host = origin.host?.lowercased() ?? ""
-        let isKnownOrigin = origin.scheme?.lowercased() == "https" && origin.port == nil
+        let isKnownOrigin = origin.scheme?.lowercased() == "https" && (origin.port ?? 443) == 443
         guard isKnownOrigin, let mtlsHost = ClientCertificateProfile.zoneMTLSHosts[host] else {
             return ZimmerRoute(origin: origin, mcpOrigin: origin)
         }
-        if let mcpOverride { return ZimmerRoute(origin: origin, mcpOrigin: mcpOverride) }
+        if let mcpOverride, ClientCertificateEnrollment.isFrontedByEdge(mcpOverride) {
+            return ZimmerRoute(origin: origin, mcpOrigin: mcpOverride)
+        }
         var components = URLComponents()
         components.scheme = "https"
         components.host = mtlsHost

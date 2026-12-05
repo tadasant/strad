@@ -5559,8 +5559,10 @@ and a WAF rule admit it by a client certificate whose key is in the phone's
 Secure Enclave.
 
 - **Enrolment is by hand, per phone, every year.** The phone makes the request; a
-  person has the CA sign it and installs the result. The certificate lasts a year,
-  and the app warns 30 days ahead.
+  person has Cloudflare's managed CA sign it, adds its fingerprint to the edge's
+  list, and installs the result. Revoking a phone is removing that fingerprint.
+  Both are edge changes outside this repo. The certificate lasts a year, and the
+  app warns 30 days ahead.
 - **It has run against the edge only in tests.** The request matches OpenSSL's
   byte for byte and round-trips through an OpenSSL CA in CI, including an
   RSA-keyed CA shaped like Cloudflare's managed one. The Secure Enclave key, a
@@ -5568,9 +5570,9 @@ Secure Enclave.
   keeps the token for Zimmer's own `/mcp` valid on the MCP host) have run on no
   device, and whether the handshake works over HTTP/3 is not yet known.
 - **The WAF's refusal is recognised by its shape.** A 403 with Cloudflare's block
-  page or JSON, or a 403 with neither Zimmer's `Bearer` challenge nor its JSON
-  error, is read as the edge's. A WAF rule given a custom response that looks
-  like Zimmer's JSON would read as Zimmer's.
+  page or JSON, or a 403 with none of Zimmer's `Bearer` challenge, its JSON error
+  or Rails' "Blocked hosts" page, is read as the edge's. A WAF rule given a
+  custom response that looks like Zimmer's JSON would read as Zimmer's.
 - **The sign-in sheet does not present it.** The system browser cannot use the
   app's Keychain identity. It does not need to: sign-in stays on Zimmer's
   address, and only `/mcp` asks for the certificate.

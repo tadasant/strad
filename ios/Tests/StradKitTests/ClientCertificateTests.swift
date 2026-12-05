@@ -451,10 +451,19 @@ final class ClientCertificateTests: XCTestCase {
         var blockedWithChallenge = Self.wafJSON
         blockedWithChallenge.headers["www-authenticate"] = "Bearer"
         XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(blockedWithChallenge, edge: .zoneMTLS))
-        // Zimmer's own 401 is a token problem; a 401 without its challenge is not Zimmer's.
+        // The WAF refuses with a 403 and nothing else: a 401 or a redirect is never this edge's.
         let zimmer401 = HTTPResponse(statusCode: 401, headers: ["WWW-Authenticate": #"Bearer error="invalid_token", resource_metadata="https://zimmer.tadasant.com/.well-known/oauth-protected-resource/mcp""#])
         XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(zimmer401, edge: .zoneMTLS))
-        XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(HTTPResponse(statusCode: 401), edge: .zoneMTLS))
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(HTTPResponse(statusCode: 401), edge: .zoneMTLS))
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(HTTPResponse(statusCode: 302, headers: ["Location": "https://zimmer.tadasant.com/"]), edge: .zoneMTLS))
+        // Rails refusing the Host (a missing or wrong rewrite at the edge) is Zimmer's, not the certificate's.
+        let blockedHost = HTTPResponse(statusCode: 403, headers: ["cf-ray": "x", "content-type": "text/html"],
+                                       body: Data("<h1>Blocked hosts: zimmer-mcp.tadasant.com</h1><p>To allow requests to these hosts, make sure they are valid hostnames".utf8))
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(blockedHost, edge: .zoneMTLS))
+        // Zimmer's JSON that merely quotes Cloudflare's words is still Zimmer's.
+        let quoting = HTTPResponse(statusCode: 403, headers: ["content-type": "application/json"],
+                                   body: Data(#"{"error":"Sorry, you have been blocked (Cloudflare Ray ID: x) was the prompt"}"#.utf8))
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(quoting, edge: .zoneMTLS))
         for status in [200, 202, 400, 404, 424, 429, 500, 502] {
             XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(HTTPResponse(statusCode: status, headers: ["cf-ray": "x"]), edge: .zoneMTLS), "\(status)")
         }

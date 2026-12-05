@@ -26,8 +26,9 @@ enum AppConfiguration {
 
     /// Where the Zimmer button's `/mcp` goes, from `ZIMMER_MCP_BASE_URL`. Empty (every build
     /// here): the zone-mTLS host `ClientCertificateProfile.zoneMTLSHosts` names for Zimmer's
-    /// address. Honoured only for a Zimmer that table knows (`ZimmerConnection.route`); set it
-    /// to Zimmer's own address to keep `/mcp` there.
+    /// address. Honoured only for a Zimmer that table knows, and only for a host on the
+    /// certificate's list (`ZimmerConnection.route`); set it to Zimmer's own address to keep
+    /// `/mcp` there.
     static var zimmerMCPBaseURL: URL? {
         ServerURL.parse(Bundle.main.object(forInfoDictionaryKey: "ZimmerMCPBaseURL") as? String)
     }
