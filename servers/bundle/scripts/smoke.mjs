@@ -92,10 +92,10 @@ const EXPECT = {
   pointsyeah: null,
   "x-twitter": 9,
   "pulse-subregistry": 2,
-  // One tool, `scrape`, and the count is a FORK assertion: upstream grows an
-  // `extract` parameter when LLM credentials are present, and strad removed that
-  // feature so the surface cannot vary with the environment.
-  "strad-fetch": 1,
+  // `scrape` and `read_document`, and the count is a FORK assertion: upstream
+  // grows an `extract` parameter when LLM credentials are present, and strad
+  // removed that feature so the surface cannot vary with the environment.
+  "strad-fetch": 2,
   // get_me, list_chats, get_chat, get_chat_history, search_messages, and the one
   // write tool, send_message — which `telegram-ro` is the allow-list without.
   telegram: 6,

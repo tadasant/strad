@@ -2,14 +2,24 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { ClientFactory, StrategyConfigFactory } from './server.js';
 import { scrapeTool } from './tools/scrape.js';
+import { readDocumentTool, type ReadDocumentDeps } from './tools/read-document.js';
+import { defaultRoutes } from './documents/fetch-document.js';
 
 export function createRegisterTools(
   clientFactory: ClientFactory,
-  strategyConfigFactory: StrategyConfigFactory
+  strategyConfigFactory: StrategyConfigFactory,
+  documentDeps?: ReadDocumentDeps
 ) {
   return (server: Server) => {
     // Create tool instances
-    const tools = [scrapeTool(server, clientFactory, strategyConfigFactory)];
+    // `read_document` reads the BrightData key the scrape strategies read, and
+    // as lazily: per call, so a key seeded after boot is picked up.
+    const tools = [
+      scrapeTool(server, clientFactory, strategyConfigFactory),
+      readDocumentTool(
+        documentDeps ?? { routes: () => defaultRoutes(process.env.BRIGHTDATA_API_KEY) }
+      ),
+    ];
 
     // Register tool definitions
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -17,6 +27,7 @@ export function createRegisterTools(
         name: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema,
+        ...('annotations' in tool ? { annotations: tool.annotations } : {}),
       })),
     }));
 

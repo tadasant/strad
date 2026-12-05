@@ -406,8 +406,12 @@ slop behind when you fix a stale fact.
   `strad-fetch` slug. A fork of `@pulsemcp/pulse-fetch` whose point is what
   happens when a credential is absent or rejected: native HTTP always stays in
   the strategy chain, so a bad BrightData key costs coverage rather than the
-  fetch. `servers/strad-fetch/FORK.md` has the deltas and the incident behind
-  each.
+  fetch. Its second tool, `read_document`, reads a document's BYTES (direct,
+  then BrightData) and returns its text layer and an image of every scanned
+  page, and resolves an inHere share link to the file behind it — inHere
+  refuses datacenter IPs, so in prod that is BrightData or nothing
+  (`HACKS.md` #185). `servers/strad-fetch/FORK.md` has the deltas and the
+  incident behind each.
 - `servers/good-eggs/` — the Good Eggs grocery server, behind the `good-eggs`
   slug. A fork, not a vendor copy: the package its defects were reported against
   declares no repository, so there was no upstream to fix. Its cart reads come

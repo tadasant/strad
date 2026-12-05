@@ -6,6 +6,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { registerResources } from './resources.js';
 import { createRegisterTools } from './tools.js';
+import type { ReadDocumentDeps } from './tools/read-document.js';
 import type { IStrategyConfigClient } from './strategy-config/index.js';
 import { FilesystemStrategyConfigClient } from './strategy-config/index.js';
 import { NativeScrapingClient } from './scraping-client/native-scrape-client.js';
@@ -148,7 +149,8 @@ export function createMCPServer(options: CreateMCPServerOptions) {
   const registerHandlers = async (
     server: Server,
     clientFactory?: ClientFactory,
-    strategyConfigFactory?: StrategyConfigFactory
+    strategyConfigFactory?: StrategyConfigFactory,
+    documentDeps?: ReadDocumentDeps
   ) => {
     // Use provided factory or create default clients
     const factory =
@@ -176,7 +178,7 @@ export function createMCPServer(options: CreateMCPServerOptions) {
     const configFactory = strategyConfigFactory || (() => new FilesystemStrategyConfigClient());
 
     registerResources(server);
-    const registerTools = createRegisterTools(factory, configFactory);
+    const registerTools = createRegisterTools(factory, configFactory, documentDeps);
     registerTools(server);
   };
 

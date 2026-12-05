@@ -1,9 +1,10 @@
 ---
 title: strad fetch
-description: How strad fetches a web page, why the paid scraping credentials are an optimisation rather than a dependency, and what the fork of pulse-fetch changed to make that true.
+description: How strad fetches a web page or a document, why the paid scraping credentials are an optimisation rather than a dependency, and what the fork of pulse-fetch changed to make that true.
 ---
 
-Fetch a web page from an agent and get it back as Markdown. `strad-fetch` is
+Fetch a web page from an agent and get it back as Markdown, or a document and get
+back its text and an image of every scanned page. `strad-fetch` is
 strad's own MCP server — source in `servers/strad-fetch/`, mounted at
 `/strad-fetch` inside the bundle image.
 
@@ -15,10 +16,13 @@ mount that many sessions reach through the gateway.
 
 [upstream]: https://www.npmjs.com/package/@pulsemcp/pulse-fetch
 
-## The tool
+## The tools
 
-One tool, `scrape`. It takes a URL and returns the page, cleaned to semantic
-Markdown by default.
+Two tools. `scrape` takes a URL and returns the page, cleaned to semantic
+Markdown by default. `read_document` takes a document's URL and returns its text
+layer and its scanned pages as images — [below](#read_document-scanned-pdfs-and-share-links).
+
+### `scrape`
 
 | Parameter        | Default         | What it does                                                                    |
 | ---------------- | --------------- | ------------------------------------------------------------------------------- |
@@ -35,10 +39,58 @@ Markdown by default.
 nothing. strad's gateway proxies resources as well as tools, so a link a `saveOnly`
 call returns is readable through the same `/mcp` endpoint.
 
-The surface does not change with the container's environment — one tool, seven
-parameters, always. That is deliberate, and it is one of the fork's deltas:
+The surface does not change with the container's environment — two tools, and
+`scrape`'s seven parameters, always. That is deliberate, and it is one of the fork's deltas:
 upstream grows an eighth parameter when LLM credentials are present, which would
 mean the image advertising one tool in CI and a different one in production.
+
+### `read_document`: scanned PDFs and share links
+
+`scrape` is a text pipeline: every strategy hands its body on as a string, and
+what it reads out of a PDF is the text layer. A scan has none. Every recorded
+deed, easement and CC&R a title report links to is one fax-compressed image per
+page, so `scrape` correctly answers UNKNOWN for all of them. `read_document`
+reads the bytes instead.
+
+| Parameter | Default    | What it does                                                                          |
+| --------- | ---------- | ------------------------------------------------------------------------------------- |
+| `url`     | _required_ | A PDF, PNG or JPEG, or a share link it knows how to resolve.                           |
+| `pages`   | first 5    | `"3"`, `"1-4"`, `"2,5,7-9"` or `"all"`. At most 10 come back per call; the rest are named. |
+| `images`  | `auto`     | `auto`: an image for a page that is a scan. `always`, or `never` (text layers only).       |
+| `timeout` | `60000`    | Download budget per route, in milliseconds.                                           |
+
+The result is a headline (file name, page count, size, which route fetched it,
+which pages are left), then per page its text layer, labelled `text`, `ocr` (an
+invisible layer laid over a scan) or none, followed by the page image when there
+is one. A page image is the image painted on the page, flattened to grayscale and
+box-downscaled to at most 1,400 px wide: a deed page comes back at about
+1,300 × 2,450 and 160 KB, and reads cleanly. It is extracted rather than rendered,
+so for a scan it is the page, and for a born-digital page the text layer carries
+it. Decoding a page is about a second of plain JavaScript, so it runs in a worker
+thread, one job at a time per process, terminated at two minutes.
+
+**Share links.** A document viewer is a script that draws a file it fetches from
+somewhere else, so fetching the viewer gets a shell and no document. Where the
+file's URL is a pure function of the link, `read_document` fetches the file. One
+viewer is known: **inHere** (`shared.inhere.com/?id=<GUID>`, Fidelity National
+Financial's document hub, which title reports link recorded documents from). Its
+page runs one `fetch` of
+`https://sharedapi.inhere.com/documenthub/Documents/<GUID>/Content`, which answers
+with the original PDF. The page ships a reCAPTCHA call that is commented out, and
+the header it would carry goes out empty. `title.inhere.com` is a signed-in
+portal and is refused with a pointer to the per-document links.
+
+**Two routes, a direct request then BrightData.** inHere's firewall refuses
+datacenter IPs: strad prod's egress gets `403` from the document API, and an IP
+it has seen automated requests from is soon dropped at the TLS handshake. So
+`read_document` makes the direct request first and, when that is refused or
+answers with something that is not a document, asks BrightData's Web Unlocker for
+the same URL with the key and zone `scrape` uses. Its body is read as bytes;
+`scrape`'s BrightData strategy decodes it as text, which is why a PDF never came
+back through it intact. A route counts only if its answer is a PDF, PNG or JPEG
+by its magic bytes, so a block page served as `200` is that route failing.
+Nothing signs in, solves a challenge or presents as a browser, and nothing is
+cached. See [limitation #185](/limitations/#185-read_document-reaches-inhere-only-through-brightdata-and-its-binary-answer-is-unproven).
 
 ## Three strategies, and why a missing key is not a failure
 
@@ -193,7 +245,7 @@ through the server's `env:` map.
 
 | Variable                           | Default | What it does                                       |
 | ---------------------------------- | ------- | -------------------------------------------------- |
-| `BRIGHTDATA_API_KEY`               | unset   | Enables the `brightdata` strategy.                  |
+| `BRIGHTDATA_API_KEY`               | unset   | Enables the `brightdata` strategy, and `read_document`'s BrightData route. |
 | `FIRECRAWL_API_KEY`                | unset   | Enables the `firecrawl` strategy.                   |
 | `STRAD_FETCH_OPTIMIZE_FOR`         | `cost`  | `cost` (native first) or `speed` (native last).      |
 | `STRAD_FETCH_CACHE_MAX_ENTRIES`    | `512`   | Resource-cache entry cap.                           |

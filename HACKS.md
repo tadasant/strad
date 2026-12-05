@@ -9366,3 +9366,39 @@ contract decides is in `ClientCertificateProfile`.
 
 **Undo.** Drop the "met the edge only in tests" bullet once a phone has called
 `quick_router` through the MCP host with its certificate.
+
+## 185. read_document reaches inHere only through BrightData, and its binary answer is unproven
+
+**What.** strad-fetch's `read_document` (`servers/strad-fetch/shared/src/tools/read-document.ts`)
+reads a document's bytes and returns its text layer and an image of every scanned
+page. It resolves an inHere share link (`shared.inhere.com/?id=<GUID>`) to the
+file the viewer fetches, `sharedapi.inhere.com/documenthub/Documents/<GUID>/Content`,
+and fetches it directly, then through BrightData's Web Unlocker
+(`format: "raw"`, the key and zone `scrape` uses), accepting a route only if its
+answer is a PDF, PNG or JPEG by magic bytes.
+
+**What it costs.**
+
+- **inHere refuses datacenter egress.** On 2026-12-05 strad prod's own native
+  request to the document API got `403`, and the Zimmer worker that fetched it
+  successfully at 20:52 UTC was dropped at the TLS handshake on both inHere hosts
+  minutes later. The firewall keys on IP reputation, so the direct route is not
+  dependable from any datacenter, and in prod `read_document` reads inHere only
+  through BrightData.
+- **BrightData's binary answer has not been seen.** Bright Data's documentation
+  describes `format: "raw"` as the target's response, and shows a binary body only
+  for its screenshot option. The route reads the body as bytes and sniffs it, so
+  an HTML answer fails loudly with what it was, but no PDF has come back through
+  it yet: strad prod's `BRIGHTDATA_API_KEY` was answering `401 Token expired`
+  when this shipped. The render path was proven on the real deed, fetched in a
+  person's browser and replayed into the tool.
+- **The viewer resolution is inHere's page, read once.** If inHere moves the file
+  behind a token or turns its commented-out reCAPTCHA on, the API answers
+  something that is not a document, every route fails, and the error says so.
+  Nothing here solves a challenge, and nothing should.
+- **A page image is extracted, not rendered.** For a scan it is the page. For a
+  page that paints several images, only the largest comes back, and a page drawn
+  in vectors returns its text layer and no image.
+
+**Undo.** Drop the second bullet once a PDF has come back through BrightData's
+route. Drop the whole entry if inHere stops refusing datacenter IPs.

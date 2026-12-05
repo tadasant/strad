@@ -5581,3 +5581,26 @@ Secure Enclave.
   needs an app release.
 
 See `HACKS.md` #184.
+
+---
+
+### 185. read_document reaches inHere only through BrightData, and its binary answer is unproven
+
+[strad-fetch](/servers/strad-fetch/#read_document-scanned-pdfs-and-share-links)'s
+`read_document` resolves an inHere share link to the file behind it and returns
+each page's text layer and an image of every scanned page.
+
+- **inHere refuses datacenter IPs.** strad prod's direct request gets `403`, and an
+  IP inHere has seen automated requests from is soon dropped at the TLS handshake.
+  In prod the document comes through BrightData's Web Unlocker or not at all, so
+  an expired `BRIGHTDATA_API_KEY` is an inHere outage.
+- **No PDF has come back through BrightData yet.** The route reads the answer as
+  bytes and accepts it only if it is a PDF, PNG or JPEG, so an HTML answer fails
+  with what it was. The render was proven on a real deed fetched in a browser.
+- **The share-link resolution is one reading of inHere's page.** If the file moves
+  behind a token or a challenge, every route fails and says so. Nothing here
+  solves a challenge.
+- **Page images are extracted, not rendered.** A scan's image is the page. A page
+  with several images returns the largest; a vector page returns text only.
+
+See `HACKS.md` #185.

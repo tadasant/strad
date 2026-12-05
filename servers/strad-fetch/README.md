@@ -12,12 +12,18 @@ serves it at `/strad-fetch`.
 missing or rejected, which is the reason it exists. Read
 [`FORK.md`](FORK.md) before changing anything here or re-vendoring from upstream.
 
-## The tool
+## The tools
 
-One tool, `scrape`. Give it a URL; it returns the page, cleaned to semantic
+`scrape`. Give it a URL; it returns the page, cleaned to semantic
 Markdown by default, either inline, as an MCP resource, or both
 (`resultHandling`). Repeat calls to a URL are served from the in-process cache
 unless `forceRescrape` is set.
+
+`read_document`. Give it a PDF, PNG or JPEG URL, or an inHere share link
+(`shared.inhere.com/?id=…`, resolved to the file behind it); it returns each
+page's text layer and an image of every scanned page, the decode in a worker
+thread. A direct request first, then BrightData's Web Unlocker read as bytes.
+`FORK.md` #12 is the reasoning.
 
 ## Strategies
 
