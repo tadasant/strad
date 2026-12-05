@@ -129,7 +129,7 @@ describe('tools/list', () => {
   it('serves exactly one tool, named scrape', async () => {
     const recorder = await register();
     const listed = await recorder.call('tools/list');
-    expect(listed.tools.map((t: { name: string }) => t.name)).toEqual(['scrape']);
+    expect(listed.tools.map((t: { name: string }) => t.name)).toEqual(['scrape', 'read_document']);
   });
 
   /**

@@ -295,6 +295,29 @@ behind an ordinary dotted name that resolves outside every listed range is still
 reachable. And it guards `native` only, since the paid strategies fetch from a
 third party's network rather than from this container. See `HACKS.md` #79.
 
+## 12. `read_document`: a document's bytes, its scanned pages as images
+
+**Upstream.** One tool, `scrape`, whose every strategy returns a string. PDFs go
+through `pdf-parse` and come back as their text layer; the BrightData strategy
+reads its body with `response.text()`.
+
+**Here.** A second tool, `read_document` (`src/tools/read-document.ts`,
+`src/documents/`). It fetches BYTES — the guarded native dial, then BrightData's
+Web Unlocker (`format: "raw"`, same key and zone) read with a byte reader —
+accepts a route only if its answer is a PDF, PNG or JPEG by magic bytes, and
+returns each page's text layer plus, for every scanned page, the page's image as a
+grayscale PNG at most 1,400 px wide (unpdf to decode, pngjs to encode, in a worker
+thread). It also resolves an inHere share link (`shared.inhere.com/?id=…`) to the
+file behind it. `scrape` is unchanged.
+
+**Why.** inHere is how title companies share recorded documents, and `scrape`
+could not read one: the viewer page is a script, the file behind it is a scan with
+no text layer, and the BrightData strategy, the only route past inHere's firewall
+from strad prod (native gets `403`), would have decoded the PDF as text. A
+separate inHere server was started and dropped for this: the obstacle is the
+egress and the text-only pipeline, both of which live here, and a scanned PDF is
+not an inHere problem.
+
 ## Re-vendoring
 
 `npm test` in this tree is what stops a re-vendor from silently reverting any of
