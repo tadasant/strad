@@ -18,7 +18,11 @@
  */
 import { fetch } from 'undici';
 
-import { assertFetchableUrl, blockedUrlCause, guardedDispatcher } from '../scraping-client/url-guard.js';
+import {
+  assertFetchableUrl,
+  blockedUrlCause,
+  guardedDispatcher,
+} from '../scraping-client/url-guard.js';
 
 export type DocumentKind = 'pdf' | 'png' | 'jpeg';
 
@@ -81,12 +85,11 @@ export function defaultRoutes(brightDataToken: string | undefined): DocumentRout
 }
 
 export function sniffKind(bytes: Uint8Array): DocumentKind | null {
-  if (bytes.length >= 5 && String.fromCharCode(...bytes.subarray(0, 5)) === '%PDF-') return 'pdf';
-  // A PDF may carry junk before its header; PDF.js tolerates up to 1 KB of it.
-  if (bytes.length > 5) {
-    const head = Buffer.from(bytes.subarray(0, 1024)).toString('latin1');
-    if (head.includes('%PDF-')) return 'pdf';
-  }
+  // `%PDF-` at the start, after at most a BOM and whitespace. Not anywhere in
+  // the first kilobyte: a viewer or block page that MENTIONS a PDF would pass
+  // that, be accepted, fail to parse, and keep the next route from being tried.
+  const head = Buffer.from(bytes.subarray(0, 64)).toString('latin1');
+  if (/^(?:\xEF\xBB\xBF)?\s*%PDF-/.test(head)) return 'pdf';
   if (
     bytes.length >= 8 &&
     bytes[0] === 0x89 &&
@@ -120,6 +123,8 @@ export interface FetchDocumentOptions {
   maxBytes: number;
   timeoutMs: number;
   routes: DocumentRoutes;
+  /** The call's cancellation. Stops the route in flight and every route after it. */
+  signal?: AbortSignal;
 }
 
 export async function fetchDocument(
@@ -136,12 +141,16 @@ export async function fetchDocument(
       errors[source] = 'not configured (no BRIGHTDATA_API_KEY)';
       continue;
     }
+    if (options.signal?.aborted) throw new DocumentFetchError('The call was cancelled.', errors);
     try {
-      const signal = AbortSignal.timeout(options.timeoutMs);
+      const timeout = AbortSignal.timeout(options.timeoutMs);
+      const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
       const res = await route(url, signal);
       if (!res.ok) {
-        // BrightData's own refusal says why ("Token expired"); a site's error
-        // page is the site's text and is not repeated.
+        // BrightData's own refusal says why ("Token expired"), so its first 160
+        // characters are repeated. When the unlocker passes the TARGET's error
+        // status through, that text is the site's; it is cut short and
+        // whitespace-collapsed, and the native route's body is never read.
         const detail = source === 'brightdata' ? await snippet(res) : '';
         if (source !== 'brightdata') await res.body?.cancel();
         errors[source] = `HTTP ${res.status}${detail ? ` - ${detail}` : ''}`;
@@ -173,6 +182,7 @@ export async function fetchDocument(
         source,
       };
     } catch (err) {
+      if (options.signal?.aborted) throw new DocumentFetchError('The call was cancelled.', errors);
       const blocked = blockedUrlCause(err);
       if (blocked) {
         // The guard refused the URL itself; no other route may fetch it either.

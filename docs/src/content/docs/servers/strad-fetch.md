@@ -57,7 +57,7 @@ reads the bytes instead.
 | `url`     | _required_ | A PDF, PNG or JPEG, or a share link it knows how to resolve.                           |
 | `pages`   | first 5    | `"3"`, `"1-4"`, `"2,5,7-9"` or `"all"`. At most 10 come back per call; the rest are named. |
 | `images`  | `auto`     | `auto`: an image for a page that is a scan. `always`, or `never` (text layers only).       |
-| `timeout` | `60000`    | Download budget per route, in milliseconds.                                           |
+| `timeout` | `60000`    | Download budget per route, in milliseconds. At most `300000`.                         |
 
 The result is a headline (file name, page count, size, which route fetched it,
 which pages are left), then per page its text layer, labelled `text`, `ocr` (an
@@ -66,8 +66,11 @@ is one. A page image is the image painted on the page, flattened to grayscale an
 box-downscaled to at most 1,400 px wide: a deed page comes back at about
 1,300 × 2,450 and 160 KB, and reads cleanly. It is extracted rather than rendered,
 so for a scan it is the page, and for a born-digital page the text layer carries
-it. Decoding a page is about a second of plain JavaScript, so it runs in a worker
-thread, one job at a time per process, terminated at two minutes.
+it. Only the pages a call returns are decoded, one at a time, and an image over
+40 million pixels is not decoded at all. Decoding a page is about a second of
+plain JavaScript, so it runs in a worker thread, terminated at two minutes. A
+call is admitted before its download, one at a time per process with four
+waiting, so a queue of callers never holds a queue of documents.
 
 **Share links.** A document viewer is a script that draws a file it fetches from
 somewhere else, so fetching the viewer gets a shell and no document. Where the

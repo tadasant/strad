@@ -4,12 +4,16 @@
  *
  *   { scan: { width, height } }  a page that is one 8-bit gray image and no
  *                                text — the shape of every recorded deed
+ *   { ccitt: { width, height } } a page that is one CCITT Group 4 image, all
+ *                                white — the compression real fax scans use,
+ *                                whose decoder PDF.js loads only on request
  *   { text: "..." }              a born-digital page: Helvetica text, no image
  *
  * `rotate` sets the page's /Rotate.
  */
 export type FixturePage =
   | { scan: { width: number; height: number }; rotate?: number }
+  | { ccitt: { width: number; height: number }; rotate?: number }
   | { text: string; rotate?: number };
 
 export function buildPdf(pages: FixturePage[]): Uint8Array {
@@ -30,7 +34,8 @@ export function buildPdf(pages: FixturePage[]): Uint8Array {
       // A dark band across the top quarter and white below: an image whose
       // orientation a test can check after rotation.
       const pixels = Buffer.alloc(width * height, 0xff);
-      for (let y = 0; y < Math.floor(height / 4); y++) pixels.fill(0x00, y * width, (y + 1) * width);
+      for (let y = 0; y < Math.floor(height / 4); y++)
+        pixels.fill(0x00, y * width, (y + 1) * width);
       const img = add(
         Buffer.concat([
           Buffer.from(
@@ -38,6 +43,29 @@ export function buildPdf(pages: FixturePage[]): Uint8Array {
             'latin1'
           ),
           pixels,
+          Buffer.from('\nendstream', 'latin1'),
+        ])
+      );
+      const draw = `q 612 0 0 792 0 0 cm /Im0 Do Q`;
+      const content = add(`<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`);
+      kids.push(
+        add(
+          `<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 612 792]${rotate} /Resources << /XObject << /Im0 ${img} 0 R >> >> /Contents ${content} 0 R >>`
+        )
+      );
+    } else if ('ccitt' in page) {
+      const { width, height } = page.ccitt;
+      // Group 4 codes a row against the one above it. An all-white row under an
+      // all-white reference is one vertical-mode V0 code, the bit `1`, so the
+      // whole image is `height` one-bits.
+      const data = Buffer.alloc(Math.ceil(height / 8), 0xff);
+      const img = add(
+        Buffer.concat([
+          Buffer.from(
+            `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns ${width} /Rows ${height} >> /Length ${data.length} >>\nstream\n`,
+            'latin1'
+          ),
+          data,
           Buffer.from('\nendstream', 'latin1'),
         ])
       );

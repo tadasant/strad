@@ -9398,7 +9398,12 @@ answer is a PDF, PNG or JPEG by magic bytes.
   Nothing here solves a challenge, and nothing should.
 - **A page image is extracted, not rendered.** For a scan it is the page. For a
   page that paints several images, only the largest comes back, and a page drawn
-  in vectors returns its text layer and no image.
+  in vectors returns its text layer and no image. An image over 40 million pixels
+  is not decoded (its RGBA buffer would sit outside the worker's heap limit, in a
+  container every other mount shares), and the page says so.
+- **One document at a time per process.** A call is admitted before its download
+  and waits for the one ahead of it, at most four deep and a minute long, then is
+  refused as busy. A burst of calls is serialised, not parallel.
 
 **Undo.** Drop the second bullet once a PDF has come back through BrightData's
 route. Drop the whole entry if inHere stops refusing datacenter IPs.

@@ -32,7 +32,7 @@ export function createRegisterTools(
     }));
 
     // Register tool handlers
-    server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       const { name, arguments: args } = request.params;
 
       const tool = tools.find((t) => t.name === name);
@@ -40,7 +40,7 @@ export function createRegisterTools(
         throw new Error(`Unknown tool: ${name}`);
       }
 
-      return await tool.handler(args);
+      return await tool.handler(args, extra?.signal);
     });
   };
 }

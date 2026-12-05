@@ -11,10 +11,10 @@
  * Jobs are admitted one at a time per process (`maxConcurrentJobs`): a decoded
  * page is ~50 MB of RGBA, and the container is shared with a Chromium.
  */
-import { Worker } from "node:worker_threads";
+import { Worker } from 'node:worker_threads';
 
-import type { Limits } from "./limits.js";
-import { renderPdf, type RenderJob, type RenderResult } from "./render.js";
+import type { Limits } from './limits.js';
+import { renderPdf, type RenderJob, type RenderResult } from './render.js';
 
 export type Job = RenderJob;
 export type JobOutput = RenderResult;
@@ -23,7 +23,7 @@ export type JobOutput = RenderResult;
 export class JobError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "JobError";
+    this.name = 'JobError';
   }
 }
 
@@ -42,30 +42,30 @@ export type RunJob = (job: Job, signal?: AbortSignal) => Promise<JobOutput>;
  * the caller is refused at once; in the queue, it gives up after `timeoutMs`
  * or when its own call is cancelled.
  */
-class Gate {
+export class Gate {
   private active = 0;
   private readonly waiting: Array<() => void> = [];
 
   constructor(
     private readonly size: number,
-    private readonly maxQueued: number,
+    private readonly maxQueued: number
   ) {}
 
   async acquire(timeoutMs: number, signal?: AbortSignal): Promise<() => void> {
-    if (signal?.aborted) throw new JobError("The call was cancelled.");
+    if (signal?.aborted) throw new JobError('The call was cancelled.');
     if (this.active < this.size) {
       this.active++;
       return this.releaser();
     }
     if (this.waiting.length >= this.maxQueued) {
       throw new JobError(
-        `Busy: a document job is running and ${this.waiting.length} more are waiting. Retry shortly.`,
+        `Busy: a document job is running and ${this.waiting.length} more are waiting. Retry shortly.`
       );
     }
     return new Promise((resolve, reject) => {
       const leave = () => {
         clearTimeout(timer);
-        signal?.removeEventListener("abort", onAbort);
+        signal?.removeEventListener('abort', onAbort);
         const at = this.waiting.indexOf(grant);
         if (at >= 0) this.waiting.splice(at, 1);
       };
@@ -76,17 +76,17 @@ class Gate {
       };
       const onAbort = () => {
         leave();
-        reject(new JobError("The call was cancelled."));
+        reject(new JobError('The call was cancelled.'));
       };
       const timer = setTimeout(() => {
         leave();
         reject(
           new JobError(
-            `Busy: another document job has held the worker for ${Math.round(timeoutMs / 1000)}s. Retry shortly.`,
-          ),
+            `Busy: another document job has held the worker for ${Math.round(timeoutMs / 1000)}s. Retry shortly.`
+          )
         );
       }, timeoutMs);
-      signal?.addEventListener("abort", onAbort, { once: true });
+      signal?.addEventListener('abort', onAbort, { once: true });
       this.waiting.push(grant);
     });
   }
@@ -103,10 +103,7 @@ class Gate {
 }
 
 export interface WorkerRunnerOptions {
-  limits: Pick<
-    Limits,
-    "jobTimeoutMs" | "queueTimeoutMs" | "maxConcurrentJobs" | "maxQueuedJobs"
-  >;
+  limits: Pick<Limits, 'jobTimeoutMs' | 'queueTimeoutMs' | 'maxConcurrentJobs' | 'maxQueuedJobs'>;
   /** The built worker entry. Defaults to `worker.js` beside this module. */
   workerUrl?: URL;
 }
@@ -117,8 +114,7 @@ export interface WorkerRunnerOptions {
  */
 export function createWorkerRunner(options: WorkerRunnerOptions): RunJob {
   const { limits } = options;
-  const workerUrl =
-    options.workerUrl ?? new URL("./worker.js", import.meta.url);
+  const workerUrl = options.workerUrl ?? new URL('./worker.js', import.meta.url);
   const gate = new Gate(limits.maxConcurrentJobs, limits.maxQueuedJobs);
 
   return async (job, signal) => {
@@ -131,8 +127,7 @@ export function createWorkerRunner(options: WorkerRunnerOptions): RunJob {
   };
 }
 
-type WorkerReply =
-  { ok: true; output: JobOutput } | { ok: false; message: string };
+type WorkerReply = { ok: true; output: JobOutput } | { ok: false; message: string };
 
 /**
  * Settles only once the worker has EXITED, so the gate is released after the
@@ -143,7 +138,7 @@ function runInWorker(
   workerUrl: URL,
   job: Job,
   timeoutMs: number,
-  signal?: AbortSignal,
+  signal?: AbortSignal
 ): Promise<JobOutput> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(workerUrl, {
@@ -155,43 +150,34 @@ function runInWorker(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
+      signal?.removeEventListener('abort', onAbort);
       void worker.terminate().finally(fn);
     };
-    const onAbort = () =>
-      finish(() => reject(new JobError("The call was cancelled.")));
+    const onAbort = () => finish(() => reject(new JobError('The call was cancelled.')));
     const timer = setTimeout(
       () =>
         finish(() =>
           reject(
             new JobError(
               `The document job took longer than ${Math.round(timeoutMs / 1000)}s and was stopped. ` +
-                "Ask for fewer pages.",
-            ),
-          ),
+                'Ask for fewer pages.'
+            )
+          )
         ),
-      timeoutMs,
+      timeoutMs
     );
     if (signal?.aborted) onAbort();
-    else signal?.addEventListener("abort", onAbort, { once: true });
-    worker.once("message", (reply: WorkerReply) =>
-      finish(() =>
-        reply.ok ? resolve(reply.output) : reject(new JobError(reply.message)),
-      ),
+    else signal?.addEventListener('abort', onAbort, { once: true });
+    worker.once('message', (reply: WorkerReply) =>
+      finish(() => (reply.ok ? resolve(reply.output) : reject(new JobError(reply.message))))
     );
-    worker.once("error", (err) =>
-      finish(() =>
-        reject(new JobError(`The document job failed: ${err.message}`)),
-      ),
+    worker.once('error', (err) =>
+      finish(() => reject(new JobError(`The document job failed: ${err.message}`)))
     );
-    worker.once("exit", (code) =>
+    worker.once('exit', (code) =>
       finish(() =>
-        reject(
-          new JobError(
-            `The document job's worker exited (code ${code}) without an answer.`,
-          ),
-        ),
-      ),
+        reject(new JobError(`The document job's worker exited (code ${code}) without an answer.`))
+      )
     );
     // COPIED, not transferred. A small Buffer is a view on Node's shared pool,
     // and transferring its ArrayBuffer would detach every other view on it.

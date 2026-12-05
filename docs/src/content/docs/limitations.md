@@ -5601,6 +5601,9 @@ each page's text layer and an image of every scanned page.
   behind a token or a challenge, every route fails and says so. Nothing here
   solves a challenge.
 - **Page images are extracted, not rendered.** A scan's image is the page. A page
-  with several images returns the largest; a vector page returns text only.
+  with several images returns the largest; a vector page returns text only. An
+  image over 40 million pixels is not decoded, and the page says so.
+- **One document at a time per process.** A call waits for the one before it,
+  up to four deep and a minute long, then is refused as busy.
 
 See `HACKS.md` #185.

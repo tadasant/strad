@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PNG } from 'pngjs';
 
 import {
+  defaultRoutes,
   fetchDocument,
   filenameFromDisposition,
   sniffKind,
@@ -36,16 +37,22 @@ describe('resolveDocumentUrl', () => {
   });
 
   it('refuses the signed-in title portal, naming the link to use instead', () => {
-    expect(() => resolveDocumentUrl('https://title.inhere.com/report/123')).toThrow(/shared\.inhere\.com/);
+    expect(() => resolveDocumentUrl('https://title.inhere.com/report/123')).toThrow(
+      /shared\.inhere\.com/
+    );
   });
 
   it('refuses a share link with no id rather than fetching the viewer shell', () => {
-    expect(() => resolveDocumentUrl('https://shared.inhere.com/?id=../../admin')).toThrow(DocumentInputError);
+    expect(() => resolveDocumentUrl('https://shared.inhere.com/?id=../../admin')).toThrow(
+      DocumentInputError
+    );
     expect(() => resolveDocumentUrl('https://shared.inhere.com/')).toThrow(/no document id/);
   });
 
   it('passes any other URL through unchanged', () => {
-    expect(resolveDocumentUrl('https://example.com/a.pdf')).toEqual({ fetchUrl: 'https://example.com/a.pdf' });
+    expect(resolveDocumentUrl('https://example.com/a.pdf')).toEqual({
+      fetchUrl: 'https://example.com/a.pdf',
+    });
   });
 });
 
@@ -98,7 +105,10 @@ describe('fetchDocument', () => {
     const doc = await fetchDocument(
       API,
       opts({
-        native: async () => new Response('<html>Loading document… 0%</html>', { headers: { 'content-type': 'text/html' } }),
+        native: async () =>
+          new Response('<html>Loading document… 0%</html>', {
+            headers: { 'content-type': 'text/html' },
+          }),
         brightData: async () => pdfResponse(pdf),
       })
     );
@@ -115,7 +125,10 @@ describe('fetchDocument', () => {
   it("repeats BrightData's own refusal, which says why", async () => {
     const err = await fetchDocument(
       API,
-      opts({ native: refuse, brightData: async () => new Response('Token expired', { status: 401 }) })
+      opts({
+        native: refuse,
+        brightData: async () => new Response('Token expired', { status: 401 }),
+      })
     ).catch((e: Error) => e);
     expect((err as Error).message).toMatch(/brightdata: HTTP 401 - Token expired/);
   });
@@ -131,11 +144,56 @@ describe('fetchDocument', () => {
     expect((err as Error).message).toMatch(/larger than/);
   });
 
+  it('refuses a private URL on the native route without handing it to BrightData', async () => {
+    let brightDataCalls = 0;
+    const err = await fetchDocument('http://127.0.0.1/a.pdf', {
+      maxBytes: 1024,
+      timeoutMs: 5_000,
+      routes: {
+        native: defaultRoutes(undefined).native,
+        brightData: async () => {
+          brightDataCalls++;
+          return pdfResponse(pdf);
+        },
+      },
+    }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(brightDataCalls).toBe(0);
+  });
+
+  it('stops at once when the call is cancelled', async () => {
+    const controller = new AbortController();
+    let brightDataCalls = 0;
+    const pending = fetchDocument(API, {
+      maxBytes: 1024,
+      timeoutMs: 5_000,
+      signal: controller.signal,
+      routes: {
+        native: (_url, signal) =>
+          new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))),
+        brightData: async () => {
+          brightDataCalls++;
+          return pdfResponse(pdf);
+        },
+      },
+    });
+    controller.abort();
+    await expect(pending).rejects.toThrow(/cancelled/);
+    expect(brightDataCalls).toBe(0);
+  });
+
+  it('does not take a page that merely mentions %PDF- for a PDF', () => {
+    expect(sniffKind(Buffer.from('<html><p>Download the %PDF-1.4 file</p></html>'))).toBeNull();
+    expect(sniffKind(Buffer.from('\uFEFF  %PDF-1.7\n'))).toBe('pdf');
+  });
+
   it('sniffs by magic bytes and reads both filename forms', () => {
     expect(sniffKind(Buffer.from('%PDF-1.3\n'))).toBe('pdf');
     expect(sniffKind(Buffer.from('<html>'))).toBeNull();
     expect(sniffKind(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe('jpeg');
-    expect(filenameFromDisposition(`attachment; filename="a b.pdf"; filename*=UTF-8''c%20d.pdf`)).toBe('c d.pdf');
+    expect(
+      filenameFromDisposition(`attachment; filename="a b.pdf"; filename*=UTF-8''c%20d.pdf`)
+    ).toBe('c d.pdf');
     expect(filenameFromDisposition('attachment; filename=plain.pdf')).toBe('plain.pdf');
   });
 });
@@ -173,6 +231,15 @@ describe('renderPdf', () => {
     expect(text!.image).toBeNull();
   });
 
+  it('decodes a CCITT fax page, the compression real scans use', async () => {
+    const bytes = buildPdf([{ ccitt: { width: 200, height: 300 } }]);
+    const [page] = (await renderPdf(job(bytes))).rendered;
+    expect(page!.imageNote).toBeNull();
+    expect(page!.image).toMatchObject({ width: 100, height: 150 });
+    const png = decode(page!.image!.png);
+    expect(png.data[0]).toBeGreaterThan(223);
+  });
+
   it('turns a page by its /Rotate', async () => {
     const bytes = buildPdf([{ scan: { width: 400, height: 600 }, rotate: 90 }]);
     const [page] = (await renderPdf(job(bytes))).rendered;
@@ -183,15 +250,27 @@ describe('renderPdf', () => {
     expect(png.data[0]).toBeGreaterThan(223);
   });
 
+  it('cuts text at the per-call budget and says which pages were cut', async () => {
+    const bytes = buildPdf([{ text: 'a'.repeat(60) }, { text: 'b'.repeat(60) }]);
+    const result = await renderPdf(job(bytes, { maxTextChars: 70, images: 'never' }));
+    expect(result.textTruncated).toBe(true);
+    expect(result.rendered[0]!.textCut).toBe(false);
+    expect(result.rendered[1]).toMatchObject({ textCut: true, text: 'b'.repeat(10) });
+  });
+
   it('returns at most maxPagesPerCall pages and names the rest', async () => {
     const bytes = buildPdf(Array.from({ length: 4 }, () => ({ text: 'x'.repeat(60) })));
-    const result = await renderPdf(job(bytes, { pages: 'all', maxPagesPerCall: 3, images: 'never' }));
+    const result = await renderPdf(
+      job(bytes, { pages: 'all', maxPagesPerCall: 3, images: 'never' })
+    );
     expect(result.rendered.map((p) => p.page)).toEqual([1, 2, 3]);
     expect(result.deferredPages).toEqual([4]);
   });
 
   it('refuses bytes that are not a PDF with a message for the caller', async () => {
-    await expect(renderPdf(job(Buffer.from('%PDF-1.4 but nothing else')))).rejects.toThrow(/does not parse as a PDF/);
+    await expect(renderPdf(job(Buffer.from('%PDF-1.4 but nothing else')))).rejects.toThrow(
+      /does not parse as a PDF/
+    );
   });
 });
 
@@ -217,7 +296,7 @@ describe('read_document', () => {
     expect(head!.text).toContain('DEED 1234-567.pdf — PDF, 3 pages');
     expect(head!.text).toContain('fetched by brightdata');
     expect(head!.text).toContain(`resolved from the inHere share link`);
-    expect(head!.text).toContain('pass pages: "3"');
+    expect(head!.text).toContain('Not returned: 3 — pass pages: "3"');
     expect(rest.map((c) => c.type)).toEqual(['text', 'image', 'text', 'image']);
     expect(rest[0]!.text).toBe('## Page 1 — scanned, no text layer; image follows');
     expect(rest[1]!.mimeType).toBe('image/png');
@@ -248,15 +327,50 @@ describe('read_document', () => {
     const result = (await tool.handler({ url: 'https://example.com/a.png' })) as {
       content: Array<{ type: string; mimeType?: string; data?: string }>;
     };
-    expect(result.content[1]).toMatchObject({ type: 'image', mimeType: 'image/png', data: bytes.toString('base64') });
+    expect(result.content[1]).toMatchObject({
+      type: 'image',
+      mimeType: 'image/png',
+      data: bytes.toString('base64'),
+    });
+  });
+
+  it('names the pages before the selection as well as after it', async () => {
+    const tool = readDocumentTool({
+      routes: () => ({ native: async () => pdfResponse(deed) }),
+      runJob: executeJob,
+    });
+    const result = (await tool.handler({ url: 'https://example.com/a.pdf', pages: '2' })) as {
+      content: Array<{ text?: string }>;
+    };
+    expect(result.content[0]!.text).toContain('Not returned: 1,3 — pass pages: "1,3"');
+  });
+
+  it('adds https:// to a bare host with a port rather than reading the host as a scheme', async () => {
+    const seen: string[] = [];
+    const tool = readDocumentTool({
+      routes: () => ({
+        native: async (url) => {
+          seen.push(url);
+          return pdfResponse(deed);
+        },
+      }),
+      runJob: executeJob,
+    });
+    await tool.handler({ url: 'example.com:8080/a.pdf', pages: '1' });
+    expect(seen).toEqual(['https://example.com:8080/a.pdf']);
   });
 
   it('answers a caller error as a tool error', async () => {
     const tool = readDocumentTool({ routes: () => ({ native: refuse }), runJob: executeJob });
-    const bad = (await tool.handler({ url: 'https://title.inhere.com/x' })) as { isError?: boolean; content: Array<{ text: string }> };
+    const bad = (await tool.handler({ url: 'https://title.inhere.com/x' })) as {
+      isError?: boolean;
+      content: Array<{ text: string }>;
+    };
     expect(bad.isError).toBe(true);
     expect(bad.content[0]!.text).toMatch(/signed-in title portal/);
-    const pages = (await tool.handler({ url: 'https://example.com/a.pdf', pages: '9' })) as { isError?: boolean };
+    const pages = (await tool.handler({ url: 'https://example.com/a.pdf', pages: '9' })) as {
+      isError?: boolean;
+    };
     expect(pages.isError).toBe(true);
   });
 });

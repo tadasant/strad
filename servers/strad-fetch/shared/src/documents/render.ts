@@ -12,17 +12,12 @@
  * that is the page. For a born-digital page the text layer carries it, and
  * `images: "always"` is what returns its (possibly absent) images as well.
  */
-import { PNG } from "pngjs";
-import {
-  extractImages,
-  extractText,
-  getDocumentProxy,
-  inspectPages,
-} from "unpdf";
+import { PNG } from 'pngjs';
+import { extractImages, getDocumentProxy, getResolvedPDFJS, registerImageDecoders } from 'unpdf';
 
-import { DocumentInputError, parsePages } from "./links.js";
+import { DocumentInputError, parsePages } from './links.js';
 
-export type ImageMode = "auto" | "always" | "never";
+export type ImageMode = 'auto' | 'always' | 'never';
 
 export interface RenderJob {
   bytes: Uint8Array;
@@ -43,7 +38,9 @@ export interface RenderedPage {
    * "text": painted text. "ocr": an invisible layer laid over a scan, as
    * accurate as the OCR that made it. "none": no text layer.
    */
-  textSource: "text" | "ocr" | "none";
+  textSource: 'text' | 'ocr' | 'none';
+  /** The text layer was cut, or omitted, because the call's text budget ran out. */
+  textCut: boolean;
   image: { png: Uint8Array; width: number; height: number } | null;
   /** Why a page that should have had an image has none, or how it was made. */
   imageNote: string | null;
@@ -57,83 +54,133 @@ export interface RenderResult {
   textTruncated: boolean;
 }
 
-/** A visible text layer shorter than this is treated as no text layer. */
-const MIN_VISIBLE_TEXT = 40;
-/** A page this much covered by images is a scan, whatever text it carries. */
-const SCAN_COVERAGE = 0.5;
+/** A text layer shorter than this is treated as no text layer. */
+const MIN_TEXT = 40;
+/**
+ * Decoded-image ceiling, in pixels, handed to PDF.js as `maxImageSize`. A 600
+ * dpi letter page is ~34 million; past this an image is not decoded at all,
+ * because its RGBA buffer lives outside the worker's heap limit and inside
+ * a container shared with every other mount.
+ */
+export const MAX_IMAGE_PIXELS = 40_000_000;
+
+/** PDF.js operator ids, looked up once per job from the build unpdf resolved. */
+interface Ops {
+  setTextRenderingMode: number;
+  paintImages: Set<number>;
+}
+
+async function resolveOps(): Promise<Ops> {
+  const pdfjs = (await getResolvedPDFJS()) as unknown as { OPS: Record<string, number> };
+  const { OPS } = pdfjs;
+  return {
+    setTextRenderingMode: OPS.setTextRenderingMode!,
+    paintImages: new Set(
+      [
+        OPS.paintImageXObject,
+        OPS.paintInlineImageXObject,
+        OPS.paintImageMaskXObject,
+        OPS.paintImageXObjectRepeat,
+        OPS.paintInlineImageXObjectGroup,
+        OPS.paintImageMaskXObjectGroup,
+        OPS.paintImageMaskXObjectRepeat,
+      ].filter((op): op is number => typeof op === 'number')
+    ),
+  };
+}
 
 export async function renderPdf(job: RenderJob): Promise<RenderResult> {
+  // CCITT, JBIG2 and JPEG 2000 need decoders unpdf registers only inside its
+  // own image helpers. `getOperatorList()` below decodes a page's images
+  // FIRST, so without this every fax-compressed scan fails to decode, and the
+  // failure is cached for the page.
+  registerImageDecoders();
   let pdf;
   try {
     // `slice()`: PDF.js transfers (detaches) the buffer it is handed.
-    pdf = await getDocumentProxy(job.bytes.slice());
+    pdf = await getDocumentProxy(job.bytes.slice(), { maxImageSize: MAX_IMAGE_PIXELS });
   } catch (err) {
     throw new DocumentInputError(
-      `The file does not parse as a PDF (${err instanceof Error ? err.message : String(err)}).`,
+      `The file does not parse as a PDF (${err instanceof Error ? err.message : String(err)}).`
     );
   }
   try {
     const pageCount = pdf.numPages;
     const selected =
       job.pages === null
-        ? Array.from(
-            { length: Math.min(job.defaultPages, pageCount) },
-            (_, i) => i + 1,
-          )
+        ? Array.from({ length: Math.min(job.defaultPages, pageCount) }, (_, i) => i + 1)
         : parsePages(job.pages, pageCount);
     const now = selected.slice(0, job.maxPagesPerCall);
     const deferredPages = selected.slice(job.maxPagesPerCall);
+    const ops = await resolveOps();
 
-    const { text } = await extractText(pdf, { mergePages: false });
-    const { pages: inspection } = await inspectPages(pdf);
-
+    // ONE PAGE AT A TIME, and only the pages returned. Walking the whole
+    // document (unpdf's `extractText` and `inspectPages` do) decodes every image
+    // in it, so a 150-page scan would spend the job's budget on pages nobody
+    // asked for. Each page's decoded pixels are released before the next.
     let textBudget = job.maxTextChars;
     let textTruncated = false;
     const rendered: RenderedPage[] = [];
     for (const n of now) {
-      const info = inspection[n - 1]!;
-      const visible = info.textLength - info.invisibleTextLength;
-      const textSource: RenderedPage["textSource"] =
-        info.textLength === 0 ? "none" : visible >= info.invisibleTextLength ? "text" : "ocr";
-      let pageText = (text[n - 1] ?? "").trim();
-      if (pageText.length > textBudget) {
-        pageText = pageText.slice(0, Math.max(0, textBudget));
-        textTruncated = true;
-      }
-      textBudget -= pageText.length;
+      const page = await pdf.getPage(n);
+      try {
+        const content = await page.getTextContent();
+        const fullText = content.items
+          .map((item) => ('str' in item ? item.str + (item.hasEOL ? '\n' : '') : ''))
+          .join('')
+          .trim();
+        const opList = await page.getOperatorList();
+        let invisible = false;
+        let imageCount = 0;
+        opList.fnArray.forEach((fn, i) => {
+          if (fn === ops.setTextRenderingMode) {
+            const mode = opList.argsArray[i]?.[0];
+            if (mode === 3 || mode === 7) invisible = true;
+          } else if (ops.paintImages.has(fn)) {
+            imageCount++;
+          }
+        });
+        const textSource: RenderedPage['textSource'] =
+          fullText.replace(/\s+/g, '').length === 0 ? 'none' : invisible ? 'ocr' : 'text';
 
-      const isScan =
-        visible < MIN_VISIBLE_TEXT || info.imageCoverage >= SCAN_COVERAGE;
-      const wantImage =
-        job.images === "always" || (job.images === "auto" && isScan);
+        let pageText = fullText;
+        let textCut = false;
+        if (pageText.length > textBudget) {
+          pageText = pageText.slice(0, Math.max(0, textBudget));
+          textTruncated = true;
+          textCut = true;
+        }
+        textBudget -= pageText.length;
 
-      let image: RenderedPage["image"] = null;
-      let imageNote: string | null = null;
-      if (wantImage) {
-        if (info.imageCount === 0) {
-          imageNote = "the page paints no image";
-        } else {
-          const page = await pdf.getPage(n);
-          const rotate = ((page.rotate % 360) + 360) % 360;
-          const images = await extractImages(pdf, n);
-          const largest = images.reduce<(typeof images)[number] | null>(
-            (best, img) =>
-              !best || img.width * img.height > best.width * best.height
-                ? img
-                : best,
-            null,
-          );
-          if (!largest) {
-            imageNote = "the page's image could not be decoded";
+        const isScan = textSource === 'ocr' || fullText.replace(/\s+/g, '').length < MIN_TEXT;
+        const wantImage = job.images === 'always' || (job.images === 'auto' && isScan);
+
+        let image: RenderedPage['image'] = null;
+        let imageNote: string | null = null;
+        if (wantImage) {
+          if (imageCount === 0) {
+            imageNote = 'the page paints no image';
           } else {
-            image = toGrayPng(largest, rotate, job.maxImageWidth);
-            if (images.length > 1) {
-              imageNote = `the largest of ${images.length} images on the page`;
+            const rotate = ((page.rotate % 360) + 360) % 360;
+            const images = await extractImages(pdf, n);
+            const largest = images.reduce<(typeof images)[number] | null>(
+              (best, img) =>
+                !best || img.width * img.height > best.width * best.height ? img : best,
+              null
+            );
+            if (!largest) {
+              imageNote = `the page's image could not be decoded, or is over ${MAX_IMAGE_PIXELS / 1_000_000} million pixels`;
+            } else {
+              image = toGrayPng(largest, rotate, job.maxImageWidth);
+              if (images.length > 1)
+                imageNote = `the largest of ${images.length} images on the page`;
             }
           }
         }
+        rendered.push({ page: n, text: pageText, textSource, textCut, image, imageNote });
+      } finally {
+        page.cleanup();
       }
-      rendered.push({ page: n, text: pageText, textSource, image, imageNote });
     }
     return { pageCount, rendered, deferredPages, textTruncated };
   } finally {
@@ -151,7 +198,7 @@ export async function renderPdf(job: RenderJob): Promise<RenderResult> {
 export function toGrayPng(
   img: { data: Uint8Array; width: number; height: number },
   rotate: number,
-  maxWidth: number,
+  maxWidth: number
 ): { png: Uint8Array; width: number; height: number } {
   const { data, width, height } = img;
   const channels = Math.round(data.length / (width * height));
@@ -174,8 +221,7 @@ export function toGrayPng(
         let at = ((y * f + dy) * width + x * f) * 4;
         for (let dx = 0; dx < f; dx++, at += 4) {
           const a = data[at + 3]! / 255;
-          const lum =
-            0.299 * data[at]! + 0.587 * data[at + 1]! + 0.114 * data[at + 2]!;
+          const lum = 0.299 * data[at]! + 0.587 * data[at + 1]! + 0.114 * data[at + 2]!;
           sum += lum * a + 255 * (1 - a);
         }
       }
@@ -208,8 +254,12 @@ export function toGrayPng(
   }
 
   const png = PNG.sync.write(
-    { width: ow, height: oh, data: Buffer.from(gray.buffer, gray.byteOffset, gray.byteLength) } as PNG,
-    { colorType: 0, inputColorType: 0, inputHasAlpha: false, bitDepth: 8 },
+    {
+      width: ow,
+      height: oh,
+      data: Buffer.from(gray.buffer, gray.byteOffset, gray.byteLength),
+    } as PNG,
+    { colorType: 0, inputColorType: 0, inputHasAlpha: false, bitDepth: 8 }
   );
   return { png: new Uint8Array(png), width: ow, height: oh };
 }
