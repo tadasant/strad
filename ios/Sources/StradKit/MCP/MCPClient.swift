@@ -74,7 +74,7 @@ public actor MCPHTTPClient: MCPCaller {
     private var nextID = 1
     private var initialized = false
     private var sessionID: String?
-    private let distinguishEdgeRefusals: Bool
+    private let edge: ZimmerEdge
 
     public static let protocolVersion = "2025-06-18"
 
@@ -85,18 +85,19 @@ public actor MCPHTTPClient: MCPCaller {
     /// Any MCP endpoint, as is — Zimmer's `/mcp?tool_groups=…` for the Zimmer button.
     /// `servers` only names what a `424` was about.
     ///
-    /// `distinguishEdgeRefusals`: a 401 without the server's own `Bearer … resource_metadata=`
-    /// challenge, a 403 or a redirect is an edge in front of it turning the request away
-    /// (`ClientCertificateEnrollment.isEdgeRefusal`), and is `StradError.edgeRefused` rather
-    /// than a token refresh and "sign in again". Off (the default, and strad's own client), every 401 refreshes once.
+    /// `edge`: the edge in front of `url`. Behind one, an answer that is the edge's refusal
+    /// rather than the server's (`ClientCertificateEnrollment.isEdgeRefusal(_:edge:)`: Access's
+    /// 401, 403 or redirect; the zone-mTLS WAF's 403) is `StradError.edgeRefused` rather than a
+    /// token refresh and "sign in again". `.none` (the default, and strad's own client): every
+    /// 401 refreshes once.
     public init(
         url: URL, servers: [String] = [], transport: HTTPTransport,
-        distinguishEdgeRefusals: Bool = false, token: @escaping TokenSource
+        edge: ZimmerEdge = .none, token: @escaping TokenSource
     ) {
         self.url = url
         self.servers = servers
         self.transport = transport
-        self.distinguishEdgeRefusals = distinguishEdgeRefusals
+        self.edge = edge
         self.token = token
     }
 
@@ -189,9 +190,14 @@ public actor MCPHTTPClient: MCPCaller {
                 body: Data(body.jsonString.utf8)
             )
             let response = try await transport.send(request)
-            if distinguishEdgeRefusals,
-               ClientCertificateEnrollment.isEdgeRefusal(status: response.statusCode, wwwAuthenticate: response.headers["www-authenticate"]) {
+            if ClientCertificateEnrollment.isEdgeRefusal(response, edge: edge) {
                 throw StradError.edgeRefused(status: response.statusCode)
+            }
+            // Behind zone mTLS the edge passed the certificate, and Zimmer refused the Host it
+            // was reached on. A `Bearer` challenge would make it a token problem instead.
+            if edge == .zoneMTLS, ClientCertificateEnrollment.isUnlistedHostRefusal(response),
+               !(response.headers["www-authenticate"] ?? "").lowercased().contains("bearer") {
+                throw StradError.hostNotAllowed(host: url.host ?? "its MCP host")
             }
             if response.statusCode == 401, !retried {
                 retried = true

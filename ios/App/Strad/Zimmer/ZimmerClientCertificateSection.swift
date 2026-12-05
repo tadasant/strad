@@ -7,8 +7,9 @@ import UniformTypeIdentifiers
 /// what a person does with it — make a request for the CA, install the certificate it
 /// signs, renew, import a .p12 for testing, remove.
 ///
-/// Zimmer's `/mcp` is behind Cloudflare Access, which admits this phone by a certificate its
-/// CA signed, so a stolen Zimmer token is useless without the phone. The rules are StradKit's
+/// Zimmer's `/mcp` is reached on its own host, where Cloudflare's edge admits this phone only
+/// by a certificate Cloudflare's managed CA signed for it, so a stolen Zimmer token is useless
+/// without the phone. The rules are StradKit's
 /// (`ClientCertificateProfile`, `CertificateSigningRequest`, `X509Certificate`,
 /// `ClientCertificateEnrollment`), tested on Linux; the Keychain and the Secure Enclave are
 /// `StradPlatform`'s.
@@ -29,10 +30,12 @@ struct ZimmerClientCertificateSection: View {
 
     private enum ImportKind { case certificate, pkcs12 }
 
-    /// The name a new request is made under: a renewal keeps the installed certificate's.
+    /// The name a new request is made under: a renewal keeps the installed certificate's person
+    /// and device under this month, a new label (the edge pins by label).
     private var commonName: String? {
-        if let installed = zimmer.certificateState.installed?.commonName, ClientCertificateProfile.isValidCommonName(installed) {
-            return installed
+        if let installed = zimmer.certificateState.installed?.commonName,
+           let renewal = ClientCertificateProfile.renewalCommonName(of: installed, date: Date()) {
+            return renewal
         }
         return ClientCertificateProfile.commonName(person: person, device: device, date: Date())
     }
@@ -54,6 +57,9 @@ struct ZimmerClientCertificateSection: View {
                 LabeledContent("Request name", value: commonName)
                     .font(.footnote)
                     .accessibilityIdentifier("client-cert-request-name")
+                LabeledContent("Label", value: ClientCertificateProfile.label(of: commonName))
+                    .font(.footnote)
+                    .accessibilityIdentifier("client-cert-request-label")
             }
             Button(zimmer.certificateState.installed == nil ? "Generate certificate request" : "Renew: generate a new request", action: generate)
                 .disabled(commonName == nil)
@@ -64,7 +70,7 @@ struct ZimmerClientCertificateSection: View {
                     .lineLimit(4)
                     .textSelection(.enabled)
                     .accessibilityIdentifier("client-cert-request")
-                ShareLink(item: request, subject: Text("Certificate request: \(commonName ?? "")")) {
+                ShareLink(item: request, subject: Text("Certificate request, label \(commonName.map(ClientCertificateProfile.label(of:)) ?? "")")) {
                     Label("Share request", systemImage: "square.and.arrow.up")
                 }
                 .accessibilityIdentifier("client-cert-share")
@@ -97,7 +103,7 @@ struct ZimmerClientCertificateSection: View {
         } header: {
             Text("Zimmer client certificate")
         } footer: {
-            Text("Zimmer's MCP endpoint is behind Cloudflare Access, which admits this phone by a certificate its CA signed. Each request makes a key in this phone's Secure Enclave that never leaves it. Share the request with the CA, then paste or open the certificate it returns. Only Zimmer's own hosts are ever shown it.")
+            Text("Zimmer's MCP endpoint is behind Cloudflare's edge, which admits this phone only by a certificate Cloudflare's CA signed for it. Each request makes a key in this phone's Secure Enclave that never leaves it. Share the request with whoever enrols phones, then paste or open the certificate that comes back. Only Zimmer's own hosts are ever shown it.")
         }
         .onAppear { zimmer.refreshCertificateState() }
         // `importKind` is never cleared by the picker closing, so the result goes where the

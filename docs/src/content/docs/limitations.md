@@ -5551,22 +5551,33 @@ See `HACKS.md` #183.
 
 ---
 
-### 184. The iOS app's Zimmer client certificate: enrolled by hand, untested against Access
+### 184. The iOS app's Zimmer client certificate: enrolled by hand, untested against the edge
 
-Zimmer's MCP endpoint is behind Cloudflare Access, which admits the
-[iOS app](/operate/ios-app/#zimmer-client-certificate) by a client certificate
-whose key is in the phone's Secure Enclave.
+The [iOS app](/operate/ios-app/#zimmer-client-certificate) calls Zimmer's `/mcp`
+on its own host (`zimmer-mcp.tadasant.com`), where Cloudflare's zone-level mTLS
+and a WAF rule admit it by a client certificate whose key is in the phone's
+Secure Enclave.
 
 - **Enrolment is by hand, per phone, every year.** The phone makes the request; a
-  person has the CA sign it and installs the result. The certificate lasts a year,
-  and the app warns 30 days ahead.
-- **It has run against Access only in tests.** The request matches OpenSSL's byte
-  for byte and round-trips through an OpenSSL CA in CI. The Secure Enclave key and
-  a real Access handshake have run on no device, and whether the handshake works
-  over HTTP/3 is not yet known.
+  person has Cloudflare's managed CA sign it, adds its fingerprint to the edge's
+  list, and installs the result. Revoking a phone is removing that fingerprint.
+  Both are edge changes outside this repo. The certificate lasts a year, and the
+  app warns 30 days ahead.
+- **It has run against the edge only in tests.** The request matches OpenSSL's
+  byte for byte and round-trips through an OpenSSL CA in CI, including an
+  RSA-keyed CA shaped like Cloudflare's managed one. The Secure Enclave key, a
+  real handshake, a real WAF refusal and the edge's `Host` rewrite (which is what
+  keeps the token for Zimmer's own `/mcp` valid on the MCP host) have run on no
+  device, and whether the handshake works over HTTP/3 is not yet known.
+- **The WAF's refusal is recognised by its shape.** A 403 with Cloudflare's block
+  page or JSON, or a 403 with a body and none of Zimmer's `Bearer` challenge, its
+  JSON error or Rails' "Blocked hosts" page, is read as the edge's. An empty 403
+  is read as Zimmer not listing its MCP host. A WAF rule given a
+  custom response that looks like Zimmer's JSON would read as Zimmer's.
 - **The sign-in sheet does not present it.** The system browser cannot use the
-  app's Keychain identity, so Zimmer's authorize page goes through Access's own
-  login, as before.
-- **The hosts are fixed in the app.** A new Zimmer host needs an app release.
+  app's Keychain identity. It does not need to: sign-in stays on Zimmer's
+  address, and only `/mcp` asks for the certificate.
+- **The hosts are fixed in the app.** A new Zimmer host, or a renamed MCP host,
+  needs an app release.
 
 See `HACKS.md` #184.

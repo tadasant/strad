@@ -106,6 +106,27 @@ final class ClientCertificateTests: XCTestCase {
         XCTAssertEqual(ClientCertificateProfile.fold("Žemaitė’s phone"), "emait-s-phone")
     }
 
+    func test_a_name_is_the_edges_label_behind_the_prefix() {
+        XCTAssertTrue(ClientCertificateProfile.isValidCommonName("strad-ios-tadas-iphone-202612"))
+        XCTAssertFalse(ClientCertificateProfile.isValidCommonName("strad-ios--tadas"), "a label starts with a letter or a digit")
+        XCTAssertFalse(ClientCertificateProfile.isValidCommonName("strad-ios-"))
+        XCTAssertFalse(ClientCertificateProfile.isValidCommonName("strad-ios-Tadas"))
+        XCTAssertEqual(ClientCertificateProfile.label(of: "strad-ios-tadas-iphone-202612"), "tadas-iphone-202612")
+    }
+
+    func test_a_renewal_is_a_new_label_for_this_month() {
+        let november = utc("2027-11-15T00:00:00Z")
+        XCTAssertEqual(ClientCertificateProfile.renewalCommonName(of: "strad-ios-tadas-iphone-202612", date: november), "strad-ios-tadas-iphone-202711")
+        // A name without a month gets one.
+        XCTAssertEqual(ClientCertificateProfile.renewalCommonName(of: "strad-ios-tadas-iphone", date: november), "strad-ios-tadas-iphone-202711")
+        // A long name is cut to fit, never past 48 after the prefix.
+        let long = "strad-ios-" + String(repeating: "a", count: 41) + "-202612"
+        let renewed = ClientCertificateProfile.renewalCommonName(of: long, date: november)!
+        XCTAssertTrue(ClientCertificateProfile.isValidCommonName(renewed), renewed)
+        XCTAssertTrue(renewed.hasSuffix("-202711"), renewed)
+        XCTAssertNil(ClientCertificateProfile.renewalCommonName(of: "not-a-strad-name", date: november))
+    }
+
     func test_a_long_person_and_device_are_cut_to_48_device_first() {
         let december = utc("2026-12-04T00:00:00Z")
         for (person, device) in [
@@ -254,11 +275,12 @@ final class ClientCertificateTests: XCTestCase {
         let (disposition, credential) = presenter.answer(challenge(host: "zimmer.tadasant.com"))
         XCTAssertEqual(disposition, .useCredential)
         XCTAssertEqual(credential?.user, "stand-in-for-the-identity")
-        for host in ["zimmer-edge.tadasant.com", "staging.zimmer.tadasant.com", "zimmer-staging-edge.tadasant.com", "ZIMMER.tadasant.com"] {
+        for host in ["zimmer-edge.tadasant.com", "staging.zimmer.tadasant.com", "zimmer-staging-edge.tadasant.com", "ZIMMER.tadasant.com",
+                     "zimmer-mcp.tadasant.com", "zimmer-staging-mcp.tadasant.com"] {
             XCTAssertEqual(presenter.answer(challenge(host: host)).0, .useCredential, host)
         }
-        XCTAssertEqual(asked.count, 5)
-        XCTAssertEqual(ClientCertificateProfile.hosts.count, 4, "a host added here is a decision: say so in the PR")
+        XCTAssertEqual(asked.count, 7)
+        XCTAssertEqual(ClientCertificateProfile.hosts.count, 6, "a host added here is a decision: say so in the PR")
     }
 
     func test_every_other_host_gets_nothing_and_the_identity_is_never_even_read() {
@@ -276,6 +298,9 @@ final class ClientCertificateTests: XCTestCase {
             challenge(host: "zimmer-app.example"),
             challenge(host: "zimmer.example.ts.net"),
             challenge(host: "edge.zimmer.tadasant.com"),
+            challenge(host: "zimmer-mcp.tadasant.com.evil.example"),
+            challenge(host: "zimmer-mcp.tadasant.com", port: 8443),
+            challenge(host: "mcp.zimmer.tadasant.com"),
             challenge(host: "zimmer.tadasant.com", port: 80, scheme: "http"),
             challenge(host: "zimmer.tadasant.com", method: "NSURLAuthenticationMethodServerTrust"),
             challenge(host: "zimmer.tadasant.com", method: "NSURLAuthenticationMethodHTTPBasic"),
@@ -372,7 +397,7 @@ final class ClientCertificateTests: XCTestCase {
     func test_with_edge_refusals_on_an_access_401_is_not_a_token_refresh() async throws {
         let refreshes = Asked()
         let edge = ScriptedTransport { _ in json(401, "{}") }
-        let client = MCPHTTPClient(url: ZimmerConnection.endpoint(origin: URL(string: "https://zimmer.tadasant.com")!), transport: edge, distinguishEdgeRefusals: true) { force in
+        let client = MCPHTTPClient(url: ZimmerConnection.endpoint(origin: URL(string: "https://zimmer.tadasant.com")!), transport: edge, edge: .access) { force in
             if force { refreshes.bump() }
             return "T"
         }
@@ -389,7 +414,7 @@ final class ClientCertificateTests: XCTestCase {
         let zimmer = ScriptedTransport { _ in
             HTTPResponse(statusCode: 401, headers: ["WWW-Authenticate": #"Bearer error="invalid_token", resource_metadata="https://z/.well-known/oauth-protected-resource""#])
         }
-        let signedOut = MCPHTTPClient(url: URL(string: "https://zimmer.tadasant.com/mcp")!, transport: zimmer, distinguishEdgeRefusals: true) { force in
+        let signedOut = MCPHTTPClient(url: URL(string: "https://zimmer.tadasant.com/mcp")!, transport: zimmer, edge: .access) { force in
             if force { refreshes.bump() }
             return "T"
         }
@@ -402,6 +427,172 @@ final class ClientCertificateTests: XCTestCase {
         XCTAssertEqual(refreshes.count, 1)
     }
 
+    // MARK: Zone-level mTLS: the WAF's 403 on Zimmer's /mcp host
+
+    func test_the_edge_is_told_by_host() {
+        XCTAssertEqual(ClientCertificateEnrollment.edge(for: URL(string: "https://zimmer-mcp.tadasant.com/mcp?tool_groups=sessions")!), .zoneMTLS)
+        XCTAssertEqual(ClientCertificateEnrollment.edge(for: URL(string: "https://Zimmer-Staging-MCP.tadasant.com/mcp")!), .zoneMTLS)
+        XCTAssertEqual(ClientCertificateEnrollment.edge(for: URL(string: "https://zimmer.tadasant.com/mcp")!), .access)
+        XCTAssertEqual(ClientCertificateEnrollment.edge(for: URL(string: "https://zimmer-edge.tadasant.com/mcp")!), .access)
+        XCTAssertEqual(ClientCertificateEnrollment.edge(for: URL(string: "https://zimmer.example/mcp")!), ZimmerEdge.none)
+        XCTAssertEqual(ClientCertificateEnrollment.edge(for: URL(string: "https://zimmer-mcp.tadasant.com:8443/mcp")!), ZimmerEdge.none)
+        XCTAssertTrue(ClientCertificateEnrollment.isFrontedByEdge(URL(string: "https://zimmer-mcp.tadasant.com/mcp")!))
+    }
+
+    static let wafHTML = HTTPResponse(
+        statusCode: 403,
+        headers: ["cf-ray": "8f1a2b3c4d5e6f70-SJC", "server": "cloudflare", "content-type": "text/html; charset=UTF-8"],
+        body: Data(#"<!DOCTYPE html><title>Attention Required! | Cloudflare</title><div id="cf-error-details"><h1>Sorry, you have been blocked</h1><span>Cloudflare Ray ID: 8f1a2b3c4d5e6f70</span></div>"#.utf8)
+    )
+    static let wafJSON = HTTPResponse(
+        statusCode: 403,
+        headers: ["cf-ray": "8f1a2b3c4d5e6f70-SJC", "server": "cloudflare", "content-type": "application/json"],
+        body: Data(#"{"type":"https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1020/","title":"Error 1020: Access denied","status":403,"error_code":1020,"ray_id":"8f1a2b3c4d5e6f70","cloudflare_error":true}"#.utf8)
+    )
+    static let zimmer403 = HTTPResponse(
+        statusCode: 403,
+        headers: ["cf-ray": "8f1a2b3c4d5e6f70-SJC", "server": "cloudflare", "content-type": "application/json",
+                  "WWW-Authenticate": #"Bearer error="insufficient_scope", scope="mcp""#],
+        body: Data(#"{"error":{"message":"not in your grant"}}"#.utf8)
+    )
+    static let zimmer403NoChallenge = HTTPResponse(
+        statusCode: 403,
+        headers: ["cf-ray": "8f1a2b3c4d5e6f70-SJC", "content-type": "application/json; charset=utf-8"],
+        body: Data(#"{"error":"forbidden"}"#.utf8)
+    )
+
+    func test_behind_zone_mtls_the_wafs_403_is_the_edges_and_zimmers_own_403_is_zimmers() {
+        XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(Self.wafHTML, edge: .zoneMTLS))
+        XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(Self.wafJSON, edge: .zoneMTLS))
+        // The edge contract: an EMPTY 403 is Rails refusing a Host it does not list, a server
+        // setting. Anything else with no Zimmer marker is the edge's.
+        let unlisted = HTTPResponse(statusCode: 403, headers: ["cf-ray": "x", "server": "cloudflare"])
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(unlisted, edge: .zoneMTLS))
+        XCTAssertTrue(ClientCertificateEnrollment.isUnlistedHostRefusal(unlisted))
+        XCTAssertTrue(ClientCertificateEnrollment.isUnlistedHostRefusal(HTTPResponse(statusCode: 403, body: Data(" \n".utf8))))
+        XCTAssertFalse(ClientCertificateEnrollment.isUnlistedHostRefusal(Self.wafHTML))
+        XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(HTTPResponse(statusCode: 403, headers: ["cf-ray": "x"], body: Data("Forbidden".utf8)), edge: .zoneMTLS),
+                      "a 403 with a body but no Zimmer marker is the edge's")
+        XCTAssertTrue(ClientCertificateEnrollment.explainUnlistedHost("zimmer-mcp.tadasant.com").contains("not this phone's certificate"))
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(Self.zimmer403, edge: .zoneMTLS), "cf-ray is on Zimmer's answers too")
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(Self.zimmer403NoChallenge, edge: .zoneMTLS))
+        // Cloudflare's block body wins even if a challenge header somehow rides along.
+        var blockedWithChallenge = Self.wafJSON
+        blockedWithChallenge.headers["www-authenticate"] = "Bearer"
+        XCTAssertTrue(ClientCertificateEnrollment.isEdgeRefusal(blockedWithChallenge, edge: .zoneMTLS))
+        // The WAF refuses with a 403 and nothing else: a 401 or a redirect is never this edge's.
+        let zimmer401 = HTTPResponse(statusCode: 401, headers: ["WWW-Authenticate": #"Bearer error="invalid_token", resource_metadata="https://zimmer.tadasant.com/.well-known/oauth-protected-resource/mcp""#])
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(zimmer401, edge: .zoneMTLS))
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(HTTPResponse(statusCode: 401), edge: .zoneMTLS))
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(HTTPResponse(statusCode: 302, headers: ["Location": "https://zimmer.tadasant.com/"]), edge: .zoneMTLS))
+        // Rails refusing the Host (a missing or wrong rewrite at the edge) is Zimmer's, not the certificate's.
+        let blockedHost = HTTPResponse(statusCode: 403, headers: ["cf-ray": "x", "content-type": "text/html"],
+                                       body: Data("<h1>Blocked hosts: zimmer-mcp.tadasant.com</h1><p>To allow requests to these hosts, make sure they are valid hostnames".utf8))
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(blockedHost, edge: .zoneMTLS))
+        // Zimmer's JSON that merely quotes Cloudflare's words is still Zimmer's.
+        let quoting = HTTPResponse(statusCode: 403, headers: ["content-type": "application/json"],
+                                   body: Data(#"{"error":"Sorry, you have been blocked (Cloudflare Ray ID: x) was the prompt"}"#.utf8))
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(quoting, edge: .zoneMTLS))
+        for status in [200, 202, 400, 404, 424, 429, 500, 502] {
+            XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(HTTPResponse(statusCode: status, headers: ["cf-ray": "x"]), edge: .zoneMTLS), "\(status)")
+        }
+        // With no edge, nothing is the edge's.
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(Self.wafHTML, edge: .none))
+        XCTAssertFalse(ClientCertificateEnrollment.isEdgeRefusal(HTTPResponse(statusCode: 401), edge: .none))
+    }
+
+    func test_a_waf_refusal_names_the_enrolment_state_and_never_says_access() {
+        let now = utc("2027-01-01T00:00:00Z")
+        let current = InstalledClientCertificate(commonName: "strad-ios-x", issuer: nil, notBefore: now, notAfter: now.addingTimeInterval(86_400), source: .secureEnclave)
+        let expired = InstalledClientCertificate(commonName: "strad-ios-x", issuer: nil, notBefore: now, notAfter: now.addingTimeInterval(-1), source: .secureEnclave)
+        let none = ClientCertificateEnrollment.explainRefusal(status: 403, edge: .zoneMTLS, state: .none, now: now)
+        let pending = ClientCertificateEnrollment.explainRefusal(status: 403, edge: .zoneMTLS, state: ClientCertificateState(pendingCommonName: "strad-ios-tadas-iphone-202612"), now: now)
+        let old = ClientCertificateEnrollment.explainRefusal(status: 403, edge: .zoneMTLS, state: ClientCertificateState(installed: expired), now: now)
+        let refused = ClientCertificateEnrollment.explainRefusal(status: 403, edge: .zoneMTLS, state: ClientCertificateState(installed: current), now: now)
+        XCTAssertTrue(none.contains("none is installed"))
+        XCTAssertTrue(pending.contains("not enrolled yet") && pending.contains("strad-ios-tadas-iphone-202612"))
+        XCTAssertTrue(old.contains("expired"))
+        XCTAssertTrue(refused.contains("not allowed") && refused.contains("revoked"))
+        for text in [none, pending, old, refused] {
+            XCTAssertTrue(text.contains("connecting again will not help"), text)
+            XCTAssertFalse(text.contains("Access"), text)
+        }
+    }
+
+    func test_behind_zone_mtls_only_an_empty_or_blocked_host_403_is_an_unlisted_host() async throws {
+        let mcp = URL(string: "https://zimmer-mcp.tadasant.com/mcp")!
+        for (response, expected) in [
+            (HTTPResponse(statusCode: 403, headers: ["cf-ray": "x", "server": "cloudflare"]), StradError.hostNotAllowed(host: "zimmer-mcp.tadasant.com")),
+            (HTTPResponse(statusCode: 403, headers: ["content-type": "text/html"], body: Data("<h1>Blocked hosts: zimmer-mcp.tadasant.com</h1>".utf8)),
+             StradError.hostNotAllowed(host: "zimmer-mcp.tadasant.com")),
+            // Zimmer's own JSON error is Zimmer's, with no message the client can read: never the host list.
+            (Self.zimmer403NoChallenge, StradError.http(status: 403, message: nil)),
+            // A Bearer challenge is a token problem, even on an empty body.
+            (HTTPResponse(statusCode: 403, headers: ["WWW-Authenticate": #"Bearer error="insufficient_scope""#]), StradError.http(status: 403, message: nil)),
+        ] {
+            let client = MCPHTTPClient(url: mcp, transport: ScriptedTransport { _ in response }, edge: .zoneMTLS) { _ in "T" }
+            do {
+                _ = try await client.callTool(name: "quick_router", arguments: [:])
+                XCTFail("a 403 is an error")
+            } catch {
+                XCTAssertEqual(error as? StradError, expected, "\(response.headers) \(String(decoding: response.body, as: UTF8.self))")
+            }
+        }
+        // Off zone mTLS an empty 403 is just a 403.
+        let plain = MCPHTTPClient(url: URL(string: "https://zimmer.example/mcp")!, transport: ScriptedTransport { _ in HTTPResponse(statusCode: 403) }) { _ in "T" }
+        do {
+            _ = try await plain.callTool(name: "quick_router", arguments: [:])
+            XCTFail()
+        } catch {
+            XCTAssertEqual(error as? StradError, .http(status: 403, message: nil))
+        }
+    }
+
+    func test_behind_zone_mtls_a_waf_403_is_not_a_refresh_and_zimmers_401_still_is() async throws {
+        let refreshes = Asked()
+        for blocked in [Self.wafHTML, Self.wafJSON] {
+            let edge = ScriptedTransport { _ in blocked }
+            let client = MCPHTTPClient(url: URL(string: "https://zimmer-mcp.tadasant.com/mcp?tool_groups=sessions")!, transport: edge, edge: .zoneMTLS) { force in
+                if force { refreshes.bump() }
+                return "T"
+            }
+            do {
+                _ = try await client.callTool(name: "quick_router", arguments: [:])
+                XCTFail("a WAF refusal is an error")
+            } catch {
+                XCTAssertEqual(error as? StradError, .edgeRefused(status: 403))
+            }
+            XCTAssertEqual(edge.requests.count, 1)
+        }
+        XCTAssertEqual(refreshes.count, 0, "the WAF's 403 says nothing about the token")
+
+        let zimmerOwn = MCPHTTPClient(url: URL(string: "https://zimmer-mcp.tadasant.com/mcp")!, transport: ScriptedTransport { _ in Self.zimmer403 }, edge: .zoneMTLS) { _ in "T" }
+        do {
+            _ = try await zimmerOwn.callTool(name: "quick_router", arguments: [:])
+            XCTFail()
+        } catch {
+            XCTAssertEqual(error as? StradError, .http(status: 403, message: "not in your grant"))
+        }
+
+        let signedOut = MCPHTTPClient(
+            url: URL(string: "https://zimmer-mcp.tadasant.com/mcp")!,
+            transport: ScriptedTransport { _ in
+                HTTPResponse(statusCode: 401, headers: ["cf-ray": "x", "WWW-Authenticate": #"Bearer error="invalid_token", resource_metadata="https://zimmer.tadasant.com/.well-known/oauth-protected-resource/mcp""#])
+            },
+            edge: .zoneMTLS
+        ) { force in
+            if force { refreshes.bump() }
+            return "T"
+        }
+        do {
+            _ = try await signedOut.callTool(name: "quick_router", arguments: [:])
+            XCTFail()
+        } catch {
+            XCTAssertEqual(error as? StradError, .unauthorized)
+        }
+        XCTAssertEqual(refreshes.count, 1, "Zimmer's own 401 through the mTLS host refreshes once")
+    }
+
     func test_with_edge_refusals_accesss_login_redirect_and_403_are_edge_and_zimmers_403_is_not() async throws {
         for (response, expected) in [
             (HTTPResponse(statusCode: 302, headers: ["Location": "https://example.cloudflareaccess.com/cdn-cgi/access/login"]), StradError.edgeRefused(status: 302)),
@@ -409,7 +600,7 @@ final class ClientCertificateTests: XCTestCase {
             (HTTPResponse(statusCode: 403, headers: ["WWW-Authenticate": #"Bearer error="insufficient_scope""#, "content-type": "application/json"],
                           body: Data(#"{"error":{"message":"not in your grant"}}"#.utf8)), StradError.http(status: 403, message: "not in your grant")),
         ] {
-            let client = MCPHTTPClient(url: URL(string: "https://zimmer.tadasant.com/mcp")!, transport: ScriptedTransport { _ in response }, distinguishEdgeRefusals: true) { _ in "T" }
+            let client = MCPHTTPClient(url: URL(string: "https://zimmer.tadasant.com/mcp")!, transport: ScriptedTransport { _ in response }, edge: .access) { _ in "T" }
             do {
                 _ = try await client.callTool(name: "quick_router", arguments: [:])
                 XCTFail("\(response.statusCode) is an error")
@@ -494,6 +685,26 @@ final class ClientCertificateTests: XCTestCase {
         XCTAssertEqual(certificate.issuerCommonName, "roundtrip CA")
         XCTAssertNoThrow(try ClientCertificateEnrollment.check(certificate, publicKey: point, commonName: "strad-ios-roundtrip"))
         XCTAssertThrowsError(try ClientCertificateEnrollment.check(certificate, publicKey: FixtureClientCertificateStore.publicKey, commonName: "strad-ios-roundtrip"))
+
+        // Cloudflare's managed CA signs the same CSR through its API: an RSA CA, a leaf with
+        // clientAuth and its own extensions, handed back as JSON-escaped PEM that may come out
+        // with CRLF line ends and the CA after the leaf. The app's checks never read the
+        // issuer's algorithm, and the first CERTIFICATE block is the leaf.
+        _ = try run(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", path("cf-ca.key"),
+                     "-subj", "/C=US/O=CloudFlare, Inc./OU=www.cloudflare.com/CN=Managed CA 0123456789abcdef", "-days", "2", "-out", path("cf-ca.pem")])
+        try Data("extendedKeyUsage=clientAuth\nkeyUsage=critical,digitalSignature\nbasicConstraints=critical,CA:FALSE\n".utf8)
+            .write(to: URL(fileURLWithPath: path("leaf.ext")))
+        _ = try run([
+            "x509", "-req", "-in", path("phone.csr"), "-CA", path("cf-ca.pem"), "-CAkey", path("cf-ca.key"),
+            "-set_serial", "0x5a17c0ffee", "-days", "1", "-sha256", "-extfile", path("leaf.ext"), "-out", path("cf-leaf.pem"),
+        ])
+        let leaf = String(decoding: try Data(contentsOf: URL(fileURLWithPath: path("cf-leaf.pem"))), as: UTF8.self)
+        let ca = String(decoding: try Data(contentsOf: URL(fileURLWithPath: path("cf-ca.pem"))), as: UTF8.self)
+        let handedBack = (leaf + ca).replacingOccurrences(of: "\n", with: "\r\n")
+        let managed = try X509Certificate.parse(Data(handedBack.utf8))
+        XCTAssertEqual(managed.subjectCommonName, "strad-ios-roundtrip")
+        XCTAssertEqual(managed.issuerCommonName, "Managed CA 0123456789abcdef")
+        XCTAssertNoThrow(try ClientCertificateEnrollment.check(managed, publicKey: point, commonName: "strad-ios-roundtrip"))
     }
 }
 

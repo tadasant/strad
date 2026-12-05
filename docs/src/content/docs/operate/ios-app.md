@@ -141,11 +141,22 @@ links to the session. The point is to look at a screen and ask for it to change.
 
 ## Zimmer client certificate
 
-Zimmer's MCP endpoint is behind Cloudflare Access, and Access admits a phone that
-presents a client certificate its CA signed. So a stolen Zimmer token is no use
+The Zimmer button's MCP calls go to Zimmer's own MCP host,
+`zimmer-mcp.tadasant.com` (`zimmer-staging-mcp.tadasant.com` for staging
+Zimmer), where Cloudflare asks every connection for a client certificate and a
+WAF rule refuses any request without one Cloudflare's managed CA signed, still
+valid, not revoked, and on the edge's list. So a stolen Zimmer token is no use
 without the phone: the certificate's key is made in the phone's Secure Enclave
 and cannot leave it. With no certificate installed, the app sends no
-certificate, and a call Access turns away fails there.
+certificate, and the edge refuses the call.
+
+Only `/mcp` moves. Connecting (Zimmer's discovery documents, its sign-in page,
+`/oauth/token`, `/oauth/revoke`) and the session links stay on Zimmer's address,
+and the token is the one Zimmer issued for its own `/mcp`: the edge hands the
+call to Zimmer under Zimmer's own hostname. Any other Zimmer address keeps `/mcp`
+on that address. A build can move it with `ZIMMER_MCP_BASE_URL`, for Zimmer's own
+hosts only and only to a host the app already names; any other value is ignored.
+Set to Zimmer's own address, it keeps `/mcp` there.
 
 To enrol a phone, in **Settings → Zimmer client certificate**:
 
@@ -153,7 +164,10 @@ To enrol a phone, in **Settings → Zimmer client certificate**:
    will carry, `strad-ios-<person>-<device>-<yyyymm>`.
 2. Tap **Generate certificate request**. The phone makes a new key and a request
    for it.
-3. **Share request** or **Copy request**, and send it to whoever runs the CA.
+3. **Share request** or **Copy request**, and send it to whoever enrols phones.
+   The app shows the request's **label** (the name without `strad-ios-`), which
+   is what the edge enrols. They have Cloudflare's managed CA sign it and pin its
+   fingerprint at the edge. The key never leaves the phone.
 4. When the signed certificate comes back as PEM, **Paste signed certificate**, or
    **Open signed certificate** from Files (`.pem` or `.crt`). The phone checks it
    was issued for that key and that name, and is in date, before keeping it.
@@ -164,21 +178,29 @@ server, on every connection. The app keeps no cookies for Zimmer, so no cookie
 can stand in for the certificate.
 
 The CA signs for a year. In the last 30 days the row turns orange and the button
-reads **Renew: generate a new request**: a new key under the same name, signed
-and installed the same way. The old certificate keeps working until the new one
+reads **Renew: generate a new request**: a new key under a new label (your
+person and device, this month), signed and installed the same way. The old certificate keeps working until the new one
 is in. **Remove certificates and keys** deletes everything, for good.
 
 **Import .p12 for testing…** takes a PKCS#12 bundle and its password instead, for
 a key made somewhere else. It replaces a Secure Enclave certificate, and the
 reverse.
 
-When Access turns a Zimmer call away, the Zimmer button says so, and whether that
-is a missing, expired or untrusted certificate, rather than asking you to connect
-to Zimmer again — with or without a certificate installed, on the Zimmer hosts Access
-fronts (the hosts the certificate goes to). Zimmer's own 401
-carries a `Bearer … resource_metadata=` challenge and Access's does not, so the
-two are told apart by the response alone. "Zimmer no longer accepts this phone's
+When the edge refuses a Zimmer call, the Zimmer button says so, and whether the
+phone has no certificate, is waiting on one (not enrolled yet), has an expired
+one, or has one the edge does not allow (not from its CA, revoked, or not on its
+list), rather than asking you to connect to Zimmer again. The edge's refusal is a
+403, and Cloudflare's block page or JSON (`cloudflare_error`) is told apart from
+Zimmer's own 403, which carries a `Bearer` challenge, Zimmer's JSON error, or
+Rails' "Blocked hosts" page. An empty 403 is Zimmer not listing its MCP host (a
+server setting), and the Zimmer sheet says that instead of blaming the
+certificate. A `cf-ray` header proves nothing on its own:
+Zimmer's answers come through Cloudflare too. A 401 on the MCP host is always
+Zimmer's, a token problem. "Zimmer no longer accepts this phone's
 connection" is only ever Zimmer itself refusing the token.
+
+A build pointed at Zimmer's own address, where Cloudflare Access with a
+certificate policy is the edge, reads Access's 401 the same way.
 
 ## Settings
 

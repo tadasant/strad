@@ -20,9 +20,12 @@ public enum StradError: Error, Equatable, Sendable, CustomStringConvertible {
     case noApp(slug: String)
     /// No strad address is configured.
     case noServer
-    /// An edge in front of the server (Cloudflare Access, in front of Zimmer) turned the
-    /// request away before the server saw it: not a sign-in problem.
+    /// An edge in front of the server (Cloudflare, in front of Zimmer's `/mcp`: Access, or the
+    /// zone-mTLS WAF) turned the request away before the server saw it: not a sign-in problem.
     case edgeRefused(status: Int)
+    /// The server refused the host it was reached on (Rails' host allow-list): a server
+    /// setting, not this client's credentials.
+    case hostNotAllowed(host: String)
 
     public var description: String {
         switch self {
@@ -36,6 +39,7 @@ public enum StradError: Error, Equatable, Sendable, CustomStringConvertible {
         case let .noApp(slug): return "\(slug) ships no app."
         case .noServer: return "Set the address of your strad in Settings."
         case let .edgeRefused(status): return "The server's edge turned the request away (\(status))."
+        case let .hostNotAllowed(host): return ClientCertificateEnrollment.explainUnlistedHost(host)
         }
     }
 }
