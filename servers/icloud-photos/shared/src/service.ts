@@ -432,7 +432,7 @@ export class ICloudPhotosService {
       generation,
       http: h,
       apple: a,
-      photos: new PhotosClient(h, record.ckdatabasewsUrl, record.clientId, record.dsid),
+      photos: new PhotosClient(h, record.ckdatabasewsUrl, record.clientId, record.dsid, this.endpoints.home),
       loadedAt: this.now(),
     };
     this.ready = ready;
@@ -522,6 +522,17 @@ export class ICloudPhotosService {
       return await run(ready.photos);
     } catch (err) {
       if (!(err instanceof CloudKitError)) throw err;
+      if (err.isOriginRefusal) {
+        // Apple refused the request's shape before reading the session, so the
+        // session is not the problem and a revive (or a human signing in
+        // again) would not help.
+        throw new CloudKitError(
+          err.status,
+          err.code,
+          `${err.message}. CloudKit refused this server's request headers (its Origin), not the sign-in: the session is fine and ` +
+            "signing in again will not help. This is a fault in the icloud-photos server.",
+        );
+      }
       if (err.isAuth) {
         this.ready = undefined;
         ready = await this.ensureReady(true);

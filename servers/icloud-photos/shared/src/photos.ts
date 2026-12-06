@@ -69,8 +69,20 @@ export class CloudKitError extends Error {
     this.name = "CloudKitError";
   }
 
+  /**
+   * CloudKit refused the request's ORIGIN, not the session: a cookie request
+   * with no `Origin` is `421 Missing validate token`, one from any origin but
+   * iCloud.com's is `421 Invalid or missing Origin header`. Apple answers both
+   * before it reads the cookies, so a good session gets them too and reviving
+   * it changes nothing.
+   */
+  get isOriginRefusal(): boolean {
+    return this.status === 421 && /missing validate token|missing origin header/i.test(this.message);
+  }
+
   /** The cookie session is no longer accepted. */
   get isAuth(): boolean {
+    if (this.isOriginRefusal) return false;
     return this.status === 401 || this.status === 421 || this.code === "AUTHENTICATION_FAILED" || this.code === "AUTHENTICATION_REQUIRED";
   }
 
@@ -220,6 +232,8 @@ export class PhotosClient {
     ckdatabasewsUrl: string,
     private readonly clientId: string,
     private readonly dsid: string | undefined,
+    /** iCloud.com's origin. CloudKit refuses a cookie request without it (`isOriginRefusal`). */
+    private readonly origin: string,
   ) {
     this.endpoint = `${ckdatabasewsUrl.replace(/\/+$/, "")}/database/1/com.apple.photos.cloud/production/private`;
   }
@@ -238,7 +252,7 @@ export class PhotosClient {
   private async post(path: string, body: unknown, what: string): Promise<Record<string, unknown>> {
     const res = await this.http.request("POST", this.url(path), {
       body: JSON.stringify(body),
-      headers: { "Content-Type": "text/plain", Accept: "application/json" },
+      headers: { "Content-Type": "text/plain", Accept: "application/json", Origin: this.origin, Referer: `${this.origin}/` },
       what,
     });
     const json = asRecord(res.json);

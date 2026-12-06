@@ -244,6 +244,43 @@ describe("sign-in", () => {
   });
 });
 
+describe("CloudKit's Origin check", () => {
+  // Apple checks a cookie request's Origin BEFORE its cookies: without one it
+  // answers `421 Missing validate token` to a perfectly good session — every
+  // read in prod failed that way while get_status, on the setup service,
+  // reported the session healthy.
+  it("sends iCloud.com's Origin on every CloudKit request a read makes", async () => {
+    const s = setup();
+    const h = await connect(s);
+    await signIn(h, s.apple);
+    const listed = await h.call("list_photos", { limit: 1 });
+    expect(listed.isError, listed.text).toBe(false);
+    expect((await h.call("list_albums")).isError).toBe(false);
+    const got = await h.call("get_photo", { photo_id: listed.json.photos[0].photo_id, size: "thumb" });
+    expect(got.isError, got.text).toBe(false);
+    expect(s.apple.ckdbOrigins.length).toBeGreaterThan(2);
+    expect(new Set(s.apple.ckdbOrigins)).toEqual(new Set([ENDPOINTS.home]));
+  });
+
+  it("reports an Origin refusal as this server's fault, without reviving the session or signing in", async () => {
+    const s = setup();
+    const h = await connect(s);
+    await signIn(h, s.apple);
+    s.apple.ckdbAllowedOrigin = "https://elsewhere.test";
+    const signInsBefore = s.apple.signIns;
+    const res = await h.call("list_photos", { limit: 1 });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/421: Invalid or missing Origin header/);
+    expect(res.text).toMatch(/signing in again will not help/);
+    expect(s.apple.signIns).toBe(signInsBefore);
+    expect(s.apple.texts).toHaveLength(1);
+    // The session was never at fault: once Apple takes the Origin, reads work.
+    s.apple.ckdbAllowedOrigin = ENDPOINTS.home;
+    expect((await h.call("list_photos", { limit: 1 })).isError).toBe(false);
+    expect((await h.call("get_status")).json.state).toBe("signed_in");
+  });
+});
+
 describe("keeping the session alive", () => {
   it("buys new cookies with the session token when they lapse", async () => {
     const s = setup();

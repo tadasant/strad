@@ -89,6 +89,12 @@ account about each one. If Apple refuses the password (it was changed), the serv
 records that and stops rather than trying it again: a stale password retried on
 every read is how an Apple ID gets locked.
 
+Every CloudKit request carries iCloud.com's `Origin`. Apple checks it before it
+reads the cookies: without it, a healthy session gets `421 Missing validate
+token`, and from any other origin `421 Invalid or missing Origin header`. The
+server reports either as its own fault, not as a lapsed session. Reviving the
+session or signing in again would not help, so it does neither.
+
 When Apple stops honouring the trust token, reads stop. The session records
 `reauthRequired`, so every container refuses at once without asking Apple, and
 **nothing texts the phone** until a human runs `start_login` again.

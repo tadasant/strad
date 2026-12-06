@@ -9293,10 +9293,15 @@ linked, nothing copied but protocol facts).
   sign in to iCloud.com, and a silent re-sign-in with the trust token needs the
   password. It sits beside every other bundle credential, on the bundle container.
 - **Every two months a human signs in.** Apple's trust token lasts about that long.
-- **Nothing has run against Apple.** The suites drive a fake Apple that does the
-  server half of SRP, and the SRP client is checked against vectors computed
-  independently from pysrp's formulas. Apple's real trusted-phone and code-check
-  answers, its CloudKit fields, and the trust lifetime are unproven.
+- **The sign-in has met Apple; the reads barely have.** The suites drive a fake
+  Apple that does the server half of SRP, and the SRP client is checked against
+  vectors computed independently from pysrp's formulas. The first real sign-in
+  (SMS code, `2sv/trust`, `accountLogin`, `validate`) worked. The first real read
+  did not: CloudKit checks a cookie request's `Origin` before its cookies and
+  answered `421 Missing validate token` to a good session, because nothing sent
+  one. The fake Apple now enforces that check in Apple's order and with Apple's
+  wording, read off the live host. The CloudKit fields and the trust lifetime are
+  still unproven.
 
 **Why.** Apple publishes no Photos API, and the alternative — strad-hostd reading
 the Photos library on the owner's Mac — is reachable only while the laptop is
