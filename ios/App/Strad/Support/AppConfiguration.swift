@@ -93,13 +93,11 @@ enum AppConfiguration {
         guard let i = args.firstIndex(of: "-StradFixtureZimmerFail"), i + 1 < args.count else { return 0 }
         return max(0, Int(args[i + 1]) ?? 0)
     }
-    /// `-StradFixtureZimmerDelay <seconds>`: how long the fixture Zimmer takes to answer, so a
-    /// run can close the composer while a send is still out.
-    static var fixtureZimmerDelay: Duration {
-        let args = ProcessInfo.processInfo.arguments
-        guard let i = args.firstIndex(of: "-StradFixtureZimmerDelay"), i + 1 < args.count else { return .zero }
-        let seconds = Double(args[i + 1]) ?? 0
-        return seconds.isFinite && seconds > 0 ? .milliseconds(Int(min(seconds, 600) * 1_000)) : .zero
+    /// `-StradFixtureZimmerHold`: the fixture Zimmer holds every answer back until the run
+    /// opens `strad://fixture/zimmer/answer` (`FixtureZimmer.answer()`), so a UI test decides
+    /// whether a send comes back with its sheet up or after it was closed.
+    static var fixtureZimmerHeld: Bool {
+        ProcessInfo.processInfo.arguments.contains("-StradFixtureZimmerHold")
     }
     #else
     static var isFixture: Bool { false }
@@ -108,6 +106,6 @@ enum AppConfiguration {
     static var fixtureOpen: String? { nil }
     static var fixtureClientCertificate: FixtureClientCertificateStore.Start { .none }
     static var fixtureZimmerFailures: Int { 0 }
-    static var fixtureZimmerDelay: Duration { .zero }
+    static var fixtureZimmerHeld: Bool { false }
     #endif
 }

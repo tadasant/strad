@@ -40,7 +40,7 @@ final class ZimmerModel: ObservableObject {
     /// certificate to `ClientCertificateProfile.hosts` only, and keeps no cookies.
     private let mcpTransport: HTTPTransport
     private let auth: AuthSession
-    private let fixture = FixtureZimmer(failing: AppConfiguration.fixtureZimmerFailures, delay: AppConfiguration.fixtureZimmerDelay)
+    private let fixture = FixtureZimmer(failing: AppConfiguration.fixtureZimmerFailures, held: AppConfiguration.fixtureZimmerHeld)
     /// The Zimmer button's sends. Held here, not by the composer, so a send outlives the sheet
     /// that made it, and its failure can reopen the sheet from the overlay.
     private(set) var outbox: AskZimmerOutbox!
@@ -136,6 +136,14 @@ final class ZimmerModel: ObservableObject {
     func disconnect() async {
         await auth.signOut()
         await refreshConnected()
+    }
+
+    /// A fixture run's `strad://fixture/zimmer/answer`: the held send answers now. Nothing
+    /// outside a fixture run.
+    func answerHeldFixtureCall() {
+        guard isFixture else { return }
+        let fixture = self.fixture
+        Task { await fixture.answer() }
     }
 
     /// Send `draft` and return at once: the composer moves on, and the outcome comes back

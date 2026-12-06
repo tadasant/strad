@@ -149,4 +149,30 @@ final class AskZimmerOutboxTests: XCTestCase {
         let answer = try await fixture.callTool(name: QuickRouterCall.toolName, arguments: call.arguments())
         XCTAssertNotNil(try QuickRouterOutcome.from(result: answer, origin: FixtureZimmer.origin).sessionID)
     }
+
+    /// `-StradFixtureZimmerHold`: a held call answers when `answer()` lets it go, and not
+    /// before, so a UI test chooses whether the failure lands with the sheet up or closed.
+    func test_a_held_fixture_answers_only_when_let_go() async throws {
+        let fixture = FixtureZimmer(failing: 1, held: true)
+        let arguments = draft().call.arguments()
+        let first = Task { try await fixture.callTool(name: QuickRouterCall.toolName, arguments: arguments) }
+        while await fixture.heldCalls == 0 { await Task.yield() }
+        // Held: nothing comes back while nobody lets it go.
+        try await Task.sleep(for: .milliseconds(50))
+        let stillHeld = await fixture.heldCalls
+        XCTAssertEqual(stillHeld, 1)
+        await fixture.answer()
+        do {
+            _ = try await first.value
+            XCTFail("the first call fails")
+        } catch {
+            XCTAssertEqual(error as? StradError, .transport(FixtureZimmer.unreachable))
+        }
+        // An answer let go before its call arrives is kept for that call.
+        await fixture.answer()
+        let answer = try await fixture.callTool(name: QuickRouterCall.toolName, arguments: arguments)
+        XCTAssertNotNil(try QuickRouterOutcome.from(result: answer, origin: FixtureZimmer.origin).sessionID)
+        let heldAfter = await fixture.heldCalls
+        XCTAssertEqual(heldAfter, 0)
+    }
 }

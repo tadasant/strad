@@ -6,19 +6,47 @@ import Foundation
 /// does. It keeps the last arguments it was sent, so a test can see what left the phone.
 ///
 /// `failing` makes its first that-many `quick_router` calls fail as an unreachable Zimmer
-/// would, and `delay` holds every answer back, so a test can close the composer while a send
-/// is still out and see its failure come back (`-StradFixtureZimmerFail`, `-StradFixtureZimmerDelay`).
+/// would (`-StradFixtureZimmerFail`). `held` keeps every answer back until `answer()` lets
+/// one go (`-StradFixtureZimmerHold`, released by opening `strad://fixture/zimmer/answer`),
+/// so a test decides WHEN a send comes back — with its sheet still up, or after it was
+/// closed — rather than racing a clock. A wall-clock delay cannot do that on a CI
+/// simulator, where one UI-test step can take half a minute (#586, #588).
 public actor FixtureZimmer: MCPCaller {
     public static let origin = URL(string: "https://zimmer.invalid")!
     public static let unreachable = "The Internet connection appears to be offline."
     private var nextID = 4_200
     private var failing: Int
-    private let delay: Duration
+    private let held: Bool
+    /// Calls waiting for `answer()`, oldest first.
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// `answer()`s that came before the call they were meant for.
+    private var released = 0
     public private(set) var lastArguments: [String: JSONValue]?
 
-    public init(failing: Int = 0, delay: Duration = .zero) {
+    public init(failing: Int = 0, held: Bool = false) {
         self.failing = failing
-        self.delay = delay
+        self.held = held
+    }
+
+    /// Let the oldest held call answer. One that has not arrived yet answers as it arrives.
+    public func answer() {
+        if waiting.isEmpty {
+            released += 1
+        } else {
+            waiting.removeFirst().resume()
+        }
+    }
+
+    /// How many calls are being held back.
+    public var heldCalls: Int { waiting.count }
+
+    private func hold() async {
+        guard held else { return }
+        if released > 0 {
+            released -= 1
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
     }
 
     public func listTools() async throws -> [MCPTool] {
@@ -33,7 +61,7 @@ public actor FixtureZimmer: MCPCaller {
             throw StradError.rpc(code: -32602, message: "Unknown tool: \(name)")
         }
         lastArguments = arguments
-        if delay > .zero { try await Task.sleep(for: delay) }
+        await hold()
         if failing > 0 {
             failing -= 1
             throw StradError.transport(Self.unreachable)

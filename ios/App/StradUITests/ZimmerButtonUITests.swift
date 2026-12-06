@@ -80,26 +80,33 @@ final class ZimmerButtonUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tile-app:trip-board"].waitForExistence(timeout: 5))
     }
 
+    /// Let the fixture Zimmer's held send answer (`-StradFixtureZimmerHold`). The test, not a
+    /// clock, decides when a send comes back: on a CI simulator one step (a tap, a snapshot)
+    /// has taken 28 s, so any fixed delay can land with the sheet up, mid-close or after it,
+    /// and each of those is a different, correct, behaviour of the app.
+    private func answer(_ app: XCUIApplication) {
+        app.open(URL(string: "strad://fixture/zimmer/answer")!)
+    }
+
     /// Sending is optimistic: the sheet moves on before Zimmer answers, and can be closed. A
     /// send that then fails comes back as a new sheet over whatever is on screen, holding the
     /// request as it was sent and what went wrong, and one tap sends it again.
     func test_a_send_that_fails_after_the_sheet_closed_comes_back_with_the_request() {
-        // The delay must outlast the send, a screenshot and the Close tap on a slow simulator,
-        // which together have taken 7.6 s; a failure that lands mid-close reopens the sheet
-        // before the test can see it gone.
-        let app = launch(["-StradFixtureZimmerFail", "1", "-StradFixtureZimmerDelay", "20"])
+        let app = launch(["-StradFixtureZimmerFail", "1", "-StradFixtureZimmerHold"])
         ask(app, "Sort the tiles by name")
         app.buttons["zimmer-send"].tap()
-        XCTAssertTrue(element(app, "zimmer-sending").waitForExistence(timeout: 2), "the next screen shows before Zimmer answers")
+        XCTAssertTrue(element(app, "zimmer-sending").waitForExistence(timeout: 15), "the next screen shows before Zimmer answers")
         photograph("zimmer-sending")
         app.buttons["zimmer-close"].tap()
-        XCTAssertTrue(app.buttons["tile-app:trip-board"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tile-app:trip-board"].waitForExistence(timeout: 15))
         // The prompt field, not a whole-screen query: snapshotting every element of the home
         // screen can time out on a busy simulator.
-        XCTAssertTrue(app.textViews["zimmer-prompt"].waitForNonExistence(timeout: 5), "the sheet really closed")
+        XCTAssertTrue(app.textViews["zimmer-prompt"].waitForNonExistence(timeout: 15), "the sheet really closed")
 
+        // Only now does the send come back, failed.
+        answer(app)
         let error = element(app, "zimmer-error")
-        XCTAssertTrue(error.waitForExistence(timeout: 40), "the failure reopens the sheet")
+        XCTAssertTrue(error.waitForExistence(timeout: 60), "the failure reopens the sheet")
         XCTAssertTrue(error.label.contains("didn't reach Zimmer"), error.label)
         let prompt = app.textViews["zimmer-prompt"]
         XCTAssertTrue(prompt.exists)
@@ -108,22 +115,24 @@ final class ZimmerButtonUITests: XCTestCase {
         photograph("zimmer-send-failed-restored")
 
         app.buttons["zimmer-send"].tap()
-        // The fixture holds every answer back, the one that succeeds included.
-        XCTAssertTrue(app.staticTexts["zimmer-session"].waitForExistence(timeout: 40), "sent again, it goes through")
+        XCTAssertTrue(element(app, "zimmer-sending").waitForExistence(timeout: 15), "sent again, it is out")
+        answer(app)
+        XCTAssertTrue(app.staticTexts["zimmer-session"].waitForExistence(timeout: 60), "sent again, it goes through")
         photograph("zimmer-sent-after-retry")
         app.buttons["zimmer-close"].tap()
-        XCTAssertTrue(app.buttons["tile-app:trip-board"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.textViews["zimmer-prompt"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tile-app:trip-board"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.textViews["zimmer-prompt"].waitForNonExistence(timeout: 15))
         XCTAssertFalse(app.textViews["zimmer-prompt"].waitForExistence(timeout: 3), "a failure is shown once")
     }
 
     /// A send that fails while its sheet is still up turns that sheet back to the draft.
     func test_a_send_that_fails_with_the_sheet_up_returns_to_the_draft_in_place() {
-        let app = launch(["-StradFixtureZimmerFail", "1", "-StradFixtureZimmerDelay", "10"])
+        let app = launch(["-StradFixtureZimmerFail", "1", "-StradFixtureZimmerHold"])
         ask(app, "Make the tiles two per row")
         app.buttons["zimmer-send"].tap()
-        XCTAssertTrue(element(app, "zimmer-sending").waitForExistence(timeout: 2))
-        XCTAssertTrue(element(app, "zimmer-error").waitForExistence(timeout: 25))
+        XCTAssertTrue(element(app, "zimmer-sending").waitForExistence(timeout: 15))
+        answer(app)
+        XCTAssertTrue(element(app, "zimmer-error").waitForExistence(timeout: 60))
         XCTAssertEqual(app.textViews["zimmer-prompt"].value as? String, "Make the tiles two per row")
         XCTAssertTrue(app.buttons["zimmer-send"].label.contains("Send again"))
         photograph("zimmer-send-failed-in-place")
