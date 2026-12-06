@@ -698,11 +698,11 @@
   function saveReading(kind) {
     const isWeight = kind === "weight";
     const metric = isWeight ? "weight" : body.tapeMetric;
-    const parsed = P.parseReading(isWeight ? body.weight : body.tape, metric);
+    const unit = metric === "body_fat" ? "%" : isWeight ? body.weightUnit : body.tapeUnit;
+    const parsed = P.parseReading(isWeight ? body.weight : body.tape, metric, unit);
     if (parsed.error) { body.formError = parsed.error; return render(); }
     const idKey = isWeight ? "weightId" : "tapeId";
     body[idKey] = body[idKey] || newId();
-    const unit = metric === "body_fat" ? "%" : isWeight ? body.weightUnit : body.tapeUnit;
     bodyWrite(kind, "log_measurements", {
       date: today(), written_by: "app",
       readings: [{ id: body[idKey], metric, value: parsed.value, unit, time: P.hhmm(clock().minutes) }],
@@ -718,15 +718,18 @@
   function deleteBodyRecord(id) {
     bodyWrite("delete", "update_body_entry", { id, deleted: true, written_by: "app" }, () => {});
   }
+  // An edited value or unit is a NEW reading: it gets a new client id, so a
+  // retry after a lost answer never comes back as the old value "already logged".
+  const ID_FOR = { weight: "weightId", weightUnit: "weightId", tape: "tapeId", tapeUnit: "tapeId", link: "linkId" };
   function numberInput(key, attrs) {
     const input = el("input", { type: "text", inputmode: "decimal", autocomplete: "off", ...attrs });
     input.value = body[key];
-    input.addEventListener("input", () => { body[key] = input.value; });
+    input.addEventListener("input", () => { body[key] = input.value; body[ID_FOR[key]] = null; });
     return input;
   }
   function unitChips(key, units) {
     return el("div", { class: "seg", style: "justify-content:flex-start;margin:0" }, units.map((u) =>
-      btn(`chip${body[key] === u ? " on" : ""}`, u, () => { body[key] = u; render(); }, { "data-unit": u })));
+      btn(`chip${body[key] === u ? " on" : ""}`, u, () => { if (body[key] !== u) body[ID_FOR[key]] = null; body[key] = u; render(); }, { "data-unit": u })));
   }
   function renderBody() {
     const out = [];
@@ -738,7 +741,8 @@
     }
     // A background render must not rebuild a field being typed in.
     const main = $("main");
-    if (main.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && main.querySelector("#body-weight")) return [...main.childNodes];
+    // A save or an error must still be drawn, so the guard stands down for those.
+    if (!body.saving && !body.formError && main.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && main.querySelector("#body-weight")) return [...main.childNodes];
     const wu = d.units.weight, lu = d.units.length;
     const t = today();
     const thisWeek = d.weeks[d.weeks.length - 1];
@@ -779,11 +783,11 @@
     out.push(el("div", { class: "card", style: "padding:10px 12px" },
       el("div", { class: "seg", style: "justify-content:flex-start;margin:0 0 6px" }, ["front", "side", "back"].map((k) =>
         btn(`chip${body.pose === k ? " on" : ""}`, k[0].toUpperCase() + k.slice(1), () => { body.pose = k; body.linkId = null; render(); }, { "data-pose": k }))),
-      (() => { const i = el("input", { type: "url", id: "body-link", placeholder: "Paste the photo's Drive link", style: "width:100%;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:16px" }); i.value = body.link; i.addEventListener("input", () => { body.link = i.value; }); return i; })(),
+      (() => { const i = el("input", { type: "url", id: "body-link", placeholder: "Paste the photo's Drive link", style: "width:100%;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:16px" }); i.value = body.link; i.addEventListener("input", () => { body.link = i.value; body.linkId = null; }); return i; })(),
       btn("big secondary", body.saving === "photo" ? "Saving…" : "Save link", savePhoto, { id: "body-save-photo", disabled: !!body.saving }),
       el("div", { class: "muted", style: "font-size:12.5px;margin-top:8px" }, "Upload the photo to Drive first, then paste its link. The diary keeps the link, never the image.")));
 
-    const recent = d.days.filter((x) => x.records.length || x.photo_records.length).slice(-7).reverse();
+    const recent = d.days.filter((x) => x.date >= P.addDays(t, -6) && (x.records.length || x.photo_records.length)).reverse();
     if (recent.length) {
       out.push(el("h2", {}, "Recent"));
       out.push(el("div", { class: "card", id: "body-recent" }, recent.flatMap((x) => [

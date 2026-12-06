@@ -117,7 +117,7 @@ for (let back = 55; back >= 1; back--) {
   const date = dayOffset(-back);
   if (back % 5 !== 0) {
     const lb = Math.round((186 - (55 - back) * 0.12 + ((back * 7) % 5) * 0.3) * 10) / 10;
-    await call("log_measurements", { date, source: "yunmai", readings: [{ metric: "weight", value: lb, unit: "lb", time: "07:05" }, { metric: "body_fat", value: Math.round((22 - (55 - back) * 0.03) * 10) / 10 }] });
+    await call("log_measurements", { date, source: "scale", readings: [{ metric: "weight", value: lb, unit: "lb", time: "07:05" }, { metric: "body_fat", value: Math.round((22 - (55 - back) * 0.03) * 10) / 10 }] });
   }
   if (new Date(`${date}T12:00:00`).getDay() === 0) {
     await call("log_measurements", { date, readings: [{ metric: "waist", value: Math.round((36.5 - (55 - back) * 0.02) * 10) / 10, unit: "in" }] });

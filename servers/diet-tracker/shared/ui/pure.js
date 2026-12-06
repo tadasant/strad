@@ -813,7 +813,6 @@ const DietPure = (() => {
     return { macros: out, name: String(fields.name || "").trim() };
   }
 
-  /** An id for a write: `a_` and 16 base-36 characters from `rand` (the page passes crypto.getRandomValues). */
   // ── The body log ──────────────────────────────────────────────────────
   /** How many weeks the Body screen reads: one get_body call, Monday-start weeks. */
   const BODY_WEEKS = 8;
@@ -827,18 +826,22 @@ const DietPure = (() => {
   /** The get_body arguments for the Body screen: whole weeks back from this one, through today. */
   const bodyRange = (today) => ({ from: addDays(mondayOf(today), -7 * (BODY_WEEKS - 1)), to: today });
   /**
-   * A typed reading: "82.4", "82,4", " 180 ". Greater than 0; body fat under
-   * 100. Returns { value } or { error } — never a guessed number.
+   * A typed reading: "82.4", "82,4", " 180 ". Greater than 0, under the
+   * server's ceiling for its unit; body fat under 100. Returns { value } or { error } — never a guessed number.
    */
-  function parseReading(text, metric) {
+  function parseReading(text, metric, unit) {
     const t = String(text == null ? "" : text).trim().replace(",", ".");
     if (!t) return { error: "Type a number." };
     if (!/^\d+(\.\d+)?$/.test(t)) return { error: `"${t}" is not a number.` };
     const value = Number(t);
     if (!(value > 0)) return { error: "It must be more than 0." };
     if (metric === "body_fat" && value >= 100) return { error: "Body fat is a percentage, under 100." };
+    const ceiling = READING_CEILING[unit];
+    if (ceiling && value >= ceiling) return { error: `${value} ${unit} looks like a typo; check the number and the unit.` };
     return { value };
   }
+  /** The server's typo guard (`tools.ts` MEASUREMENT_CEILING). */
+  const READING_CEILING = { kg: 700, lb: 1500, cm: 300, in: 120, "%": 100 };
   /** "82.4 kg", or "—" for no number. */
   const bodyValue = (v, unit) => (v === null || v === undefined ? "—" : `${round1(v)}${unit === "%" ? "%" : ` ${unit}`}`);
   /** "−0.6 lb", "+0.4 lb", "±0 lb", or "" when there is nothing to compare. */
@@ -858,6 +861,7 @@ const DietPure = (() => {
     return { link: t };
   }
 
+  /** An id for a write: `a_` and 16 base-36 characters from `rand` (the page passes crypto.getRandomValues). */
   function makeId(randomBytes) {
     const chars = "0123456789abcdefghijklmnopqrstuvwxyz";
     let s = "a_";

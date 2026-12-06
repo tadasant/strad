@@ -483,6 +483,9 @@ describe("the body screen's pure pieces", () => {
     expect(P.parseReading("82kg", "weight").error).toMatch(/not a number/);
     expect(P.parseReading("0", "waist").error).toMatch(/more than 0/);
     expect(P.parseReading("100", "body_fat").error).toMatch(/under 100/);
+    expect(P.parseReading("824", "weight", "kg").error).toMatch(/typo/);
+    expect(P.parseReading("824", "weight", "lb")).toEqual({ value: 824 });
+    expect(P.parseReading("130", "waist", "in").error).toMatch(/typo/);
   });
 
   it("formats values, changes, photo sets, times and links", () => {

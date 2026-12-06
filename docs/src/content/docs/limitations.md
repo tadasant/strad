@@ -5418,8 +5418,8 @@ its own. It is the first flow-through source on the public bundle image.
   every result says `durable: false`.
 - **The sheet path has met only fakes.** Its tests run against a fake of core's
   reach endpoint. Production is its first real sheet.
-- **Deleting or clearing rows in the middle of `Entries` can hide rows another
-  writer adds for up to 15 minutes.** A warm read takes only the rows below the
+- **Deleting or clearing rows in the middle of `Entries`, `Measurements` or
+  `Photos` can hide rows another writer adds for up to 15 minutes.** A warm read takes only the rows below the
   last one it saw. The server's own writes are never hidden, and editing rows in
   place and appending are fine.
 - **The food database is a grant the whole bundle holds too.** Every mount on
@@ -5451,8 +5451,8 @@ its own. It is the first flow-through source on the public bundle image.
   bytes, and who can open one is up to the link's own sharing setting.
 - **A photo link is not checked.** `log_photos` stores the https link it is
   given and never opens it, so a broken link still counts as that pose.
-- **There is no scale import.** The Yunmai scale has no API, and Apple Health
-  and Google Fit cannot be read from a server, so weigh-ins are typed, in the
+- **There is no scale import.** A consumer smart scale has no API of its own,
+  and Apple Health and Google Fit cannot be read from a server, so weigh-ins are typed, in the
   app or by an agent. `log_measurements` is idempotent on each reading's `id`,
   ready for an importer that passes its source's record id.
 

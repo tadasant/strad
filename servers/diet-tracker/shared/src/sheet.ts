@@ -12,8 +12,9 @@
  *   2. Nothing is rewritten in place. Every write is one `append_sheet_rows`
  *      (`model.ts` has the fold that makes that enough).
  *   3. Reads are BOUNDED. The folded state is cached in process memory. A call
- *      reads only the `Entries` rows below the last one it has seen — the
- *      tail. The whole sheet is re-read on a cold start, after `TTL_MS`, or when
+ *      reads only the rows below the last one it has seen — the tail — of the
+ *      three logs a second writer appends to: `Entries`, `Measurements` and
+ *      `Photos`. The whole sheet is re-read on a cold start, after `TTL_MS`, or when
  *      a caller asks for `fresh`. That re-read is what picks up a hand edit to a
  *      row already seen; an appended row is picked up on the next call.
  *   4. The schema ensures itself. A missing tab is created and given its
@@ -60,6 +61,10 @@ import {
 } from "./model.js";
 import { callOrThrow, ReachError, resultText, type ReachClient, type ReachFactory } from "./reach.js";
 import type { Store, StoreSession } from "./store.js";
+
+/** The tabs a warm call reads the new rows of. */
+export const TAILED_TABS = ["Entries", "Measurements", "Photos"] as const;
+type TailedTab = (typeof TAILED_TABS)[number];
 
 /** How long a cached whole-sheet read stands before the next call re-reads it all. */
 export const TTL_MS = 15 * 60 * 1000;
@@ -110,8 +115,13 @@ export class SheetStore implements Store {
 
   ledger: Ledger | null = null;
   loadedAt = 0;
-  /** Rows of `Entries` already folded, the header row included. The tail starts below them. */
-  entryRowsRead = 0;
+  /**
+   * Rows already folded of each TAILED tab, the header row included. The tail
+   * starts below them. The logs a second writer appends to — the diary and
+   * the body log — are tailed; the library, recipes and goals wait for the
+   * full re-read.
+   */
+  readonly rowsRead = new Map<TailedTab, number>();
   readonly tabs = new Map<TabName, TabState>();
   /** Loads are serialised, so two concurrent calls never fold the same tail twice into a wrong count. */
   private queue: Promise<unknown> = Promise.resolve();
@@ -176,8 +186,9 @@ export class SheetStore implements Store {
   private async load(reach: ReachClient, fresh: boolean): Promise<Ledger> {
     const stale = this.now() - this.loadedAt >= TTL_MS;
     if (!this.ledger || fresh || stale) return this.fullLoad(reach);
-    await this.readTail(reach, this.ledger);
-    return this.ledger;
+    const ledger = this.ledger;
+    await Promise.all(TAILED_TABS.map((tab) => this.readTail(reach, ledger, tab)));
+    return ledger;
   }
 
   /** Read (and if need be create) every tab, and fold from scratch. */
@@ -225,23 +236,32 @@ export class SheetStore implements Store {
       if (p) ledger.applyPhoto(p);
     }
 
-    this.entryRowsRead = Math.max(1, (values.get("Entries") ?? []).length);
+    for (const tab of TAILED_TABS) this.rowsRead.set(tab, Math.max(1, (values.get(tab) ?? []).length));
     this.ledger = ledger;
     this.loadedAt = this.now();
     return ledger;
   }
 
-  /** The `Entries` rows below the last one read. */
-  private async readTail(reach: ReachClient, ledger: Ledger): Promise<void> {
-    const state = this.tabs.get("Entries")!;
+  /** One tailed tab's rows below the last one read. */
+  private async readTail(reach: ReachClient, ledger: Ledger, tab: TailedTab): Promise<void> {
+    const state = this.tabs.get(tab)!;
     const last = columnLetter(Math.max(state.headers.length, 1) - 1);
-    const start = this.entryRowsRead + 1;
-    const rows = await this.read(reach, `${quoteTab("Entries")}!A${start}:${last}`);
+    const start = (this.rowsRead.get(tab) ?? 1) + 1;
+    const rows = await this.read(reach, `${quoteTab(tab)}!A${start}:${last}`);
     for (const row of rows) {
-      const e = entryFromRecord(recordOf(state.headers, row));
-      if (e) ledger.applyEntry(e);
+      const r = recordOf(state.headers, row);
+      if (tab === "Entries") {
+        const e = entryFromRecord(r);
+        if (e) ledger.applyEntry(e);
+      } else if (tab === "Measurements") {
+        const m = measurementFromRecord(r);
+        if (m) ledger.applyMeasurement(m);
+      } else {
+        const p = photoFromRecord(r);
+        if (p) ledger.applyPhoto(p);
+      }
     }
-    this.entryRowsRead += rows.length;
+    this.rowsRead.set(tab, (this.rowsRead.get(tab) ?? 1) + rows.length);
   }
 
   /**

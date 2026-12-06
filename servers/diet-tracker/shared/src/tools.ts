@@ -927,6 +927,9 @@ const setGoal: ToolDefinition = {
 
 const ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
+/** A typo guard, not a judgement: a reading at or above this is refused, so "824" kg never skews an average. */
+const MEASUREMENT_CEILING: Record<MeasurementUnit, number> = { kg: 700, lb: 1500, cm: 300, in: 120, "%": 100 };
+
 /** A non-negative, finite reading for `metric`, in a unit that metric allows. */
 function readMeasurementValue(metric: Metric, value: number | undefined, unit: string | undefined, where: string): { value: number; unit: MeasurementUnit } {
   if (value === undefined) throw new InputError(`${where}value is required.`);
@@ -936,6 +939,10 @@ function readMeasurementValue(metric: Metric, value: number | undefined, unit: s
   if (!u) throw new InputError(`${where}unit is required for ${metric}: one of ${allowed.join(", ")}.`);
   if (!allowed.includes(u)) throw new InputError(`${where}unit for ${metric} must be one of ${allowed.join(", ")}; got ${JSON.stringify(u)}.`);
   if (metric === "body_fat" && value >= 100) throw new InputError(`${where}body_fat is a percentage, under 100.`);
+  const ceiling = MEASUREMENT_CEILING[u];
+  if (value >= ceiling) {
+    throw new InputError(`${where}${value} ${u} is not a plausible ${metric}; it must be under ${ceiling} ${u}. Check the number and the unit.`);
+  }
   return { value, unit: u };
 }
 
@@ -1000,6 +1007,7 @@ const getBody: ToolDefinition = {
       to: { ...DATE_SCHEMA, description: "Last day, YYYY-MM-DD, inclusive." },
       ...UNITS_PROPS,
       week_start: { type: "string", enum: [...WEEK_STARTS], description: 'Default "monday".' },
+      reload: { type: "boolean", description: "Re-read the whole sheet first, picking up hand edits now rather than within 15 minutes." },
     },
     required: ["from", "to"],
     additionalProperties: false,
@@ -1014,7 +1022,8 @@ const getBody: ToolDefinition = {
     if (span > MAX_BODY_DAYS) throw new InputError(`That is ${span} days; get_body answers at most ${MAX_BODY_DAYS} per call.`);
     const units = { weight: optEnum(args, "weight_unit", WEIGHT_UNITS), length: optEnum(args, "length_unit", LENGTH_UNITS) };
     const weekStart = optEnum(args, "week_start", WEEK_STARTS);
-    return withSession(ctx, async (s) => bodyView(await s.load(), from, to, { units, weekStart }));
+    const fresh = optBool(args, "reload") ?? false;
+    return withSession(ctx, async (s) => bodyView(await s.load({ fresh }), from, to, { units, weekStart }));
   },
 };
 
@@ -1026,11 +1035,11 @@ const logMeasurements: ToolDefinition = {
     "unit may be left out), or a tape measurement — waist, hips, chest, neck, arm, thigh, calf — in cm or " +
     "in. The unit is required for weight and tape measurements and is stored as given, never converted. " +
     "Several weigh-ins on one day are fine: get_body averages them. `time` is the local time of the reading " +
-    "(HH:MM); leave it out when unknown. `source` says where the numbers came from (\"yunmai\" for a " +
-    "reading off the scale; default \"manual\"). IDEMPOTENT on a reading's `id`: pass a client-generated " +
+    "(HH:MM); leave it out when unknown. `source` says where the numbers came from (\"scale\" for a " +
+    "reading off a smart scale; default \"manual\"). IDEMPOTENT on a reading's `id`: pass a client-generated " +
     "id (or an importer's own record id) and a retry that already landed records nothing twice. " +
     "`date` defaults to today. Example: {readings: [{metric: \"weight\", value: 82.4, unit: \"kg\", " +
-    "time: \"07:10\"}, {metric: \"body_fat\", value: 18.2}], source: \"yunmai\"}.",
+    "time: \"07:10\"}, {metric: \"body_fat\", value: 18.2}], source: \"scale\"}.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1052,7 +1061,7 @@ const logMeasurements: ToolDefinition = {
           required: ["metric", "value"],
         },
       },
-      source: { type: "string", description: 'Where the readings came from: "manual" (default), "yunmai", …' },
+      source: { type: "string", description: 'Where the readings came from: "manual" (default), "scale", …' },
       written_by: { type: "string", enum: ["app", "mcp"], description: 'Who wrote it. Default "mcp".' },
     },
     required: ["readings"],
@@ -1082,6 +1091,7 @@ const logMeasurements: ToolDefinition = {
       const seen = new Set<string>();
       parsed.forEach((p, i) => {
         const existing = p.id ? ledger.measurements.get(p.id) : undefined;
+        if (p.id && ledger.photos.has(p.id)) throw new InputError(`readings[${i}].id ${JSON.stringify(p.id)} is already a photo's id.`);
         if (existing) {
           skipped.push(existing);
           return;
@@ -1159,6 +1169,7 @@ const logPhotos: ToolDefinition = {
       const seen = new Set<string>();
       parsed.forEach((p, i) => {
         const existing = p.id ? ledger.photos.get(p.id) : undefined;
+        if (p.id && ledger.measurements.has(p.id)) throw new InputError(`photos[${i}].id ${JSON.stringify(p.id)} is already a measurement's id.`);
         if (existing) {
           skipped.push(existing);
           return;
@@ -1193,7 +1204,7 @@ const updateBodyEntry: ToolDefinition = {
       id: { type: "string" },
       value: { type: "number", exclusiveMinimum: 0, description: "A measurement's value." },
       unit: { type: "string", enum: ["kg", "lb", "cm", "in", "%"], description: "A measurement's unit." },
-      time: { type: ["string", "null"], description: "A measurement's local time, HH:MM; null clears it." },
+      time: { type: ["string", "null"], description: "A measurement's local time, HH:MM; null or \"\" clears it." },
       pose: { type: "string", enum: [...POSES], description: "A photo's pose." },
       link: { type: "string", description: "A photo's https link." },
       date: DATE_SCHEMA,
@@ -1210,12 +1221,12 @@ const updateBodyEntry: ToolDefinition = {
     if (!id) throw new InputError("id is required.");
     const value = optNumber(args, "value");
     const unit = optString(args, "unit");
-    const clearTime = args.time === null;
+    const clearTime = args.time === null || args.time === "";
     const time = optTime(args, "time");
     const pose = optEnum(args, "pose", POSES);
     const linkArg = optString(args, "link");
     const date = optDate(args, "date");
-    const note = typeof args.note === "string" ? args.note : undefined;
+    const note = typeof args.note === "string" ? args.note.trim() : undefined;
     const deleted = optBool(args, "deleted");
     const writtenBy = optEnum(args, "written_by", ["app", "mcp"] as const) ?? "mcp";
     if ([value, unit, time, pose, linkArg, date, note, deleted].every((x) => x === undefined) && !clearTime) {

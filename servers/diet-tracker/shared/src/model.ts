@@ -177,7 +177,7 @@ export interface Measurement {
   metric: Metric;
   value: number;
   unit: MeasurementUnit;
-  /** Where the number came from: "manual", or the device it was read off ("yunmai"). */
+  /** Where the number came from: "manual", or the device it was read off ("scale"). */
   source: string;
   note: string;
   deleted: boolean;

@@ -211,8 +211,8 @@ highest `rev` wins, nothing invented.
 `neck`, `arm`, `thigh`, `calf` — in cm or in. The unit is required wherever
 there is a choice, and a value is stored in the unit it was given in, never
 converted. `time` is the local time of the reading, `HH:MM`, and is left empty
-when nobody said. `source` says where the numbers came from (`yunmai`, for a
-reading off the scale; `manual` by default).
+when nobody said. `source` says where the numbers came from (`scale`, for a
+reading off a smart scale; `manual` by default).
 
 ```json
 {
@@ -220,7 +220,7 @@ reading off the scale; `manual` by default).
     { "metric": "weight", "value": 82.4, "unit": "kg", "time": "07:10" },
     { "metric": "body_fat", "value": 18.2 }
   ],
-  "source": "yunmai"
+  "source": "scale"
 }
 ```
 
@@ -252,15 +252,19 @@ most recent one, unless `weight_unit` or `length_unit` says otherwise. A
 converted reading carries what was recorded beside it. A day or a week with no
 weigh-in has `null`, never an estimate.
 
+A reading must be under a plausible ceiling for its unit (700 kg, 1,500 lb,
+300 cm, 120 in), so a slipped digit is refused rather than averaged. An id is
+one record's: a photo cannot reuse a measurement's id, or the other way round.
+
 Fixing a reading is `update_body_entry {id, …}` with the new values: a changed
 `unit` does not convert the value, so pass the value as it reads in the new
 unit. `deleted: true` deletes, `false` undoes.
 
 ### The scale
 
-The scale is a Yunmai, and there is **no automatic import**. Yunmai publishes no
-API. Its app can write to Apple Health and Google Fit, and neither is reachable
-from a server: HealthKit has no web API and is read on the phone, Health Connect
+There is **no automatic import** from a smart scale. Consumer scales of this
+kind publish no API of their own; their phone apps write to Apple Health and
+Google Fit, and neither is reachable from a server: HealthKit has no web API and is read on the phone, Health Connect
 is on-device too, and Google Fit's REST API is being retired. An import would be
 an app on the phone reading body mass and body fat and calling
 `log_measurements`; strad's [iOS app](/operate/ios-app/) is the natural host for
@@ -338,11 +342,13 @@ can do nothing the tools cannot.
   **Save weight** records it with the device's time; the line under it says
   today's weight and how many weigh-ins it averages. **This week** shows the
   week's average, its change, and which progress photos it has. **Weekly
-  averages** lists eight weeks with days weighed, photos and the waist. Below
+  averages** lists eight weeks with days weighed, photos and that week's tape
+measurements. Below
   are a **Measurements** form (the seven tape measurements and body fat), a
   **Progress photo** form that takes a pose and a pasted link, and the last
   seven days' records with **Delete**. A save keeps its client id until it
-  lands, so tapping Save again after a failure never records it twice.
+  lands, so tapping Save again after a failure never records it twice; editing
+  the number, unit or link first makes it a new reading.
 - **Trends** (`#trends`, `#trends/28`, `#trends/90`). A 7, 28 or 90-day toggle,
   each ONE `get_log` call for the days ending today, kept until a write lands.
   A line says how many days were logged and the streak, which can run back
@@ -443,10 +449,12 @@ append can land above older rows. An entry's macros are a snapshot taken when
 it was logged, so editing a food never changes the past.
 
 **Reads are bounded.** The folded state is cached in process memory. A call
-reads only the `Entries` rows below the last one it has seen. The whole sheet is
-read again on a cold start, every 15 minutes, or when `get_day` is called with
+reads only the rows below the last one it has seen of the three logs —
+`Entries`, `Measurements` and `Photos`. The whole sheet is read again on a cold
+start, every 15 minutes, or when `get_day` or `get_body` is called with
 `reload: true`. A hand edit to a row already read shows up at the next full
-read; an appended row shows up on the next call.
+read; a row appended to one of the three logs shows up on the next call, and one
+appended to the library, recipes or goals at the next full read.
 
 **Values.** Rows are written `RAW`, so a date stays the text `2026-11-30`. A
 date a person types into the sheet becomes a date value, and the server reads
@@ -516,8 +524,8 @@ set to the same page id the pin names.
 Staging has the `nutrition-facts` grant and no sheet: a real food database over
 a memory diary. It has no Notion slug, so its recipes are by hand only.
 
-`update_sheet_values` writes header rows only, and `add_sheet` creates the eight
-tabs on first use, and the two body tabs on a sheet that predates them. Both are in the grant because the server sets up its own
+`update_sheet_values` writes header rows only, and `add_sheet` creates the
+eight tabs on first use, and the two body tabs on a sheet that predates them. Both are in the grant because the server sets up its own
 sheet.
 
 The reads use `get_sheet_values` with `format: "json"`.

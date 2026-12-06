@@ -225,12 +225,12 @@ describe("log_measurements", () => {
     const { call } = await memory();
     const r = await call("log_measurements", {
       readings: [{ id: "w1", metric: "weight", value: 82.4, unit: "kg", time: "07:10" }, { id: "f1", metric: "body_fat", value: 18.2 }],
-      source: "yunmai",
+      source: "scale",
     });
     expect(r).toMatchObject({ date: "2026-11-30", durable: false, day: { weight: 82.4, weigh_ins: 1, body_fat_pct: 18.2 } });
     expect(r.logged.map((x: any) => [x.id, x.metric, x.value, x.unit, x.time, x.source])).toEqual([
-      ["w1", "weight", 82.4, "kg", "07:10", "yunmai"],
-      ["f1", "body_fat", 18.2, "%", null, "yunmai"],
+      ["w1", "weight", 82.4, "kg", "07:10", "scale"],
+      ["f1", "body_fat", 18.2, "%", null, "scale"],
     ]);
     const again = await call("log_measurements", { readings: [{ id: "w1", metric: "weight", value: 82.4, unit: "kg" }] });
     expect(again.logged).toEqual([]);
@@ -330,5 +330,65 @@ describe("the body log on the sheet store", () => {
     await s.close();
     expect(ledger.liveMeasurements().map((x) => [x.id, x.value])).toEqual([["w1", 82.1]]);
     expect(ledger.livePhotos().map((x) => [x.id, x.pose])).toEqual([["p1", "front"]]);
+  });
+});
+
+describe("review fixes", () => {
+  it("refuses an implausible reading, and an id that belongs to the other kind of record", async () => {
+    const { call } = await memory();
+    expect((await call("log_measurements", { readings: [{ metric: "weight", value: 824, unit: "kg" }] })).error).toMatch(/not a plausible weight; it must be under 700 kg/);
+    expect((await call("log_measurements", { readings: [{ metric: "waist", value: 330, unit: "cm" }] })).error).toMatch(/under 300 cm/);
+    expect((await call("log_measurements", { readings: [{ metric: "weight", value: 181.6, unit: "lb" }] })).error).toBeUndefined();
+    await call("log_photos", { photos: [{ id: "x1", pose: "front", link: "https://example.com/a.jpg" }] });
+    expect((await call("log_measurements", { readings: [{ id: "x1", metric: "weight", value: 80, unit: "kg" }] })).error).toMatch(/already a photo's id/);
+    await call("log_measurements", { readings: [{ id: "m1", metric: "weight", value: 80, unit: "kg", time: "07:00" }] });
+    expect((await call("log_photos", { photos: [{ id: "m1", pose: "side", link: "https://example.com/b.jpg" }] })).error).toMatch(/already a measurement's id/);
+    // An empty time clears it, like null.
+    expect((await call("update_body_entry", { id: "m1", time: "" })).measurement.time).toBeNull();
+  });
+
+  it("a warm call picks up a body row another writer appended, without a full re-read", async () => {
+    const fake = fakeReach({});
+    let clock = 1_000_000;
+    const store = new SheetStore({ targets: fake.targets, reach: fake.factory, now: () => clock });
+    const load = async () => {
+      const s = store.session();
+      try { return await s.load(); } finally { await s.close(); }
+    };
+    await load();
+    const row = (r: Record<string, unknown>) => COLUMNS.Measurements.map((h) => (r[h] === undefined ? "" : r[h]));
+    fake.state.tabs.Measurements.push(row({ id: "w", rev: 1, date: "2026-11-30", metric: "weight", value: 80, unit: "kg" }) as never);
+    fake.state.tabs.Photos.push(COLUMNS.Photos.map((h) => ({ id: "p", rev: 1, date: "2026-11-30", pose: "back", link: "https://example.com/p.jpg" } as Record<string, unknown>)[h] ?? "") as never);
+    clock += 1000;
+    fake.state.calls.length = 0;
+    const ledger = await load();
+    expect(fake.state.calls.map((c) => c.args.range)).not.toContain("'Measurements'");
+    expect(ledger.measurements.get("w")?.value).toBe(80);
+    expect(ledger.photos.get("p")?.pose).toBe("back");
+  });
+
+  it("adds only the two body tabs to a sheet that predates them, and its diary folds unchanged", async () => {
+    const E = COLUMNS.Entries as readonly string[];
+    const fake = fakeReach({
+      tabs: {
+        Entries: [[...E], E.map((h) => ({ id: "a", rev: 1, date: "2026-11-30", slot: "lunch", protein_g: 30 } as Record<string, unknown>)[h] ?? "")],
+        Foods: [[...COLUMNS.Foods]],
+        Recipes: [[...COLUMNS.Recipes]],
+        RecipeIngredients: [[...COLUMNS.RecipeIngredients]],
+        Goals: [[...COLUMNS.Goals]],
+        Meta: [["key", "value"], ["schema_version", "1"]],
+      } as never,
+    });
+    const store = new SheetStore({ targets: fake.targets, reach: fake.factory });
+    const s = store.session();
+    const ledger = await s.load();
+    await s.close();
+    expect(fake.state.calls.filter((c) => c.name === `${SHEETS}__add_sheet`).map((c) => c.args.title).sort()).toEqual(["Measurements", "Photos"]);
+    expect(fake.state.tabs.Measurements[0]).toEqual([...COLUMNS.Measurements]);
+    expect(ledger.live().map((e) => [e.id, e.protein_g])).toEqual([["a", 30]]);
+    // Only the two new tabs got a header; the existing ones were complete, and Meta keeps its one row.
+    const headerWrites = fake.state.calls.filter((c) => c.name === `${SHEETS}__update_sheet_values`).map((c) => String(c.args.range).split("!")[0]);
+    expect(headerWrites.sort()).toEqual(["'Measurements'", "'Photos'"]);
+    expect(fake.state.tabs.Meta).toHaveLength(2);
   });
 });

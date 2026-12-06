@@ -88,7 +88,7 @@ describe("reads", () => {
     expect(ledger.live().map((e) => [e.id, e.protein_g])).toEqual([["a", 20]]);
   });
 
-  it("a warm call reads only the Entries tail; the whole sheet waits for the TTL", async () => {
+  it("a warm call reads only the three logs' tails; the whole sheet waits for the TTL", async () => {
     const t = setup({ Entries: [[...H], entryRow({ id: "a", rev: 1, date: "2026-11-30", slot: "lunch" })] });
     await t.load();
     t.fake.state.calls.length = 0;
@@ -96,13 +96,18 @@ describe("reads", () => {
     // A row appended by someone else lands below what was read.
     t.fake.state.tabs.Entries.push(entryRow({ id: "b", rev: 1, date: "2026-11-30", slot: "dinner" }) as never);
     let ledger = await t.load();
-    expect(reads(t.fake.state.calls)).toEqual([`'Entries'!A3:${columnLetter(H.length - 1)}`]);
+    const tails = (entriesFrom: number) => [
+      `'Entries'!A${entriesFrom}:${columnLetter(H.length - 1)}`,
+      `'Measurements'!A2:${columnLetter(COLUMNS.Measurements.length - 1)}`,
+      `'Photos'!A2:${columnLetter(COLUMNS.Photos.length - 1)}`,
+    ];
+    expect(reads(t.fake.state.calls).sort()).toEqual(tails(3).sort());
     expect(ledger.live().map((e) => e.id).sort()).toEqual(["a", "b"]);
 
     // Nothing new: the next tail starts below it, and comes back empty.
     t.fake.state.calls.length = 0;
     await t.load();
-    expect(reads(t.fake.state.calls)).toEqual([`'Entries'!A4:${columnLetter(H.length - 1)}`]);
+    expect(reads(t.fake.state.calls).sort()).toEqual(tails(4).sort());
 
     // A hand edit to a row already read is invisible to the tail…
     t.fake.state.tabs.Entries[1][H.indexOf("protein_g")] = 99 as never;
