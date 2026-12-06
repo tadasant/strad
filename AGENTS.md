@@ -384,7 +384,9 @@ slop behind when you fix a stale fact.
   derived internal token. One hop, checked-in config only.
 - `src/ui/apps.ts` — the console as an MCP Apps host (SEP-1865). `/apps/{slug}`
   renders a server's `ui://` page in an opaque-origin frame and runs its tool
-  calls as the signed-in human, through the playground's call path.
+  calls as the signed-in human, through the playground's call path. An app's
+  OWN tools (`appCapabilities.tools`) are registered as WebMCP tools on the
+  host page, for a browser agent in the top frame (`APP_TOOLS_JS`).
 - `src/config/schema.ts` — the Zod config schema. It is the product's contract.
 - `src/config/mcp-json.ts` — draft SEP-2633's `mcp.json` as an INPUT DIALECT, not
   a replacement. `mcpServers:` is desugared into `servers:` before the schema

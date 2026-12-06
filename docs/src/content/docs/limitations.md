@@ -5654,4 +5654,21 @@ slug.
 - **The tool trusts the Shortcut's filter** to send only the Yunmai app's
   samples.
 
-See `HACKS.md` #186.
+### 187. An app's own tools reach a browser agent only through WebMCP, which Chrome ships behind a flag
+
+The [app host](/servers/apps/#the-apps-own-tools-webmcp) registers an MCP App's
+own tools on the host page's `document.modelContext`, so a browser agent in the
+top frame can call them.
+
+- **WebMCP is behind a flag.** Chrome 159 serves `document.modelContext` only
+  with "WebMCP for testing" on. Without it, nothing changes and the app is never
+  asked for its tools.
+- **Proven in Chrome, not yet through the Zimmer extension.** A real Chromium
+  ran `getTools()` and `executeTool()` from the top frame against a stub app.
+- **The app's words.** Names, descriptions, schemas, results and `readOnlyHint`
+  come from page code. They are bounded and marked `untrustedContentHint`, not
+  vetted. A call runs in the browser and never reaches strad, so strad logs
+  nothing for it.
+- **Not on the phone.** The iOS host has no WebMCP.
+
+See `HACKS.md` #187.

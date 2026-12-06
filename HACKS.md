@@ -9489,3 +9489,36 @@ days since. The token can append scale readings and nothing else.
 same tool replaces the Shortcut, and the ids stay stable as long as it keys on
 the same instant. strad's own iOS app could also read HealthKit and post the same
 call. Either retires the Shortcut and this entry.
+
+## 187. An app's own tools reach a browser agent only through WebMCP, which Chrome ships behind a flag
+
+**What.** The console's app host (`src/ui/apps.ts`, `APP_TOOLS_JS`) asks an MCP
+App that declares `appCapabilities.tools` for its tools (`tools/list`, and again
+on `notifications/tools/list_changed`) and registers each one on the host page's
+own `document.modelContext` (or `navigator.modelContext`), so a browser agent
+reading WebMCP in the top frame can call it. A call is a `tools/call` into the
+frame, answered by the app's JavaScript.
+
+**What it costs.**
+
+- **WebMCP is not on by default.** Chrome 159 serves `document.modelContext`
+  only with the `WebMCP` feature enabled (`chrome://flags`, "WebMCP for
+  testing"). With neither API the host does nothing at all, the app is never
+  sent `tools/list`, and the page behaves as it did before.
+- **Proven in Chrome, not through the Zimmer extension.** The end-to-end ran
+  real Chromium 159 with WebMCP on, calling `getTools()` and `executeTool()` from
+  the top frame the way the extension's main-world path does. The extension's
+  isolated-world read of the same `ModelContext` has not been run against it.
+- **The app's words, unaudited.** Names, descriptions, schemas and results come
+  from page code in an opaque-origin frame. They are checked for shape and size
+  (fifty tools, an 8,000-character schema, a 1 MB result, a 30-second call) and
+  every tool is marked `untrustedContentHint`, but a description can still say
+  anything. A call runs in the browser and never reaches strad, so no
+  `ui.app.tool_call` event records it; a server tool the app calls in turn is
+  recorded as usual.
+- **`readOnlyHint` is the app's claim.** The host carries it as the app sets it.
+  A browser agent that auto-approves read-only tools trusts the app on that.
+- **The phone does not do this.** The iOS host has no WebMCP to register on.
+
+**Undo.** Drop the first bullet once Chrome ships WebMCP by default, and the
+second once the extension has driven an app through it.

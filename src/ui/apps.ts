@@ -60,6 +60,12 @@ import { esc, jsonForScript, layout, renderMessage } from "./render.ts";
  * its own server's tools and nothing else. It is the same authority the
  * playground page already gives the same human over the same server — the app
  * is a nicer face on it, not a new capability.
+ *
+ * The other direction is the app's OWN tools. An app that declares the
+ * `tools` capability is asked for them with `tools/list`, and when the browser
+ * has WebMCP the host page registers each one on its own `document.modelContext`,
+ * where a browser agent in the top frame can find it. A call runs in the app,
+ * in the frame, and reaches no server. See `APP_TOOLS_JS`.
  */
 
 /** The MCP Apps mimeType for an HTML UI resource. */
@@ -729,6 +735,201 @@ function hostUrlFor(pathname, search, hash, appSearch) {
   return pathname + (q ? "?" + q : "") + hash;
 }`;
 
+/**
+ * The bounds on what an app may put on the host page's WebMCP surface. The
+ * counts and timeouts are the spec's recommendations ("Resource Limits"); the
+ * schema cap is the Zimmer extension's, which drops a larger schema anyway.
+ */
+export const APP_TOOL_LIMITS = {
+  maxTools: 50,
+  maxPages: 5,
+  maxSchemaChars: 8000,
+  maxDescriptionChars: 4000,
+  maxTitleChars: 200,
+  maxResultChars: 1_000_000,
+  listTimeoutMs: 10_000,
+  callTimeoutMs: 30_000,
+} as const;
+
+/**
+ * APP-REGISTERED TOOLS, re-exposed as WebMCP tools on the host page, as
+ * browser source: the host page inlines it, and `test/ui.apps.test.ts` runs it
+ * in `node:vm`.
+ *
+ * A browser agent reads `document.modelContext` in the TOP frame, and the app
+ * runs in an opaque-origin frame no agent will approve, so the host does the
+ * bridging over the MCP Apps wire ("Standard MCP Messages"): an app that
+ * declares `appCapabilities.tools` in `ui/initialize` is sent `tools/list` once
+ * it is initialized, and again on each `notifications/tools/list_changed`. Each
+ * listed tool is registered here with `registerTool`, and its `execute` sends
+ * `tools/call` into the frame. This is the only place the host sends the frame
+ * a REQUEST, so the ids are the host's own and the frame's replies are matched
+ * against them and nothing else.
+ *
+ * Everything from the frame is untrusted: names must be WebMCP names, the
+ * schema must be a JSON object under a size cap, the count is capped, and
+ * every request times out. A tool is marked `untrustedContentHint`, because
+ * its result is the app's words. With no `modelContext`, or an app that
+ * declares no tools, this does nothing at all — not even the `tools/list`.
+ */
+export const APP_TOOLS_JS = `
+const APP_TOOL_LIMITS = ${JSON.stringify(APP_TOOL_LIMITS)};
+function appToolDescriptor(t) {
+  const L = APP_TOOL_LIMITS;
+  if (!t || typeof t !== "object") return null;
+  if (typeof t.name !== "string" || !/^[A-Za-z0-9_.-]{1,128}$/.test(t.name)) return null;
+  if (typeof t.description !== "string" || !t.description.trim()) return null;
+  let schema = t.inputSchema === undefined ? { type: "object", properties: {} } : t.inputSchema;
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) return null;
+  let text;
+  try { text = JSON.stringify(schema); } catch (_) { return null; }
+  if (typeof text !== "string" || text.length > L.maxSchemaChars) return null;
+  schema = JSON.parse(text);
+  schema.type = "object";
+  const out = {
+    name: t.name,
+    description: t.description.slice(0, L.maxDescriptionChars),
+    inputSchema: schema,
+    readOnly: !!(t.annotations && typeof t.annotations === "object" && t.annotations.readOnlyHint === true),
+  };
+  if (typeof t.title === "string" && t.title) out.title = t.title.slice(0, L.maxTitleChars);
+  return out;
+}
+function appToolOutput(result) {
+  if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("The app answered with no result.");
+  const content = Array.isArray(result.content) ? result.content : [];
+  const text = content
+    .filter((c) => c && c.type === "text" && typeof c.text === "string")
+    .map((c) => c.text)
+    .join("\\n");
+  if (result.isError === true) throw new Error((text || "The app's tool failed.").slice(0, 2000));
+  const sc = result.structuredContent;
+  const out = sc && typeof sc === "object" && !Array.isArray(sc) ? sc : text ? text : { content };
+  let size;
+  try { size = typeof out === "string" ? out.length : JSON.stringify(out).length; } catch (_) { size = Infinity; }
+  if (!(size <= APP_TOOL_LIMITS.maxResultChars)) throw new Error("The app's result is too large.");
+  return out;
+}
+function createAppTools(post, modelContext) {
+  const L = APP_TOOL_LIMITS;
+  const mc = modelContext && typeof modelContext.registerTool === "function" ? modelContext : null;
+  let declared = false;
+  let open = true;
+  let seq = 0;
+  const pending = new Map();
+  let registered = [];
+  let listing = null;
+  let again = false;
+  const request = (method, params, ms) => new Promise((resolve, reject) => {
+    if (!open) return reject(new Error("The app is closed."));
+    const id = "strad-host-" + (++seq);
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error("The app did not answer " + method + " within " + ms / 1000 + "s."));
+    }, ms);
+    pending.set(id, { resolve, reject, timer });
+    post({ jsonrpc: "2.0", id, method, params });
+  });
+  const unregisterAll = () => {
+    const old = registered;
+    registered = [];
+    for (const r of old) {
+      try { if (r.controller) r.controller.abort(); } catch (_) {}
+      try { if (r.handle && typeof r.handle.unregister === "function") r.handle.unregister(); } catch (_) {}
+      try { if (typeof mc.unregisterTool === "function") mc.unregisterTool(r.name); } catch (_) {}
+    }
+  };
+  const call = async (name, input) => {
+    let args = input;
+    if (typeof args === "string") { try { args = JSON.parse(args); } catch (_) { args = {}; } }
+    if (!args || typeof args !== "object" || Array.isArray(args)) args = {};
+    return appToolOutput(await request("tools/call", { name, arguments: args }, L.callTimeoutMs));
+  };
+  const registerAll = (tools) => {
+    unregisterAll();
+    for (const t of tools) {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const entry = { name: t.name, controller, handle: null };
+      const def = {
+        name: t.name,
+        description: t.description,
+        inputSchema: t.inputSchema,
+        annotations: { readOnlyHint: t.readOnly, untrustedContentHint: true },
+        execute: (input) => call(t.name, input),
+      };
+      if (t.title) def.title = t.title;
+      try {
+        const h = controller ? mc.registerTool(def, { signal: controller.signal }) : mc.registerTool(def);
+        // The current API answers a promise, which rejects when the signal
+        // aborts; an older one answered a handle with unregister().
+        if (h && typeof h.then === "function") h.then(null, () => {});
+        else entry.handle = h;
+        registered.push(entry);
+      } catch (_) {}
+    }
+  };
+  const listAll = async () => {
+    const out = [];
+    const seen = new Set();
+    let cursor;
+    for (let page = 0; page < L.maxPages && out.length < L.maxTools; page++) {
+      const r = await request("tools/list", cursor === undefined ? {} : { cursor }, L.listTimeoutMs);
+      if (!r || typeof r !== "object" || !Array.isArray(r.tools)) throw new Error("bad tools/list result");
+      for (const raw of r.tools) {
+        if (out.length >= L.maxTools) break;
+        const t = appToolDescriptor(raw);
+        if (!t || seen.has(t.name)) continue;
+        seen.add(t.name);
+        out.push(t);
+      }
+      cursor = typeof r.nextCursor === "string" && r.nextCursor && r.nextCursor.length <= 1024 ? r.nextCursor : undefined;
+      if (cursor === undefined) break;
+    }
+    return out;
+  };
+  // One listing at a time. A change announced mid-listing lists once more
+  // after it, however many announcements arrived.
+  const refresh = () => {
+    if (!mc || !declared || !open) return Promise.resolve();
+    if (listing) { again = true; return listing; }
+    listing = (async () => {
+      do {
+        again = false;
+        let tools;
+        try { tools = await listAll(); } catch (_) { tools = []; }
+        if (!open) return;
+        if (!again) registerAll(tools);
+      } while (again && open);
+    })().finally(() => { listing = null; });
+    return listing;
+  };
+  return {
+    initialize(params) {
+      const caps = params && typeof params === "object" ? params.appCapabilities : null;
+      declared = !!(caps && typeof caps === "object" && caps.tools && typeof caps.tools === "object");
+    },
+    initialized: refresh,
+    listChanged: refresh,
+    // A reply to one of the host's own requests. False for anything else.
+    response(m) {
+      const p = pending.get(m.id);
+      if (!p) return false;
+      pending.delete(m.id);
+      clearTimeout(p.timer);
+      if (m.error) p.reject(new Error(String((m.error && m.error.message) || "error").slice(0, 2000)));
+      else p.resolve(m.result);
+      return true;
+    },
+    close() {
+      open = false;
+      for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error("The app is closed.")); }
+      pending.clear();
+      if (mc) unregisterAll();
+    },
+    registeredNames: () => registered.map((r) => r.name),
+  };
+}`;
+
 /** The host page: a thin bar, the sandboxed frame, and the bridge. */
 export function renderAppHost(opts: {
   slug: string;
@@ -775,6 +976,7 @@ ${appPwaHead({ slug: opts.slug, name: opts.title })}
   // on its src, and their changes are mirrored back (x-strad/search and
   // x-strad/hash below). ADDRESS_JS is the whole rule.
 ${ADDRESS_JS}
+${APP_TOOLS_JS}
   // History belongs to THIS page. The frame cannot keep its own: a traversal
   // or a parent-set fragment reloads an opaque-origin frame, which the bridge
   // below treats as the app navigating away. So an app that wants Back asks for
@@ -800,6 +1002,7 @@ ${ADDRESS_JS}
     loads += 1;
     if (loads === 1) { try { frame.focus(); } catch (_) {} return; }
     bridgeOpen = false;
+    appTools.close();
     frame.remove();
     const p = document.createElement("p");
     p.style.padding = "16px";
@@ -851,17 +1054,29 @@ ${ADDRESS_JS}
     send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result });
   };
   const send = (msg) => bridgeOpen && frame.contentWindow && frame.contentWindow.postMessage(msg, "*");
+  // The app's own tools, on THIS page's WebMCP surface (APP_TOOLS_JS). Chrome
+  // ships it as document.modelContext, older builds as navigator.modelContext;
+  // with neither, the app is never asked for its tools.
+  const appTools = createAppTools(send, document.modelContext || navigator.modelContext);
   const theme = () => (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   window.addEventListener("message", async (e) => {
     // Only this page's own frame. Its origin is opaque ("null"), so the
     // window, not the origin, is what identifies it.
     if (!bridgeOpen || e.source !== frame.contentWindow) return;
     const m = e.data;
-    if (!m || m.jsonrpc !== "2.0" || typeof m.method !== "string") return;
+    if (!m || m.jsonrpc !== "2.0") return;
+    if (m.method === undefined) {
+      // A reply. The host sends the frame requests only for its tools, and
+      // appTools drops any id it did not issue.
+      if (typeof m.id === "string") appTools.response(m);
+      return;
+    }
+    if (typeof m.method !== "string") return;
     if (m.id === undefined || m.id === null) {
       // Notifications need no answer. "initialized" is the one the host waits
       // for before it sends the page anything.
-      if (m.method === "ui/notifications/initialized") void startInitialTool();
+      if (m.method === "ui/notifications/initialized") { void startInitialTool(); void appTools.initialized(); }
+      if (m.method === "notifications/tools/list_changed") void appTools.listChanged();
       if (m.method === "x-strad/search") {
         const q = m.params && m.params.search;
         if (typeof q === "string") {
@@ -892,6 +1107,7 @@ ${ADDRESS_JS}
     try {
       switch (m.method) {
         case "ui/initialize":
+          appTools.initialize(params);
           return reply({ result: {
             protocolVersion: typeof params.protocolVersion === "string" ? params.protocolVersion : "2026-01-26",
             hostInfo: { name: "strad console", version: "1" },
