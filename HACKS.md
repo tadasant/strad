@@ -9261,13 +9261,13 @@ renders in a fenced, untrusted block ahead of the words.
   app's process, so the button sends only which console page is open.
 - **A send in flight lives only in memory.** Sending is optimistic: the sheet says
   "Zimmer is on it" before Zimmer answers, and the call runs in `AskZimmerOutbox`
-  under a background-task assertion. If iOS ends the app before the call finishes
-  (a force-quit, or the background time running out), the request is lost and
-  nothing says so. A failure that arrives while the sheet is open on another
-  request waits until that sheet closes.
+  under a background-task assertion. If iOS terminates the app before the call
+  finishes (a force-quit, or killed while suspended), the request is lost and
+  nothing says so. Merely suspended, the call fails on return and the sheet
+  brings the request back.
 
 **Undo.** Drop the second bullet once the button has started a real session on a
-phone.
+phone. Drop the last once the outbox is persisted across launches.
 
 ## 183. iCloud Photos signs in the way a browser does, and has met only a fake Apple
 

@@ -53,7 +53,10 @@ final class ZimmerOverlayController: UIViewController, UIAdaptivePresentationCon
     private var opening = false
     /// The composer is being dismissed (Close, or a swipe that has not been cancelled). A send
     /// that fails meanwhile is shown once it is gone, by a new sheet.
-    private var composerLeaving = false
+    private var composerLeaving: Bool {
+        get { ZimmerModel.shared.composerLeaving }
+        set { ZimmerModel.shared.composerLeaving = newValue }
+    }
     private static let size: CGFloat = 48
     private static let margin: CGFloat = 10
 
@@ -110,11 +113,11 @@ final class ZimmerOverlayController: UIViewController, UIAdaptivePresentationCon
         // A send that failed after its sheet was closed comes back here. Hidden button or
         // not: the failure is the person's request, not the button's.
         ZimmerModel.shared.sendFailed
-            .receive(on: RunLoop.main)
-            .sink { [weak self] in _ = self?.presentPendingFailure() }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.presentPendingFailure() }
             .store(in: &subscriptions)
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in _ = self?.presentPendingFailure() }
+            .sink { [weak self] _ in self?.presentPendingFailure() }
             .store(in: &subscriptions)
     }
 
@@ -195,9 +198,11 @@ final class ZimmerOverlayController: UIViewController, UIAdaptivePresentationCon
         if presentPendingFailure() { return }
         opening = true
         Task { @MainActor in
-            defer { opening = false }
             let context = await ScreenContextStore.shared.capture()
-            presentComposer(ZimmerComposer(context: context, isLeaving: { [weak self] in self?.composerLeaving ?? true }, close: { [weak self] in self?.closeComposer() }))
+            opening = false
+            // A send that failed while the screen was being read goes first.
+            if presentPendingFailure() { return }
+            presentComposer(ZimmerComposer(context: context, close: { [weak self] in self?.closeComposer() }))
         }
     }
 
@@ -207,7 +212,7 @@ final class ZimmerOverlayController: UIViewController, UIAdaptivePresentationCon
     private func presentPendingFailure() -> Bool {
         guard view.window != nil, presentedViewController == nil, !opening,
               let failure = ZimmerModel.shared.outbox.claimFailure() else { return false }
-        presentComposer(ZimmerComposer(context: failure.draft.context, restored: failure, isLeaving: { [weak self] in self?.composerLeaving ?? true }, close: { [weak self] in self?.closeComposer() }))
+        presentComposer(ZimmerComposer(context: failure.draft.context, restored: failure, close: { [weak self] in self?.closeComposer() }))
         UINotificationFeedbackGenerator().notificationOccurred(.error)
         return true
     }

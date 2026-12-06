@@ -98,7 +98,8 @@ enum AppConfiguration {
     static var fixtureZimmerDelay: Duration {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-StradFixtureZimmerDelay"), i + 1 < args.count else { return .zero }
-        return .milliseconds(Int((Double(args[i + 1]) ?? 0) * 1_000))
+        let seconds = Double(args[i + 1]) ?? 0
+        return seconds.isFinite && seconds > 0 ? .milliseconds(Int(min(seconds, 600) * 1_000)) : .zero
     }
     #else
     static var isFixture: Bool { false }

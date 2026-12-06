@@ -238,10 +238,14 @@ with what the person said and what is on the screen. Logic in
   it" at once; the call runs in the outbox's task under a background-task
   assertion, so closing the sheet or leaving the app does not cancel it. A
   failure is queued as a `Failure` that can be claimed once: the sheet that sent
-  it claims it if it is still up and not being dismissed, and otherwise
-  `ZimmerOverlay` does when nothing is presented (on the failure, after a sheet
-  closes, on becoming active, or when the button is tapped), opening a sheet
-  restored from the draft with the error above it.
+  it claims it if it is still up and not being dismissed
+  (`ZimmerModel.composerLeaving`, re-checked when a swipe springs back), and
+  otherwise `ZimmerOverlay` does when nothing is presented (on the failure,
+  after a sheet closes, on becoming active, or when the button is tapped),
+  opening a sheet restored from the draft with the error above it. A sheet up
+  on another request shows a banner whose **Show it** claims the failure into
+  that sheet. A restored draft sent unchanged keeps its idempotency key; edited,
+  it gets a new one.
 - **Connecting.** A second `AuthSession` with `OAuthClient.zimmer` and
   `OAuthDiscovery.discover` (RFC 9728, then RFC 8414; every endpoint https, the
   issuer compared exactly, S256 required), its own Keychain item (`zimmer.sign-in`),

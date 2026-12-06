@@ -46,6 +46,9 @@ final class ZimmerModel: ObservableObject {
     private(set) var outbox: AskZimmerOutbox!
     /// Fires once per send that fails; the overlay presents it when no sheet is up.
     let sendFailed = PassthroughSubject<Void, Never>()
+    /// The composer is being dismissed (Close, or a swipe not yet let go of). A failure is
+    /// left for the overlay while it is, and the composer looks again if the swipe springs back.
+    @Published var composerLeaving = false
     /// Zimmer's `/mcp` is reached on its zone-mTLS host (`ZimmerRoute`), whose edge admits this
     /// phone by the client certificate whose key is in its Secure Enclave.
     let certificates: ClientCertificateStore

@@ -11,11 +11,9 @@ import SwiftUI
 /// still up, or a new one the overlay opens (`restored`) if it was closed.
 struct ZimmerComposer: View {
     /// The screen the person was on when they tapped the button, read once as the sheet
-    /// opened, so the sheet itself is never what gets described.
-    let context: ScreenContext?
-    /// Whether the sheet is on its way out. A failure is only taken by a sheet that is
-    /// staying, so one that arrives mid-dismissal is left for the overlay to show.
-    let isLeaving: () -> Bool
+    /// opened, so the sheet itself is never what gets described. A failed draft taken into
+    /// this sheet brings its own.
+    @State private var context: ScreenContext?
     let close: () -> Void
 
     @ObservedObject private var zimmer = ZimmerModel.shared
@@ -27,6 +25,9 @@ struct ZimmerComposer: View {
     /// Sent, and not come back: the sheet shows the send, not the draft.
     @State private var submitted = false
     @State private var sendError: String?
+    /// The draft that came back failed. Sent again unchanged, it keeps its idempotency key, so
+    /// a send that did reach Zimmer returns that session; edited, it is a new request.
+    @State private var failedDraft: AskZimmerDraft?
     @State private var address = ""
     /// One per message, kept across retries of it, so a retry never starts a second router.
     @State private var idempotencyKey = UUID().uuidString.lowercased()
@@ -34,15 +35,15 @@ struct ZimmerComposer: View {
 
     /// A new sheet, or — given `restored` — the draft of a send that failed, as it was sent,
     /// with what went wrong.
-    init(context: ScreenContext?, restored: AskZimmerOutbox.Failure? = nil, isLeaving: @escaping () -> Bool = { false }, close: @escaping () -> Void) {
-        self.context = restored?.draft.context ?? context
-        self.isLeaving = isLeaving
+    init(context: ScreenContext?, restored: AskZimmerOutbox.Failure? = nil, close: @escaping () -> Void) {
+        _context = State(initialValue: restored?.draft.context ?? context)
         self.close = close
         if let restored {
             _prompt = State(initialValue: restored.draft.prompt)
             _includeScreen = State(initialValue: restored.draft.includeScreen)
             _idempotencyKey = State(initialValue: restored.draft.idempotencyKey)
             _sendError = State(initialValue: restored.message)
+            _failedDraft = State(initialValue: restored.draft)
         }
     }
 
@@ -76,12 +77,52 @@ struct ZimmerComposer: View {
             prompt = joined
         }
         // This sheet's send failed while it is still up: back to the draft, which it still
-        // holds, with what went wrong.
-        .onChange(of: delivery) { _, now in
-            guard submitted, case .failed = now, !isLeaving(),
-                  let failure = zimmer.outbox.claimFailure(for: idempotencyKey) else { return }
-            sendError = failure.message
-            submitted = false
+        // holds, with what went wrong. Checked again when a swipe that would have closed the
+        // sheet springs back, since a failure is left alone while the sheet is leaving.
+        .onChange(of: delivery) { _, _ in takeOwnFailure() }
+        .onChange(of: zimmer.composerLeaving) { _, _ in takeOwnFailure() }
+    }
+
+    private func takeOwnFailure() {
+        guard submitted, case .failed = delivery, !zimmer.composerLeaving,
+              let failure = zimmer.outbox.claimFailure(for: idempotencyKey) else { return }
+        restore(failure)
+    }
+
+    /// Put a failed draft in this sheet, with what went wrong.
+    private func restore(_ failure: AskZimmerOutbox.Failure) {
+        dictation.stop()
+        context = failure.draft.context
+        prompt = failure.draft.prompt
+        includeScreen = failure.draft.includeScreen
+        idempotencyKey = failure.draft.idempotencyKey
+        failedDraft = failure.draft
+        sendError = failure.message
+        submitted = false
+    }
+
+    /// Another of the person's requests failed while this sheet is up (one sent before "Ask
+    /// something else", or while the sheet was opening). Said here, so it does not wait
+    /// silently for the sheet to close; one tap brings it into this sheet.
+    @ViewBuilder
+    private var otherFailure: some View {
+        if zimmer.outbox.pendingFailures.contains(where: { $0.draft.idempotencyKey != idempotencyKey }) {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                Text("An earlier request didn't reach Zimmer.").font(.footnote).foregroundStyle(Theme.ink)
+                Spacer(minLength: 0)
+                Button("Show it") {
+                    if let failure = zimmer.outbox.pendingFailures.first(where: { $0.draft.idempotencyKey != idempotencyKey }),
+                       let claimed = zimmer.outbox.claimFailure(for: failure.draft.idempotencyKey) {
+                        restore(claimed)
+                    }
+                }
+                .font(.footnote.weight(.semibold))
+                .accessibilityIdentifier("zimmer-other-failure-show")
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.red.opacity(0.08)))
+            .accessibilityIdentifier("zimmer-other-failure")
         }
     }
 
@@ -90,6 +131,7 @@ struct ZimmerComposer: View {
     private var compose: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                otherFailure
                 if let sendError {
                     failed(sendError)
                 }
@@ -202,6 +244,7 @@ struct ZimmerComposer: View {
     private func started(_ delivery: AskZimmerDelivery) -> some View {
         let outcome = delivery.outcome
         return VStack(spacing: 16) {
+            otherFailure
             Image(systemName: "checkmark.circle.fill").font(.system(size: 44)).foregroundStyle(.green)
             Text(outcome?.reused == true ? "Zimmer already had this one" : "Zimmer is on it")
                 .font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
@@ -235,6 +278,7 @@ struct ZimmerComposer: View {
             Button("Ask something else") {
                 submitted = false
                 sendError = nil
+                failedDraft = nil
                 prompt = ""
                 idempotencyKey = UUID().uuidString.lowercased()
             }
@@ -249,6 +293,11 @@ struct ZimmerComposer: View {
 
     private var connect: some View {
         Form {
+            if let sendError {
+                // A send that came back because the connection lapsed: say so here, and the
+                // draft is waiting once the phone is connected again.
+                Section { failed(sendError) }
+            }
             Section {
                 Text("Connect this phone to your Zimmer once. After that, the Zimmer button sends what you ask, with what's on the screen, to Zimmer's Quick Router.")
                     .font(.footnote).foregroundStyle(Theme.muted)
@@ -297,6 +346,10 @@ struct ZimmerComposer: View {
         dictation.stop()
         focused = false
         sendError = nil
+        if let failedDraft, failedDraft.prompt != prompt || failedDraft.includeScreen != includeScreen {
+            idempotencyKey = UUID().uuidString.lowercased()
+        }
+        failedDraft = nil
         zimmer.submit(AskZimmerDraft(prompt: prompt, context: context, includeScreen: includeScreen, idempotencyKey: idempotencyKey))
         submitted = true
     }

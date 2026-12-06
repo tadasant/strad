@@ -113,6 +113,20 @@ final class AskZimmerOutboxTests: XCTestCase {
         XCTAssertEqual(outbox.delivery(for: "k1"), AskZimmerDelivery.sent(outcome))
     }
 
+    func test_a_failure_is_recorded_before_anyone_is_told() async {
+        let outbox = AskZimmerOutbox(send: { _ in throw StradError.transport("offline") })
+        var heard: [String] = []
+        outbox.onChange = { heard.append("change") }
+        outbox.onFailure = {
+            heard.append("failure")
+            // Whoever is told can claim it at once.
+            XCTAssertNotNil(outbox.claimFailure())
+        }
+        await settle(outbox.submit(draft()))
+        XCTAssertEqual(heard.prefix(3), ["change", "change", "failure"])
+        XCTAssertFalse(outbox.hasPendingFailure)
+    }
+
     func test_failures_are_claimed_oldest_first() async {
         let outbox = AskZimmerOutbox(send: { _ in throw StradError.transport("offline") })
         await settle(outbox.submit(draft("a", prompt: "first")))
