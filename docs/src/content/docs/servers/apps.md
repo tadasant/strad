@@ -135,8 +135,9 @@ window:
 | `ui/open-link` | opens an `http(s)` URL in a new tab, without an opener |
 | `tools/call` | runs one of **this server's** tools |
 
-Notifications the host acts on: `ui/notifications/initialized`, and the
-`x-strad/` ones below.
+Notifications the host acts on: `ui/notifications/initialized`,
+`notifications/tools/list_changed` (see the next section), and the `x-strad/`
+ones below.
 
 A `tools/call` is POSTed to `/apps/<slug>/tools/call`. It is the playground's
 call route under another surface name, so it gets the same locks: the human's
@@ -147,6 +148,58 @@ re-namespaced onto this slug, so a page cannot reach another server. A tool whos
 
 So an app gives a human nothing the playground does not already give them over
 the same server. It is a better face on the same authority.
+
+## The app's own tools (WebMCP)
+
+The spec lets an app register tools of its own, which the HOST calls: the app
+declares `appCapabilities.tools` in `ui/initialize`, the host sends it
+`tools/list` and `tools/call`, and the app announces a change with
+`notifications/tools/list_changed`. The console turns those into
+[WebMCP](https://webmachinelearning.github.io/webmcp/) tools on the host page,
+so a browser agent that reads `document.modelContext` in the top frame, like the
+Zimmer extension's interactive mode, can drive the app. An agent never sees the
+frame itself: it has an opaque origin, and an agent that approves pages by
+origin has nothing there to approve.
+
+- **Only when both sides can.** The host looks for `document.modelContext`
+  (or `navigator.modelContext`, for older Chrome builds). With neither, or with
+  an app whose first `ui/initialize` declares no `tools` capability, the host
+  never sends `tools/list` and the page behaves exactly as before.
+- **When.** After `ui/notifications/initialized`, and not before, the host lists
+  the app's tools (following `nextCursor`) and registers each one with
+  `registerTool` under the app's own name, carrying its title, description,
+  `inputSchema` and `readOnlyHint`, with `destructiveHint` as WebMCP's
+  `consequentialHint`. On `notifications/tools/list_changed` it
+  lists again and replaces the whole set, so an app can scope its list to the
+  view it is showing. A burst of changes costs one more listing, at least 250 ms
+  later, and only the newest list is registered. A listing that fails or times
+  out (10 seconds) keeps the tools already registered. Everything is
+  unregistered when the bridge closes.
+- **A call.** A tool's `execute` sends `tools/call` into the frame and waits up
+  to 30 seconds. The agent gets `structuredContent` when there is one, else the
+  text when every content block is text, else `{content}`. An `isError` result
+  comes back as `{isError: true, content}` rather than a thrown error, because
+  WebMCP turns a thrown error into a bare "tool rejected" and the agent would
+  never see why. An agent that aborts a call has it cancelled in the app with
+  `notifications/cancelled`. Input that is not a JSON object is refused before
+  the app sees it. These are the only requests the host sends the frame, under
+  ids of its own, and a reply to any other id is dropped.
+- **Untrusted.** A name has to be a WebMCP name (`[A-Za-z0-9_.-]`, at most 128
+  characters). A missing description falls back to the title, then the name. A
+  schema has to be a JSON object under 16,000 characters and is forced to
+  `type: "object"`. The host reads at most 100 entries of one reply and five
+  pages, keeps at most 50 tools, and refuses a result over 1 MB. Every tool is
+  marked `untrustedContentHint`, because its description and result are the
+  app's words. A tool the browser refuses to register is logged to the console
+  and dropped.
+- **Not the server's tools.** A call runs the app's JavaScript in the browser
+  and reaches no server. If the app then calls a server tool, that call goes
+  through `/apps/<slug>/tools/call` with every lock above. The frame carries
+  `allow="tools 'none'"`, so an app that also registers on its own
+  `document.modelContext` is refused there, and the agent sees each tool once.
+
+Chrome ships WebMCP behind a flag, and this has not yet driven an app through
+the Zimmer extension. [Limitation 187](/limitations/) has the details.
 
 ## Console extensions
 
@@ -202,7 +255,8 @@ ignores them still works, and other hosts never send them.
 a server's app over `/mcp` with its own OAuth token and renders it in a web view
 with no cookies and no origin, under the rules above: the frame's policy, one
 document, `tools/call` for the slug's own app-visible tools, and the declaring
-tool called on load only when it is read-only. It answers `ui/initialize`, `ping`,
+tool called on load only when it is read-only. It does not ask an app for its
+own tools, because a phone has no WebMCP to register them on. It answers `ui/initialize`, `ping`,
 `ui/open-link` and `tools/call`. The console extensions below are browser
 conveniences for the address bar and keyboard, and the phone does not offer them;
 a page that uses them still runs, without them.

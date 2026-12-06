@@ -121,7 +121,10 @@ and core serves it `buildGatewayServer` over exactly the granted tools, with the
 grant's pinned arguments checked on every call. The target's credential never
 leaves the target's container. The console is a client in the other direction:
 `/apps/{slug}` renders a server's [MCP App](/servers/apps/) in a sandboxed frame
-and runs its tool calls as the signed-in human, through the same builder.
+and runs its tool calls as the signed-in human, through the same builder. An
+app's OWN tools go the other way: the host page lists them over the frame's
+bridge and registers them as WebMCP tools in the top frame, where a browser
+agent can call them, and a call never leaves the browser.
 
 A **store-served instance** is the same per-slug mount with nothing on the
 container. A server on `path: /_instance/{tree}/{slug}` is listed to its bundle
