@@ -241,6 +241,14 @@ with what the person said and what is on the screen. Logic in
   Zimmer's answer; the grant cannot call `get_session`, so the sheet links out.
   Zimmer allows 10 calls a minute per grant, and an eleventh is a tool error shown
   as is.
+- **Open in Zimmer.** The Zimmer app handles no https links, so the button opens
+  `ZimmerAppLink.url(for:)` — `zimmer://open?url=<session URL>`, the whole URL
+  encoded to RFC 3986's unreserved set, the Zimmer app's contract — through
+  SwiftUI's `openURL`, whose completion says whether iOS opened it. Not
+  accepted (no Zimmer app, or one without the scheme), it opens the https
+  session URL; a Zimmer app that takes the scheme but not `open` counts as
+  accepted. No `canOpenURL`, so no `LSApplicationQueriesSchemes` entry.
+  **Copy link** copies the https URL.
 - **The send is optimistic.** The composer hands an `AskZimmerDraft` (the
   prompt, the screen, the include toggle, the idempotency key) to
   `AskZimmerOutbox` (StradKit), owned by `ZimmerModel`, and shows "Zimmer is on
@@ -505,6 +513,9 @@ browser signed in to Tadas's Apple ID, which an agent does not sign in to.
 - **The Zimmer button against a real Zimmer.** The OAuth connection, the consent
   page and a real `quick_router`; and on-device dictation, which a simulator does
   not run. The UI tests drive the fixture.
+- **Open in Zimmer reaching the Zimmer app.** The simulator has no Zimmer app,
+  so the UI test proves the web fallback (Safari comes up) and the link's
+  encoding is unit-tested; nothing here has opened a session in the Zimmer app.
 - **Anything on a device.** The Keychain, the sign-in sheet against a real Google
   login, a real app's page in the web view, the console in `SFSafariViewController`.
   The UI tests drive the fixture, because an agent cannot complete a Google
