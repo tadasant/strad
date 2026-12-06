@@ -44,7 +44,9 @@ public struct MCPResource: Hashable, Sendable {
     public init(raw: JSONValue) {
         uri = raw["uri"]?.stringValue ?? ""
         mimeType = raw["mimeType"]?.stringValue
-        title = raw["title"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        title = raw["title"]?.stringValue
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
         meta = raw["_meta"]
     }
 }

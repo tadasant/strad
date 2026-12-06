@@ -56,15 +56,21 @@ actor StubCaller: MCPCaller {
     var resources: [MCPResource]
     var contents: [String: [MCPResourceContent]]
     var called: [String] = []
+    /// `resources/list` fails, as a slug's listing can.
+    var resourcesFail: Bool
 
-    init(tools: [MCPTool], resources: [MCPResource] = [], contents: [String: [MCPResourceContent]] = [:]) {
+    init(tools: [MCPTool], resources: [MCPResource] = [], contents: [String: [MCPResourceContent]] = [:], resourcesFail: Bool = false) {
         self.tools = tools
         self.resources = resources
         self.contents = contents
+        self.resourcesFail = resourcesFail
     }
 
     func listTools() async throws -> [MCPTool] { tools }
-    func listResources() async throws -> [MCPResource] { resources }
+    func listResources() async throws -> [MCPResource] {
+        if resourcesFail { throw StradError.rpc(code: -32603, message: "listing failed") }
+        return resources
+    }
     func readResource(uri: String) async throws -> [MCPResourceContent] { contents[uri] ?? [] }
     func callTool(name: String, arguments: [String: JSONValue]) async throws -> JSONValue {
         called.append(name)

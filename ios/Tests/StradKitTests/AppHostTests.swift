@@ -111,6 +111,25 @@ final class AppHostTests: XCTestCase {
         XCTAssertTrue(app.isDerivedTitle("hb"))
         XCTAssertTrue(app.isDerivedTitle("Get a day"))
         XCTAssertFalse(app.isDerivedTitle("Macros"))
+        XCTAssertFalse(MCPApp(slug: "hb", uri: "ui://hb/board", html: "x").isDerivedTitle("Get a day"))
+
+        var home = HomeScreen(tiles: [.app("hb", title: "Get a day"), .app("mine", title: "Macros")])
+        XCTAssertEqual(home.adoptAppTitle(id: "app:hb", app: app), "Diet Tracker")
+        XCTAssertEqual(home.tiles.first?.title, "Diet Tracker")
+        XCTAssertEqual(home.adoptAppTitle(id: "app:mine", app: app), "Macros")
+        XCTAssertNil(home.adoptAppTitle(id: "app:gone", app: app))
+        XCTAssertEqual(home.adoptAppTitle(id: "app:hb", app: untitled), "Diet Tracker")
+    }
+
+    func test_a_failed_resource_listing_costs_the_name_not_the_app() async throws {
+        let app = try await MCPApp.load(slug: "hb", from: StubCaller(
+            tools: [tool("hb__board", readOnly: true, resourceUri: "ui://hb/board", title: "Get a day")],
+            contents: ["ui://hb/board": [MCPResourceContent(raw: .object(["uri": .string("ui://hb/board"), "text": .string("x")]))]],
+            resourcesFail: true
+        ))
+        XCTAssertEqual(app.openingTool, "board")
+        XCTAssertNil(app.title)
+        XCTAssertNil(MCPResource(raw: .object(["uri": .string("u"), "title": .string("  ")])).title)
     }
 
     func test_autoTool_a_declaring_tool_that_writes_is_not_called_on_open() async throws {
@@ -146,7 +165,8 @@ final class AppHostTests: XCTestCase {
             tool("plain__search"),
             tool("nonamespace", resourceUri: "ui://n/x"),
         ], resources: [
-            MCPResource(raw: .object(["uri": .string("ui://b/x"), "name": .string("app"), "title": .string("B")])),
+            MCPResource(raw: .object(["uri": .string("ui://b/x"), "name": .string("app")])),
+            MCPResource(raw: .object(["uri": .string("ui://b/y"), "name": .string("app"), "title": .string("B")])),
         ])
         XCTAssertEqual(apps.map(\.slug), ["a-app", "b-app"])
         XCTAssertEqual(apps.last?.title, "B")

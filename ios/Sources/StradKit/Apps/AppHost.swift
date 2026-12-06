@@ -180,7 +180,8 @@ public struct MCPApp: Hashable, Sendable {
     /// Whether a tile's title is one the app derived rather than one a person chose: the
     /// slug (a tile added by slug, or a default), or the declaring tool's title (what the
     /// picker named a tile before it read the resource's). Such a tile shows, and is
-    /// renamed to, `title`.
+    /// renamed to, `title`. A person who typed exactly one of those two is indistinguishable
+    /// from neither, and gets the app's name too.
     public func isDerivedTitle(_ tileTitle: String) -> Bool {
         tileTitle == slug || (toolTitle != nil && tileTitle == toolTitle)
     }
@@ -259,8 +260,12 @@ public struct DiscoveredApp: Hashable, Sendable, Identifiable {
         for tool in tools {
             guard let uri = AppHost.toolResourceURI(tool.meta) else { continue }
             guard let parsed = AppHost.denamespace(tool.name), Tile.isValidSlug(parsed.slug) else { continue }
-            let title = resources.first { $0.uri == uri }?.title
-            if bySlug[parsed.slug] == nil { bySlug[parsed.slug] = DiscoveredApp(slug: parsed.slug, title: title) }
+            let title = resources.first { $0.uri == uri && $0.title != nil }?.title
+            if let known = bySlug[parsed.slug] {
+                if known.title == nil, let title { bySlug[parsed.slug]?.title = title }
+            } else {
+                bySlug[parsed.slug] = DiscoveredApp(slug: parsed.slug, title: title)
+            }
         }
         return bySlug.values.sorted { $0.slug < $1.slug }
     }

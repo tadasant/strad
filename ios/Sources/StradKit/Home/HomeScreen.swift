@@ -85,6 +85,16 @@ public struct HomeScreen: Codable, Hashable, Sendable {
         tiles[index].title = trimmed
     }
 
+    /// A tile still named after its slug or its app's opening tool takes the app's own
+    /// name (`MCPApp.isDerivedTitle`). A name the person chose stays. Returns the tile's
+    /// title afterwards, or nil when there is no such tile.
+    @discardableResult
+    public mutating func adoptAppTitle(id: String, app: MCPApp) -> String? {
+        guard let index = tiles.firstIndex(where: { $0.id == id }) else { return nil }
+        if let name = app.title, app.isDerivedTitle(tiles[index].title) { rename(id: id, to: name) }
+        return tiles[index].title
+    }
+
     // MARK: Persistence
 
     public func encoded() -> Data {

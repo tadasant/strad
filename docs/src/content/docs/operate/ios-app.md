@@ -27,8 +27,8 @@ you:
 - remove, rename and drag to reorder.
 
 An app is named by what its server calls the app — the `title` on its `ui://`
-resource — not by the tool it opens with. A tile you have not renamed picks that
-name up the next time it opens.
+resource — not by the tool it opens with. A tile still named after its slug or
+that tool picks the name up the next time it opens; any other name stays.
 
 None of that needs a new build. The list is kept on the phone. **Reset to the
 default tiles** puts the build's list back.

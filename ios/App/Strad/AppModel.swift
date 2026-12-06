@@ -157,7 +157,11 @@ final class AppModel: ObservableObject {
 
     /// The MCP client for one app's slug, or for every slug the grant reaches (`nil`).
     func caller(for slug: String?) -> MCPCaller? {
-        let servers = slug.map { [$0] } ?? []
+        caller(servers: slug.map { [$0] } ?? [])
+    }
+
+    /// A caller scoped to `servers` (`?servers=`); empty is bare `/mcp`, every entitled slug.
+    func caller(servers: [String]) -> MCPCaller? {
         if isFixture { return FixtureStrad(slugs: fixtureSlugs, selected: servers) }
         guard let serverURL else { return nil }
         let auth = self.auth
@@ -172,8 +176,11 @@ final class AppModel: ObservableObject {
         guard let caller = caller(for: nil) else { throw StradError.noServer }
         do {
             let tools = try await caller.listTools()
-            // The names are a nicety: a listing that fails leaves the picker on slugs.
-            let resources = (try? await caller.listResources()) ?? []
+            let found = DiscoveredApp.from(tools: tools)
+            // The names come from the apps' own resource listings, asked of those slugs
+            // only. They are a nicety: a listing that fails leaves the picker on slugs.
+            guard !found.isEmpty, let scoped = self.caller(servers: found.map(\.slug)) else { return found }
+            let resources = (try? await scoped.listResources()) ?? []
             return DiscoveredApp.from(tools: tools, resources: resources)
         } catch StradError.unauthorized {
             await refreshSignedIn()
