@@ -84,7 +84,10 @@ final class ZimmerButtonUITests: XCTestCase {
     /// send that then fails comes back as a new sheet over whatever is on screen, holding the
     /// request as it was sent and what went wrong, and one tap sends it again.
     func test_a_send_that_fails_after_the_sheet_closed_comes_back_with_the_request() {
-        let app = launch(["-StradFixtureZimmerFail", "1", "-StradFixtureZimmerDelay", "8"])
+        // The delay must outlast the send, a screenshot and the Close tap on a slow simulator,
+        // which together have taken 7.6 s; a failure that lands mid-close reopens the sheet
+        // before the test can see it gone.
+        let app = launch(["-StradFixtureZimmerFail", "1", "-StradFixtureZimmerDelay", "20"])
         ask(app, "Sort the tiles by name")
         app.buttons["zimmer-send"].tap()
         XCTAssertTrue(element(app, "zimmer-sending").waitForExistence(timeout: 2), "the next screen shows before Zimmer answers")
@@ -96,7 +99,7 @@ final class ZimmerButtonUITests: XCTestCase {
         XCTAssertTrue(app.textViews["zimmer-prompt"].waitForNonExistence(timeout: 5), "the sheet really closed")
 
         let error = element(app, "zimmer-error")
-        XCTAssertTrue(error.waitForExistence(timeout: 20), "the failure reopens the sheet")
+        XCTAssertTrue(error.waitForExistence(timeout: 40), "the failure reopens the sheet")
         XCTAssertTrue(error.label.contains("didn't reach Zimmer"), error.label)
         let prompt = app.textViews["zimmer-prompt"]
         XCTAssertTrue(prompt.exists)
@@ -105,7 +108,8 @@ final class ZimmerButtonUITests: XCTestCase {
         photograph("zimmer-send-failed-restored")
 
         app.buttons["zimmer-send"].tap()
-        XCTAssertTrue(app.staticTexts["zimmer-session"].waitForExistence(timeout: 10), "sent again, it goes through")
+        // The fixture holds every answer back, the one that succeeds included.
+        XCTAssertTrue(app.staticTexts["zimmer-session"].waitForExistence(timeout: 40), "sent again, it goes through")
         photograph("zimmer-sent-after-retry")
         app.buttons["zimmer-close"].tap()
         XCTAssertTrue(app.buttons["tile-app:trip-board"].waitForExistence(timeout: 5))
@@ -115,11 +119,11 @@ final class ZimmerButtonUITests: XCTestCase {
 
     /// A send that fails while its sheet is still up turns that sheet back to the draft.
     func test_a_send_that_fails_with_the_sheet_up_returns_to_the_draft_in_place() {
-        let app = launch(["-StradFixtureZimmerFail", "1", "-StradFixtureZimmerDelay", "3"])
+        let app = launch(["-StradFixtureZimmerFail", "1", "-StradFixtureZimmerDelay", "10"])
         ask(app, "Make the tiles two per row")
         app.buttons["zimmer-send"].tap()
         XCTAssertTrue(element(app, "zimmer-sending").waitForExistence(timeout: 2))
-        XCTAssertTrue(element(app, "zimmer-error").waitForExistence(timeout: 15))
+        XCTAssertTrue(element(app, "zimmer-error").waitForExistence(timeout: 25))
         XCTAssertEqual(app.textViews["zimmer-prompt"].value as? String, "Make the tiles two per row")
         XCTAssertTrue(app.buttons["zimmer-send"].label.contains("Send again"))
         photograph("zimmer-send-failed-in-place")
