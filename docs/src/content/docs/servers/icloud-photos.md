@@ -25,7 +25,7 @@ has run against Apple's real servers yet. See
 | ------------------- | -------- | ------------------------------------------------------------------------------------------------------ |
 | `get_status`        | readonly | signed in or not, when the trust runs out, any code pending; `check: true` also asks Apple             |
 | `list_photos`       | readonly | newest first by when they were taken; `since` (`"30m"`, `"2h"`, an ISO time), `album_id`, a cursor      |
-| `get_photo`         | readonly | one photo as a JPEG image block — `thumb`, `medium` (default) or `large` — plus its details              |
+| `get_photo`         | readonly | one photo as an image block — `thumb`, `medium` (default) or `large` — plus its details                  |
 | `list_albums`       | readonly | the library's own albums and folders                                                                   |
 | `start_login`       | admin    | sign in with the stored Apple ID and password; Apple texts a six-digit code                            |
 | `submit_login_code` | admin    | answer the code; the session is trusted for about two months                                           |
@@ -33,8 +33,18 @@ has run against Apple's real servers yet. See
 
 An item in `list_photos` carries `photo_id`, `taken_at` (UTC), `taken_at_local`,
 `minutes_ago`, `added_at`, `filename`, `kind` (`photo`, `live_photo`, `video`),
-the original's size, `favorite` and `edited`. Hidden and Recently Deleted items
-are never listed, and `get_photo` refuses them.
+the original's size, `favorite` and `edited`, and a video's `duration_seconds`.
+Hidden and Recently Deleted items are never listed, and `get_photo` refuses them.
+
+The list is newest first because that is how Apple ranks it. CloudKit's
+`…ByAssetDate` indexes, for the library and for an album alike, give the newest
+item rank 0 and count up into the past, so a page is read `ASCENDING` from a
+rank and `next_cursor` is the rank after the page. A rank is a position, not an
+item: a photo that arrives between two pages moves every rank up by one, so the
+next page repeats one item (a deletion skips one). `since` stops the list at the
+first item taken before it; the "nothing has reached iCloud yet" note appears
+only when the first page reaches an item older than `since` with nothing visible
+before it.
 
 ## Why cloud, and not the Mac
 
@@ -117,10 +127,18 @@ library at all; that is what ADP is for.
 Apple stores JPEG renditions beside every original: a thumbnail of about 360
 pixels and a medium of roughly 1–2 thousand pixels on the long edge, and an
 edited photo carries its edited renditions. `get_photo` returns those, so a HEIC
-original never needs converting and an edit is what the agent sees. Over about
-3.7 MB — 5 MB once base64-encoded, the most a client takes — it falls back to a
-smaller rendition. A video or Live Photo comes back as its
-still frame.
+original never needs converting and an edit is what the agent sees.
+
+Apple does not make every rendition for every item: a screenshot can carry a
+thumbnail and no medium. When the asked-for size is missing, `get_photo` serves
+the original if it is itself a PNG or a JPEG (`rendition: "original"`, a PNG
+image block for a PNG), and only then a smaller rendition — so a screenshot is
+read at its own resolution, not as a thumbnail. A HEIC or movie original is never
+downloaded, nor an original whose size Apple does not state, and an edited photo
+never falls back to its pre-edit original. Over about 3.7 MB — 5 MB once base64-encoded, the most a client
+takes — a rendition is skipped too. Any result that is not the size asked for
+says so, with `requested` and `fell_back`, the reason. A video or Live Photo
+comes back as its still frame.
 
 The download goes to the signed link iCloud hands out, on
 `*.icloud-content.com` only, with no cookies — the link is its own credential and
@@ -180,13 +198,18 @@ against a fake identity service that holds only a verifier), the code answered o
 a different instance than the one that asked, a revoked trust stopping every
 instance without a text, the silent re-sign-in, the ADP key request, newest-first
 paging and `since`, rendition fallback, and that CloudKit receives only queries,
-lookups and counts.
+lookups and counts. The fake ranks the library the way the live one does —
+newest at rank 0 — and honours the query's direction, so a server that walks it
+the wrong way lists the oldest photos first and fails.
 
 Proven against Apple: the SMS two-factor, the trusted-phone and code-check
 answers, `2sv/trust`, `accountLogin` and `validate`, all on the first real
 sign-in. The first real read surfaced CloudKit's `Origin` check (above); the
 three answers the fake gives for it were read off a live `ckdatabasews` host.
+The first real list then surfaced three more: the index ranks newest first (a
+list walked from the last rank started years back, and `since` found nothing),
+`duration` is milliseconds, and a PNG screenshot has no medium rendition. All
+three are fixed, and the first two were read off the live library.
 
-Not proven yet: how long the trust lasts in practice, and that the CloudKit index
-names and fields (taken from pyicloud and icloudpd, both MIT) are what Apple
-serves today. See [limitation #183](/limitations/#183-icloud-photos-signs-in-the-way-a-browser-does-and-its-reads-have-barely-met-apple).
+Not proven yet: how long the trust lasts in practice, and the CloudKit fields
+the first reads have not exercised (an edited photo's renditions, `large`). See [limitation #183](/limitations/#183-icloud-photos-signs-in-the-way-a-browser-does-and-its-reads-have-barely-met-apple).

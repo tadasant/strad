@@ -430,6 +430,81 @@ describe("reading", () => {
     expect(page2.json.photos[0].photo_id).toBe("ASSET-19");
   });
 
+  it("pages the way CloudKit ranks: rank 0 is the newest, the cursor walks up into the past", async () => {
+    const s = setup({ photos: 0 });
+    // Added out of date order, so neither insertion order nor its reverse is the answer.
+    for (const n of [5, 0, 11, 3, 8, 1, 10, 4, 7, 2, 9, 6]) s.apple.photos.push(photo(n, NOW0 - 24 * 60 * 60_000));
+    const h = await connect(s);
+    await signIn(h, s.apple);
+
+    const first = await h.call("list_photos", { limit: 5 });
+    expect(first.json.photos.map((p: any) => p.photo_id)).toEqual(["ASSET-11", "ASSET-10", "ASSET-9", "ASSET-8", "ASSET-7"]);
+    expect(first.json.next_cursor).toBe("5");
+    // What was asked of CloudKit: the newest rank, walked ASCENDING.
+    const query = JSON.parse(s.apple.log.filter((r) => r.path.endsWith("/records/query")).at(-1)!.body);
+    const filter = (name: string) => query.query.filterBy.find((f: any) => f.fieldName === name).fieldValue.value;
+    expect(filter("direction")).toBe("ASCENDING");
+    expect(filter("startRank")).toBe(0);
+
+    const seen: string[] = first.json.photos.map((p: any) => p.photo_id);
+    let cursor = first.json.next_cursor;
+    while (cursor !== undefined) {
+      const page = await h.call("list_photos", { limit: 5, cursor });
+      seen.push(...page.json.photos.map((p: any) => p.photo_id));
+      cursor = page.json.next_cursor;
+    }
+    // Every item once, newest to oldest, and the last page carries no cursor.
+    expect(seen).toEqual(Array.from({ length: 12 }, (_, i) => `ASSET-${11 - i}`));
+  });
+
+  it("finds the newest items with `since` alone in a library mostly years old", async () => {
+    const s = setup({ photos: 0 });
+    const yearsAgo = NOW0 - 3 * 365 * 24 * 60 * 60_000;
+    for (let i = 0; i < 40; i++) s.apple.photos.push(photo(i, yearsAgo));
+    s.apple.photos.push({ ...photo(100, 0), takenAt: NOW0 - 2 * 24 * 60 * 60_000, addedAt: NOW0 - 2 * 24 * 60 * 60_000 });
+    s.apple.photos.push({ ...photo(101, 0), takenAt: NOW0 - 3 * 60 * 60_000, addedAt: NOW0 - 3 * 60 * 60_000 });
+    const h = await connect(s);
+    await signIn(h, s.apple);
+
+    const week = await h.call("list_photos", { since: "7d" });
+    expect(week.json.photos.map((p: any) => p.photo_id)).toEqual(["ASSET-101", "ASSET-100"]);
+    expect(week.json.note).toBeUndefined();
+    expect(week.json.next_cursor).toBeUndefined();
+
+    const hour = await h.call("list_photos", { since: "1h" });
+    expect(hour.json.photos).toEqual([]);
+    expect(hour.json.note).toMatch(/uploads/);
+  });
+
+  it("does not claim an empty window when a page held only hidden items", async () => {
+    const s = setup();
+    s.apple.albums = [{ id: "ALB-1", name: "Receipts", type: 0 }];
+    s.apple.hiddenInAlbums = true;
+    for (const i of [24, 23, 22]) {
+      s.apple.photos[i]!.albums = ["ALB-1"];
+      s.apple.photos[i]!.hidden = true;
+    }
+    s.apple.photos[21]!.albums = ["ALB-1"];
+    const h = await connect(s);
+    await signIn(h, s.apple);
+    const page = await h.call("list_photos", { album_id: "ALB-1", since: "1h", limit: 2 });
+    expect(page.json.photos).toEqual([]);
+    expect(page.json.note).toBeUndefined();
+    expect(page.json.next_cursor).toBe("2");
+    const next = await h.call("list_photos", { album_id: "ALB-1", since: "1h", limit: 2, cursor: page.json.next_cursor });
+    expect(next.json.photos.map((p: any) => p.photo_id)).toEqual(["ASSET-21"]);
+  });
+
+  it("reports a video's length in seconds (CloudKit stores milliseconds)", async () => {
+    const s = setup();
+    s.apple.photos[24]!.itemType = "com.apple.quicktime-movie";
+    s.apple.photos[24]!.durationMs = 21_200;
+    const h = await connect(s);
+    await signIn(h, s.apple);
+    const res = await h.call("list_photos", { limit: 1 });
+    expect(res.json.photos[0]).toMatchObject({ kind: "video", duration_seconds: 21.2 });
+  });
+
   it("narrows to a time window with `since`, and says so when nothing has arrived", async () => {
     const s = setup();
     const h = await connect(s);
@@ -474,9 +549,14 @@ describe("reading", () => {
 
     const big = await h.call("get_photo", { photo_id: "ASSET-4" });
     expect(big.json).toMatchObject({ rendition: "thumb", requested: "medium" });
+    expect(big.json.fell_back).toMatch(/medium is \d+ bytes, over/);
 
     const notJpeg = await h.call("get_photo", { photo_id: "ASSET-5" });
-    expect(notJpeg.json.rendition).toBe("thumb");
+    expect(notJpeg.json).toMatchObject({ rendition: "thumb", requested: "medium" });
+    expect(notJpeg.json.fell_back).toMatch(/medium is not a JPEG or a PNG/);
+
+    // A HEIC original is never downloaded as a stand-in.
+    expect(s.apple.originalDownloads).toEqual([]);
 
     const thumb = await h.call("get_photo", { photo_id: "ASSET-6", size: "thumb" });
     expect(Buffer.from(thumb.images[0]!.data, "base64")).toEqual(JPEG("MASTER-6-thumb"));
@@ -486,6 +566,53 @@ describe("reading", () => {
     expect(media.length).toBeGreaterThan(0);
     expect(media.every((r) => !r.headers.cookie)).toBe(true);
     expect(media[0]!.path).toContain("IMG_1002.HEIC");
+  });
+
+  it("serves a screenshot with no medium rendition at its own resolution, as a PNG, and says why", async () => {
+    const s = setup();
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("synthetic")]);
+    Object.assign(s.apple.photos[7]!, { filename: "IMG_2000.PNG", itemType: "public.png", originalType: "public.png", originalBytes: png, noMedium: true });
+    Object.assign(s.apple.photos[8]!, { noMedium: true });
+    const h = await connect(s);
+    await signIn(h, s.apple);
+
+    const shot = await h.call("get_photo", { photo_id: "ASSET-7" });
+    expect(shot.isError, shot.text).toBe(false);
+    expect(shot.images[0]!.mimeType).toBe("image/png");
+    expect(Buffer.from(shot.images[0]!.data, "base64")).toEqual(png);
+    expect(shot.json).toMatchObject({ rendition: "original", requested: "medium", image_width: 4032, image_height: 3024 });
+    expect(shot.json.fell_back).toMatch(/no medium rendition/);
+
+    // A HEIC with no medium falls to the thumb, says so, and its original stays put.
+    const heic = await h.call("get_photo", { photo_id: "ASSET-8" });
+    expect(heic.json).toMatchObject({ rendition: "thumb", requested: "medium" });
+    expect(heic.json.fell_back).toMatch(/no medium rendition/);
+    expect(s.apple.originalDownloads).toEqual(["MASTER-7-original"]);
+
+    // `large` with no full-size JPEG serves a JPEG original at its own resolution.
+    Object.assign(s.apple.photos[9]!, { originalType: "public.jpeg", originalBytes: JPEG("MASTER-9-original") });
+    const large = await h.call("get_photo", { photo_id: "ASSET-9", size: "large" });
+    expect(large.images[0]!.mimeType).toBe("image/jpeg");
+    expect(large.json).toMatchObject({ rendition: "original", requested: "large" });
+    expect(large.json.fell_back).toMatch(/no large rendition/);
+
+    // An edited photo never falls back to its pre-edit original.
+    Object.assign(s.apple.photos[10]!, { edited: true, originalType: "public.jpeg", originalBytes: JPEG("MASTER-10-original") });
+    const edited = await h.call("get_photo", { photo_id: "ASSET-10", size: "large" });
+    expect(Buffer.from(edited.images[0]!.data, "base64")).toEqual(JPEG("ASSET-10-edited-medium"));
+    expect(edited.json).toMatchObject({ rendition: "medium", requested: "large", edited: true });
+
+    // An original whose size CloudKit leaves out is never fetched.
+    Object.assign(s.apple.photos[11]!, { noMedium: true, originalType: "public.png", originalBytes: png, originalSizeUnknown: true });
+    const unsized = await h.call("get_photo", { photo_id: "ASSET-11" });
+    expect(unsized.json.rendition).toBe("thumb");
+    expect(s.apple.originalDownloads).toEqual(["MASTER-7-original", "MASTER-9-original"]);
+
+    // Asked for exactly what it got: no fallback fields.
+    const thumb = await h.call("get_photo", { photo_id: "ASSET-7", size: "thumb" });
+    expect(thumb.json.rendition).toBe("thumb");
+    expect(thumb.json.requested).toBeUndefined();
+    expect(thumb.json.fell_back).toBeUndefined();
   });
 
   it("refuses hidden, deleted and unknown photos", async () => {

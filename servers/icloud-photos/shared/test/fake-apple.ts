@@ -39,6 +39,15 @@ export interface FakePhoto {
   /** Serve this instead of a JPEG for the medium rendition. */
   mediumBytes?: Buffer;
   timeZoneOffset?: number;
+  /** A video's length as CloudKit stores it on the asset: MILLISECONDS. */
+  durationMs?: number;
+  /** Apple made no medium rendition (a screenshot can carry only a thumb). */
+  noMedium?: boolean;
+  /** The original's UTI and bytes; default a HEIC the server must never download. */
+  originalType?: string;
+  originalBytes?: Buffer;
+  /** CloudKit leaves the original's `size` out. */
+  originalSizeUnknown?: boolean;
 }
 
 export interface LoggedRequest {
@@ -59,6 +68,8 @@ export class FakeApple {
   readonly iterations = 1000;
   protocol: "s2k" | "s2k_fo" = "s2k";
   readonly log: LoggedRequest[] = [];
+  /** Every ORIGINAL the server downloaded: a HEIC or a movie must never be one. */
+  readonly originalDownloads: string[] = [];
 
   photos: FakePhoto[] = [];
   albums: Array<{ id: string; name: string; type: number; deleted?: boolean; parentId?: string }> = [];
@@ -262,8 +273,16 @@ export class FakeApple {
 
   // ---- CloudKit -----------------------------------------------------------
 
+  /**
+   * Apple's `…ByAssetDate` order, read off the live library: rank 0 is the
+   * NEWEST item and the rank counts up into the past.
+   */
+  private static newestFirst(items: FakePhoto[]): FakePhoto[] {
+    return [...items].sort((a, b) => b.takenAt - a.takenAt);
+  }
+
   private visible(): FakePhoto[] {
-    return this.photos.filter((p) => !p.hidden && !p.deleted).sort((a, b) => a.takenAt - b.takenAt);
+    return FakeApple.newestFirst(this.photos.filter((p) => !p.hidden && !p.deleted));
   }
 
   private records(p: FakePhoto): unknown[] {
@@ -282,10 +301,18 @@ export class FakeApple {
         resJPEGThumbWidth: { value: 360 },
         resJPEGThumbHeight: { value: 270 },
         resJPEGThumbFileType: { value: "public.jpeg" },
-        resJPEGMedRes: media(`${p.master}-medium`, p.mediumSize ?? 2000),
-        resJPEGMedWidth: { value: 2048 },
-        resJPEGMedHeight: { value: 1536 },
-        resJPEGMedFileType: { value: "public.jpeg" },
+        ...(p.noMedium
+          ? {}
+          : {
+              resJPEGMedRes: media(`${p.master}-medium`, p.mediumSize ?? 2000),
+              resJPEGMedWidth: { value: 2048 },
+              resJPEGMedHeight: { value: 1536 },
+              resJPEGMedFileType: { value: "public.jpeg" },
+            }),
+        resOriginalRes: p.originalSizeUnknown
+          ? { value: { downloadURL: `${MEDIA}/B/${p.master}-original/\${f}?o=signed`, fileChecksum: "x" } }
+          : media(`${p.master}-original`, p.originalBytes?.length ?? 3000),
+        resOriginalFileType: { value: p.originalType ?? "public.heic" },
         ...(p.live ? { resOriginalVidComplRes: media(`${p.master}-mov`) } : {}),
       },
     };
@@ -296,6 +323,7 @@ export class FakeApple {
         masterRef: { value: { recordName: p.master, action: "DELETE_SELF" }, type: "REFERENCE" },
         assetDate: { value: p.takenAt },
         addedDate: { value: p.addedAt },
+        ...(p.durationMs !== undefined ? { duration: { value: p.durationMs } } : {}),
         ...(p.timeZoneOffset !== undefined ? { timeZoneOffset: { value: p.timeZoneOffset } } : {}),
         isFavorite: { value: p.favorite ? 1 : 0 },
         isHidden: { value: p.hidden ? 1 : 0 },
@@ -360,15 +388,16 @@ export class FakeApple {
       }
       const filters: any[] = j.query.filterBy;
       const start: number = filters.find((f) => f.fieldName === "startRank").fieldValue.value;
+      const direction: string = filters.find((f) => f.fieldName === "direction").fieldValue.value;
       const parent = filters.find((f) => f.fieldName === "parentId")?.fieldValue.value as string | undefined;
       const perItem = parent ? 3 : 2;
-      const inAlbum = this.photos
-        .filter((x) => !x.deleted && (this.hiddenInAlbums || !x.hidden))
-        .sort((a, b) => a.takenAt - b.takenAt);
+      const inAlbum = FakeApple.newestFirst(this.photos.filter((x) => !x.deleted && (this.hiddenInAlbums || !x.hidden)));
       const items = parent ? inAlbum.filter((x) => x.albums?.includes(parent)) : this.visible();
       const n = Math.floor(j.resultsLimit / perItem);
       const out: unknown[] = [];
-      for (let r = start; r > start - n && r >= 0; r--) {
+      // ASCENDING walks up the ranks (into the past), DESCENDING down them.
+      const step = direction === "DESCENDING" ? -1 : 1;
+      for (let i = 0, r = start; i < n && r >= 0 && r < items.length; i++, r += step) {
         const item = items[r];
         if (!item) continue;
         if (parent) out.push({ recordName: `rel-${item.asset}`, recordType: "CPLContainerRelation", fields: {} });
@@ -399,6 +428,8 @@ export class FakeApple {
     const name = m[1]!;
     const ph = this.photos.find((x) => name.startsWith(`${x.master}-`) || name.startsWith(`${x.asset}-`));
     if (name.endsWith("-medium") && ph?.mediumBytes) return reply(200, ph.mediumBytes, {});
+    if (name.endsWith("-original")) this.originalDownloads.push(name);
+    if (name.endsWith("-original") && ph?.originalBytes) return reply(200, ph.originalBytes, {});
     return reply(200, JPEG(name), { "content-type": "image/jpeg" });
   }
 }

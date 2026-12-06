@@ -222,10 +222,11 @@ function listPhotosTool(service: ServiceFactory, now: () => number): ToolDefinit
       "Hidden and Recently Deleted items are never listed.\n\n" +
       "Each item has `photo_id` (pass it to get_photo), `taken_at` (UTC) and `taken_at_local` (where it was taken), " +
       "`minutes_ago`, `added_at` (when it reached the library — a saved or AirDropped image is old by `taken_at` but new " +
-      "here), `filename`, `kind` (`photo`, `live_photo` or `video`), `width`/`height` of the original, `favorite`, `edited`.\n\n" +
+      "here), `filename`, `kind` (`photo`, `live_photo` or `video`), `width`/`height` of the original, `favorite`, `edited`, " +
+      "and a video's `duration_seconds`.\n\n" +
       'Example: {"total":18234,"photos":[{"photo_id":"AXyz…","taken_at":"2026-12-04T17:02:11.000Z",' +
       '"taken_at_local":"2026-12-04T09:02:11-08:00","minutes_ago":3,"filename":"IMG_4821.HEIC","kind":"photo",' +
-      '"width":4032,"height":3024,"favorite":false,"edited":false}],"next_cursor":"18233"}\n\n' +
+      '"width":4032,"height":3024,"favorite":false,"edited":false}],"next_cursor":"1"}\n\n' +
       "Narrow with `since` (\"30m\", \"2h\", an ISO time) or `album_id` (from list_albums). Page with `next_cursor`. " +
       UNOFFICIAL,
     inputSchema: {
@@ -260,7 +261,7 @@ function listPhotosTool(service: ServiceFactory, now: () => number): ToolDefinit
           total: result.total,
           photos: result.photos.map((p) => presentPhoto(p, at)),
           ...(result.nextCursor !== undefined ? { next_cursor: String(result.nextCursor) } : {}),
-          ...(result.photos.length === 0 && sinceRaw && cursor === undefined
+          ...(result.windowEmpty
             ? {
                 note:
                   "Nothing taken in that window has reached iCloud yet. A photo appears once the phone uploads it " +
@@ -277,12 +278,15 @@ function getPhotoTool(service: ServiceFactory, now: () => number): ToolDefinitio
     name: "get_photo",
     group: "readonly",
     description:
-      "Fetch one photo as an IMAGE you can look at: a JPEG content block, plus its details as text. The image is " +
+      "Fetch one photo as an IMAGE you can look at: an image content block, plus its details as text. The image is " +
       "Apple's own JPEG rendition, so a HEIC original needs no conversion; an edited photo comes back as edited. " +
       "For a video or Live Photo it is the still frame, not the motion.\n\n" +
       "`size`: `medium` (default, roughly 1–2k pixels on the long edge — right for reading a sign, a receipt or a " +
       "whiteboard), `thumb` (~360 px, cheap, enough to tell photos apart) or `large` (full resolution when Apple has " +
-      "a JPEG of it, usually only for edited photos; falls back to medium). Over about 3.7 MB (5 MB once base64-encoded), it falls back to a smaller one.\n\n" +
+      "a JPEG of it, usually only for edited photos). When Apple has no rendition of the asked-for size — a screenshot " +
+      "often has only a thumb — a PNG or JPEG original is served instead (`rendition: \"original\"`), and only then a " +
+      "smaller one. Over about 3.7 MB (5 MB once base64-encoded) a rendition is skipped too. Whenever the result is not " +
+      "the size asked for, it says so: `requested` and `fell_back`, the reason.\n\n" +
       'Example text part: {"photo_id":"AXyz…","taken_at":"2026-12-04T17:02:11.000Z","kind":"photo","rendition":"medium",' +
       '"image_width":1536,"image_height":2048,"bytes":412233}\n\n' +
       "Get `photo_id` from list_photos. Hidden and Recently Deleted photos are refused. " +
@@ -311,12 +315,12 @@ function getPhotoTool(service: ServiceFactory, now: () => number): ToolDefinitio
           {
             ...presentPhoto(got.photo, now()),
             rendition: got.rendition,
-            ...(got.rendition !== sizeRaw ? { requested: sizeRaw } : {}),
+            ...(got.fellBack !== undefined ? { requested: sizeRaw, fell_back: got.fellBack } : {}),
             ...(ref?.width !== undefined && ref.height !== undefined ? { image_width: ref.width, image_height: ref.height } : {}),
             bytes: got.bytes.length,
             ...(got.photo.kind !== "photo" ? { note: `This is a ${got.photo.kind.replace("_", " ")}; the image is its still frame.` } : {}),
           },
-          [{ type: "image", data: got.bytes.toString("base64"), mimeType: "image/jpeg" }],
+          [{ type: "image", data: got.bytes.toString("base64"), mimeType: got.mimeType }],
         );
       }),
   };

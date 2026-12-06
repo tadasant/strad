@@ -43,6 +43,7 @@ export const DESIRED_KEYS = [
   "resOriginalWidth",
   "resOriginalHeight",
   "resOriginalFileType",
+  "resOriginalRes",
   "resOriginalVidComplRes",
   "itemType",
   "filenameEnc",
@@ -94,10 +95,25 @@ export class CloudKitError extends Error {
 }
 
 export type Rendition = "thumb" | "medium" | "large";
-const PREFIX: Record<Rendition, string> = { thumb: "resJPEGThumb", medium: "resJPEGMed", large: "resJPEGFull" };
+/**
+ * What `get_photo` can serve: Apple's three JPEG renditions, or the ORIGINAL
+ * when it is itself an image a model can read (a PNG screenshot or a JPEG).
+ * Apple does not keep a medium rendition beside every original — a screenshot
+ * can carry only a thumb — and the original is what stands between a missing
+ * medium and a thumb a few hundred pixels across.
+ */
+export type Served = Rendition | "original";
+const PREFIX: Record<Served, string> = {
+  thumb: "resJPEGThumb",
+  medium: "resJPEGMed",
+  large: "resJPEGFull",
+  original: "resOriginal",
+};
+/** Original file types worth downloading as an image; HEIC and movies are not. */
+const SERVABLE_ORIGINAL = /^public\.(png|jpeg)$/i;
 
 export interface RenditionRef {
-  rendition: Rendition;
+  rendition: Served;
   url: string;
   size?: number;
   width?: number;
@@ -122,9 +138,10 @@ export interface PhotoItem {
   favorite: boolean;
   hidden: boolean;
   deleted: boolean;
+  /** A video's length. CloudKit's `duration` is MILLISECONDS; this is seconds, to 0.1 s. */
   durationSeconds?: number;
   originalType?: string;
-  renditions: Partial<Record<Rendition, RenditionRef>>;
+  renditions: Partial<Record<Served, RenditionRef>>;
 }
 
 export interface AlbumItem {
@@ -165,13 +182,13 @@ export function toPhoto(asset: CkRecord, master: CkRecord): PhotoItem {
   const itemType = typeof fieldValue(m, "itemType") === "string" ? (fieldValue(m, "itemType") as string) : undefined;
   const isVideo = itemType !== undefined && MOVIE_TYPES.test(itemType);
   const isLive = !isVideo && fieldValue(m, "resOriginalVidComplRes") !== undefined;
-  const renditions: Partial<Record<Rendition, RenditionRef>> = {};
-  for (const r of Object.keys(PREFIX) as Rendition[]) {
+  const renditions: Partial<Record<Served, RenditionRef>> = {};
+  for (const r of Object.keys(PREFIX) as Served[]) {
     const p = PREFIX[r];
-    for (const [fields, source] of [
-      [a, "edited"],
-      [m, "original"],
-    ] as const) {
+    // The original lives on the master only; an edit's renditions on the asset.
+    const sources = r === "original" ? ([[m, "original"]] as const) : ([[a, "edited"], [m, "original"]] as const);
+    for (const [fields, source] of sources) {
+      if (r === "original" && !SERVABLE_ORIGINAL.test(String(fieldValue(fields, `${p}FileType`) ?? ""))) continue;
       const res = asRecord(fieldValue(fields, `${p}Res`));
       if (typeof res?.downloadURL !== "string") continue;
       renditions[r] = {
@@ -200,7 +217,7 @@ export function toPhoto(asset: CkRecord, master: CkRecord): PhotoItem {
     favorite: fieldValue(a, "isFavorite") === 1 || fieldValue(a, "isFavorite") === true,
     hidden: fieldValue(a, "isHidden") === 1 || fieldValue(a, "isHidden") === true,
     deleted: fieldValue(a, "isDeleted") === 1 || fieldValue(a, "isDeleted") === true,
-    ...(num(fieldValue(a, "duration")) !== undefined ? { durationSeconds: num(fieldValue(a, "duration"))! } : {}),
+    ...(num(fieldValue(a, "duration")) !== undefined ? { durationSeconds: Math.round(num(fieldValue(a, "duration"))! / 100) / 10 } : {}),
     ...(itemType !== undefined ? { originalType: itemType } : {}),
     renditions,
   };
@@ -301,12 +318,20 @@ export class PhotosClient {
   }
 
   /**
-   * One page of an index, newest first. `startRank` is the rank of the newest
-   * item wanted (count − 1 for the very newest); the page runs backwards from it.
+   * One page of an index, newest first. Apple's `…ByAssetDate` indexes rank
+   * the NEWEST item 0 and count up into the past — for the library and for an
+   * album alike — so a page is `startRank`, `startRank + 1`, … walked
+   * ASCENDING, the way pyicloud and icloudpd read it. `DESCENDING` from
+   * count − 1 is the OLDEST item, walking forward in time.
    */
-  async pageDescending(input: { index: string; startRank: number; limit: number; parentId?: string }): Promise<PhotoItem[]> {
+  async pageNewestFirst(input: {
+    index: string;
+    startRank: number;
+    limit: number;
+    parentId?: string;
+  }): Promise<{ items: PhotoItem[]; ranksRead: number }> {
     const filterBy: unknown[] = [
-      { fieldName: "direction", comparator: "EQUALS", fieldValue: { type: "STRING", value: "DESCENDING" } },
+      { fieldName: "direction", comparator: "EQUALS", fieldValue: { type: "STRING", value: "ASCENDING" } },
       { fieldName: "startRank", comparator: "EQUALS", fieldValue: { type: "INT64", value: input.startRank } },
     ];
     if (input.parentId) {
@@ -323,7 +348,11 @@ export class PhotosClient {
       },
       "the photo list",
     );
-    return pairRecords(PhotosClient.recordsOf(json));
+    const records = PhotosClient.recordsOf(json);
+    // One rank per asset, paired or not: an asset whose master did not come
+    // back still used a rank, and the next page starts after it.
+    const ranksRead = Math.min(input.limit, records.filter((r) => r.recordType === "CPLAsset").length);
+    return { items: pairRecords(records), ranksRead };
   }
 
   /** Records by name; a name CloudKit does not know comes back absent. */

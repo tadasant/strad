@@ -12,7 +12,7 @@ what someone working in the tree needs.
 | `shared/src/srp.ts` | the client half of Apple's SRP-6a, native BigInt |
 | `shared/src/http.ts` | a cookie jar and the Apple headers a sign-in carries forward |
 | `shared/src/apple.ts` | `idmsa.apple.com` (sign-in, SMS code, trust) and `setup.icloud.com` (`accountLogin`, `validate`, ADP web access) |
-| `shared/src/photos.ts` | CloudKit's `com.apple.photos.cloud` private database: count, newest-first page, lookup, albums. Sends nothing that writes, and sends iCloud.com's `Origin` on every request: CloudKit refuses a cookie request without it (`421 Missing validate token`) |
+| `shared/src/photos.ts` | CloudKit's `com.apple.photos.cloud` private database: count, newest-first page (rank 0 is the newest; walked `ASCENDING`), lookup, albums. Sends nothing that writes, and sends iCloud.com's `Origin` on every request: CloudKit refuses a cookie request without it (`421 Missing validate token`) |
 | `shared/src/session-store.ts` | the two sealed objects in the shared state bucket |
 | `shared/src/service.ts` | the session's life (sign in, revive, stop) and the reads |
 | `shared/src/tools.ts` | the seven tools |

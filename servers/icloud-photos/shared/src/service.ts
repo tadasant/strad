@@ -42,6 +42,7 @@ import {
   type AlbumItem,
   type PhotoItem,
   type Rendition,
+  type Served,
 } from "./photos.js";
 import { SessionStore, type LoginRecord, type SessionRecord } from "./session-store.js";
 import type { BlobStore } from "./state-store.js";
@@ -61,9 +62,15 @@ export const MAX_IMAGE_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4) - 1024;
 /** A download above this is refused outright. */
 export const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 
-const RENDITION_ORDER: Record<Rendition, Rendition[]> = {
-  large: ["large", "medium", "thumb"],
-  medium: ["medium", "thumb"],
+/**
+ * What each size tries, in order. The original sits between the asked-for size
+ * and anything smaller, and is taken only when it is a PNG or a JPEG under the
+ * image limit: a screenshot whose medium Apple never made is served at its own
+ * resolution rather than as a thumb.
+ */
+const RENDITION_ORDER: Record<Rendition, Served[]> = {
+  large: ["large", "original", "medium", "thumb"],
+  medium: ["medium", "original", "thumb"],
   thumb: ["thumb", "medium"],
 };
 
@@ -568,20 +575,23 @@ export class ICloudPhotosService {
   async listPhotos(input: { limit: number; cursor?: number; albumId?: string; since?: number }): Promise<{
     photos: PhotoItem[];
     total: number;
+    /** `since` was given, and nothing in the library was taken inside it. */
+    windowEmpty: boolean;
     nextCursor?: number;
   }> {
     return this.withPhotos(async (photos) => {
       const total = await photos.count(input.albumId ? albumCountId(input.albumId) : LIBRARY_COUNT_ID);
-      const start = input.cursor ?? total - 1;
-      if (start < 0 || total === 0) return { photos: [], total };
+      // Rank 0 is the newest item (`pageNewestFirst`); a cursor is the next rank.
+      const start = input.cursor ?? 0;
+      if (total === 0) return { photos: [], total, windowEmpty: input.since !== undefined && input.cursor === undefined };
       if (start >= total) throw new ArgError("`cursor` is past the end of this list. Start again without one.");
-      const page = await photos.pageDescending({
+      const page = await photos.pageNewestFirst({
         index: input.albumId ? ALBUM_INDEX : LIBRARY_INDEX,
         startRank: start,
         limit: input.limit,
         ...(input.albumId ? { parentId: input.albumId } : {}),
       });
-      const items = page.slice(0, input.limit);
+      const items = page.items.slice(0, input.limit);
       // An album's index excludes only deleted items; Hidden is never listed either.
       let kept = items.filter((p) => !p.hidden && !p.deleted);
       let exhausted = false;
@@ -589,11 +599,14 @@ export class ICloudPhotosService {
         exhausted = items.some((p) => (p.takenAt ?? 0) < input.since!);
         kept = kept.filter((p) => (p.takenAt ?? 0) >= input.since!);
       }
-      const next = start - items.length;
+      const next = start + page.ranksRead;
       return {
         photos: kept,
         total,
-        ...(!exhausted && items.length > 0 && next >= 0 ? { nextCursor: next } : {}),
+        // True only when the list really reached an item older than `since`
+        // without finding one inside it — not when a page held only hidden items.
+        windowEmpty: input.since !== undefined && input.cursor === undefined && exhausted && kept.length === 0,
+        ...(!exhausted && page.ranksRead > 0 && next < total ? { nextCursor: next } : {}),
       };
     });
   }
@@ -602,32 +615,61 @@ export class ICloudPhotosService {
     return this.withPhotos((photos) => photos.albums());
   }
 
-  async getPhoto(id: string, size: Rendition): Promise<{ photo: PhotoItem; rendition: Rendition; bytes: Buffer; source: string }> {
+  async getPhoto(
+    id: string,
+    size: Rendition,
+  ): Promise<{ photo: PhotoItem; rendition: Served; bytes: Buffer; mimeType: string; source: string; fellBack?: string }> {
     return this.withPhotos(async (photos) => {
       const photo = await photos.photo(id);
       if (!photo) throw new NotFoundError(`No photo with id "${id}". Ids come from list_photos.`);
       if (photo.deleted) throw new NotFoundError("That photo is in Recently Deleted; this server does not read it.");
       if (photo.hidden) throw new NotFoundError("That photo is in the Hidden album; this server does not read it.");
-      let lastProblem = "it has no JPEG rendition";
+      const skipped: string[] = [];
+      // The original is the pre-edit file: an edited photo never falls back to it.
+      const edited = Object.values(photo.renditions).some((ref) => ref?.source === "edited");
       for (const r of RENDITION_ORDER[size]) {
+        if (r === "original" && edited) continue;
         const ref = photo.renditions[r];
-        if (!ref) continue;
-        if (ref.size !== undefined && ref.size > MAX_IMAGE_BYTES) {
-          lastProblem = `the ${r} rendition is ${ref.size} bytes, over the ${MAX_IMAGE_BYTES}-byte image limit`;
+        if (!ref) {
+          // The original is a candidate only when it is a PNG or a JPEG; saying
+          // "has no original" of a HEIC would be false.
+          if (r !== "original") skipped.push(`Apple has no ${r} rendition of it`);
           continue;
         }
-        const bytes = await this.download(ref.url, photo.filename);
-        if (!isJpeg(bytes)) {
-          lastProblem = `the ${r} rendition is not a JPEG`;
+        // An original of unknown size is never fetched: it can be tens of megabytes.
+        if (r === "original" && ref.size === undefined) continue;
+        if (ref.size !== undefined && ref.size > MAX_IMAGE_BYTES) {
+          skipped.push(`the ${r} is ${ref.size} bytes, over the ${MAX_IMAGE_BYTES}-byte image limit`);
+          continue;
+        }
+        let bytes: Buffer;
+        try {
+          bytes = await this.download(ref.url, photo.filename);
+        } catch (err) {
+          // The original is a stand-in; its failure moves on to a smaller rendition.
+          if (r !== "original" || !(err instanceof MediaError)) throw err;
+          skipped.push(`the original did not download (${err.message})`);
+          continue;
+        }
+        const mimeType = imageMimeType(bytes);
+        if (!mimeType) {
+          skipped.push(`the ${r} is not a JPEG or a PNG`);
           continue;
         }
         if (bytes.length > MAX_IMAGE_BYTES) {
-          lastProblem = `the ${r} rendition is ${bytes.length} bytes, over the ${MAX_IMAGE_BYTES}-byte image limit`;
+          skipped.push(`the ${r} is ${bytes.length} bytes, over the ${MAX_IMAGE_BYTES}-byte image limit`);
           continue;
         }
-        return { photo, rendition: r, bytes, source: ref.source };
+        return {
+          photo,
+          rendition: r,
+          bytes,
+          mimeType,
+          source: ref.source,
+          ...(r !== size ? { fellBack: `${skipped.join("; ") || `the ${size} could not be used`}.` } : {}),
+        };
       }
-      throw new MediaError(`Could not return that photo as an image: ${lastProblem}.`);
+      throw new MediaError(`Could not return that photo as an image: ${skipped.join("; ")}.`);
     });
   }
 
@@ -668,4 +710,13 @@ export function maskAppleId(id: string): string {
 
 export function isJpeg(bytes: Buffer): boolean {
   return bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+}
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** The image type a model can be handed, by magic bytes; undefined for anything else (HEIC, a movie). */
+export function imageMimeType(bytes: Buffer): "image/jpeg" | "image/png" | undefined {
+  if (isJpeg(bytes)) return "image/jpeg";
+  if (bytes.length > PNG_SIGNATURE.length && bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) return "image/png";
+  return undefined;
 }

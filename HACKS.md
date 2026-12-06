@@ -9318,8 +9318,13 @@ linked, nothing copied but protocol facts).
   did not: CloudKit checks a cookie request's `Origin` before its cookies and
   answered `421 Missing validate token` to a good session, because nothing sent
   one. The fake Apple enforces that check in Apple's order and with Apple's
-  wording, read off the live host. The CloudKit fields and the trust lifetime are
-  still unproven.
+  wording, read off the live host. The first real list then showed the index
+  ranks the NEWEST item 0 (the server walked it from the last rank down, so it
+  listed the oldest photos and `since` found nothing), that `duration` is
+  milliseconds, and that a PNG screenshot can have no medium rendition. The fake
+  ranks and pages the way the live library does. A cursor is a rank, so a photo
+  arriving mid-paging repeats one item on the next page. The trust lifetime and the
+  fields no read has exercised yet (edited renditions, `large`) are unproven.
 
 **Why.** Apple publishes no Photos API, and the alternative — strad-hostd reading
 the Photos library on the owner's Mac — is reachable only while the laptop is
