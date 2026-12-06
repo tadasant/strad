@@ -54,9 +54,9 @@ jobs:
           swift --version
           for app in /Applications/Xcode*; do echo "$app"; done
 
-      - name: Test the App Store Connect helper's export retry
-        # What `testflight.yml` retries and what it never does, against a stand-in
-        # xcodebuild and a stubbed App Store Connect. Stdlib only, no credential.
+      - name: Test the App Store Connect helper's export retry and the UI tests' bootstrap retry
+        # What `testflight.yml` and `ios/bin/ui-test` retry and what they never do, against a
+        # stand-in xcodebuild, xcrun and a stubbed App Store Connect. Stdlib only, no credential.
         run: python3 -m unittest discover -s ios/tools -v
 
       - name: Archive the app for a device, signed ad hoc, and check it is uploadable in shape
@@ -76,6 +76,11 @@ jobs:
         # with a gateway on a reserved name that can never resolve, so one run also proves
         # the staging variant reports the build it is. It keeps the screenshots the tests
         # attach — the seeded home screen, an app open — and a video.
+        #
+        # A test runner that never starts a test is run ONCE more, on a rebooted simulator,
+        # and only when `ios/tools/ui_test_bootstrap.py` names the bootstrap failure (run
+        # 47593782483). A failing test never is: no job-level retry, no `continue-on-error`,
+        # no `-retry-tests-on-failure`, so a test that fails still fails this job.
         run: |
           ios/bin/ui-test \
             --configuration Staging \
@@ -92,6 +97,9 @@ jobs:
             ${{ runner.temp }}/ui-test/screenshots/*.png
             ${{ runner.temp }}/ui-test/run.mp4
             ${{ runner.temp }}/ui-test/StradUITests.xcresult
+            ${{ runner.temp }}/ui-test/run.attempt*.mp4
+            ${{ runner.temp }}/ui-test/StradUITests.attempt*.xcresult
+            ${{ runner.temp }}/ui-test/xcodebuild-test.*.log
           retention-days: 14
           if-no-files-found: warn
 
