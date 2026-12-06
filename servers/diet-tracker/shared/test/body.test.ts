@@ -475,6 +475,60 @@ describe("import_scale_readings", () => {
     expect((await call("import_scale_readings", { readings: week })).error).toMatch(/source is required/);
     expect((await call("import_scale_readings", { source: "Yunmai App", readings: week })).error).toMatch(/source is required/);
     expect((await call("import_scale_readings", { source: "yunmai", readings: [] })).error).toMatch(/non-empty array/);
+    // A source a typed reading carries would make an import pass for typed.
+    for (const source of ["manual", "app", "mcp", "scale"]) {
+      expect((await call("import_scale_readings", { source, readings: week })).error).toMatch(/what a typed reading carries/);
+    }
+    const many = Array.from({ length: 201 }, (_, i) => ({ ...week[0], taken_at: `2026-11-28T07:${String(i % 60).padStart(2, "0")}:00-08:00` }));
+    expect((await call("import_scale_readings", { source: "yunmai", readings: many })).error).toMatch(/At most 200/);
+  });
+
+  it("reads a phone's spellings: a unit in any case or with an s, a number sent as text, an offset without a colon", async () => {
+    const { call } = await memory();
+    const r = await call("import_scale_readings", {
+      source: "yunmai",
+      readings: [
+        { taken_at: "2026-11-28T07:05:11.900-0800", metric: "weight", value: "181.4", unit: "LBS" },
+        { taken_at: "2026-11-29T07:05:11-08:00", metric: "weight", value: "82,3", unit: "Kg" },
+        { taken_at: "2026-11-29T07:05:11-08:00", metric: "body_fat", value: "21.3" },
+        { taken_at: "2026-11-30T07:05:11-08:00", metric: "weight", value: "about 80", unit: "kg" },
+      ],
+    });
+    // What was recorded, not the converted output (results report in the latest weigh-in's unit).
+    expect(r.imported.map((x: any) => [x.id, x.recorded?.value ?? x.value, x.recorded?.unit ?? x.unit])).toEqual([
+      // fractional seconds are dropped: the key is to the second
+      ["yunmai:weight:20261128T150511Z", 181.4, "lb"],
+      ["yunmai:weight:20261129T150511Z", 82.3, "kg"],
+      ["yunmai:body_fat:20261129T150511Z", 21.3, "%"],
+    ]);
+    expect(r.rejected.map((x: any) => [x.index, x.reason])).toEqual([[3, expect.stringMatching(/value must be a number/)]]);
+  });
+
+  it("keeps the first of two readings at one instant in a call and reports the other, and never collides with a photo", async () => {
+    const { call } = await memory();
+    await call("log_photos", { photos: [{ id: "yunmai:weight:20261130T150000Z", pose: "front", link: "https://example.com/a.jpg" }] });
+    const r = await call("import_scale_readings", {
+      source: "yunmai",
+      readings: [
+        { taken_at: "2026-11-29T07:00:00-08:00", metric: "weight", value: 80, unit: "kg" },
+        { taken_at: "2026-11-29T07:00:00-08:00", metric: "weight", value: 81, unit: "kg" },
+        { taken_at: "2026-11-30T07:00:00-08:00", metric: "weight", value: 80, unit: "kg" },
+      ],
+    });
+    expect(r.imported.map((x: any) => [x.id, x.value])).toEqual([["yunmai:weight:20261129T150000Z", 80]]);
+    expect(r.rejected.map((x: any) => [x.index, x.reason])).toEqual([
+      [1, expect.stringMatching(/same source, metric and instant .* as readings\[0\], which was kept/)],
+      [2, expect.stringMatching(/already a photo's id/)],
+    ]);
+  });
+
+  it("leaves a hand-corrected import alone when the feed re-sends it", async () => {
+    const { call } = await memory();
+    await call("import_scale_readings", { source: "yunmai", readings: [week[2]] });
+    await call("update_body_entry", { id: "yunmai:weight:20261129T151240Z", value: 180.1, date: "2026-11-28" });
+    const again = await call("import_scale_readings", { source: "yunmai", readings: [week[2]] });
+    expect(again.imported).toEqual([]);
+    expect(again.already_imported.map((x: any) => [x.id, x.rev, x.value, x.date])).toEqual([["yunmai:weight:20261129T151240Z", 2, 180.1, "2026-11-28"]]);
   });
 
   it("appends raw rows to the Measurements tab on the sheet store", async () => {

@@ -250,7 +250,7 @@ bundles:
   # single Chromium's process tree accounts for ~940MB RSS, most of it shared),
   # and Node with twenty-three servers registered added ~200MB when measured.
   # 0.5GB is absurd here; 1GB would be one bad page render from an OOM that
-  # takes all 41 of this bundle's slugs down with it. image-diff and svg-tracer
+  # takes all 43 of this bundle's slugs down with it. image-diff and svg-tracer
   # add a bounded peak on top: one job at a time across both, in a worker
   # thread, at most ~400MB for a diff at their 10-megapixel limit
   # (servers/image-tools/shared/src/limits.ts). The real constraint is CPU — 1
@@ -1756,7 +1756,7 @@ servers:
   # (`reaches:` onto a google-sheets slug), holding no credential of its own.
   # Staging has no google-sheets slug to reach, so `DIET_TRACKER_STORE=memory`
   # runs it on process memory: a restart or a deploy empties it, and every tool
-  # result says `durable: false`. What staging proves is the mount, the sixteen
+  # result says `durable: false`. What staging proves is the mount, the seventeen
   # tools and the round trip through the gateway. See docs/servers/diet-tracker.
   #
   # Its FOOD DATABASE is real here: a flow-through grant onto nutrition-facts,

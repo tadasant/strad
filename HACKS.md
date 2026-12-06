@@ -9143,13 +9143,9 @@ interface if the sheet turns out too slow.
   wrong image, reads as a recorded pose. Checking would need a Drive grant
   (`get_file`, a folder to pin), and the sheet grant is the only one this
   server holds for the diary.
-- **There is no scale import.** Consumer smart scales publish no API of their
-  own; their apps write to Apple Health and Google Fit, neither of which a server can read
-  without an app on the phone (HealthKit has no web API, Health Connect is
-  on-device, and Google Fit's REST API is being retired). Weigh-ins are typed,
-  in the app or by an agent. `log_measurements` is idempotent on a reading's
-  `id`, so an importer that passes the source record's id (a HealthKit sample
-  UUID, say) can re-send a whole window without duplicating anything.
+- **The scale import runs on the phone.** A Yunmai scale's weigh-ins arrive
+  through Apple Health and an iOS Shortcut, on an import-only slug; #186 is
+  what that costs.
 
 **Undo.** Move the store to `GcsStore` on the state store, or the slug to its own
 bundle; both are config and one class, not a redesign.
@@ -9467,8 +9463,12 @@ entitled to that one slug, and the slug allows that one tool.
   actions' documented behaviour, and the request it sends was proven against a
   local gateway by curl with the same headers and body. What a real Health sample
   formats to, the unit string Shortcuts gives a weight, and whether body fat
-  comes as `21.3` or `0.213` are unproven. The tool refuses the fraction by name
-  rather than guessing.
+  comes as `21.3` or `0.213` are unproven. The tool forgives a unit's case and
+  a trailing `s`, and a number sent as text, and refuses the fraction by name
+  rather than guessing. Its answer is a server-sent event, which a Shortcut
+  shows only as text.
+- **A sample is filed at the phone's offset when it is sent.** A weigh-in first
+  sent after the phone changed time zones is filed at the new zone's clock.
 - **It runs only on an unlocked phone.** Health data is unreadable while the
   phone is locked, so an automation that fires then does nothing. The 14-day
   re-send window is what makes a missed morning harmless.

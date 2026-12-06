@@ -1139,6 +1139,32 @@ const IMPORT_METRICS = ["weight", "body_fat"] as const satisfies readonly Metric
 const MAX_IMPORT_READINGS = 200;
 /** A reading this far past the server's clock is refused: no scale weighs the future. */
 const FUTURE_SLACK_MS = 10 * 60_000;
+/** The sources a hand-typed reading carries. An import may not claim one, or it would pass for typed. */
+const RESERVED_SOURCES = new Set(["manual", "app", "mcp", "scale"]);
+
+/**
+ * An importer's unit, spelled the way a phone spells it: "LB", "lbs", "kgs".
+ * Only the spelling is normalised; the value is never converted.
+ */
+function importUnit(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  if (typeof raw !== "string") throw new InputError("unit must be a string.");
+  const u = raw.trim().toLowerCase();
+  return ({ lbs: "lb", kgs: "kg", percent: "%" } as Record<string, string>)[u] ?? u;
+}
+
+/**
+ * An importer's number. A Shortcut's dictionary sends a magic variable as text
+ * unless the field is set to Number, so a plain decimal string ("181.4", or
+ * "181,4" in a comma locale) is read as the number it spells. Anything else is
+ * refused.
+ */
+function importNumber(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string" && /^\d+(?:[.,]\d+)?$/.test(raw.trim())) return Number(raw.trim().replace(",", "."));
+  throw new InputError(`value must be a number; got ${JSON.stringify(String(raw).slice(0, 20))}.`);
+}
 
 /**
  * A device feed's readings, filed into the Measurements tab. The importer is a
@@ -1159,11 +1185,12 @@ const importScaleReadings: ToolDefinition = {
     "its offset (2026-12-06T07:12:03-08:00) and decides the date and time it is filed under; `metric` is " +
     "weight (unit kg or lb, stored as given) or body_fat (unit \"%\", value in percent: 18.2, not 0.182). " +
     "`source` names the device, e.g. \"yunmai\", and is stored on every row so imported readings stay " +
-    "distinct from hand-entered ones. IDEMPOTENT: a reading's id is source:metric:instant, so re-sending the " +
+    "distinct from hand-entered ones (\"manual\", \"app\", \"mcp\" and \"scale\" are refused). IDEMPOTENT: a reading's id is source:metric:instant, so re-sending the " +
     "last 14 days every morning records each reading once, and a reading deleted with update_body_entry is " +
     "never re-imported. A reading that cannot be filed honestly (no offset, a fraction for body fat, a time " +
     "in the future, an implausible number) is listed under `rejected` with its reason and the rest still " +
-    "land. Returns {imported, already_imported, rejected: [{index, reason}], days: [{date, weight, " +
+    "land; so does a second reading at the same instant in one call. Returns {imported, already_imported, " +
+    "rejected: [{index, taken_at, metric, reason}], days: [{date, weight, " +
     "weigh_ins, body_fat_pct}]}. Use log_measurements instead for a reading typed in by hand.",
   inputSchema: {
     type: "object",
@@ -1182,8 +1209,8 @@ const importScaleReadings: ToolDefinition = {
           properties: {
             taken_at: { type: "string", description: "When the scale took it: ISO 8601 with the UTC offset, e.g. 2026-12-06T07:12:03-08:00." },
             metric: { type: "string", enum: [...IMPORT_METRICS] },
-            value: { type: "number", exclusiveMinimum: 0 },
-            unit: { type: "string", enum: ["kg", "lb", "%"], description: "kg or lb for weight; \"%\" (or left out) for body_fat." },
+            value: { type: ["number", "string"], description: "The reading: 181.4. A plain decimal string (\"181.4\") is read as the number it spells." },
+            unit: { type: "string", description: "kg or lb for weight (case and a trailing s are forgiven: \"LBS\"); \"%\" (or left out) for body_fat." },
           },
           required: ["taken_at", "metric", "value"],
         },
@@ -1198,12 +1225,15 @@ const importScaleReadings: ToolDefinition = {
     if (!source || !IMPORT_SOURCE_RE.test(source)) {
       throw new InputError('source is required: the device\'s name in lowercase, 2–24 letters, digits or -, e.g. "yunmai".');
     }
+    if (RESERVED_SOURCES.has(source)) {
+      throw new InputError(`source ${JSON.stringify(source)} is what a typed reading carries; name the device, e.g. "yunmai".`);
+    }
     if (!Array.isArray(args.readings) || args.readings.length === 0) throw new InputError("readings must be a non-empty array.");
     if (args.readings.length > MAX_IMPORT_READINGS) throw new InputError(`At most ${MAX_IMPORT_READINGS} readings per call.`);
     const now = ctx.now().getTime();
 
     const rejected: Array<{ index: number; taken_at: unknown; metric: unknown; reason: string }> = [];
-    const parsed: Array<Omit<Measurement, "rev" | "written_at" | "written_by" | "note" | "deleted">> = [];
+    const parsed: Array<Omit<Measurement, "rev" | "written_at" | "written_by" | "note" | "deleted"> & { index: number }> = [];
     (args.readings as unknown[]).forEach((raw, index) => {
       const r = (typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {}) as Args;
       const reject = (reason: string) => rejected.push({ index, taken_at: r.taken_at ?? null, metric: r.metric ?? null, reason });
@@ -1213,12 +1243,12 @@ const importScaleReadings: ToolDefinition = {
         const takenAt = parseTakenAt(optString(r, "taken_at") ?? "");
         if (typeof takenAt === "string") return reject(takenAt);
         if (takenAt.instant.getTime() > now + FUTURE_SLACK_MS) return reject("taken_at is in the future; a scale cannot have taken it yet.");
-        const value = optNumber(r, "value");
+        const value = importNumber(r.value);
         if (metric === "body_fat" && value !== undefined && value > 0 && value < 1) {
           return reject(`body_fat ${value} looks like a fraction; send the percentage (${round1(value * 100)}), and fix the feed that sent a fraction.`);
         }
-        const v = readMeasurementValue(metric, value, optString(r, "unit"), "");
-        parsed.push({ id: importId(source, metric, takenAt.key), date: takenAt.date, time: takenAt.time, metric, ...v, source });
+        const v = readMeasurementValue(metric, value, importUnit(r.unit), "");
+        parsed.push({ index, id: importId(source, metric, takenAt.key), date: takenAt.date, time: takenAt.time, metric, ...v, source });
       } catch (err) {
         if (err instanceof InputError) return reject(err.message);
         throw err;
@@ -1230,11 +1260,20 @@ const importScaleReadings: ToolDefinition = {
       const writtenAt = nowIso(ctx);
       const written: Measurement[] = [];
       const skipped: Measurement[] = [];
-      const seen = new Set<string>();
-      for (const p of parsed) {
-        // The same sample twice in one call (Health can hold a duplicate) is one reading.
-        if (seen.has(p.id)) continue;
-        seen.add(p.id);
+      const first = new Map<string, number>();
+      for (const { index, ...p } of parsed) {
+        // The same instant twice in one call is one reading: the first is kept and the
+        // other is reported, so a second sample with a different value is never lost silently.
+        const earlier = first.get(p.id);
+        if (earlier !== undefined) {
+          rejected.push({ index, taken_at: (args.readings as Args[])[index].taken_at ?? null, metric: p.metric, reason: `same source, metric and instant (to the second) as readings[${earlier}], which was kept.` });
+          continue;
+        }
+        first.set(p.id, index);
+        if (ledger.photos.has(p.id)) {
+          rejected.push({ index, taken_at: (args.readings as Args[])[index].taken_at ?? null, metric: p.metric, reason: `${p.id} is already a photo's id.` });
+          continue;
+        }
         const existing = ledger.measurements.get(p.id);
         if (existing) {
           skipped.push(existing);
@@ -1242,6 +1281,7 @@ const importScaleReadings: ToolDefinition = {
         }
         written.push({ ...p, rev: 1, note: "", deleted: false, written_at: writtenAt, written_by: "mcp" });
       }
+      rejected.sort((a, b) => a.index - b.index);
       if (written.length > 0) await s.appendMeasurements(written);
       const units = defaultUnits(ledger);
       const dates = [...new Set(written.map((m) => m.date))].sort();

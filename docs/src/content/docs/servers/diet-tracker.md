@@ -306,9 +306,11 @@ and Apple Health is read on the phone.
 ```
 
 - `taken_at` is the sample's ISO 8601 date-time **with its offset**, and the
-  reading is filed under the date and time on that clock, so a 07:05 weigh-in
-  while travelling is still that morning's. A timestamp with no offset is
-  refused: its instant would be a guess.
+  reading is filed under the date and time at that offset. The Shortcut formats
+  a sample at the phone's offset when it sends it, which is the weigh-in's own
+  in all but one case: a reading first sent after the phone changed time zones
+  is filed at the new zone's clock. A timestamp with no offset is refused: its
+  instant would be a guess.
 - `metric` is `weight` (kg or lb, stored as given) or `body_fat` (percent).
   Tape measurements come from a tape and stay with `log_measurements`.
 - A reading's id is `source:metric:instant`, e.g.
@@ -317,12 +319,23 @@ and Apple Health is read on the phone.
   `update_body_entry` (a weigh-in after breakfast, say) stays deleted, because
   its id still exists.
 - `source` is stored on every row, so an imported reading is `yunmai` and a
-  typed one `manual`.
+  typed one `manual`. An import may not claim `manual`, `app`, `mcp` or
+  `scale`, the sources typed readings carry.
+- Two readings at the same instant (to the second) in one call are one: the
+  first is kept and the second is listed under `rejected`, so a sample with a
+  different value is never dropped silently.
+- A phone's spellings are forgiven, and nothing else: a unit in any case or
+  with an `s` (`LBS`, `Kg`), and a value sent as a plain decimal string
+  (`"181.4"`, or `"181,4"` in a comma locale).
 - A reading that cannot be filed honestly is listed under `rejected` with its
   reason, and the others still land: no offset, body fat sent as a fraction
   (`0.213`, which would be a 0.2% body fat), a time in the future, a number over
   the plausibility ceiling, a tape metric. An automatic feed that failed the
-  whole batch on one bad sample would block every later morning behind it.
+  whole batch on one bad sample would block every later morning behind it. Over
+  200 readings fails the whole call, so keep the window at 14 days.
+- Any weight above zero is a weigh-in: there is no floor, so a pet or a bag on
+  the scale is filed if the Yunmai app files it. Delete it with
+  `update_body_entry` and it stays deleted.
 
 Nothing is converted, rounded or invented. The tool cannot tell a scale's
 sample from a typed one, so the Shortcut filters by the Health **source**, and
@@ -363,12 +376,16 @@ stateless, so a single JSON-RPC `tools/call` POST is a complete request.
    days, and Source is *YUNMAI*. For each sample (**Repeat with Each**):
    **Format Date** its Start Date as ISO 8601 with the time, then add a
    **Dictionary** `{taken_at: <formatted date>, metric: "weight", value:
-   <Value>, unit: <Unit>}` to a `readings` variable.
+   <Value>, unit: <Unit>}` to a `readings` variable. Set the `value` field's
+   type to **Number**. A Text field still works (the tool reads a decimal
+   string), but Number is what the tool expects.
 2. The same for *Body Fat Percentage*, with `metric: "body_fat"` and
    `unit: "%"`.
 3. **Get Contents of URL**: `POST https://<strad host>/mcp?servers=diet-tracker-import`
    with headers `Authorization: Bearer <token>`, `Content-Type: application/json`
-   and `Accept: application/json, text/event-stream`, and a JSON body:
+   and `Accept: application/json, text/event-stream`, and a JSON body. Set `id`
+   as a **Number** field, `params` and `arguments` as **Dictionary**, and
+   `readings` as an **Array** holding the variable:
 
    ```json
    {
@@ -386,9 +403,13 @@ Run it from two personal automations, both set to run without asking: **App →
 YUNMAI → Is Closed**, which fires right after the morning weigh-in has synced,
 and a **Time of Day** backstop later in the morning. Health data cannot be read
 while the phone is locked, so a run on a locked phone does nothing, and the next
-one catches up: the window is fourteen days and re-sending is free. If the
-response lists body-fat readings as fractions, add a **Calculate** ×100 to step
-2.
+one catches up: the window is fourteen days and re-sending is free.
+
+The answer comes back as a server-sent event, `event: message` and a `data:`
+line holding the JSON-RPC result, which Shortcuts treats as text. **Quick Look**
+on it shows what landed: `imported`, `already_imported`, and `rejected` with
+each reason. Run it by hand once after building it. If body fat comes back
+rejected as a fraction, add a **Calculate** ×100 to step 2.
 
 ## The app
 

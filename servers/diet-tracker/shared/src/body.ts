@@ -285,11 +285,12 @@ export interface TakenAt {
 }
 
 /**
- * Parse an import's `taken_at`. The reading is filed under the date and time on
- * the clock it was taken by — the offset it carries — not the diary's time
- * zone, so a 07:10 weigh-in while travelling is still that morning's. A
- * timestamp with no offset is refused: its instant, and so its key, would be a
- * guess.
+ * Parse an import's `taken_at`. The reading is filed under the date and time at
+ * the offset it carries — not the diary's time zone. An iOS Shortcut formats a
+ * sample at the phone's offset when it SENDS it, so a reading first sent after
+ * the phone changed zones is filed at the new zone's wall clock; the key is the
+ * UTC instant either way, so a re-send never doubles it. A timestamp with no
+ * offset is refused: its instant, and so its key, would be a guess.
  */
 export function parseTakenAt(s: string): TakenAt | string {
   const m = TAKEN_AT_RE.exec(s.trim());

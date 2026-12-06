@@ -5451,10 +5451,8 @@ its own. It is the first flow-through source on the public bundle image.
   bytes, and who can open one is up to the link's own sharing setting.
 - **A photo link is not checked.** `log_photos` stores the https link it is
   given and never opens it, so a broken link still counts as that pose.
-- **There is no scale import.** A consumer smart scale has no API of its own,
-  and Apple Health and Google Fit cannot be read from a server, so weigh-ins are typed, in the
-  app or by an agent. `log_measurements` is idempotent on each reading's `id`,
-  ready for an importer that passes its source's record id.
+- **The scale import runs on the phone.** Weigh-ins from the Yunmai scale arrive
+  through Apple Health and an iOS Shortcut; see #186.
 
 See `HACKS.md` #177.
 
@@ -5647,6 +5645,8 @@ slug.
   local gateway. How a real Health sample formats, and whether body fat comes as
   a percentage or a fraction, are not. The tool refuses a fraction by name
   rather than guessing.
+- **A sample is filed at the phone's offset when it is sent**, so a weigh-in
+  first sent after a time-zone change lands on the new zone's clock.
 - **It needs an unlocked phone.** Health data cannot be read while the phone is
   locked. A missed run is caught up by the next, which re-sends 14 days.
 - **A stopped Shortcut is silent.** strad sees no error. The sign is `get_body`
