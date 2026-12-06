@@ -232,6 +232,16 @@ with what the person said and what is on the screen. Logic in
   Zimmer's answer; the grant cannot call `get_session`, so the sheet links out.
   Zimmer allows 10 calls a minute per grant, and an eleventh is a tool error shown
   as is.
+- **The send is optimistic.** The composer hands an `AskZimmerDraft` (the
+  prompt, the screen, the include toggle, the idempotency key) to
+  `AskZimmerOutbox` (StradKit), owned by `ZimmerModel`, and shows "Zimmer is on
+  it" at once; the call runs in the outbox's task under a background-task
+  assertion, so closing the sheet or leaving the app does not cancel it. A
+  failure is queued as a `Failure` that can be claimed once: the sheet that sent
+  it claims it if it is still up and not being dismissed, and otherwise
+  `ZimmerOverlay` does when nothing is presented (on the failure, after a sheet
+  closes, on becoming active, or when the button is tapped), opening a sheet
+  restored from the draft with the error above it.
 - **Connecting.** A second `AuthSession` with `OAuthClient.zimmer` and
   `OAuthDiscovery.discover` (RFC 9728, then RFC 8414; every endpoint https, the
   issuer compared exactly, S256 required), its own Keychain item (`zimmer.sign-in`),
@@ -259,8 +269,11 @@ with what the person said and what is on the screen. Logic in
   tap and result handler are built in nonisolated functions, because Swift 6
   traps a main-actor closure called on the audio thread.
 - **The fixture** starts connected to `FixtureZimmer`, whose `quick_router`
-  answers in Zimmer's format. `ZimmerButtonUITests` drives the button over the
-  home screen, over an open app, and from Settings.
+  answers in Zimmer's format. `-StradFixtureZimmerFail <n>` fails its first n
+  sends as an unreachable Zimmer, and `-StradFixtureZimmerDelay <seconds>` holds
+  every answer back. `ZimmerButtonUITests` drives the button over the home
+  screen, over an open app, and from Settings, and a send that fails with its
+  sheet up and after it was closed.
 
 `HACKS.md` #182 is what it costs.
 

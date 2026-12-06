@@ -4,10 +4,18 @@ import SwiftUI
 /// What the Zimmer button opens: type or say what you want, see what the app will tell
 /// Zimmer about this screen, send. Zimmer starts a Quick Router session and the sheet links
 /// to it.
+///
+/// Sending is optimistic. Send hands the draft to `ZimmerModel.outbox` and the sheet moves
+/// straight on to "Zimmer is on it"; the session's link fills in when Zimmer answers. If the
+/// send fails, the sheet goes back to the draft with what went wrong — this sheet if it is
+/// still up, or a new one the overlay opens (`restored`) if it was closed.
 struct ZimmerComposer: View {
     /// The screen the person was on when they tapped the button, read once as the sheet
     /// opened, so the sheet itself is never what gets described.
     let context: ScreenContext?
+    /// Whether the sheet is on its way out. A failure is only taken by a sheet that is
+    /// staying, so one that arrives mid-dismissal is left for the overlay to show.
+    let isLeaving: () -> Bool
     let close: () -> Void
 
     @ObservedObject private var zimmer = ZimmerModel.shared
@@ -16,21 +24,37 @@ struct ZimmerComposer: View {
     /// What was typed before the current take, so dictation appends rather than replaces.
     @State private var beforeDictation = ""
     @State private var includeScreen = true
-    @State private var sending = false
-    @State private var outcome: QuickRouterOutcome?
+    /// Sent, and not come back: the sheet shows the send, not the draft.
+    @State private var submitted = false
     @State private var sendError: String?
     @State private var address = ""
     /// One per message, kept across retries of it, so a retry never starts a second router.
     @State private var idempotencyKey = UUID().uuidString.lowercased()
     @FocusState private var focused: Bool
 
+    /// A new sheet, or — given `restored` — the draft of a send that failed, as it was sent,
+    /// with what went wrong.
+    init(context: ScreenContext?, restored: AskZimmerOutbox.Failure? = nil, isLeaving: @escaping () -> Bool = { false }, close: @escaping () -> Void) {
+        self.context = restored?.draft.context ?? context
+        self.isLeaving = isLeaving
+        self.close = close
+        if let restored {
+            _prompt = State(initialValue: restored.draft.prompt)
+            _includeScreen = State(initialValue: restored.draft.includeScreen)
+            _idempotencyKey = State(initialValue: restored.draft.idempotencyKey)
+            _sendError = State(initialValue: restored.message)
+        }
+    }
+
+    private var delivery: AskZimmerDelivery? { zimmer.outbox.delivery(for: idempotencyKey) }
+
     var body: some View {
         NavigationStack {
             Group {
                 if !zimmer.connected {
                     connect
-                } else if let outcome {
-                    started(outcome)
+                } else if submitted, let delivery {
+                    started(delivery)
                 } else {
                     compose
                 }
@@ -51,6 +75,14 @@ struct ZimmerComposer: View {
             let joined = beforeDictation.isEmpty ? heard : beforeDictation + " " + heard
             prompt = joined
         }
+        // This sheet's send failed while it is still up: back to the draft, which it still
+        // holds, with what went wrong.
+        .onChange(of: delivery) { _, now in
+            guard submitted, case .failed = now, !isLeaving(),
+                  let failure = zimmer.outbox.claimFailure(for: idempotencyKey) else { return }
+            sendError = failure.message
+            submitted = false
+        }
     }
 
     // MARK: Compose
@@ -58,6 +90,10 @@ struct ZimmerComposer: View {
     private var compose: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if let sendError {
+                    failed(sendError)
+                }
+
                 if let context {
                     Label {
                         Text(context.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
@@ -96,26 +132,18 @@ struct ZimmerComposer: View {
                     Spacer()
 
                     Button {
-                        Task { await send() }
+                        send()
                     } label: {
-                        if sending {
-                            ProgressView()
-                        } else {
-                            Label("Send", systemImage: "paperplane.fill")
-                        }
+                        Label(sendError == nil ? "Send" : "Send again", systemImage: "paperplane.fill")
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+                    .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("zimmer-send")
                 }
 
                 if case let .unavailable(why) = dictation.state {
                     Text(why).font(.footnote).foregroundStyle(Theme.muted)
                 }
-                if let sendError {
-                    Text(sendError).font(.footnote).foregroundStyle(.red).accessibilityIdentifier("zimmer-error")
-                }
-
                 if let context {
                     Toggle("Include this screen", isOn: $includeScreen)
                         .accessibilityIdentifier("zimmer-include-screen")
@@ -148,17 +176,51 @@ struct ZimmerComposer: View {
         }
     }
 
+    /// What went wrong with the last send, above the draft it came back with.
+    private func failed(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("This didn't reach Zimmer").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+                Text(message).font(.footnote).foregroundStyle(Theme.ink)
+                Text("Your request is below, as you sent it. Send it again when you're ready.")
+                    .font(.footnote).foregroundStyle(Theme.muted)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.red.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.red.opacity(0.35)))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("zimmer-error")
+    }
+
     // MARK: Started
 
-    private func started(_ outcome: QuickRouterOutcome) -> some View {
-        VStack(spacing: 16) {
+    /// Shown the moment the person sends, before Zimmer has answered: the send is assumed to
+    /// go through, and the session's link fills in when it does.
+    private func started(_ delivery: AskZimmerDelivery) -> some View {
+        let outcome = delivery.outcome
+        return VStack(spacing: 16) {
             Image(systemName: "checkmark.circle.fill").font(.system(size: 44)).foregroundStyle(.green)
-            Text(outcome.reused ? "Zimmer already had this one" : "Zimmer is on it")
+            Text(outcome?.reused == true ? "Zimmer already had this one" : "Zimmer is on it")
                 .font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
-            if let id = outcome.sessionID {
+            if outcome == nil {
+                VStack(spacing: 6) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Handing it to Zimmer").foregroundStyle(Theme.muted)
+                    }
+                    Text("You can close this. If it doesn't go through, your request comes back with what went wrong.")
+                        .font(.footnote).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("zimmer-sending")
+            }
+            if let id = outcome?.sessionID {
                 Text("Quick Router session #\(String(id))").foregroundStyle(Theme.muted).accessibilityIdentifier("zimmer-session")
             }
-            if let url = outcome.sessionURL {
+            if let url = outcome?.sessionURL {
                 Link(destination: url) {
                     Label("Open in Zimmer", systemImage: "arrow.up.right.square").frame(maxWidth: .infinity)
                 }
@@ -171,11 +233,13 @@ struct ZimmerComposer: View {
                 }
             }
             Button("Ask something else") {
-                self.outcome = nil
+                submitted = false
+                sendError = nil
                 prompt = ""
                 idempotencyKey = UUID().uuidString.lowercased()
             }
             .padding(.top, 8)
+            .accessibilityIdentifier("zimmer-ask-again")
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -227,16 +291,13 @@ struct ZimmerComposer: View {
         }
     }
 
-    private func send() async {
+    /// Optimistic: hand the draft to the outbox and move on at once. The call outlives this
+    /// sheet; a failure comes back through `onChange(of: delivery)` or the overlay.
+    private func send() {
         dictation.stop()
-        sending = true
+        focused = false
         sendError = nil
-        defer { sending = false }
-        let call = QuickRouterCall(prompt: prompt, context: includeScreen ? context : nil, idempotencyKey: idempotencyKey)
-        do {
-            outcome = try await zimmer.send(call)
-        } catch {
-            sendError = ZimmerModel.describe(error)
-        }
+        zimmer.submit(AskZimmerDraft(prompt: prompt, context: context, includeScreen: includeScreen, idempotencyKey: idempotencyKey))
+        submitted = true
     }
 }

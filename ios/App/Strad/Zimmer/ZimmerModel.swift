@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import StradKit
 import StradPlatform
@@ -39,7 +40,12 @@ final class ZimmerModel: ObservableObject {
     /// certificate to `ClientCertificateProfile.hosts` only, and keeps no cookies.
     private let mcpTransport: HTTPTransport
     private let auth: AuthSession
-    private let fixture = FixtureZimmer()
+    private let fixture = FixtureZimmer(failing: AppConfiguration.fixtureZimmerFailures, delay: AppConfiguration.fixtureZimmerDelay)
+    /// The Zimmer button's sends. Held here, not by the composer, so a send outlives the sheet
+    /// that made it, and its failure can reopen the sheet from the overlay.
+    private(set) var outbox: AskZimmerOutbox!
+    /// Fires once per send that fails; the overlay presents it when no sheet is up.
+    let sendFailed = PassthroughSubject<Void, Never>()
     /// Zimmer's `/mcp` is reached on its zone-mTLS host (`ZimmerRoute`), whose edge admits this
     /// phone by the client certificate whose key is in its Secure Enclave.
     let certificates: ClientCertificateStore
@@ -73,6 +79,12 @@ final class ZimmerModel: ObservableObject {
             connected = true
         }
         certificateState = certificates.state()
+        outbox = AskZimmerOutbox(
+            send: { [unowned self] call in try await self.sendInBackground(call) },
+            describe: { Self.describe($0) }
+        )
+        outbox.onChange = { [unowned self] in self.objectWillChange.send() }
+        outbox.onFailure = { [unowned self] in self.sendFailed.send() }
         Task { await refreshConnected() }
     }
 
@@ -121,6 +133,21 @@ final class ZimmerModel: ObservableObject {
     func disconnect() async {
         await auth.signOut()
         await refreshConnected()
+    }
+
+    /// Send `draft` and return at once: the composer moves on, and the outcome comes back
+    /// through `outbox`.
+    func submit(_ draft: AskZimmerDraft) {
+        outbox.submit(draft)
+    }
+
+    /// `send`, with time to finish if the person leaves the app while it is out. Without it,
+    /// iOS suspends the app mid-call and the send fails as a timeout on return.
+    private func sendInBackground(_ call: QuickRouterCall) async throws -> QuickRouterOutcome {
+        let time = BackgroundTime()
+        time.begin()
+        defer { time.end() }
+        return try await send(call)
     }
 
     /// Start a Quick Router session with the person's words and the screen they were on.
@@ -199,5 +226,24 @@ final class ZimmerModel: ObservableObject {
         return text.replacingOccurrences(of: "Couldn't reach strad", with: "Couldn't reach Zimmer")
             .replacingOccurrences(of: "strad answered", with: "Zimmer answered")
             .replacingOccurrences(of: "strad sent", with: "Zimmer sent")
+    }
+}
+
+/// One stretch of background execution, ended once: by the call finishing or by iOS
+/// running out of time, whichever is first.
+@MainActor
+private final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    func begin() {
+        id = UIApplication.shared.beginBackgroundTask(withName: "Ask Zimmer") { [weak self] in
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }

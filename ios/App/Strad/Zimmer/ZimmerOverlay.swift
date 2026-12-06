@@ -51,6 +51,9 @@ final class ZimmerOverlayController: UIViewController, UIAdaptivePresentationCon
     private var heightFraction: CGFloat
     private var dragging = false
     private var opening = false
+    /// The composer is being dismissed (Close, or a swipe that has not been cancelled). A send
+    /// that fails meanwhile is shown once it is gone, by a new sheet.
+    private var composerLeaving = false
     private static let size: CGFloat = 48
     private static let margin: CGFloat = 10
 
@@ -103,6 +106,15 @@ final class ZimmerOverlayController: UIViewController, UIAdaptivePresentationCon
         ZimmerModel.shared.$showButton
             .receive(on: RunLoop.main)
             .sink { [weak self] show in self?.button.superview?.isHidden = !show }
+            .store(in: &subscriptions)
+        // A send that failed after its sheet was closed comes back here. Hidden button or
+        // not: the failure is the person's request, not the button's.
+        ZimmerModel.shared.sendFailed
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in _ = self?.presentPendingFailure() }
+            .store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in _ = self?.presentPendingFailure() }
             .store(in: &subscriptions)
     }
 
@@ -176,34 +188,69 @@ final class ZimmerOverlayController: UIViewController, UIAdaptivePresentationCon
         }
     }
 
-    /// Read the screen underneath, then open the composer over it.
+    /// Read the screen underneath, then open the composer over it. A send that failed and
+    /// has not been shown yet comes first: the button opens that draft.
     @objc private func open() {
         guard presentedViewController == nil, !opening else { return }
+        if presentPendingFailure() { return }
         opening = true
         Task { @MainActor in
             defer { opening = false }
             let context = await ScreenContextStore.shared.capture()
-            let composer = UIHostingController(rootView: ZimmerComposer(context: context, close: { [weak self] in self?.closeComposer() }))
-            composer.presentationController?.delegate = self
-            if let sheet = composer.sheetPresentationController {
-                sheet.detents = [.medium(), .large()]
-                // Opens tall, so the prompt, the mic and what will be sent fit above the
-                // keyboard; a drag to medium shows the screen being described.
-                sheet.selectedDetentIdentifier = .large
-                sheet.prefersGrabberVisible = true
-            }
-            // The composer types, so its window takes the keyboard while it is up.
-            view.window?.makeKey()
-            present(composer, animated: true)
+            presentComposer(ZimmerComposer(context: context, isLeaving: { [weak self] in self?.composerLeaving ?? true }, close: { [weak self] in self?.closeComposer() }))
         }
     }
 
+    /// Open a sheet holding the oldest failed send nobody has shown, if there is one and
+    /// nothing else is up. Claimed, so it is shown once.
+    @discardableResult
+    private func presentPendingFailure() -> Bool {
+        guard view.window != nil, presentedViewController == nil, !opening,
+              let failure = ZimmerModel.shared.outbox.claimFailure() else { return false }
+        presentComposer(ZimmerComposer(context: failure.draft.context, restored: failure, isLeaving: { [weak self] in self?.composerLeaving ?? true }, close: { [weak self] in self?.closeComposer() }))
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+        return true
+    }
+
+    private func presentComposer(_ root: ZimmerComposer) {
+        let composer = UIHostingController(rootView: root)
+        composer.presentationController?.delegate = self
+        if let sheet = composer.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            // Opens tall, so the prompt, the mic and what will be sent fit above the
+            // keyboard; a drag to medium shows the screen being described.
+            sheet.selectedDetentIdentifier = .large
+            sheet.prefersGrabberVisible = true
+        }
+        composerLeaving = false
+        // The composer types, so its window takes the keyboard while it is up.
+        view.window?.makeKey()
+        present(composer, animated: true)
+    }
+
     private func closeComposer() {
-        dismiss(animated: true) { [weak self] in self?.returnKeyWindow() }
+        composerLeaving = true
+        dismiss(animated: true) { [weak self] in self?.composerGone() }
+    }
+
+    func presentationControllerWillDismiss(_ presentationController: UIPresentationController) {
+        composerLeaving = true
+        // A swipe let go of halfway springs back: the sheet is staying after all.
+        presentationController.presentedViewController.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] context in
+            if context.isCancelled { self?.composerLeaving = false }
+        }
     }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        composerGone()
+    }
+
+    /// The sheet is gone: the keyboard goes back to the app, and a send that failed while it
+    /// was up (or on its way out) and was not shown in it gets a sheet of its own.
+    private func composerGone() {
+        composerLeaving = false
         returnKeyWindow()
+        presentPendingFailure()
     }
 
     /// Hand the keyboard back to the app's own window.
