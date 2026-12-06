@@ -91,12 +91,15 @@ final class ZimmerModel: ObservableObject {
         outbox.onChange = { [unowned self] in self.objectWillChange.send() }
         outbox.onFailure = { [unowned self] in self.sendFailed.send() }
         if isFixture, AppConfiguration.fixtureZimmerHeld {
-            // `-StradFixtureZimmerHold`: a held send answers when the app comes back to the
-            // foreground, which a UI test does with the Home button and `activate()`. Not a
-            // URL: `XCUIApplication.open(_:)` relaunches the app, and the held send with it.
+            // `-StradFixtureZimmerHold`: a held send answers when the app comes back from the
+            // background, which a UI test does with the Home button and `activate()`. Only
+            // after a real `didEnterBackground`: `willEnterForeground` is also posted as the
+            // first scene comes up at launch, and that one would answer the first send at
+            // once. Not a URL: `XCUIApplication.open(_:)` relaunches the app, held send and all.
             let fixture = self.fixture
-            fixtureRelease = NotificationCenter.default
-                .publisher(for: UIApplication.willEnterForegroundNotification)
+            let center = NotificationCenter.default
+            fixtureRelease = center.publisher(for: UIApplication.didEnterBackgroundNotification)
+                .flatMap { _ in center.publisher(for: UIApplication.willEnterForegroundNotification).first() }
                 .sink { _ in Task { await fixture.answer() } }
         }
         Task { await refreshConnected() }

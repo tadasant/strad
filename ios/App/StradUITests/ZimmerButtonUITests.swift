@@ -87,14 +87,11 @@ final class ZimmerButtonUITests: XCTestCase {
     /// different, correct, behaviour of the app. `activate()` resumes the app; a URL opened
     /// with `open(_:)` would relaunch it and lose the send.
     private func answer(_ app: XCUIApplication) {
+        // `app.state` is no witness here: it went on reading `.runningForeground` for 15 s with
+        // the home screen up. The springboard's own icon is.
         XCUIDevice.shared.press(.home)
-        // Background, not just inactive: only a return from the background is the release.
-        // The send's background task keeps it `.runningBackground` rather than suspended.
-        let left = Date()
-        while app.state != .runningBackground, app.state != .runningBackgroundSuspended, Date().timeIntervalSince(left) < 15 {
-            Thread.sleep(forTimeInterval: 0.2)
-        }
-        XCTAssertNotEqual(app.state, .runningForeground, "the app went to the background")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCTAssertTrue(springboard.icons.firstMatch.waitForExistence(timeout: 15), "the app went to the background")
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "and came back")
     }
