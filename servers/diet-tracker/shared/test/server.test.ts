@@ -50,19 +50,20 @@ function memory(store: Store = new MemoryStore()) {
 }
 
 describe("tools/list", () => {
-  it("lists exactly the twelve tools, reads marked read-only, the database tools app-only", async () => {
+  it("lists exactly the sixteen tools, reads marked read-only, the database tools app-only", async () => {
     const { client } = await memory();
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ["estimate_food", "get_day", "get_log", "get_recipe", "log_entries", "save_food", "save_recipe", "search_food_database", "search_library", "set_goal", "sync_recipes", "update_entry"].sort(),
+      ["estimate_food", "get_body", "get_day", "get_log", "get_recipe", "log_entries", "log_measurements", "log_photos", "save_food", "save_recipe", "search_food_database", "search_library", "set_goal", "sync_recipes", "update_body_entry", "update_entry"].sort(),
     );
-    expect(TOOL_NAMES).toHaveLength(12);
+    expect(TOOL_NAMES).toHaveLength(16);
     const ro = Object.fromEntries(tools.map((t) => [t.name, t.annotations?.readOnlyHint]));
     expect(ro).toEqual({
       get_day: true, get_log: true, search_library: true,
       log_entries: false, update_entry: false, save_food: false, set_goal: false,
       search_food_database: true, estimate_food: true,
       get_recipe: true, sync_recipes: false, save_recipe: false,
+      get_body: true, log_measurements: false, log_photos: false, update_body_entry: false,
     });
     const visibility = Object.fromEntries(tools.map((t) => [t.name, (t._meta as any)?.ui?.visibility ?? null]));
     expect(visibility.search_food_database).toEqual(["app"]);
@@ -72,7 +73,7 @@ describe("tools/list", () => {
 
   it("lists with no configuration at all, and every call names what is missing", async () => {
     const { client, call, created } = await connect({ version: "t", env: {} });
-    expect((await client.listTools()).tools).toHaveLength(12);
+    expect((await client.listTools()).tools).toHaveLength(16);
     expect(created.missing).toEqual(["DIET_TRACKER_SPREADSHEET_ID", "STRAD_CORE_URL", "STRAD_INTERNAL_TOKEN"]);
     expect((await call("get_day")).error).toMatch(/DIET_TRACKER_SPREADSHEET_ID is not set/);
   });

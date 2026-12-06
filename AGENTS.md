@@ -552,6 +552,9 @@ slop behind when you fix a stale fact.
   `notion-fetch` (a third grant) and parsed by rule; a recipe recomputes only
   when its ingredient lines' hash changes, one `estimate_components` call,
   USDA matches only, an unresolved line flagged and the recipe `partial`.
+  Its body log — weigh-ins, body fat, tape measurements, and progress photos
+  BY LINK, never bytes — is two more tabs on the same sheet, read back by
+  `get_body` as daily weights and weekly averages.
   `HACKS.md` #177.
 - `servers/ssh/` — strad's own SSH server: break-glass `ssh_execute` and SFTP
   on ONE host per slug, each a store-served instance at `/_instance/ssh/{slug}`

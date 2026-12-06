@@ -462,3 +462,44 @@ describe("trends", () => {
     expect(noGoal[0]).toMatchObject({ average: 90, goal: null, within: "no goal to judge by" });
   });
 });
+
+describe("the body screen's pure pieces", () => {
+  it("routes #body", () => {
+    expect(P.parseRoute("#body")).toEqual({ tab: "body", date: null, sheet: null });
+    expect(P.buildRoute({ tab: "body", date: null, sheet: null })).toBe("body");
+  });
+
+  it("reads eight whole Monday-start weeks through today", () => {
+    expect(P.mondayOf("2026-12-02")).toBe("2026-11-30");
+    expect(P.mondayOf("2026-11-30")).toBe("2026-11-30");
+    expect(P.mondayOf("2026-12-06")).toBe("2026-11-30");
+    expect(P.bodyRange("2026-12-02")).toEqual({ from: "2026-10-12", to: "2026-12-02" });
+  });
+
+  it("parses a typed reading and never guesses one", () => {
+    expect(P.parseReading("82.4", "weight")).toEqual({ value: 82.4 });
+    expect(P.parseReading(" 82,4 ", "weight")).toEqual({ value: 82.4 });
+    expect(P.parseReading("", "weight").error).toMatch(/Type a number/);
+    expect(P.parseReading("82kg", "weight").error).toMatch(/not a number/);
+    expect(P.parseReading("0", "waist").error).toMatch(/more than 0/);
+    expect(P.parseReading("100", "body_fat").error).toMatch(/under 100/);
+    expect(P.parseReading("824", "weight", "kg").error).toMatch(/typo/);
+    expect(P.parseReading("824", "weight", "lb")).toEqual({ value: 824 });
+    expect(P.parseReading("130", "waist", "in").error).toMatch(/typo/);
+  });
+
+  it("formats values, changes, photo sets, times and links", () => {
+    expect(P.bodyValue(82.44, "kg")).toBe("82.4 kg");
+    expect(P.bodyValue(18.2, "%")).toBe("18.2%");
+    expect(P.bodyValue(null, "kg")).toBe("—");
+    expect(P.changeText(-0.64, "lb")).toBe("−0.6 lb");
+    expect(P.changeText(0.4, "lb")).toBe("+0.4 lb");
+    expect(P.changeText(0, "lb")).toBe("±0 lb");
+    expect(P.changeText(null, "lb")).toBe("");
+    expect(P.photoLine({ front: true, side: false, back: true })).toBe("Front ✓ · Side — · Back ✓");
+    expect(P.hhmm(7 * 60 + 5)).toBe("07:05");
+    expect(P.parseLink(" https://drive.google.com/file/d/x/view ")).toEqual({ link: "https://drive.google.com/file/d/x/view" });
+    expect(P.parseLink("http://x").error).toMatch(/https/);
+    expect(P.parseLink("data:image/png;base64,AA").error).toMatch(/https/);
+  });
+});

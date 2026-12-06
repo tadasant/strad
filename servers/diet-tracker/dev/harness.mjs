@@ -10,7 +10,8 @@
  * `initialized`, forwards arrow keys as `x-strad/key`, and mirrors
  * `x-strad/hash` onto its own URL (an entry for `push: true`), handing Back /
  * Forward's hash down. Tool calls run the REAL server (the built `shared/`)
- * on a MemoryStore seeded with six weeks of diary, with gaps. The food database is the
+ * on a MemoryStore seeded with six weeks of diary, with gaps, and eight weeks of
+ * body log (weigh-ins, waist, photo links). The food database is the
  * tests' fake nutrition-facts (`shared/test/fake-nutrition.ts`, loaded with
  * Node's type stripping): it knows "rice" and Chipotle's "burrito", and
  * always has a FatSecret row, so the read-only block and its attribution show.
@@ -109,6 +110,22 @@ for (let back = 45; back >= 1; back--) {
 // Today: breakfast is in.
 await call("log_entries", { date: dayOffset(0), slot: "breakfast", items: [{ food_id: "f_yogurt", amount: 1 }, { food_id: "f_coffee" }] });
 
+// The body log: a morning weigh-in most days for eight weeks, drifting down,
+// a waist measurement and a photo set every Sunday — the last week's set has
+// no back photo yet. Fictional numbers.
+for (let back = 55; back >= 1; back--) {
+  const date = dayOffset(-back);
+  if (back % 5 !== 0) {
+    const lb = Math.round((186 - (55 - back) * 0.12 + ((back * 7) % 5) * 0.3) * 10) / 10;
+    await call("log_measurements", { date, source: "scale", readings: [{ metric: "weight", value: lb, unit: "lb", time: "07:05" }, { metric: "body_fat", value: Math.round((22 - (55 - back) * 0.03) * 10) / 10 }] });
+  }
+  if (new Date(`${date}T12:00:00`).getDay() === 0) {
+    await call("log_measurements", { date, readings: [{ metric: "waist", value: Math.round((36.5 - (55 - back) * 0.02) * 10) / 10, unit: "in" }] });
+    const poses = back <= 7 ? ["front", "side"] : ["front", "side", "back"];
+    await call("log_photos", { date, photos: poses.map((pose) => ({ pose, link: `https://drive.example/${date}/${pose}.jpg` })) });
+  }
+}
+
 // The console's frame policy (tadasant/strad src/ui/apps.ts frameCsp).
 const CSP = [
   "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox",
@@ -158,7 +175,7 @@ const rpc = async (name, args) => {
   const r = await fetch("/rpc", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, arguments: args || {} }) });
   return r.json();
 };
-const WRITES = ["log_entries", "update_entry", "save_food", "set_goal"];
+const WRITES = ["log_entries", "update_entry", "save_food", "set_goal", "log_measurements", "log_photos", "update_body_entry"];
 window.addEventListener("message", async (e) => {
   if (e.source !== frame.contentWindow) return;
   const m = e.data;

@@ -9079,8 +9079,8 @@ interface if the sheet turns out too slow.
   Production is the first time it meets real Sheets: Google's real
   `append_sheet_rows` table detection, `UNFORMATTED_VALUE` reads, and the latency
   of two MCP hops per call.
-- **The tail read trusts row positions.** A warm call reads only the `Entries`
-  rows below the last one it folded. A person DELETING rows in the middle of the
+- **The tail read trusts row positions.** A warm call reads only the `Entries`,
+  `Measurements` and `Photos` rows below the last one it folded of each. A person DELETING rows in the middle of the
   tab shifts that boundary, and a row a person CLEARS ends the table Sheets
   appends to, so another writer's rows land above the boundary. Either hides
   those rows from this server until the 15-minute full re-read; its own writes
@@ -9132,6 +9132,24 @@ interface if the sheet turns out too slow.
   not rendered it yet. Undoing a log whose write FAILED forgets it without a
   delete; if it had landed and only the answer was lost, it reappears on the
   next read of the day.
+- **The body log is health data on the same sheet and the same grant.**
+  Weigh-ins, body fat, tape measurements and progress-photo links go in two
+  more tabs, `Measurements` and `Photos`, so every mount on `bundle` that can
+  reach the diary can reach them too. The photos themselves are not in the
+  sheet: a photo is a LINK (`https` only), and whoever can open the link can
+  see the photo, which is the link's own sharing setting, not strad's.
+- **Progress photos are recorded, not checked.** `log_photos` stores the link
+  it is given and never fetches it, so a link that does not open, or opens the
+  wrong image, reads as a recorded pose. Checking would need a Drive grant
+  (`get_file`, a folder to pin), and the sheet grant is the only one this
+  server holds for the diary.
+- **There is no scale import.** Consumer smart scales publish no API of their
+  own; their apps write to Apple Health and Google Fit, neither of which a server can read
+  without an app on the phone (HealthKit has no web API, Health Connect is
+  on-device, and Google Fit's REST API is being retired). Weigh-ins are typed,
+  in the app or by an agent. `log_measurements` is idempotent on a reading's
+  `id`, so an importer that passes the source record's id (a HealthKit sample
+  UUID, say) can re-send a whole window without duplicating anything.
 
 **Undo.** Move the store to `GcsStore` on the state store, or the slug to its own
 bundle; both are config and one class, not a redesign.

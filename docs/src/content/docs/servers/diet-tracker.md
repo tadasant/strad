@@ -1,13 +1,14 @@
 ---
 title: Diet tracker
-description: strad's own macro diary — protein, carbs, fat and alcohol by day and meal, against a dated goal, kept in a Google Sheet the server reaches through flow-through with no credential of its own.
+description: strad's own macro diary — protein, carbs, fat and alcohol by day and meal, against a dated goal, plus a body log of weigh-ins, tape measurements and progress-photo links — kept in a Google Sheet the server reaches through flow-through with no credential of its own.
 ---
 
 A low-friction macro diary: **protein, carbs, fat and alcohol**, logged into
 breakfast, lunch, dinner and snack, judged against a goal. kcal is always derived
 (4 P + 4 C + 9 F + 7 A) and is never an input or a goal of its own. The server
 is strad's own, `servers/diet-tracker`, served at `/diet-tracker` in the bundle
-image. It is single-user.
+image. It is single-user. Beside the diary it keeps a [body log](#the-body-log):
+weigh-ins, body fat, tape measurements and links to weekly progress photos.
 
 Its data is a **Google Sheet**, and the server holds no credential for it. It
 reads and writes the sheet by calling a `google-sheets` slug through core's
@@ -32,8 +33,8 @@ read through a third, and are computed through the same food database
 
 ## Tools
 
-Six reads and six writes. Every write is an **append**: nothing rewrites a row
-in place.
+Seven reads and nine writes. Every write is an **append**: nothing rewrites a
+row in place.
 
 | Tool             | Kind  | What it does                                                                                                                                                  |
 | ---------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -49,6 +50,10 @@ in place.
 | `get_recipe` | read | A recipe: per-serving and total macros, servings and whether they are confirmed, its status, and every ingredient line with its USDA match, grams, macros, flags and override. |
 | `sync_recipes` | write | Read the Cooking Journal (one fetch) and compute the recipes whose ingredient lines changed, five per call; `remaining` says how many wait. `recompute`: `"partial"` or ids. |
 | `save_recipe` | write | Servings (which confirms them), name, archive, and per-line overrides: `grams`, a USDA `matched_id`, the `macros` outright, `excluded`, or `clear`. Without `id`, a recipe by hand from `name` and `ingredients`. |
+| `get_body` | read | The body log over up to 366 days: each recorded day's weight, body fat, tape measurements and photo poses, every week's average weight and change, and a summary. |
+| `log_measurements` | write | Weigh-ins (kg or lb), body fat (%), and tape measurements (cm or in), each with an optional time. Idempotent on each reading's `id`. |
+| `log_photos` | write | Progress photos by link — front, side or back. Never image bytes. Idempotent on each photo's `id`. |
+| `update_body_entry` | write | Change a measurement's value, unit, time, date or note, or a photo's pose, link, date or note; delete either, or undo a delete. Each change is a new revision. |
 
 `search_library` searches only what the diary has saved. The two database tools
 carry `_meta.ui.visibility: ["app"]`: they are the app's way into
@@ -194,6 +199,80 @@ Its `summary`:
 | `average_delta_vs_goal`       | intake against goal over the judged days: like for like                                              |
 | `logging_streak` | the run of logged days ending at `to`, followed back past `from`; when `to` is today with nothing logged yet, the run ends the day before |
 
+## The body log
+
+Weekly check-ins need more than macros: daily weight, an occasional tape
+measurement, and a front, side and back photo each week. They live in the same
+sheet, in two more tabs, and follow the diary's rules: append-only, an id's
+highest `rev` wins, nothing invented.
+
+**Measurements.** `log_measurements` takes readings of `weight` (kg or lb),
+`body_fat` (percent) and seven tape measurements — `waist`, `hips`, `chest`,
+`neck`, `arm`, `thigh`, `calf` — in cm or in. The unit is required wherever
+there is a choice, and a value is stored in the unit it was given in, never
+converted. `time` is the local time of the reading, `HH:MM`, and is left empty
+when nobody said. `source` says where the numbers came from (`scale`, for a
+reading off a smart scale; `manual` by default).
+
+```json
+{
+  "readings": [
+    { "metric": "weight", "value": 82.4, "unit": "kg", "time": "07:10" },
+    { "metric": "body_fat", "value": 18.2 }
+  ],
+  "source": "scale"
+}
+```
+
+**Photos.** `log_photos` records a photo by its **link**: `{pose, link}`, with
+`pose` front, side or back and an `https` link to wherever the image is, such as
+its Google Drive link. The sheet never holds image bytes, and the server never
+opens the link. Upload the photos first, then record them. A week's set is
+**complete** when it has all three poses.
+
+**Reading it back.** `get_body {from, to}` answers the weekly check-in in one
+call:
+
+- `days` lists only days with something recorded. A day's `weight` is the
+  **mean** of its weigh-ins, and every reading is listed under `records` with
+  its time and id, so the morning weigh-in is there for a reader who wants it.
+- `weeks` lists every week the range touches, empty ones included, so a missed
+  week shows as one. `average_weight` is the mean of the week's **daily**
+  weights, so a day weighed three times counts once. `change_vs_previous_week`
+  is against the last earlier week in the range that had a weigh-in. Each week
+  carries the latest of each tape measurement, average body fat, and `photos`:
+  `{front, side, back, complete, count}`. A week the range cuts is `partial`.
+- `summary` has the first and last weight and the change between them, the
+  change between the first and last weekly averages, the latest of each tape
+  measurement, and how many weeks have a complete photo set.
+
+Weeks start on Monday; `week_start: "sunday"` moves them. Weights come back in
+the unit of the most recent weigh-in, and tape measurements in the unit of the
+most recent one, unless `weight_unit` or `length_unit` says otherwise. A
+converted reading carries what was recorded beside it. A day or a week with no
+weigh-in has `null`, never an estimate.
+
+A reading must be under a plausible ceiling for its unit (700 kg, 1,500 lb,
+300 cm, 120 in), so a slipped digit is refused rather than averaged. An id is
+one record's: a photo cannot reuse a measurement's id, or the other way round.
+
+Fixing a reading is `update_body_entry {id, …}` with the new values: a changed
+`unit` does not convert the value, so pass the value as it reads in the new
+unit. `deleted: true` deletes, `false` undoes.
+
+### The scale
+
+There is **no automatic import** from a smart scale. Consumer scales of this
+kind publish no API of their own; their phone apps write to Apple Health and
+Google Fit, and neither is reachable from a server: HealthKit has no web API and is read on the phone, Health Connect
+is on-device too, and Google Fit's REST API is being retired. An import would be
+an app on the phone reading body mass and body fat and calling
+`log_measurements`; strad's [iOS app](/operate/ios-app/) is the natural host for
+a HealthKit reader. `log_measurements` is idempotent on each reading's `id`, so
+such an importer can pass the source's own record id (a HealthKit sample UUID)
+and re-send a whole window safely. Until then a weigh-in is typed: in the app's
+Body screen, or by an agent.
+
 ## The app
 
 `get_day` carries `_meta.ui.resourceUri: ui://diet-tracker/app`, and the server
@@ -258,6 +337,18 @@ can do nothing the tools cannot.
   grams, **Re-match…** (a USDA search on the line's food), **Leave it out**,
   **Clear my fix**. Each is one `save_recipe`. **Open the Cooking Journal** opens
   the page.
+- **Body** (`#body`). One `get_body` call for the last eight Monday-start weeks.
+  **Weigh-in** takes a number, kg or lb (starting on the unit last used), and
+  **Save weight** records it with the device's time; the line under it says
+  today's weight and how many weigh-ins it averages. **This week** shows the
+  week's average, its change, and which progress photos it has. **Weekly
+  averages** lists eight weeks with days weighed, photos and that week's tape
+measurements. Below
+  are a **Measurements** form (the seven tape measurements and body fat), a
+  **Progress photo** form that takes a pose and a pasted link, and the last
+  seven days' records with **Delete**. A save keeps its client id until it
+  lands, so tapping Save again after a failure never records it twice; editing
+  the number, unit or link first makes it a new reading.
 - **Trends** (`#trends`, `#trends/28`, `#trends/90`). A 7, 28 or 90-day toggle,
   each ONE `get_log` call for the days ending today, kept until a write lands.
   A line says how many days were logged and the streak, which can run back
@@ -327,7 +418,7 @@ Two stores behind one interface, picked by `DIET_TRACKER_STORE`:
 
 ### The sheet
 
-Six tabs. The server creates any that are missing, writes a missing header, and
+Eight tabs. The server creates any that are missing, writes a missing header, and
 adds a missing column at the right-hand end of a header. It never moves or
 renames a column, and it finds every column by its header text, so a person can
 reorder them: every append re-reads the header row first and writes in the
@@ -340,6 +431,8 @@ order the sheet has then.
 | `Recipes`           | a row per change to a recipe: per-serving and total macros, servings, status, the content hash  |
 | `RecipeIngredients` | a recipe's lines, a whole new set per compute, with matches, grams, flags and overrides          |
 | `Goals`             | dated goals: `effective_from` and the four grams                                                |
+| `Measurements`      | the body log, as an append-only log: `id`, `rev`, date, time, metric, value, unit, source       |
+| `Photos`            | progress photos, as an append-only log: `id`, `rev`, date, pose, and the link — never the image |
 | `Meta`              | `schema_version`                                                                                |
 
 **The fold.** In `Entries`, an id's highest `rev` wins. A delete is a row with
@@ -348,17 +441,20 @@ the same id and rev — a retried append — fold to one, the later `written_at`
 In `Foods` and `Recipes` the latest `updated_at` for an id wins, a recipe's
 ingredients are the `RecipeIngredients` rows of its latest `computed_at`, and in
 `Goals` the latest
-`set_at` for an `effective_from`. Ties go by timestamp rather than row order
+`set_at` for an `effective_from`. `Measurements` and `Photos` fold like
+`Entries`. Ties go by timestamp rather than row order
 because row order is not reliable: Sheets appends after the table it finds
 under the header, and a row a person has cleared ends that table, so a later
 append can land above older rows. An entry's macros are a snapshot taken when
 it was logged, so editing a food never changes the past.
 
 **Reads are bounded.** The folded state is cached in process memory. A call
-reads only the `Entries` rows below the last one it has seen. The whole sheet is
-read again on a cold start, every 15 minutes, or when `get_day` is called with
+reads only the rows below the last one it has seen of the three logs —
+`Entries`, `Measurements` and `Photos`. The whole sheet is read again on a cold
+start, every 15 minutes, or when `get_day` or `get_body` is called with
 `reload: true`. A hand edit to a row already read shows up at the next full
-read; an appended row shows up on the next call.
+read; a row appended to one of the three logs shows up on the next call, and one
+appended to the library, recipes or goals at the next full read.
 
 **Values.** Rows are written `RAW`, so a date stays the text `2026-11-30`. A
 date a person types into the sheet becomes a date value, and the server reads
@@ -428,12 +524,12 @@ set to the same page id the pin names.
 Staging has the `nutrition-facts` grant and no sheet: a real food database over
 a memory diary. It has no Notion slug, so its recipes are by hand only.
 
-`update_sheet_values` writes header rows only, and `add_sheet` creates the six
-tabs on first use. Both are in the grant because the server sets up its own
+`update_sheet_values` writes header rows only, and `add_sheet` creates the
+eight tabs on first use, and the two body tabs on a sheet that predates them. Both are in the grant because the server sets up its own
 sheet.
 
 The reads use `get_sheet_values` with `format: "json"`.
-`batch_get_sheet_values` would be one call instead of six, but it returns a
+`batch_get_sheet_values` would be one call instead of eight, but it returns a
 markdown table that it may truncate, which cannot be parsed back into cells
 safely.
 
@@ -455,4 +551,7 @@ See [limitations](/limitations/) #177:
   discards;
 - the Notion grant is held by the whole `bundle` as well, read-only on one
   pinned page;
-- the app has met only the dev harness, not the console.
+- the app has met only the dev harness, not the console;
+- the body log is health data on the same sheet, under the same grant; a photo
+  is a link the server never opens, so a broken one still counts;
+- there is no scale import: weigh-ins are typed.
