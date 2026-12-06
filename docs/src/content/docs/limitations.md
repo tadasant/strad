@@ -5564,7 +5564,8 @@ icloudpd, so Apple can break it without notice.
   first real read surfaced a check no fake had: CloudKit refuses a cookie request
   without iCloud.com's `Origin`, before it reads the session. The first real list
   showed that Apple's index ranks the newest photo first, which the server had
-  walked backwards. Both are fixed and the fake reproduces them. The trust
+  walked backwards. Both are fixed and the fake reproduces them. Its cursor is a
+  rank, so a photo that arrives between two pages repeats one item. The trust
   lifetime, and the fields no read has used yet, are still unproven.
 - **The password is stored.** A silent re-sign-in needs it, so the Apple ID's own
   password lives in strad's secret store, readable by the bundle container.

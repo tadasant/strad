@@ -589,6 +589,25 @@ describe("reading", () => {
     expect(heic.json.fell_back).toMatch(/no medium rendition/);
     expect(s.apple.originalDownloads).toEqual(["MASTER-7-original"]);
 
+    // `large` with no full-size JPEG serves a JPEG original at its own resolution.
+    Object.assign(s.apple.photos[9]!, { originalType: "public.jpeg", originalBytes: JPEG("MASTER-9-original") });
+    const large = await h.call("get_photo", { photo_id: "ASSET-9", size: "large" });
+    expect(large.images[0]!.mimeType).toBe("image/jpeg");
+    expect(large.json).toMatchObject({ rendition: "original", requested: "large" });
+    expect(large.json.fell_back).toMatch(/no large rendition/);
+
+    // An edited photo never falls back to its pre-edit original.
+    Object.assign(s.apple.photos[10]!, { edited: true, originalType: "public.jpeg", originalBytes: JPEG("MASTER-10-original") });
+    const edited = await h.call("get_photo", { photo_id: "ASSET-10", size: "large" });
+    expect(Buffer.from(edited.images[0]!.data, "base64")).toEqual(JPEG("ASSET-10-edited-medium"));
+    expect(edited.json).toMatchObject({ rendition: "medium", requested: "large", edited: true });
+
+    // An original whose size CloudKit leaves out is never fetched.
+    Object.assign(s.apple.photos[11]!, { noMedium: true, originalType: "public.png", originalBytes: png, originalSizeUnknown: true });
+    const unsized = await h.call("get_photo", { photo_id: "ASSET-11" });
+    expect(unsized.json.rendition).toBe("thumb");
+    expect(s.apple.originalDownloads).toEqual(["MASTER-7-original", "MASTER-9-original"]);
+
     // Asked for exactly what it got: no fallback fields.
     const thumb = await h.call("get_photo", { photo_id: "ASSET-7", size: "thumb" });
     expect(thumb.json.rendition).toBe("thumb");

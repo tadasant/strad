@@ -99,8 +99,8 @@ export type Rendition = "thumb" | "medium" | "large";
  * What `get_photo` can serve: Apple's three JPEG renditions, or the ORIGINAL
  * when it is itself an image a model can read (a PNG screenshot or a JPEG).
  * Apple does not keep a medium rendition beside every original — a screenshot
- * can carry only a thumb — and without the original a `medium` request fell
- * all the way to a ~280 px thumb.
+ * can carry only a thumb — and the original is what stands between a missing
+ * medium and a thumb a few hundred pixels across.
  */
 export type Served = Rendition | "original";
 const PREFIX: Record<Served, string> = {
@@ -324,7 +324,12 @@ export class PhotosClient {
    * ASCENDING, the way pyicloud and icloudpd read it. `DESCENDING` from
    * count − 1 is the OLDEST item, walking forward in time.
    */
-  async pageNewestFirst(input: { index: string; startRank: number; limit: number; parentId?: string }): Promise<PhotoItem[]> {
+  async pageNewestFirst(input: {
+    index: string;
+    startRank: number;
+    limit: number;
+    parentId?: string;
+  }): Promise<{ items: PhotoItem[]; ranksRead: number }> {
     const filterBy: unknown[] = [
       { fieldName: "direction", comparator: "EQUALS", fieldValue: { type: "STRING", value: "ASCENDING" } },
       { fieldName: "startRank", comparator: "EQUALS", fieldValue: { type: "INT64", value: input.startRank } },
@@ -343,7 +348,11 @@ export class PhotosClient {
       },
       "the photo list",
     );
-    return pairRecords(PhotosClient.recordsOf(json));
+    const records = PhotosClient.recordsOf(json);
+    // One rank per asset, paired or not: an asset whose master did not come
+    // back still used a rank, and the next page starts after it.
+    const ranksRead = Math.min(input.limit, records.filter((r) => r.recordType === "CPLAsset").length);
+    return { items: pairRecords(records), ranksRead };
   }
 
   /** Records by name; a name CloudKit does not know comes back absent. */

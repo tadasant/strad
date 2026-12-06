@@ -583,7 +583,7 @@ export class ICloudPhotosService {
       const total = await photos.count(input.albumId ? albumCountId(input.albumId) : LIBRARY_COUNT_ID);
       // Rank 0 is the newest item (`pageNewestFirst`); a cursor is the next rank.
       const start = input.cursor ?? 0;
-      if (total === 0) return { photos: [], total, windowEmpty: input.since !== undefined };
+      if (total === 0) return { photos: [], total, windowEmpty: input.since !== undefined && input.cursor === undefined };
       if (start >= total) throw new ArgError("`cursor` is past the end of this list. Start again without one.");
       const page = await photos.pageNewestFirst({
         index: input.albumId ? ALBUM_INDEX : LIBRARY_INDEX,
@@ -591,7 +591,7 @@ export class ICloudPhotosService {
         limit: input.limit,
         ...(input.albumId ? { parentId: input.albumId } : {}),
       });
-      const items = page.slice(0, input.limit);
+      const items = page.items.slice(0, input.limit);
       // An album's index excludes only deleted items; Hidden is never listed either.
       let kept = items.filter((p) => !p.hidden && !p.deleted);
       let exhausted = false;
@@ -599,14 +599,14 @@ export class ICloudPhotosService {
         exhausted = items.some((p) => (p.takenAt ?? 0) < input.since!);
         kept = kept.filter((p) => (p.takenAt ?? 0) >= input.since!);
       }
-      const next = start + items.length;
+      const next = start + page.ranksRead;
       return {
         photos: kept,
         total,
         // True only when the list really reached an item older than `since`
         // without finding one inside it — not when a page held only hidden items.
         windowEmpty: input.since !== undefined && input.cursor === undefined && exhausted && kept.length === 0,
-        ...(!exhausted && items.length > 0 && next < total ? { nextCursor: next } : {}),
+        ...(!exhausted && page.ranksRead > 0 && next < total ? { nextCursor: next } : {}),
       };
     });
   }
@@ -625,7 +625,10 @@ export class ICloudPhotosService {
       if (photo.deleted) throw new NotFoundError("That photo is in Recently Deleted; this server does not read it.");
       if (photo.hidden) throw new NotFoundError("That photo is in the Hidden album; this server does not read it.");
       const skipped: string[] = [];
+      // The original is the pre-edit file: an edited photo never falls back to it.
+      const edited = Object.values(photo.renditions).some((ref) => ref?.source === "edited");
       for (const r of RENDITION_ORDER[size]) {
+        if (r === "original" && edited) continue;
         const ref = photo.renditions[r];
         if (!ref) {
           // The original is a candidate only when it is a PNG or a JPEG; saying
@@ -633,11 +636,21 @@ export class ICloudPhotosService {
           if (r !== "original") skipped.push(`Apple has no ${r} rendition of it`);
           continue;
         }
+        // An original of unknown size is never fetched: it can be tens of megabytes.
+        if (r === "original" && ref.size === undefined) continue;
         if (ref.size !== undefined && ref.size > MAX_IMAGE_BYTES) {
           skipped.push(`the ${r} is ${ref.size} bytes, over the ${MAX_IMAGE_BYTES}-byte image limit`);
           continue;
         }
-        const bytes = await this.download(ref.url, photo.filename);
+        let bytes: Buffer;
+        try {
+          bytes = await this.download(ref.url, photo.filename);
+        } catch (err) {
+          // The original is a stand-in; its failure moves on to a smaller rendition.
+          if (r !== "original" || !(err instanceof MediaError)) throw err;
+          skipped.push(`the original did not download (${err.message})`);
+          continue;
+        }
         const mimeType = imageMimeType(bytes);
         if (!mimeType) {
           skipped.push(`the ${r} is not a JPEG or a PNG`);
@@ -656,7 +669,7 @@ export class ICloudPhotosService {
           ...(r !== size ? { fellBack: `${skipped.join("; ") || `the ${size} could not be used`}.` } : {}),
         };
       }
-      throw new MediaError(`Could not return that photo as an image: ${skipped.join("; ") || "it has no JPEG rendition"}.`);
+      throw new MediaError(`Could not return that photo as an image: ${skipped.join("; ")}.`);
     });
   }
 

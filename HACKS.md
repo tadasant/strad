@@ -9322,7 +9322,8 @@ linked, nothing copied but protocol facts).
   ranks the NEWEST item 0 (the server walked it from the last rank down, so it
   listed the oldest photos and `since` found nothing), that `duration` is
   milliseconds, and that a PNG screenshot can have no medium rendition. The fake
-  now ranks and pages the way the live library does. The trust lifetime and the
+  ranks and pages the way the live library does. A cursor is a rank, so a photo
+  arriving mid-paging repeats one item on the next page. The trust lifetime and the
   fields no read has exercised yet (edited renditions, `large`) are unproven.
 
 **Why.** Apple publishes no Photos API, and the alternative — strad-hostd reading

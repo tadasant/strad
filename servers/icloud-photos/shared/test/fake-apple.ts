@@ -46,6 +46,8 @@ export interface FakePhoto {
   /** The original's UTI and bytes; default a HEIC the server must never download. */
   originalType?: string;
   originalBytes?: Buffer;
+  /** CloudKit leaves the original's `size` out. */
+  originalSizeUnknown?: boolean;
 }
 
 export interface LoggedRequest {
@@ -307,7 +309,9 @@ export class FakeApple {
               resJPEGMedHeight: { value: 1536 },
               resJPEGMedFileType: { value: "public.jpeg" },
             }),
-        resOriginalRes: media(`${p.master}-original`, p.originalBytes?.length ?? 3000),
+        resOriginalRes: p.originalSizeUnknown
+          ? { value: { downloadURL: `${MEDIA}/B/${p.master}-original/\${f}?o=signed`, fileChecksum: "x" } }
+          : media(`${p.master}-original`, p.originalBytes?.length ?? 3000),
         resOriginalFileType: { value: p.originalType ?? "public.heic" },
         ...(p.live ? { resOriginalVidComplRes: media(`${p.master}-mov`) } : {}),
       },
