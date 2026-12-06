@@ -262,7 +262,7 @@ describe("CloudKit's Origin check", () => {
     expect(new Set(s.apple.ckdbOrigins)).toEqual(new Set([ENDPOINTS.home]));
   });
 
-  it("reports an Origin refusal as this server's fault, without reviving the session or signing in", async () => {
+  it("revives once on an Origin refusal, then reports it as this server's fault without signing in", async () => {
     const s = setup();
     const h = await connect(s);
     await signIn(h, s.apple);
@@ -271,7 +271,10 @@ describe("CloudKit's Origin check", () => {
     const res = await h.call("list_photos", { limit: 1 });
     expect(res.isError).toBe(true);
     expect(res.text).toMatch(/421: Invalid or missing Origin header/);
+    expect(res.text).toMatch(/re-checked and is fine/);
     expect(res.text).toMatch(/signing in again will not help/);
+    // One refused read, one revive, one refused retry: not a loop.
+    expect(s.apple.ckdbOrigins).toHaveLength(2);
     expect(s.apple.signIns).toBe(signInsBefore);
     expect(s.apple.texts).toHaveLength(1);
     // The session was never at fault: once Apple takes the Origin, reads work.

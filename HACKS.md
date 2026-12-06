@@ -9276,7 +9276,7 @@ renders in a fenced, untrusted block ahead of the words.
 **Undo.** Drop the second bullet once the button has started a real session on a
 phone. Drop the last once the outbox is persisted across launches.
 
-## 183. iCloud Photos signs in the way a browser does, and has met only a fake Apple
+## 183. iCloud Photos signs in the way a browser does, and its reads have barely met Apple
 
 **What.** `servers/icloud-photos` reads one Apple account's photo library through
 iCloud.com's own web services: SRP at `idmsa.apple.com`, an SMS two-factor code,
@@ -9299,7 +9299,7 @@ linked, nothing copied but protocol facts).
   (SMS code, `2sv/trust`, `accountLogin`, `validate`) worked. The first real read
   did not: CloudKit checks a cookie request's `Origin` before its cookies and
   answered `421 Missing validate token` to a good session, because nothing sent
-  one. The fake Apple now enforces that check in Apple's order and with Apple's
+  one. The fake Apple enforces that check in Apple's order and with Apple's
   wording, read off the live host. The CloudKit fields and the trust lifetime are
   still unproven.
 

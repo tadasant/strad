@@ -158,5 +158,7 @@ describe("CloudKit's 421s", () => {
     expect([missing.isOriginRefusal, missing.isAuth]).toEqual([true, false]);
     expect([foreign.isOriginRefusal, foreign.isAuth]).toEqual([true, false]);
     expect([dead.isOriginRefusal, dead.isAuth]).toEqual([false, true]);
+    const noCookie = new CloudKitError(401, "AUTHENTICATION_FAILED", "iCloud Photos answered 401 AUTHENTICATION_FAILED: no auth method found");
+    expect([noCookie.isOriginRefusal, noCookie.isAuth]).toEqual([false, true]);
   });
 });

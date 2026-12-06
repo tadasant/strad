@@ -73,8 +73,9 @@ export class CloudKitError extends Error {
    * CloudKit refused the request's ORIGIN, not the session: a cookie request
    * with no `Origin` is `421 Missing validate token`, one from any origin but
    * iCloud.com's is `421 Invalid or missing Origin header`. Apple answers both
-   * before it reads the cookies, so a good session gets them too and reviving
-   * it changes nothing.
+   * before it reads the cookies, so a good session gets them too. The read
+   * still revives once (the first wording may also name a lapsed validate
+   * cookie) and blames the headers only if the revived session is refused too.
    */
   get isOriginRefusal(): boolean {
     return this.status === 421 && /missing validate token|missing origin header/i.test(this.message);

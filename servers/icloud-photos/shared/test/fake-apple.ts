@@ -316,6 +316,8 @@ export class FakeApple {
   private ckdb(u: URL, h: Record<string, string>, body: string): Response {
     // Apple's order, as CloudKit answers it: no cookies at all is a 401; a
     // cookie request is then checked for iCloud.com's Origin BEFORE its cookies.
+    // All three 421 wordings were read off a live ckdatabasews host, with junk
+    // cookies for the last.
     if (!/X-APPLE-WEBAUTH-/.test(h.cookie ?? "")) {
       return json(401, { reason: "no auth method found", serverErrorCode: "AUTHENTICATION_FAILED" });
     }

@@ -522,21 +522,27 @@ export class ICloudPhotosService {
       return await run(ready.photos);
     } catch (err) {
       if (!(err instanceof CloudKitError)) throw err;
-      if (err.isOriginRefusal) {
-        // Apple refused the request's shape before reading the session, so the
-        // session is not the problem and a revive (or a human signing in
-        // again) would not help.
-        throw new CloudKitError(
-          err.status,
-          err.code,
-          `${err.message}. CloudKit refused this server's request headers (its Origin), not the sign-in: the session is fine and ` +
-            "signing in again will not help. This is a fault in the icloud-photos server.",
-        );
-      }
-      if (err.isAuth) {
+      if (err.isAuth || err.isOriginRefusal) {
+        // An Origin refusal is revived too: Apple's "Missing validate token"
+        // may also name a lapsed validate cookie, and a revive that `validate`
+        // answers costs one request and texts nobody.
         this.ready = undefined;
         ready = await this.ensureReady(true);
-        return run(ready.photos);
+        try {
+          return await run(ready.photos);
+        } catch (again) {
+          if (again instanceof CloudKitError && again.isOriginRefusal) {
+            // The session just revived and Apple still refuses the request's
+            // shape: the headers are at fault, not the sign-in.
+            throw new CloudKitError(
+              again.status,
+              again.code,
+              `${again.message}. The session was re-checked and is fine; CloudKit refused this server's request headers ` +
+                "(its Origin), so signing in again will not help. This is a fault in the icloud-photos server.",
+            );
+          }
+          throw again;
+        }
       }
       if (err.isAdp) {
         // A read never prompts the owner's devices: that is submit_login_code's

@@ -91,9 +91,11 @@ every read is how an Apple ID gets locked.
 
 Every CloudKit request carries iCloud.com's `Origin`. Apple checks it before it
 reads the cookies: without it, a healthy session gets `421 Missing validate
-token`, and from any other origin `421 Invalid or missing Origin header`. The
-server reports either as its own fault, not as a lapsed session. Reviving the
-session or signing in again would not help, so it does neither.
+token`, and from any other origin `421 Invalid or missing Origin header`. A read
+that gets either revives the session once, as for a lapsed cookie, since the
+first wording may also mean a lapsed validate cookie. If the revived session is
+refused the same way, the read reports the server's own headers as the fault and
+says that signing in again will not help. It never signs in silently for it.
 
 When Apple stops honouring the trust token, reads stop. The session records
 `reauthRequired`, so every container refuses at once without asking Apple, and
@@ -180,8 +182,11 @@ instance without a text, the silent re-sign-in, the ADP key request, newest-firs
 paging and `since`, rendition fallback, and that CloudKit receives only queries,
 lookups and counts.
 
-Not proven until the first real sign-in: that Apple still offers SMS for this
-account's two-factor, the exact shape of Apple's trusted-phone and code-check
-answers, how long the trust lasts in practice, and that the CloudKit index names
-and fields (taken from pyicloud and icloudpd, both MIT) are what Apple serves
-today. See [limitation #183](/limitations/#183-icloud-photos-signs-in-the-way-a-browser-does-and-has-met-only-a-fake-apple).
+Proven against Apple: the SMS two-factor, the trusted-phone and code-check
+answers, `2sv/trust`, `accountLogin` and `validate`, all on the first real
+sign-in. The first real read surfaced CloudKit's `Origin` check (above); the
+three answers the fake gives for it were read off a live `ckdatabasews` host.
+
+Not proven yet: how long the trust lasts in practice, and that the CloudKit index
+names and fields (taken from pyicloud and icloudpd, both MIT) are what Apple
+serves today. See [limitation #183](/limitations/#183-icloud-photos-signs-in-the-way-a-browser-does-and-its-reads-have-barely-met-apple).
