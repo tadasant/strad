@@ -113,16 +113,8 @@ final class AppModel: ObservableObject {
     }
 
     func handle(url: URL) {
-        if isFixture, url.absoluteString == Self.fixtureZimmerAnswer {
-            ZimmerModel.shared.answerHeldFixtureCall()
-            return
-        }
         if let link = StradLink(url: url) { open(link) }
     }
-
-    /// A fixture run's UI tests open this to let the fixture Zimmer's held send answer
-    /// (`-StradFixtureZimmerHold`). Not a `StradLink`: it names no screen.
-    static let fixtureZimmerAnswer = "strad://fixture/zimmer/answer"
 
     // MARK: Server and sign-in
 

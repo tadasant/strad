@@ -49,6 +49,8 @@ final class ZimmerModel: ObservableObject {
     /// The composer is being dismissed (Close, or a swipe not yet let go of). A failure is
     /// left for the overlay while it is, and the composer looks again if the swipe springs back.
     @Published var composerLeaving = false
+    /// A fixture run's `-StradFixtureZimmerHold` release (see `init`).
+    private var fixtureRelease: AnyCancellable?
     /// Zimmer's `/mcp` is reached on its zone-mTLS host (`ZimmerRoute`), whose edge admits this
     /// phone by the client certificate whose key is in its Secure Enclave.
     let certificates: ClientCertificateStore
@@ -88,6 +90,15 @@ final class ZimmerModel: ObservableObject {
         )
         outbox.onChange = { [unowned self] in self.objectWillChange.send() }
         outbox.onFailure = { [unowned self] in self.sendFailed.send() }
+        if isFixture, AppConfiguration.fixtureZimmerHeld {
+            // `-StradFixtureZimmerHold`: a held send answers when the app comes back to the
+            // foreground, which a UI test does with the Home button and `activate()`. Not a
+            // URL: `XCUIApplication.open(_:)` relaunches the app, and the held send with it.
+            let fixture = self.fixture
+            fixtureRelease = NotificationCenter.default
+                .publisher(for: UIApplication.willEnterForegroundNotification)
+                .sink { _ in Task { await fixture.answer() } }
+        }
         Task { await refreshConnected() }
     }
 
@@ -136,14 +147,6 @@ final class ZimmerModel: ObservableObject {
     func disconnect() async {
         await auth.signOut()
         await refreshConnected()
-    }
-
-    /// A fixture run's `strad://fixture/zimmer/answer`: the held send answers now. Nothing
-    /// outside a fixture run.
-    func answerHeldFixtureCall() {
-        guard isFixture else { return }
-        let fixture = self.fixture
-        Task { await fixture.answer() }
     }
 
     /// Send `draft` and return at once: the composer moves on, and the outcome comes back

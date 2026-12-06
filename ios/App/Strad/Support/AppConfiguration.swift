@@ -93,9 +93,9 @@ enum AppConfiguration {
         guard let i = args.firstIndex(of: "-StradFixtureZimmerFail"), i + 1 < args.count else { return 0 }
         return max(0, Int(args[i + 1]) ?? 0)
     }
-    /// `-StradFixtureZimmerHold`: the fixture Zimmer holds every answer back until the run
-    /// opens `strad://fixture/zimmer/answer` (`FixtureZimmer.answer()`), so a UI test decides
-    /// whether a send comes back with its sheet up or after it was closed.
+    /// `-StradFixtureZimmerHold`: the fixture Zimmer holds every answer back until the app next
+    /// comes back to the foreground (`FixtureZimmer.answer()`), so a UI test decides whether a
+    /// send comes back with its sheet up or after it was closed.
     static var fixtureZimmerHeld: Bool {
         ProcessInfo.processInfo.arguments.contains("-StradFixtureZimmerHold")
     }

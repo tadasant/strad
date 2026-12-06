@@ -80,15 +80,23 @@ final class ZimmerButtonUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tile-app:trip-board"].waitForExistence(timeout: 5))
     }
 
-    /// Let the fixture Zimmer's held send answer (`-StradFixtureZimmerHold`). The test, not a
-    /// clock, decides when a send comes back: on a CI simulator one step (a tap, a snapshot)
-    /// has taken 28 s, so any fixed delay can land with the sheet up, mid-close or after it,
-    /// and each of those is a different, correct, behaviour of the app.
+    /// Let the fixture Zimmer's held send answer (`-StradFixtureZimmerHold`), which it does
+    /// when the app comes back to the foreground. The test, not a clock, decides when a send
+    /// comes back: on a CI simulator one step (a tap, a snapshot) has taken 28 s, so any fixed
+    /// delay can land with the sheet up, mid-close or after it, and each of those is a
+    /// different, correct, behaviour of the app. `activate()` resumes the app; a URL opened
+    /// with `open(_:)` would relaunch it and lose the send.
     private func answer(_ app: XCUIApplication) {
-        app.open(URL(string: "strad://fixture/zimmer/answer")!)
-        // The URL goes to this app with no "Open in strad?" prompt; if that ever changes, say
-        // so here rather than as a missing error a minute later.
-        XCTAssertEqual(app.state, .runningForeground, "the answer URL went to the app")
+        XCUIDevice.shared.press(.home)
+        // Background, not just inactive: only a return from the background is the release.
+        // The send's background task keeps it `.runningBackground` rather than suspended.
+        let left = Date()
+        while app.state != .runningBackground, app.state != .runningBackgroundSuspended, Date().timeIntervalSince(left) < 15 {
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        XCTAssertNotEqual(app.state, .runningForeground, "the app went to the background")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "and came back")
     }
 
     /// Sending is optimistic: the sheet moves on before Zimmer answers, and can be closed. A

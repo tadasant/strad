@@ -7,7 +7,7 @@ import Foundation
 ///
 /// `failing` makes its first that-many `quick_router` calls fail as an unreachable Zimmer
 /// would (`-StradFixtureZimmerFail`). `held` keeps every answer back until `answer()` lets
-/// one go (`-StradFixtureZimmerHold`, released by opening `strad://fixture/zimmer/answer`),
+/// one go (`-StradFixtureZimmerHold`, released each time the app comes back to the foreground),
 /// so a test decides WHEN a send comes back — with its sheet still up, or after it was
 /// closed — rather than racing a clock. A wall-clock delay cannot do that on a CI
 /// simulator, where one UI-test step can take half a minute (#586, #588).
