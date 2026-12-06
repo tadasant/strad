@@ -424,7 +424,8 @@ runs the App Store Connect helper's tests, `testflight check`, `ci-swift` and
 the `ios-ui-test` artifact (the screenshots the tests attach, a video, the result
 bundle). `ui-test` runs the tests a second time, on a rebooted simulator, only
 when the first run started no test and its runner failed to bootstrap
-(`tools/ui_test_bootstrap.py`, run 47593782483); a failing test is never retried. `swift_linux` (`ubuntu-24.04`) runs `ci-swift` against the pinned
+(`tools/ui_test_bootstrap.py`, run 47593782483); a failing test is never retried.
+`swift_linux` (`ubuntu-24.04`) runs `ci-swift` against the pinned
 toolchain.
 
 ## Configurations and what a build is pointed at

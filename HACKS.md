@@ -9222,7 +9222,8 @@ an in-memory fixture by `.github/workflows/ios.yml`, and uploaded to TestFlight 
 rebooted simulator, when the first run started no test and failed with a test-runner
 bootstrap error `ios/tools/ui_test_bootstrap.py` names. Run 47593782483's runner
 stalled in XCTest's own bootstrap on a hosted VM and a plain re-run passed. Any
-output with a started test is never retried, so a failing test still fails `main`.
+output showing a test that ran is never retried, so a failing test still fails
+`main`.
 
 **Why.** An agent cannot complete a Google sign-in. Placing an App Store Connect
 key, and accepting Apple's agreements, are a human's steps at Apple's own

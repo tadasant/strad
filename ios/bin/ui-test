@@ -109,10 +109,10 @@ xcodebuild build-for-testing \
 
 # Booted is not settled. `bootstatus -b` returns once the boot finishes, while SpringBoard and
 # the launch services a test runner bootstraps through can still be busy on a fresh hosted VM;
-# run 47593782483's runner stalled in XCTest's own bootstrap six minutes after the boot began.
+# run 47593782483's runner stalled in XCTest's own bootstrap minutes after `bootstatus` returned.
 # Launching and closing a system app makes the simulator do that work before the runner needs it.
 settle_simulator() {
-  xcrun simctl bootstatus "$udid" -b >/dev/null
+  xcrun simctl bootstatus "$udid" -b >/dev/null || fail "the simulator did not finish booting"
   xcrun simctl ui "$udid" appearance "$appearance" || true
   # A clean status bar for the photographs.
   xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
@@ -162,8 +162,10 @@ while :; do
   if [ -n "${GITHUB_ACTIONS:-}" ]; then
     printf '::warning title=UI test runner bootstrap::attempt %s never started a test (%s); rebooting the simulator and running once more\n' "$attempt" "$reason"
   fi
-  # xcodebuild refuses a result bundle path that exists, and the failed one is evidence.
+  # xcodebuild refuses a result bundle path that exists, and the failed run's bundle and video
+  # are evidence.
   [ -d "$result" ] && mv "$result" "$artifacts/StradUITests.attempt$attempt.xcresult"
+  [ -f "$artifacts/run.mp4" ] && mv "$artifacts/run.mp4" "$artifacts/run.attempt$attempt.mp4"
   xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
   xcrun simctl boot "$udid" || fail "could not boot the simulator again for the second run"
   settle_simulator

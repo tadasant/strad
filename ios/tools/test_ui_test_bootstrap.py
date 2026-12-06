@@ -61,6 +61,14 @@ Strad (123) encountered an error (Early unexpected exit, operation never finishe
 ** TEST EXECUTE FAILED **
 """
 
+# Parallel testing prints no `started` lines, only outcomes per clone.
+PARALLEL_FAILURE_THEN_RUNNER_CRASH = """\
+Test case 'HomeAndAppUITests.testHome()' failed on 'Clone 1 of iPhone 18 Pro - StradUITests-Runner (123)' (12.000 seconds)
+Testing failed:
+\tStradUITests-Runner (124) encountered an error (Early unexpected exit, operation never finished bootstrapping - no restart will be attempted.)
+** TEST EXECUTE FAILED **
+"""
+
 # A failure before any test that is not a bootstrap failure: a scheme that does not exist.
 NOT_BOOTSTRAP = """\
 xcodebuild: error: The project named "Strad" does not contain a scheme named "StradUITest".
@@ -82,6 +90,16 @@ class RetryableTest(unittest.TestCase):
 
     def test_a_bootstrap_phrase_after_a_test_started_is_not_retried(self) -> None:
         self.assertIsNone(boot.retryable(APP_CRASH_IN_A_TEST))
+
+    def test_a_parallel_testing_failure_is_not_retried(self) -> None:
+        self.assertIsNone(boot.retryable(PARALLEL_FAILURE_THEN_RUNNER_CRASH))
+
+    def test_a_tally_of_executed_tests_is_not_retried(self) -> None:
+        output = (
+            "\t Executed 3 tests, with 1 failure (0 unexpected) in 9.0 (9.1) seconds\n"
+            "Test runner exited before starting test execution\n"
+        )
+        self.assertIsNone(boot.retryable(output))
 
     def test_an_unrecognised_failure_before_any_test_is_not_retried(self) -> None:
         self.assertIsNone(boot.retryable(NOT_BOOTSTRAP))
@@ -144,7 +162,7 @@ echo "$n" > "$STUB_DIR/count"
 run=$(printf '%s' "$STUB_RUNS" | cut -d, -f"$n")
 [ -n "$run" ] || { echo "stub: no run $n" >&2; exit 99; }
 [ -d "$result" ] && { echo "stub: result bundle exists: $result" >&2; exit 98; }
-mkdir -p "$result"
+[ -f "$STUB_DIR/$run.nobundle" ] || mkdir -p "$result"
 cat "$STUB_DIR/$run.out"
 exit "$(cat "$STUB_DIR/$run.code")"
 """
@@ -189,6 +207,10 @@ class UiTestScriptTest(unittest.TestCase):
                 f.write(output)
             with open(os.path.join(self.stubs, name + ".code"), "w") as f:
                 f.write(str(code))
+        for name in ("bootstrap-nobundle",):
+            shutil.copy(os.path.join(self.stubs, "bootstrap.out"), os.path.join(self.stubs, name + ".out"))
+            shutil.copy(os.path.join(self.stubs, "bootstrap.code"), os.path.join(self.stubs, name + ".code"))
+            open(os.path.join(self.stubs, name + ".nobundle"), "w").close()
         self.calls = os.path.join(self.tmp, "calls")
         self.artifacts = os.path.join(self.tmp, "artifacts")
 
@@ -251,6 +273,11 @@ class UiTestScriptTest(unittest.TestCase):
         with open(self.calls) as f:
             calls = f.read()
         self.assertIn("xcrun simctl shutdown SIM-UDID", calls)
+
+    def test_a_bootstrap_crash_with_no_result_bundle_is_still_retried(self) -> None:
+        result = self._ui_test("bootstrap-nobundle", "pass")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._test_runs(), 2)
 
     def test_a_bootstrap_crash_then_a_failing_test_fails(self) -> None:
         result = self._ui_test("bootstrap", "assertion")

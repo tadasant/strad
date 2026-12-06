@@ -517,12 +517,12 @@ Store Connect helper's tests, archives the app for a device signed ad hoc and
 checks it is uploadable in shape (`ios/bin/testflight check`), runs the StradKit
 tests against Xcode's Swift (`ios/bin/ci-swift`), then builds the app for the
 simulator and drives it against its in-memory fixture (`ios/bin/ui-test`). A UI
-test run whose test runner crashed before starting any test (run 47593782483) is
-run once more on a rebooted simulator, with a warning annotation; a failing test
-is never retried, so it still fails the job and pages. The
-`ios-ui-test` artifact keeps the screenshots the tests take (the seeded home
-screen, an app open, the picker, Settings), a video, the result bundle, and the
-first run's bundle and xcodebuild output when there was a second. The
+test run whose test runner failed to start any test (run 47593782483) is run
+once more on a rebooted simulator, with a warning annotation; a failing test is
+never retried, so it still fails the job. The `ios-ui-test` artifact keeps the
+screenshots the tests take (the seeded home screen, an app open, the picker,
+Settings), a video, the result bundle, the xcodebuild output of each run, and
+the first run's bundle and video when there was a second. The
 `swift_linux` job runs the StradKit tests on `ubuntu-24.04` against a pinned
 Swift. Nothing in it signs with an identity or holds a credential.
 

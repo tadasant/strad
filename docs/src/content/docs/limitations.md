@@ -5506,7 +5506,7 @@ uploads are skipped until the repository's `testflight` environment holds an App
 Store Connect key, and placing it is a human's step.
 
 The simulator run is run once more, on a rebooted simulator, when its test runner
-crashed before starting a single test, a hosted-runner flake (run 47593782483).
+failed to start a single test, a hosted-runner flake (run 47593782483).
 A test that fails is never run again. A runner that cannot bootstrap at all fails
 one run later, and a run that needed the second try says so in an annotation.
 

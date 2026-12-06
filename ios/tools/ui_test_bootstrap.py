@@ -9,17 +9,18 @@ Exit 1 for everything else, which `ios/bin/ui-test` reports as the failure it is
 
 The rule has two halves and both must hold:
 
-* NO TEST STARTED. If xcodebuild printed a single `Test Suite '…' started` or
-  `Test Case '…' started` line, the runner bootstrapped, and whatever failed after that is a
-  verdict on the app or the tests: an assertion, a timeout in a test, an app crash in a test.
-  None of those is ever retried, whatever else the output says.
+* NO TEST RAN. If xcodebuild printed a single line of a suite or a case starting, passing,
+  failing or being skipped (in the serial or the parallel-testing form), an `Executed N tests`
+  tally with N > 0, or an assertion's `error: -[…]` line, the runner bootstrapped, and
+  whatever failed after that is a verdict on the app or the tests: an assertion, a timeout in
+  a test, an app crash in a test. None of those is ever retried, whatever else the output says.
 * A NAMED BOOTSTRAP FAILURE. An unrecognised failure before any test started (a missing
   scheme, a build product that is not there, a signing error) is not retried either.
 
 Run 47593782483 attempt 1 is the worked example: the simulator was booted and `bootstatus`
-had returned, the runner printed "Running tests...", stalled for four minutes inside XCTest's
-own bootstrap and was killed by its stall handler. A plain re-run passed with no change.
-A runner that crashes at bootstrap EVERY time still fails, one attempt later.
+had returned, the runner printed "Running tests...", then stalled inside XCTest's own
+bootstrap for four minutes until its stall handler killed it. A plain re-run passed with no
+change. A runner that crashes at bootstrap EVERY time still fails, one attempt later.
 """
 
 from __future__ import annotations
@@ -42,13 +43,20 @@ BOOTSTRAP_FAILURES = (
     "The test runner hung before establishing connection",
 )
 
-# xcodebuild's own lines, at the start of a line, for a suite or a case that began.
-TEST_STARTED = re.compile(r"^\s*Test (?:Suite|Case) '[^']+' started", re.MULTILINE)
+# xcodebuild's own lines for a test that ran. Serial runs print `Test Case '-[C t]' started.`;
+# parallel testing prints only `Test case 'C.t()' passed on 'Clone 1 of …'`, hence the case
+# and the outcomes.
+TEST_RAN = re.compile(
+    r"^\s*Test (?:Suite|Case) '[^']+' (?:started|passed|failed|skipped)"
+    r"|^\s*Executed [1-9][0-9]* tests?"
+    r"|error: -\[",
+    re.MULTILINE | re.IGNORECASE,
+)
 
 
 def retryable(output: str) -> str | None:
     """The bootstrap failure that makes this run retryable, or None if it must fail."""
-    if TEST_STARTED.search(output):
+    if TEST_RAN.search(output):
         return None
     for marker in BOOTSTRAP_FAILURES:
         if marker in output:
