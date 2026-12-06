@@ -77,7 +77,8 @@ final class AppHostTests: XCTestCase {
 
     func test_loadApp_finds_the_declaring_tool_and_reads_its_page() async throws {
         let caller = StubCaller(
-            tools: [tool("hb__search"), tool("hb__board", readOnly: true, resourceUri: "ui://hb/board", title: "Board")],
+            tools: [tool("hb__search"), tool("hb__board", readOnly: true, resourceUri: "ui://hb/board", title: "Get the board")],
+            resources: [MCPResource(raw: .object(["uri": .string("ui://hb/board"), "name": .string("app"), "title": .string("Board"), "mimeType": .string(AppHost.mimeType)]))],
             contents: ["ui://hb/board": [MCPResourceContent(raw: .object([
                 "uri": .string("ui://hb/board"), "mimeType": .string(AppHost.mimeType), "text": .string("<p>hi</p>"),
                 "_meta": .object(["ui": .object(["csp": .object(["resourceDomains": .array([.string("https://img.example.com"), .string("bad")])])])]),
@@ -89,6 +90,46 @@ final class AppHostTests: XCTestCase {
         XCTAssertEqual(app.openingTool, "board")
         XCTAssertEqual(app.domains, ["https://img.example.com"])
         XCTAssertEqual(app.title, "Board")
+        XCTAssertEqual(app.toolTitle, "Get the board")
+    }
+
+    /// The app is named by its resource, never by the tool that opens it: diet-tracker's
+    /// `get_day` is titled "Get a day", and that was the app screen's title.
+    func test_an_app_is_named_by_its_resource_and_a_derived_tile_title_gives_way() async throws {
+        let page = ["ui://hb/board": [MCPResourceContent(raw: .object(["uri": .string("ui://hb/board"), "text": .string("x")]))]]
+        let untitled = try await MCPApp.load(slug: "hb", from: StubCaller(
+            tools: [tool("hb__board", readOnly: true, resourceUri: "ui://hb/board", title: "Get a day")],
+            contents: page
+        ))
+        XCTAssertNil(untitled.title)
+        let app = try await MCPApp.load(slug: "hb", from: StubCaller(
+            tools: [tool("hb__board", readOnly: true, resourceUri: "ui://hb/board", title: "Get a day")],
+            resources: [MCPResource(raw: .object(["uri": .string("ui://hb/board"), "title": .string("Diet Tracker")]))],
+            contents: page
+        ))
+        XCTAssertEqual(app.title, "Diet Tracker")
+        XCTAssertTrue(app.isDerivedTitle("hb"))
+        XCTAssertTrue(app.isDerivedTitle("Get a day"))
+        XCTAssertFalse(app.isDerivedTitle("Macros"))
+        XCTAssertFalse(MCPApp(slug: "hb", uri: "ui://hb/board", html: "x").isDerivedTitle("Get a day"))
+
+        var home = HomeScreen(tiles: [.app("hb", title: "Get a day"), .app("mine", title: "Macros")])
+        XCTAssertEqual(home.adoptAppTitle(id: "app:hb", app: app), "Diet Tracker")
+        XCTAssertEqual(home.tiles.first?.title, "Diet Tracker")
+        XCTAssertEqual(home.adoptAppTitle(id: "app:mine", app: app), "Macros")
+        XCTAssertNil(home.adoptAppTitle(id: "app:gone", app: app))
+        XCTAssertEqual(home.adoptAppTitle(id: "app:hb", app: untitled), "Diet Tracker")
+    }
+
+    func test_a_failed_resource_listing_costs_the_name_not_the_app() async throws {
+        let app = try await MCPApp.load(slug: "hb", from: StubCaller(
+            tools: [tool("hb__board", readOnly: true, resourceUri: "ui://hb/board", title: "Get a day")],
+            contents: ["ui://hb/board": [MCPResourceContent(raw: .object(["uri": .string("ui://hb/board"), "text": .string("x")]))]],
+            resourcesFail: true
+        ))
+        XCTAssertEqual(app.openingTool, "board")
+        XCTAssertNil(app.title)
+        XCTAssertNil(MCPResource(raw: .object(["uri": .string("u"), "title": .string("  ")])).title)
     }
 
     func test_autoTool_a_declaring_tool_that_writes_is_not_called_on_open() async throws {
@@ -118,14 +159,19 @@ final class AppHostTests: XCTestCase {
 
     func test_the_picker_lists_each_slug_with_an_app_once() {
         let apps = DiscoveredApp.from(tools: [
-            tool("b-app__show", resourceUri: "ui://b/x", title: "B"),
+            tool("b-app__show", resourceUri: "ui://b/x", title: "Show it"),
             tool("b-app__other", resourceUri: "ui://b/y"),
-            tool("a-app__show", resourceUri: "ui://a/x"),
+            tool("a-app__show", resourceUri: "ui://a/x", title: "Show a"),
             tool("plain__search"),
             tool("nonamespace", resourceUri: "ui://n/x"),
+        ], resources: [
+            MCPResource(raw: .object(["uri": .string("ui://b/x"), "name": .string("app")])),
+            MCPResource(raw: .object(["uri": .string("ui://b/y"), "name": .string("app"), "title": .string("B")])),
         ])
         XCTAssertEqual(apps.map(\.slug), ["a-app", "b-app"])
         XCTAssertEqual(apps.last?.title, "B")
+        // No resource title: no name, so the picker shows the slug, not the tool's title.
+        XCTAssertNil(apps.first?.title)
     }
 
     func test_denamespace_splits_on_the_first_double_underscore() {
@@ -244,7 +290,10 @@ final class AppBridgeTests: XCTestCase {
         let app = try await MCPApp.load(slug: "trip-board", from: fixture)
         XCTAssertEqual(app.openingTool, "show_board")
         XCTAssertTrue(app.html.contains("ui/initialize"))
-        let apps = DiscoveredApp.from(tools: try await FixtureStrad(slugs: ["b", "a"]).listTools())
-        XCTAssertEqual(apps.map(\.slug), ["a", "b"])
+        let bare = FixtureStrad(slugs: ["b", "trip-board"])
+        let apps = DiscoveredApp.from(tools: try await bare.listTools(), resources: try await bare.listResources())
+        XCTAssertEqual(apps.map(\.slug), ["b", "trip-board"])
+        XCTAssertEqual(apps.map(\.title), ["B", "Trip Board"])
+        XCTAssertEqual(app.title, "Trip Board")
     }
 }

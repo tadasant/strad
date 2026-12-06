@@ -25,7 +25,7 @@ public actor FixtureStrad: MCPCaller {
             [
                 MCPTool(raw: .object([
                     "name": .string("\(slug)__show_board"),
-                    "title": .string(Self.title(for: slug)),
+                    "title": .string("Show the board"),
                     "annotations": .object(["readOnlyHint": .bool(true)]),
                     "_meta": .object(["ui": .object(["resourceUri": .string("ui://\(slug)/board")])]),
                 ])),
@@ -43,7 +43,14 @@ public actor FixtureStrad: MCPCaller {
     }
 
     public func listResources() async throws -> [MCPResource] {
-        inScope.map { MCPResource(raw: .object(["uri": .string("ui://\($0)/board"), "mimeType": .string(AppHost.mimeType)])) }
+        inScope.map { slug in
+            MCPResource(raw: .object([
+                "uri": .string("ui://\(slug)/board"),
+                "name": .string("board"),
+                "title": .string(Self.title(for: slug)),
+                "mimeType": .string(AppHost.mimeType),
+            ]))
+        }
     }
 
     public func readResource(uri: String) async throws -> [MCPResourceContent] {

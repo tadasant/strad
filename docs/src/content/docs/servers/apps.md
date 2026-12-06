@@ -207,6 +207,11 @@ tool called on load only when it is read-only. It answers `ui/initialize`, `ping
 conveniences for the address bar and keyboard, and the phone does not offer them;
 a page that uses them still runs, without them.
 
+The two hosts name an app differently. The console uses the server's `title:`
+from config, or its slug. The phone has no config, so it uses the `title` the
+server lists its `ui://` resource with, or the slug — never the title of the tool
+that opens it, which names an action (diet-tracker's `get_day` is "Get a day").
+
 ## What it does not do
 
 - **No model.** The console is a deterministic client: it calls the declaring

@@ -16,6 +16,9 @@ struct AppScreen: View {
     @State private var crashReloads = 0
     /// Reads the page's visible text when the Zimmer button opens.
     @State private var probe = ScreenContentProbe()
+    /// The tile's name, once the open app has given it its own (`adoptAppTitle`). `tile`
+    /// is the copy taken when the screen opened.
+    @State private var adoptedTitle: String?
 
     struct OpenedLink: Identifiable {
         let url: URL
@@ -33,7 +36,7 @@ struct AppScreen: View {
             Group {
                 switch state {
                 case .loading:
-                    ProgressView("Opening \(tile.title)…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ProgressView("Opening \(name)…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 case let .ready(app, caller):
                     AppWebView(
                         app: app,
@@ -48,7 +51,7 @@ struct AppScreen: View {
                                 crashReloads += 1
                                 Task { await load() }
                             } else {
-                                state = .failed("\(tile.title) stopped responding. Try again, or open it in the browser.", signIn: false)
+                                state = .failed("\(name) stopped responding. Try again, or open it in the browser.", signIn: false)
                             }
                         }
                     )
@@ -122,15 +125,18 @@ struct AppScreen: View {
         }
     }
 
+    /// The tile's name as it stands now.
+    private var name: String { adoptedTitle ?? tile.title }
+
     private var title: String {
-        if case let .ready(app, _) = state, let title = app.title, tile.title == tile.slug { return title }
-        return tile.title
+        if case let .ready(app, _) = state, let title = app.title, app.isDerivedTitle(name) { return title }
+        return name
     }
 
     private func load() async {
         guard let slug = tile.slug else { return }
         guard model.signedIn else {
-            state = .failed("Sign in to strad to open \(tile.title).", signIn: true)
+            state = .failed("Sign in to strad to open \(name).", signIn: true)
             return
         }
         guard let caller = model.caller(for: slug) else {
@@ -139,7 +145,13 @@ struct AppScreen: View {
         }
         state = .loading
         do {
-            state = .ready(try await MCPApp.load(slug: slug, from: caller), caller)
+            let app = try await MCPApp.load(slug: slug, from: caller)
+            state = .ready(app, caller)
+            // A tile named after the slug or the opening tool takes the app's own name, on
+            // the home screen too. A name the person chose is theirs and stays.
+            var adopted: String?
+            model.edit { adopted = $0.adoptAppTitle(id: tile.id, app: app) }
+            if let adopted { adoptedTitle = adopted }
         } catch StradError.unauthorized {
             model.noteUnauthorized()
             state = .failed(StradError.unauthorized.description, signIn: true)

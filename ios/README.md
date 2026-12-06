@@ -75,7 +75,16 @@ renames, reorders. Nothing about adding an app needs a build.
 
 **The picker** asks strad once: `tools/list` on bare `/mcp`, which strad answers
 for every slug the grant reaches, and keeps each slug with a tool whose
-`_meta.ui.resourceUri` names a `ui://` page (`DiscoveredApp.from(tools:)`).
+`_meta.ui.resourceUri` names a `ui://` page (`DiscoveredApp.from(tools:resources:)`).
+
+**An app's name** is the `title` its `ui://` resource is listed with in
+`resources/list` — diet-tracker's is "Diet Tracker". Never the declaring tool's
+title: that names the action the app opens with (`get_day` is "Get a day"), and a
+tile titled with it reads as nonsense. A resource with no `title` leaves the app
+named by its slug. A tile still named after its slug, or after the declaring
+tool (what the picker named it before it read the resource), takes the app's
+name when it opens, on the home screen too (`HomeScreen.adoptAppTitle`); any other
+name stays. The picker reads `resources/list` only for the slugs that ship an app.
 
 **Links.** `strad://app/<slug>`, `strad://console[/<path>]` and `strad://tile/<id>`
 (`StradLink`). The first four tiles are published as home-screen quick actions,
