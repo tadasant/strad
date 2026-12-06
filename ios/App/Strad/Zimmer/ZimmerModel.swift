@@ -40,7 +40,7 @@ final class ZimmerModel: ObservableObject {
     /// certificate to `ClientCertificateProfile.hosts` only, and keeps no cookies.
     private let mcpTransport: HTTPTransport
     private let auth: AuthSession
-    private let fixture = FixtureZimmer(failing: AppConfiguration.fixtureZimmerFailures, delay: AppConfiguration.fixtureZimmerDelay)
+    private let fixture = FixtureZimmer(failing: AppConfiguration.fixtureZimmerFailures, held: AppConfiguration.fixtureZimmerHeld)
     /// The Zimmer button's sends. Held here, not by the composer, so a send outlives the sheet
     /// that made it, and its failure can reopen the sheet from the overlay.
     private(set) var outbox: AskZimmerOutbox!
@@ -49,6 +49,8 @@ final class ZimmerModel: ObservableObject {
     /// The composer is being dismissed (Close, or a swipe not yet let go of). A failure is
     /// left for the overlay while it is, and the composer looks again if the swipe springs back.
     @Published var composerLeaving = false
+    /// A fixture run's `-StradFixtureZimmerHold` release (see `init`).
+    private var fixtureRelease: AnyCancellable?
     /// Zimmer's `/mcp` is reached on its zone-mTLS host (`ZimmerRoute`), whose edge admits this
     /// phone by the client certificate whose key is in its Secure Enclave.
     let certificates: ClientCertificateStore
@@ -88,6 +90,21 @@ final class ZimmerModel: ObservableObject {
         )
         outbox.onChange = { [unowned self] in self.objectWillChange.send() }
         outbox.onFailure = { [unowned self] in self.sendFailed.send() }
+        if isFixture, AppConfiguration.fixtureZimmerHeld {
+            // `-StradFixtureZimmerHold`: a held send answers when the app is active again after
+            // the background, which a UI test does with the Home button and `activate()`.
+            // Only after a real `didEnterBackground`, since the launch makes the app active
+            // too. On `didBecomeActive`, not `willEnterForeground`: the answer then comes
+            // after the overlay's own `didBecomeActive` look for a pending failure, so a
+            // failure reopens the sheet through `sendFailed`, the route a person's phone
+            // takes. Not a URL: `XCUIApplication.open(_:)` relaunches the app, held send and
+            // all. A return with nothing held is kept for the next send (`FixtureZimmer`).
+            let fixture = self.fixture
+            let center = NotificationCenter.default
+            fixtureRelease = center.publisher(for: UIApplication.didEnterBackgroundNotification)
+                .flatMap { _ in center.publisher(for: UIApplication.didBecomeActiveNotification).first() }
+                .sink { _ in Task { await fixture.answer() } }
+        }
         Task { await refreshConnected() }
     }
 
