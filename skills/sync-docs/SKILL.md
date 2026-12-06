@@ -41,8 +41,8 @@ number, know which of these you mean and grep for the others:
 | **3**      | App Platform components                                                              | `renderAppSpec` output; `test/staging-config.test.ts` |
 | **32**     | dependency trees the bundle Dockerfile builds into `/app/trees`                      | `servers/bundle/Dockerfile`, `TreeName` in `trees.ts` |
 | **43**     | MCP servers mounted inside the bundle image                                          | `buildMounts()` in `servers/bundle/host/src/index.ts` |
-| **46**     | `supplementary-image` _entries_ in the staging config (capability variants included) | `infra/strad.staging.yaml`                            |
-| **49**     | total server slugs in staging (46 + `echo` + `deepwiki` + `anki`)                    | `infra/strad.staging.yaml`                            |
+| **47**     | `supplementary-image` _entries_ in the staging config (capability variants included) | `infra/strad.staging.yaml`                            |
+| **50**     | total server slugs in staging (47 + `echo` + `deepwiki` + `anki`)                    | `infra/strad.staging.yaml`                            |
 
 A slug is not a mount, and a mount is not a component. Say which one you mean.
 

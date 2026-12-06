@@ -1,5 +1,6 @@
 /**
- * The tools: seven reads and nine writes, on one slug.
+ * The tools: seven reads and ten writes. The diary's own slug lists them all;
+ * an import-only slug on the same mount lists `import_scale_readings` alone.
  *
  *   get_day          a day: entries by slot, the goal in force, totals,
  *                    what is left, and per-slot one-tap suggestions
@@ -26,6 +27,9 @@
  *                    each reading's id
  *   log_photos       progress photos BY LINK (front, side, back); never bytes
  *   update_body_entry  change, delete or undo one measurement or photo
+ *   import_scale_readings  a smart scale's weigh-ins and body fat, from a
+ *                    device feed (Apple Health, through an iOS Shortcut) —
+ *                    idempotent on source, metric and instant
  *
  * Every write is an append (see `model.ts`). Every result carries `store`,
  * and `durable: false` when the diary is in memory.
@@ -83,7 +87,18 @@ import {
   entriesOn,
   type LibraryItem,
 } from "./diary.js";
-import { MAX_BODY_DAYS, WEEK_STARTS, bodyView, defaultUnits, measurementOut, photoOut, photoSet } from "./body.js";
+import {
+  IMPORT_SOURCE_RE,
+  MAX_BODY_DAYS,
+  WEEK_STARTS,
+  bodyView,
+  defaultUnits,
+  importId,
+  measurementOut,
+  parseTakenAt,
+  photoOut,
+  photoSet,
+} from "./body.js";
 import {
   FATSECRET_ATTRIBUTION,
   NutritionClient,
@@ -1118,6 +1133,134 @@ const logMeasurements: ToolDefinition = {
   },
 };
 
+/** The metrics a scale feed may carry. Tape measurements come from a tape, by hand. */
+const IMPORT_METRICS = ["weight", "body_fat"] as const satisfies readonly Metric[];
+/** One call's ceiling: a fortnight of a scale's weight and body fat several times over. */
+const MAX_IMPORT_READINGS = 200;
+/** A reading this far past the server's clock is refused: no scale weighs the future. */
+const FUTURE_SLACK_MS = 10 * 60_000;
+
+/**
+ * A device feed's readings, filed into the Measurements tab. The importer is a
+ * machine on a schedule (an iOS Shortcut sending Apple Health samples), so one
+ * bad reading is REJECTED on its own, with its reason, and the rest still land:
+ * failing the batch would block every later morning behind the one sample that
+ * never parses. Nothing is converted, rounded or invented. A reading is filed
+ * under the id `importId()` derives, so the same sample sent every morning for a
+ * fortnight is one row, and a row deleted by hand stays deleted.
+ */
+const importScaleReadings: ToolDefinition = {
+  name: "import_scale_readings",
+  description:
+    "Import a smart scale's readings — weigh-ins and body-fat percentages — into the body log, where " +
+    "get_body averages them by day and week. Built for an automatic feed: an iOS Shortcut that finds the " +
+    "scale's samples in Apple Health (the Yunmai app writes there) and sends them here every morning. " +
+    "Each reading is {taken_at, metric, value, unit}: `taken_at` is the sample's ISO 8601 date-time WITH " +
+    "its offset (2026-12-06T07:12:03-08:00) and decides the date and time it is filed under; `metric` is " +
+    "weight (unit kg or lb, stored as given) or body_fat (unit \"%\", value in percent: 18.2, not 0.182). " +
+    "`source` names the device, e.g. \"yunmai\", and is stored on every row so imported readings stay " +
+    "distinct from hand-entered ones. IDEMPOTENT: a reading's id is source:metric:instant, so re-sending the " +
+    "last 14 days every morning records each reading once, and a reading deleted with update_body_entry is " +
+    "never re-imported. A reading that cannot be filed honestly (no offset, a fraction for body fat, a time " +
+    "in the future, an implausible number) is listed under `rejected` with its reason and the rest still " +
+    "land. Returns {imported, already_imported, rejected: [{index, reason}], days: [{date, weight, " +
+    "weigh_ins, body_fat_pct}]}. Use log_measurements instead for a reading typed in by hand.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      source: {
+        type: "string",
+        pattern: IMPORT_SOURCE_RE.source,
+        description: 'The device the readings came off, lowercase: "yunmai". Stored as each row\'s source.',
+      },
+      readings: {
+        type: "array",
+        minItems: 1,
+        maxItems: MAX_IMPORT_READINGS,
+        items: {
+          type: "object",
+          properties: {
+            taken_at: { type: "string", description: "When the scale took it: ISO 8601 with the UTC offset, e.g. 2026-12-06T07:12:03-08:00." },
+            metric: { type: "string", enum: [...IMPORT_METRICS] },
+            value: { type: "number", exclusiveMinimum: 0 },
+            unit: { type: "string", enum: ["kg", "lb", "%"], description: "kg or lb for weight; \"%\" (or left out) for body_fat." },
+          },
+          required: ["taken_at", "metric", "value"],
+        },
+      },
+    },
+    required: ["source", "readings"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Import smart-scale readings", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  handler: async (args, ctx) => {
+    const source = optString(args, "source");
+    if (!source || !IMPORT_SOURCE_RE.test(source)) {
+      throw new InputError('source is required: the device\'s name in lowercase, 2–24 letters, digits or -, e.g. "yunmai".');
+    }
+    if (!Array.isArray(args.readings) || args.readings.length === 0) throw new InputError("readings must be a non-empty array.");
+    if (args.readings.length > MAX_IMPORT_READINGS) throw new InputError(`At most ${MAX_IMPORT_READINGS} readings per call.`);
+    const now = ctx.now().getTime();
+
+    const rejected: Array<{ index: number; taken_at: unknown; metric: unknown; reason: string }> = [];
+    const parsed: Array<Omit<Measurement, "rev" | "written_at" | "written_by" | "note" | "deleted">> = [];
+    (args.readings as unknown[]).forEach((raw, index) => {
+      const r = (typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {}) as Args;
+      const reject = (reason: string) => rejected.push({ index, taken_at: r.taken_at ?? null, metric: r.metric ?? null, reason });
+      try {
+        const metric = optEnum(r, "metric", IMPORT_METRICS);
+        if (!metric) return reject(`metric is required: one of ${IMPORT_METRICS.join(", ")}.`);
+        const takenAt = parseTakenAt(optString(r, "taken_at") ?? "");
+        if (typeof takenAt === "string") return reject(takenAt);
+        if (takenAt.instant.getTime() > now + FUTURE_SLACK_MS) return reject("taken_at is in the future; a scale cannot have taken it yet.");
+        const value = optNumber(r, "value");
+        if (metric === "body_fat" && value !== undefined && value > 0 && value < 1) {
+          return reject(`body_fat ${value} looks like a fraction; send the percentage (${round1(value * 100)}), and fix the feed that sent a fraction.`);
+        }
+        const v = readMeasurementValue(metric, value, optString(r, "unit"), "");
+        parsed.push({ id: importId(source, metric, takenAt.key), date: takenAt.date, time: takenAt.time, metric, ...v, source });
+      } catch (err) {
+        if (err instanceof InputError) return reject(err.message);
+        throw err;
+      }
+    });
+
+    return withSession(ctx, async (s) => {
+      const ledger = await s.load();
+      const writtenAt = nowIso(ctx);
+      const written: Measurement[] = [];
+      const skipped: Measurement[] = [];
+      const seen = new Set<string>();
+      for (const p of parsed) {
+        // The same sample twice in one call (Health can hold a duplicate) is one reading.
+        if (seen.has(p.id)) continue;
+        seen.add(p.id);
+        const existing = ledger.measurements.get(p.id);
+        if (existing) {
+          skipped.push(existing);
+          continue;
+        }
+        written.push({ ...p, rev: 1, note: "", deleted: false, written_at: writtenAt, written_by: "mcp" });
+      }
+      if (written.length > 0) await s.appendMeasurements(written);
+      const units = defaultUnits(ledger);
+      const dates = [...new Set(written.map((m) => m.date))].sort();
+      const days = dates.map((date) => {
+        const day = bodyView(ledger, date, date, { units }).days[0];
+        return { date, weight: day?.weight ?? null, weigh_ins: day?.weigh_ins ?? 0, body_fat_pct: day?.body_fat_pct ?? null };
+      });
+      return {
+        source,
+        imported: written.map((m) => measurementOut(m, units)),
+        already_imported: skipped.map((m) => measurementOut(m, units)),
+        rejected,
+        days,
+        units: { weight: units.weight },
+      };
+    });
+  },
+};
+
 const logPhotos: ToolDefinition = {
   name: "log_photos",
   description:
@@ -1713,6 +1856,7 @@ export const TOOLS: ToolDefinition[] = [
   logMeasurements,
   logPhotos,
   updateBodyEntry,
+  importScaleReadings,
 ];
 export const TOOL_NAMES = TOOLS.map((t) => t.name);
 

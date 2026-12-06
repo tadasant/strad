@@ -392,3 +392,101 @@ describe("review fixes", () => {
     expect(fake.state.tabs.Meta).toHaveLength(2);
   });
 });
+
+describe("import_scale_readings", () => {
+  // Three mornings of a Yunmai scale, as an iOS Shortcut formats Apple Health samples.
+  const week = [
+    { taken_at: "2026-11-28T07:05:11-08:00", metric: "weight", value: 181.4, unit: "lb" },
+    { taken_at: "2026-11-28T07:05:11-08:00", metric: "body_fat", value: 21.3, unit: "%" },
+    { taken_at: "2026-11-29T07:12:40-08:00", metric: "weight", value: 180.6, unit: "lb" },
+    { taken_at: "2026-11-30T06:58:02-08:00", metric: "weight", value: 180.2, unit: "lb" },
+  ];
+
+  it("files each reading under its own clock, keyed on source, metric and instant, and is idempotent", async () => {
+    const { call } = await memory();
+    const r = await call("import_scale_readings", { source: "yunmai", readings: week });
+    expect(r.rejected).toEqual([]);
+    expect(r.imported.map((x: any) => [x.id, x.date, x.time, x.metric, x.value, x.unit, x.source])).toEqual([
+      ["yunmai:weight:20261128T150511Z", "2026-11-28", "07:05", "weight", 181.4, "lb", "yunmai"],
+      ["yunmai:body_fat:20261128T150511Z", "2026-11-28", "07:05", "body_fat", 21.3, "%", "yunmai"],
+      ["yunmai:weight:20261129T151240Z", "2026-11-29", "07:12", "weight", 180.6, "lb", "yunmai"],
+      ["yunmai:weight:20261130T145802Z", "2026-11-30", "06:58", "weight", 180.2, "lb", "yunmai"],
+    ]);
+    expect(r.days).toEqual([
+      { date: "2026-11-28", weight: 181.4, weigh_ins: 1, body_fat_pct: 21.3 },
+      { date: "2026-11-29", weight: 180.6, weigh_ins: 1, body_fat_pct: null },
+      { date: "2026-11-30", weight: 180.2, weigh_ins: 1, body_fat_pct: null },
+    ]);
+
+    // The next morning's Shortcut re-sends the whole fortnight: nothing doubles.
+    const again = await call("import_scale_readings", { source: "yunmai", readings: [...week, week[0]] });
+    expect(again.imported).toEqual([]);
+    expect(again.already_imported).toHaveLength(4);
+    expect(again.days).toEqual([]);
+
+    // get_body's weekly average is the scale's, untouched.
+    const body = await call("get_body", { from: "2026-11-23", to: "2026-11-30" });
+    expect(body.weeks.map((w: any) => [w.week_start, w.days_weighed, w.average_weight])).toEqual([
+      ["2026-11-23", 2, 181],
+      ["2026-11-30", 1, 180.2],
+    ]);
+    expect(body.days[0].records.map((x: any) => x.source)).toEqual(["yunmai", "yunmai"]);
+  });
+
+  it("never resurrects a reading deleted by hand", async () => {
+    const { call } = await memory();
+    await call("import_scale_readings", { source: "yunmai", readings: [week[2]] });
+    await call("update_body_entry", { id: "yunmai:weight:20261129T151240Z", deleted: true });
+    const again = await call("import_scale_readings", { source: "yunmai", readings: [week[2]] });
+    expect(again.imported).toEqual([]);
+    expect(again.already_imported.map((x: any) => [x.id, x.deleted])).toEqual([["yunmai:weight:20261129T151240Z", true]]);
+    expect((await call("get_body", { from: "2026-11-29", to: "2026-11-29" })).days).toEqual([]);
+  });
+
+  it("rejects what it cannot file honestly, one reading at a time, and still lands the rest", async () => {
+    const { call } = await memory();
+    const r = await call("import_scale_readings", {
+      source: "yunmai",
+      readings: [
+        { taken_at: "2026-11-30T07:00:00", metric: "weight", value: 80, unit: "kg" }, // no offset
+        { taken_at: "2026-11-30T07:00:00-08:00", metric: "body_fat", value: 0.213, unit: "%" }, // a fraction
+        { taken_at: "2026-12-01T07:00:00-08:00", metric: "weight", value: 80, unit: "kg" }, // tomorrow
+        { taken_at: "2026-11-30T07:00:00-08:00", metric: "weight", value: 80 }, // no unit
+        { taken_at: "2026-11-30T07:00:00-08:00", metric: "waist", value: 80, unit: "cm" }, // not a scale's
+        { taken_at: "2026-02-30T07:00:00-08:00", metric: "weight", value: 80, unit: "kg" }, // no such day
+        "not an object",
+        { taken_at: "2026-11-30T07:00:00Z", metric: "weight", value: 80.1, unit: "kg" }, // fine: Z is an offset
+      ],
+    });
+    expect(r.rejected.map((x: any) => [x.index, x.reason])).toEqual([
+      [0, expect.stringMatching(/with its UTC offset/)],
+      [1, expect.stringMatching(/looks like a fraction; send the percentage \(21.3\)/)],
+      [2, expect.stringMatching(/in the future/)],
+      [3, expect.stringMatching(/unit is required for weight/)],
+      [4, expect.stringMatching(/metric must be one of weight, body_fat/)],
+      [5, expect.stringMatching(/not a real date/)],
+      [6, expect.stringMatching(/metric is required/)],
+    ]);
+    expect(r.imported.map((x: any) => [x.id, x.date, x.time])).toEqual([["yunmai:weight:20261130T070000Z", "2026-11-30", "07:00"]]);
+  });
+
+  it("refuses a call with no honest source, or no readings", async () => {
+    const { call } = await memory();
+    expect((await call("import_scale_readings", { readings: week })).error).toMatch(/source is required/);
+    expect((await call("import_scale_readings", { source: "Yunmai App", readings: week })).error).toMatch(/source is required/);
+    expect((await call("import_scale_readings", { source: "yunmai", readings: [] })).error).toMatch(/non-empty array/);
+  });
+
+  it("appends raw rows to the Measurements tab on the sheet store", async () => {
+    const fake = fakeReach({});
+    const env = { DIET_TRACKER_SPREADSHEET_ID: SPREADSHEET_ID, STRAD_CORE_URL: "http://core", STRAD_INTERNAL_TOKEN: "t" };
+    const { call } = await connect({ version: "t", env, reach: fake.factory, now: () => NOW });
+    await call("import_scale_readings", { source: "yunmai", readings: week.slice(0, 2) });
+    await call("import_scale_readings", { source: "yunmai", readings: week.slice(0, 2) });
+    const col = (h: string) => COLUMNS.Measurements.indexOf(h as never);
+    expect(fake.state.tabs.Measurements.slice(1).map((r) => [r[col("id")], r[col("date")], r[col("time")], r[col("source")]])).toEqual([
+      ["yunmai:weight:20261128T150511Z", "2026-11-28", "07:05", "yunmai"],
+      ["yunmai:body_fat:20261128T150511Z", "2026-11-28", "07:05", "yunmai"],
+    ]);
+  });
+});

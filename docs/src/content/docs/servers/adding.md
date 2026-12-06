@@ -317,10 +317,10 @@ does not surface them.
 ## The full worked example
 
 `infra/strad.staging.yaml` in the repo deliberately exercises all four kinds at
-once. It declares forty-nine server slugs: a core builtin (`echo`), a
+once. It declares fifty server slugs: a core builtin (`echo`), a
 credential-free `remote-http` canary (`deepwiki` → `https://mcp.deepwiki.com/mcp`),
 a `local-tunnel` (`anki`, which ships disabled),
-and forty-six `supplementary-image` entries — forty-two sharing ONE bundle
+and forty-seven `supplementary-image` entries — forty-three sharing ONE bundle
 over the private network, which resolve onto twenty-nine paths because every
 read-only / read-write pair is two entries on one path. Twenty-eight of those are
 among the bundle image's forty-three baked mounts; the twenty-ninth,
