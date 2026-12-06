@@ -136,6 +136,17 @@ links to the session. The point is to look at a screen and ask for it to change.
   device's Keychain and refreshed as it expires. **Disconnect Zimmer** forgets it
   on the phone and revokes it at Zimmer. Zimmer is reached over the tailnet, so
   Tailscale has to be on.
+- **Sending doesn't wait.** Send moves straight on to "Zimmer is on it" and the
+  call runs in the background; the session's link fills in when Zimmer answers,
+  and you can close the sheet before it does. If the send fails (no network, an
+  edge refusal, a lapsed connection, a timeout), the sheet comes back on its
+  own, over whatever screen you are on, holding your request, the screen it
+  was about and what went wrong, with **Send again** one tap away. If the
+  sheet is already open on another request, it says an earlier one didn't go
+  through and **Show it** brings it in. Sent again unchanged, a request reuses
+  the first try's idempotency key, so a send that did reach Zimmer before
+  failing returns that session rather than starting a second; edited, it is
+  a new request.
 - **What Zimmer receives.** Your words, as the request, and the screen as
   structured context: the app, the screen's id and title, a link that reopens it
   (`strad://app/<slug>` for an app), and its fields. Zimmer shows the router the

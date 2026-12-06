@@ -86,11 +86,28 @@ enum AppConfiguration {
         guard let i = args.firstIndex(of: "-StradFixtureClientCertificate"), i + 1 < args.count else { return .none }
         return FixtureClientCertificateStore.Start(rawValue: args[i + 1]) ?? FixtureClientCertificateStore.Start.none
     }
+    /// `-StradFixtureZimmerFail <n>`: the fixture Zimmer's first n sends fail as an
+    /// unreachable Zimmer would, so a run can see a send come back to the composer.
+    static var fixtureZimmerFailures: Int {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-StradFixtureZimmerFail"), i + 1 < args.count else { return 0 }
+        return max(0, Int(args[i + 1]) ?? 0)
+    }
+    /// `-StradFixtureZimmerDelay <seconds>`: how long the fixture Zimmer takes to answer, so a
+    /// run can close the composer while a send is still out.
+    static var fixtureZimmerDelay: Duration {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-StradFixtureZimmerDelay"), i + 1 < args.count else { return .zero }
+        let seconds = Double(args[i + 1]) ?? 0
+        return seconds.isFinite && seconds > 0 ? .milliseconds(Int(min(seconds, 600) * 1_000)) : .zero
+    }
     #else
     static var isFixture: Bool { false }
     static var fixtureSlugs: [String] { [] }
     static var fixtureSeed: [String]? { nil }
     static var fixtureOpen: String? { nil }
     static var fixtureClientCertificate: FixtureClientCertificateStore.Start { .none }
+    static var fixtureZimmerFailures: Int { 0 }
+    static var fixtureZimmerDelay: Duration { .zero }
     #endif
 }

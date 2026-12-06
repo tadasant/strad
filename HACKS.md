@@ -9259,9 +9259,15 @@ renders in a fenced, untrusted block ahead of the words.
   page.
 - **The console's page is not read.** It is in `SFSafariViewController`, out of the
   app's process, so the button sends only which console page is open.
+- **A send in flight lives only in memory.** Sending is optimistic: the sheet says
+  "Zimmer is on it" before Zimmer answers, and the call runs in `AskZimmerOutbox`
+  under a background-task assertion. If iOS terminates the app before the call
+  finishes (a force-quit, or killed while suspended), the request is lost and
+  nothing says so. Merely suspended, the call fails on return and the sheet
+  brings the request back.
 
 **Undo.** Drop the second bullet once the button has started a real session on a
-phone.
+phone. Drop the last once the outbox is persisted across launches.
 
 ## 183. iCloud Photos signs in the way a browser does, and has met only a fake Apple
 

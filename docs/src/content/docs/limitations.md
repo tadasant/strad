@@ -5522,6 +5522,10 @@ on.
   shows what will be sent, and **Include this screen** leaves it out.
 - **It has run against Zimmer only in tests.** Connect needs a Zimmer that has the
   built-in `strad-ios` client; one without it stops at its authorize page.
+- **A send in flight is held in memory.** The sheet moves on before Zimmer answers.
+  If iOS terminates the app (a force-quit, or killed while suspended) before the
+  call finishes, the request is lost without a word. A failure the app is still
+  alive to see brings the sheet back with your request.
 
 See `HACKS.md` #182.
 
