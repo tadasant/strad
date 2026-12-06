@@ -284,8 +284,8 @@ with what the person said and what is on the screen. Logic in
 - **The fixture** starts connected to `FixtureZimmer`, whose `quick_router`
   answers in Zimmer's format. `-StradFixtureZimmerFail <n>` fails its first n
   sends as an unreachable Zimmer, and `-StradFixtureZimmerHold` holds every answer
-  back until the app next returns to the foreground (the test presses Home and
-  activates it), so a test decides whether a send comes back with its sheet up
+  back until the app is active again after the background (the test presses
+  Home and activates it), so a test decides whether a send comes back with its sheet up
   or after it was closed; a clock cannot, on a simulator where one UI-test step
   has taken 28 s.
   `ZimmerButtonUITests` drives the button over the home screen, over an open

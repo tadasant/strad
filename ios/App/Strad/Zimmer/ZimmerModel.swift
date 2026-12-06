@@ -91,15 +91,18 @@ final class ZimmerModel: ObservableObject {
         outbox.onChange = { [unowned self] in self.objectWillChange.send() }
         outbox.onFailure = { [unowned self] in self.sendFailed.send() }
         if isFixture, AppConfiguration.fixtureZimmerHeld {
-            // `-StradFixtureZimmerHold`: a held send answers when the app comes back from the
-            // background, which a UI test does with the Home button and `activate()`. Only
-            // after a real `didEnterBackground`: `willEnterForeground` is also posted as the
-            // first scene comes up at launch, and that one would answer the first send at
-            // once. Not a URL: `XCUIApplication.open(_:)` relaunches the app, held send and all.
+            // `-StradFixtureZimmerHold`: a held send answers when the app is active again after
+            // the background, which a UI test does with the Home button and `activate()`.
+            // Only after a real `didEnterBackground`, since the launch makes the app active
+            // too. On `didBecomeActive`, not `willEnterForeground`: the answer then comes
+            // after the overlay's own `didBecomeActive` look for a pending failure, so a
+            // failure reopens the sheet through `sendFailed`, the route a person's phone
+            // takes. Not a URL: `XCUIApplication.open(_:)` relaunches the app, held send and
+            // all. A return with nothing held is kept for the next send (`FixtureZimmer`).
             let fixture = self.fixture
             let center = NotificationCenter.default
             fixtureRelease = center.publisher(for: UIApplication.didEnterBackgroundNotification)
-                .flatMap { _ in center.publisher(for: UIApplication.willEnterForegroundNotification).first() }
+                .flatMap { _ in center.publisher(for: UIApplication.didBecomeActiveNotification).first() }
                 .sink { _ in Task { await fixture.answer() } }
         }
         Task { await refreshConnected() }

@@ -81,7 +81,7 @@ final class ZimmerButtonUITests: XCTestCase {
     }
 
     /// Let the fixture Zimmer's held send answer (`-StradFixtureZimmerHold`), which it does
-    /// when the app comes back to the foreground. The test, not a clock, decides when a send
+    /// when the app is active again after the background. The test, not a clock, decides when a send
     /// comes back: on a CI simulator one step (a tap, a snapshot) has taken 28 s, so any fixed
     /// delay can land with the sheet up, mid-close or after it, and each of those is a
     /// different, correct, behaviour of the app. `activate()` resumes the app; a URL opened
@@ -90,8 +90,10 @@ final class ZimmerButtonUITests: XCTestCase {
         // `app.state` is no witness here: it went on reading `.runningForeground` for 15 s with
         // the home screen up. The springboard's own icon is.
         XCUIDevice.shared.press(.home)
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        XCTAssertTrue(springboard.icons.firstMatch.waitForExistence(timeout: 15), "the app went to the background")
+        // Hittable, not merely there: the springboard keeps its icons while the app is in front.
+        let icon = XCUIApplication(bundleIdentifier: "com.apple.springboard").icons.firstMatch
+        let home = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: icon)
+        XCTAssertEqual(XCTWaiter().wait(for: [home], timeout: 15), .completed, "the app went to the background")
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "and came back")
     }
