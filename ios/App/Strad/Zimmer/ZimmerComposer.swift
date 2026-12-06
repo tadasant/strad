@@ -32,6 +32,7 @@ struct ZimmerComposer: View {
     /// One per message, kept across retries of it, so a retry never starts a second router.
     @State private var idempotencyKey = UUID().uuidString.lowercased()
     @FocusState private var focused: Bool
+    @Environment(\.openURL) private var openURL
 
     /// A new sheet, or — given `restored` — the draft of a send that failed, as it was sent,
     /// with what went wrong.
@@ -264,7 +265,9 @@ struct ZimmerComposer: View {
                 Text("Quick Router session #\(String(id))").foregroundStyle(Theme.muted).accessibilityIdentifier("zimmer-session")
             }
             if let url = outcome?.sessionURL {
-                Link(destination: url) {
+                Button {
+                    openInZimmer(url)
+                } label: {
                     Label("Open in Zimmer", systemImage: "arrow.up.right.square").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -287,6 +290,20 @@ struct ZimmerComposer: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The session in the Zimmer app (`ZimmerAppLink`), or on the web when nothing takes the
+    /// app's link: no Zimmer app on the phone, or a build without the scheme. `openURL`'s
+    /// answer is whether iOS opened it, so there is no `canOpenURL` and no
+    /// `LSApplicationQueriesSchemes` entry to keep.
+    private func openInZimmer(_ sessionURL: URL) {
+        guard let appLink = ZimmerAppLink.url(for: sessionURL) else {
+            openURL(sessionURL)
+            return
+        }
+        openURL(appLink) { accepted in
+            if !accepted { openURL(sessionURL) }
+        }
     }
 
     // MARK: Connect

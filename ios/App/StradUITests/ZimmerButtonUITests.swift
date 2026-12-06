@@ -74,8 +74,18 @@ final class ZimmerButtonUITests: XCTestCase {
 
         app.buttons["zimmer-send"].tap()
         XCTAssertTrue(app.staticTexts["zimmer-session"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["zimmer-open-session"].exists || app.links["zimmer-open-session"].exists)
+        let open = app.buttons["zimmer-open-session"]
+        XCTAssertTrue(open.exists)
         photograph("zimmer-sent")
+        // The simulator has no Zimmer app, so nothing takes `zimmer://open?url=…` and the
+        // button falls back to the session's https page, in Safari.
+        open.tap()
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 30), "Open in Zimmer fell back to the web page")
+        photograph("zimmer-open-session-web-fallback")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "and came back")
+        XCTAssertTrue(app.buttons["zimmer-close"].waitForExistence(timeout: 10))
         app.buttons["zimmer-close"].tap()
         XCTAssertTrue(app.buttons["tile-app:trip-board"].waitForExistence(timeout: 5))
     }
