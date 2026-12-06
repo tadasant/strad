@@ -246,7 +246,8 @@ with what the person said and what is on the screen. Logic in
   encoded to RFC 3986's unreserved set, the Zimmer app's contract — through
   SwiftUI's `openURL`, whose completion says whether iOS opened it. Not
   accepted (no Zimmer app, or one without the scheme), it opens the https
-  session URL. No `canOpenURL`, so no `LSApplicationQueriesSchemes` entry.
+  session URL; a Zimmer app that takes the scheme but not `open` counts as
+  accepted. No `canOpenURL`, so no `LSApplicationQueriesSchemes` entry.
   **Copy link** copies the https URL.
 - **The send is optimistic.** The composer hands an `AskZimmerDraft` (the
   prompt, the screen, the include toggle, the idempotency key) to

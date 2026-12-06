@@ -9288,7 +9288,9 @@ renders in a fenced, untrusted block ahead of the words.
   `zimmer://open?url=<session URL>` (`ZimmerAppLink`), the scheme the Zimmer iOS
   app registers in tadasant/zimmer, and opens the https session page when iOS
   does not accept it. A simulator has no Zimmer app, so CI proves the encoding and
-  the fallback; no session has been opened in the Zimmer app from here.
+  the fallback; no session has been opened in the Zimmer app from here. A
+  Zimmer build that takes the scheme but has no `open` route counts as
+  accepted, so it opens Zimmer without the session and there is no fallback.
 - **A send in flight lives only in memory.** Sending is optimistic: the sheet says
   "Zimmer is on it" before Zimmer answers, and the call runs in `AskZimmerOutbox`
   under a background-task assertion. If iOS terminates the app before the call
@@ -9297,7 +9299,8 @@ renders in a fenced, untrusted block ahead of the words.
   brings the request back.
 
 **Undo.** Drop the second bullet once the button has started a real session on a
-phone, and the fourth once "Open in Zimmer" has opened one in the Zimmer app. Drop the last once the outbox is persisted across launches.
+phone, and the fourth once "Open in Zimmer" has opened one in the Zimmer
+app. Drop the last once the outbox is persisted across launches.
 
 ## 183. iCloud Photos signs in the way a browser does, and its reads have barely met Apple
 

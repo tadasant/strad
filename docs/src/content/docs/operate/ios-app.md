@@ -150,7 +150,7 @@ links to the session. The point is to look at a screen and ask for it to change.
 - **Open in Zimmer.** Once Zimmer answers, **Open in Zimmer** opens the session
   in the Zimmer iOS app, through its `zimmer://open?url=<session URL>` link. A
   phone without the Zimmer app, or with a build that predates that link, gets
-  the session's web page in Safari instead.
+  the session's web page in the browser instead.
   **Copy link** always copies the web page's https address.
 - **What Zimmer receives.** Your words, as the request, and the screen as
   structured context: the app, the screen's id and title, a link that reopens it

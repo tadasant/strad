@@ -297,12 +297,13 @@ struct ZimmerComposer: View {
     /// answer is whether iOS opened it, so there is no `canOpenURL` and no
     /// `LSApplicationQueriesSchemes` entry to keep.
     private func openInZimmer(_ sessionURL: URL) {
+        let open = openURL
         guard let appLink = ZimmerAppLink.url(for: sessionURL) else {
-            openURL(sessionURL)
+            open(sessionURL)
             return
         }
-        openURL(appLink) { accepted in
-            if !accepted { openURL(sessionURL) }
+        open(appLink) { accepted in
+            if !accepted { open(sessionURL) }
         }
     }
 

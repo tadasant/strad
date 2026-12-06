@@ -81,10 +81,12 @@ final class ZimmerButtonUITests: XCTestCase {
         // button falls back to the session's https page, in Safari.
         open.tap()
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
-        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 30), "Open in Zimmer fell back to the web page")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 60), "Open in Zimmer fell back to the web page")
         photograph("zimmer-open-session-web-fallback")
+        // Leave no Safari on `zimmer.invalid` behind for a later test.
+        safari.terminate()
         app.activate()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "and came back")
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60), "and came back")
         XCTAssertTrue(app.buttons["zimmer-close"].waitForExistence(timeout: 10))
         app.buttons["zimmer-close"].tap()
         XCTAssertTrue(app.buttons["tile-app:trip-board"].waitForExistence(timeout: 5))

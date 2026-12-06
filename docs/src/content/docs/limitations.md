@@ -5540,7 +5540,8 @@ on.
 - **Open in Zimmer has reached only the web fallback.** It asks the Zimmer iOS
   app first and opens the session's web page when the phone has no Zimmer app,
   or one without its `zimmer://` link. A simulator has no Zimmer app, so only the
-  fallback has been seen to work.
+  fallback has been seen to work. A Zimmer build that takes the link but cannot
+  route `open` opens Zimmer without the session, and no fallback follows.
 - **A send in flight is held in memory.** The sheet moves on before Zimmer answers.
   If iOS terminates the app (a force-quit, or killed while suspended) before the
   call finishes, the request is lost without a word. A failure the app is still
