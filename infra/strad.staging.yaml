@@ -1761,7 +1761,7 @@ servers:
   # (HACKS.md #177), but it reaches only reads of public nutrition data.
   - slug: diet-tracker
     kind: supplementary-image
-    title: Diet tracker
+    title: Diet Tracker
     description: A macro diary — protein, carbs, fat and alcohol by day and meal, against a dated goal. In memory on staging.
     image: ghcr.io/tadasant/strad-bundle:latest
     bundle: bundle

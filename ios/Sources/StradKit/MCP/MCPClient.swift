@@ -36,11 +36,15 @@ public struct MCPResourceContent: Hashable, Sendable {
 public struct MCPResource: Hashable, Sendable {
     public var uri: String
     public var mimeType: String?
+    /// The resource's display name (`title`), when it gives one. Not `name`, which is an
+    /// identifier.
+    public var title: String?
     public var meta: JSONValue?
 
     public init(raw: JSONValue) {
         uri = raw["uri"]?.stringValue ?? ""
         mimeType = raw["mimeType"]?.stringValue
+        title = raw["title"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         meta = raw["_meta"]
     }
 }

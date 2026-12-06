@@ -171,7 +171,10 @@ final class AppModel: ObservableObject {
     func discoverApps() async throws -> [DiscoveredApp] {
         guard let caller = caller(for: nil) else { throw StradError.noServer }
         do {
-            return DiscoveredApp.from(tools: try await caller.listTools())
+            let tools = try await caller.listTools()
+            // The names are a nicety: a listing that fails leaves the picker on slugs.
+            let resources = (try? await caller.listResources()) ?? []
+            return DiscoveredApp.from(tools: tools, resources: resources)
         } catch StradError.unauthorized {
             await refreshSignedIn()
             throw StradError.unauthorized

@@ -123,7 +123,7 @@ struct AppScreen: View {
     }
 
     private var title: String {
-        if case let .ready(app, _) = state, let title = app.title, tile.title == tile.slug { return title }
+        if case let .ready(app, _) = state, let title = app.title, app.isDerivedTitle(tile.title) { return title }
         return tile.title
     }
 
@@ -139,7 +139,13 @@ struct AppScreen: View {
         }
         state = .loading
         do {
-            state = .ready(try await MCPApp.load(slug: slug, from: caller), caller)
+            let app = try await MCPApp.load(slug: slug, from: caller)
+            state = .ready(app, caller)
+            // A tile named after the slug or the opening tool takes the app's own name, on
+            // the home screen too. A name the person chose is theirs and stays.
+            if let name = app.title, name != tile.title, app.isDerivedTitle(tile.title) {
+                model.edit { $0.rename(id: tile.id, to: name) }
+            }
         } catch StradError.unauthorized {
             model.noteUnauthorized()
             state = .failed(StradError.unauthorized.description, signIn: true)

@@ -55,7 +55,7 @@ export function appHtml(): string {
 export const APP_LIST_ENTRY = {
   uri: APP_URI,
   name: "app",
-  title: "Diet tracker",
+  title: "Diet Tracker",
   description:
     "The macro diary as a phone-first app: today's protein, carbs, fat and alcohol against the goal, " +
     "one-tap re-logging of usual foods and yesterday's meals, an Add sheet over the library, entry editing " +

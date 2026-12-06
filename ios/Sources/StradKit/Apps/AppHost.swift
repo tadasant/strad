@@ -158,10 +158,15 @@ public struct MCPApp: Hashable, Sendable {
     public var tool: String?
     /// Whether that tool is annotated `readOnlyHint: true`.
     public var toolReadOnly: Bool
-    /// What the declaring tool calls itself, for the title bar.
+    /// What the app calls itself, for the title bar: the `title` its `ui://` resource is
+    /// listed with. Never the declaring tool's title, which names an ACTION ("Get a day"),
+    /// not the app.
     public var title: String?
+    /// What the declaring tool calls itself. Only kept to recognise a tile named after it by
+    /// an earlier build's picker (`isDerivedTitle`).
+    public var toolTitle: String?
 
-    public init(slug: String, uri: String, html: String, domains: [String] = [], tool: String? = nil, toolReadOnly: Bool = false, title: String? = nil) {
+    public init(slug: String, uri: String, html: String, domains: [String] = [], tool: String? = nil, toolReadOnly: Bool = false, title: String? = nil, toolTitle: String? = nil) {
         self.slug = slug
         self.uri = uri
         self.html = html
@@ -169,6 +174,15 @@ public struct MCPApp: Hashable, Sendable {
         self.tool = tool
         self.toolReadOnly = toolReadOnly
         self.title = title
+        self.toolTitle = toolTitle
+    }
+
+    /// Whether a tile's title is one the app derived rather than one a person chose: the
+    /// slug (a tile added by slug, or a default), or the declaring tool's title (what the
+    /// picker named a tile before it read the resource's). Such a tile shows, and is
+    /// renamed to, `title`.
+    public func isDerivedTitle(_ tileTitle: String) -> Bool {
+        tileTitle == slug || (toolTitle != nil && tileTitle == toolTitle)
     }
 
     /// The tool the host may call on open: the declaring tool, only when it says it changes
@@ -189,6 +203,7 @@ public struct MCPApp: Hashable, Sendable {
         }
         var target = declaring.flatMap { AppHost.toolResourceURI($0.meta) } ?? uri
         var listedMeta: JSONValue?
+        var listedTitle: String?
         if target == nil {
             let listed = try await caller.listResources()
             guard let entry = listed.first(where: { $0.mimeType == AppHost.mimeType }) else {
@@ -196,6 +211,11 @@ public struct MCPApp: Hashable, Sendable {
             }
             target = entry.uri
             listedMeta = entry.meta
+            listedTitle = entry.title
+        } else if let target {
+            // The app's name is on its listing, so read it; a listing that fails costs the
+            // name, not the app.
+            listedTitle = (try? await caller.listResources())?.first { $0.uri == target }?.title
         }
         guard let target else { throw StradError.noApp(slug: slug) }
         for content in try await caller.readResource(uri: target) {
@@ -210,7 +230,8 @@ public struct MCPApp: Hashable, Sendable {
                 domains: AppHost.declaredDomains([listedMeta, content.meta]),
                 tool: ownTool,
                 toolReadOnly: declaring?.readOnly == true,
-                title: declaring?.title
+                title: listedTitle,
+                toolTitle: declaring?.title
             )
         }
         throw StradError.noApp(slug: slug)
@@ -229,12 +250,17 @@ public struct DiscoveredApp: Hashable, Sendable, Identifiable {
     }
 
     /// Every slug in a `tools/list` over bare `/mcp` — every slug the grant reaches — that
-    /// has a tool declaring an app, once each, in slug order.
-    public static func from(tools: [MCPTool]) -> [DiscoveredApp] {
+    /// has a tool declaring an app, once each, in slug order. An app is titled by the
+    /// `title` of the `ui://` resource its tool names, from `resources` (a `resources/list`
+    /// over the same `/mcp`), and by nothing when it has none — the picker then shows the
+    /// slug. Not by the tool's title: that names an action ("Get a day"), not the app.
+    public static func from(tools: [MCPTool], resources: [MCPResource] = []) -> [DiscoveredApp] {
         var bySlug: [String: DiscoveredApp] = [:]
-        for tool in tools where AppHost.toolResourceURI(tool.meta) != nil {
+        for tool in tools {
+            guard let uri = AppHost.toolResourceURI(tool.meta) else { continue }
             guard let parsed = AppHost.denamespace(tool.name), Tile.isValidSlug(parsed.slug) else { continue }
-            if bySlug[parsed.slug] == nil { bySlug[parsed.slug] = DiscoveredApp(slug: parsed.slug, title: tool.title) }
+            let title = resources.first { $0.uri == uri }?.title
+            if bySlug[parsed.slug] == nil { bySlug[parsed.slug] = DiscoveredApp(slug: parsed.slug, title: title) }
         }
         return bySlug.values.sorted { $0.slug < $1.slug }
     }
