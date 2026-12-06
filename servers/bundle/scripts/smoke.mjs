@@ -172,10 +172,10 @@ const EXPECT = {
   // Two estimates and two lookups, all reads. There is no diary or account to
   // write to (spec non-goals), so a fifth tool is a new kind of capability.
   "nutrition-facts": 4,
-  // diet-tracker: four reads and six appends over its own diary and recipes,
-  // and two food-database reads through nutrition-facts — strad's own. CI
-  // boots it unconfigured, which still lists all twelve.
-  "diet-tracker": 12,
+  // diet-tracker: five reads and nine appends over its own diary, recipes and
+  // body log, and two food-database reads through nutrition-facts — strad's
+  // own. CI boots it unconfigured, which still lists all sixteen.
+  "diet-tracker": 16,
   // Grafana's 65 tools minus the 13 the binary's `-disable-write` removes. Not a
   // gateway allow-list: the child process does not contain them. If this number
   // moves, either the pin moved or a flag stopped being passed — and the second

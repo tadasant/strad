@@ -116,6 +116,7 @@ const DietPure = (() => {
       if (parts[1] === "recipe" && ID.test(parts[2] || "")) return { tab: "library", date: null, sheet: { type: "recipe", id: parts[2] } };
       return { tab: "library", date: null, sheet: null };
     }
+    if (parts[0] === "body") return { tab: "body", date: null, sheet: null };
     if (parts[0] === "trends") {
       const n = Number(parts[1]);
       return { tab: "trends", date: null, sheet: null, range: TREND_RANGES.includes(n) ? n : 7 };
@@ -138,6 +139,7 @@ const DietPure = (() => {
       if (route.sheet && route.sheet.type === "recipe") return `library/recipe/${encodeURIComponent(route.sheet.id)}`;
       return "library";
     }
+    if (route.tab === "body") return "body";
     if (route.tab === "trends") return route.range && route.range !== 7 ? `trends/${route.range}` : "trends";
     const parts = route.date ? ["day", route.date] : [];
     const s = route.sheet;
@@ -812,6 +814,50 @@ const DietPure = (() => {
   }
 
   /** An id for a write: `a_` and 16 base-36 characters from `rand` (the page passes crypto.getRandomValues). */
+  // ── The body log ──────────────────────────────────────────────────────
+  /** How many weeks the Body screen reads: one get_body call, Monday-start weeks. */
+  const BODY_WEEKS = 8;
+  const TAPE = ["waist", "hips", "chest", "neck", "arm", "thigh", "calf"];
+  const METRIC_LABEL = { weight: "Weight", body_fat: "Body fat", waist: "Waist", hips: "Hips", chest: "Chest", neck: "Neck", arm: "Arm", thigh: "Thigh", calf: "Calf" };
+  /** The Monday of the week `date` is in — the server's default `week_start`. */
+  function mondayOf(date) {
+    const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
+    return addDays(date, -((dow + 6) % 7));
+  }
+  /** The get_body arguments for the Body screen: whole weeks back from this one, through today. */
+  const bodyRange = (today) => ({ from: addDays(mondayOf(today), -7 * (BODY_WEEKS - 1)), to: today });
+  /**
+   * A typed reading: "82.4", "82,4", " 180 ". Greater than 0; body fat under
+   * 100. Returns { value } or { error } — never a guessed number.
+   */
+  function parseReading(text, metric) {
+    const t = String(text == null ? "" : text).trim().replace(",", ".");
+    if (!t) return { error: "Type a number." };
+    if (!/^\d+(\.\d+)?$/.test(t)) return { error: `"${t}" is not a number.` };
+    const value = Number(t);
+    if (!(value > 0)) return { error: "It must be more than 0." };
+    if (metric === "body_fat" && value >= 100) return { error: "Body fat is a percentage, under 100." };
+    return { value };
+  }
+  /** "82.4 kg", or "—" for no number. */
+  const bodyValue = (v, unit) => (v === null || v === undefined ? "—" : `${round1(v)}${unit === "%" ? "%" : ` ${unit}`}`);
+  /** "−0.6 lb", "+0.4 lb", "±0 lb", or "" when there is nothing to compare. */
+  function changeText(n, unit) {
+    if (n === null || n === undefined) return "";
+    const r = round1(n);
+    return `${r > 0 ? "+" : r < 0 ? "−" : "±"}${Math.abs(r)} ${unit}`;
+  }
+  /** "Front ✓ · Side ✓ · Back —". */
+  const photoLine = (p) => ["front", "side", "back"].map((k) => `${k[0].toUpperCase()}${k.slice(1)} ${p && p[k] ? "✓" : "—"}`).join(" · ");
+  /** Minutes past midnight as HH:MM, the time a weigh-in is stamped with. */
+  const hhmm = (minutes) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  /** An https link, or an error. The server checks it again. */
+  function parseLink(text) {
+    const t = String(text == null ? "" : text).trim();
+    if (!/^https:\/\/\S+$/i.test(t)) return { error: "Paste an https link to the photo, such as its Drive link." };
+    return { link: t };
+  }
+
   function makeId(randomBytes) {
     const chars = "0123456789abcdefghijklmnopqrstuvwxyz";
     let s = "a_";
@@ -828,6 +874,7 @@ const DietPure = (() => {
     TREND_RANGES, trendRange, trendRows, trendChart, shortDate, KCAL_PER_G,
     FATSECRET, namesFatSecret, SOURCE_LABEL, sourceLine, dbUnits, dbStart, dbScale, dbStep, dbName, dbPlan, restaurantPlan, rangeText,
     opDates, opIds, applyOps, nextOp, dayModel, bars, remainingOf, settle,
+    BODY_WEEKS, TAPE, METRIC_LABEL, mondayOf, bodyRange, parseReading, bodyValue, changeText, photoLine, hhmm, parseLink,
     entryFor, logItem, logOp, updateOp, updateChanges, undoOp, opMessage, parseGoal, goalSummary, parseQuick, makeId,
   };
 })();

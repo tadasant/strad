@@ -5445,6 +5445,16 @@ its own. It is the first flow-through source on the public bundle image.
 - **Undoing a failed log only forgets it.** If the log did land and only its
   answer was lost, the entry comes back on the next read of the day, and is
   deleted from there.
+- **The body log is health data under the same grant.** Weigh-ins, body fat,
+  tape measurements and photo links are two more tabs on the same sheet, so the
+  whole bundle can reach them like the diary. Photos are links, never image
+  bytes, and who can open one is up to the link's own sharing setting.
+- **A photo link is not checked.** `log_photos` stores the https link it is
+  given and never opens it, so a broken link still counts as that pose.
+- **There is no scale import.** The Yunmai scale has no API, and Apple Health
+  and Google Fit cannot be read from a server, so weigh-ins are typed, in the
+  app or by an agent. `log_measurements` is idempotent on each reading's `id`,
+  ready for an importer that passes its source's record id.
 
 See `HACKS.md` #177.
 

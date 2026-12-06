@@ -1,5 +1,5 @@
 /**
- * The tools: six reads and six writes, on one slug.
+ * The tools: seven reads and nine writes, on one slug.
  *
  *   get_day          a day: entries by slot, the goal in force, totals,
  *                    what is left, and per-slot one-tap suggestions
@@ -19,6 +19,13 @@
  *   get_recipe       a recipe, its ingredient lines and their flags
  *   sync_recipes     read the Cooking Journal and compute what changed
  *   save_recipe      servings, per-line fixes, a recipe by hand, archive
+ *   get_body         the body log over a range: daily weight (the mean of
+ *                    the day's weigh-ins), weekly averages, tape
+ *                    measurements, which photo poses each week has
+ *   log_measurements weigh-ins, body fat, tape measurements — idempotent on
+ *                    each reading's id
+ *   log_photos       progress photos BY LINK (front, side, back); never bytes
+ *   update_body_entry  change, delete or undo one measurement or photo
  *
  * Every write is an append (see `model.ts`). Every result carries `store`,
  * and `durable: false` when the diary is in memory.
@@ -31,7 +38,17 @@
 import { randomUUID } from "node:crypto";
 import {
   FOOD_KINDS,
+  LENGTH_UNITS,
   MACRO_KEYS,
+  METRICS,
+  POSES,
+  WEIGHT_UNITS,
+  isTime,
+  unitsFor,
+  type Measurement,
+  type MeasurementUnit,
+  type Metric,
+  type Photo,
   SLOTS,
   UNITS,
   addDays,
@@ -66,6 +83,7 @@ import {
   entriesOn,
   type LibraryItem,
 } from "./diary.js";
+import { MAX_BODY_DAYS, WEEK_STARTS, bodyView, defaultUnits, measurementOut, photoOut, photoSet } from "./body.js";
 import {
   FATSECRET_ATTRIBUTION,
   NutritionClient,
@@ -230,6 +248,8 @@ function guarded(session: StoreSession): StoreSession {
       return session.appendFoods(rows);
     },
     appendGoals: (rows) => session.appendGoals(rows),
+    appendMeasurements: (rows) => session.appendMeasurements(rows),
+    appendPhotos: (rows) => session.appendPhotos(rows),
     appendRecipes: async (recipes, ingredients) => {
       assertNoFatSecret(recipes);
       assertNoFatSecret(ingredients.map((i) => ({ id: i.matched_id, source: i.source, ref_id: i.override?.matched_id })));
@@ -903,6 +923,343 @@ const setGoal: ToolDefinition = {
 };
 
 // ---------------------------------------------------------------------------
+// The body log: weigh-ins, tape measurements, progress photos.
+
+const ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+/** A non-negative, finite reading for `metric`, in a unit that metric allows. */
+function readMeasurementValue(metric: Metric, value: number | undefined, unit: string | undefined, where: string): { value: number; unit: MeasurementUnit } {
+  if (value === undefined) throw new InputError(`${where}value is required.`);
+  if (!(value > 0)) throw new InputError(`${where}value must be greater than 0.`);
+  const allowed = unitsFor(metric);
+  const u = (metric === "body_fat" ? (unit ?? "%") : unit) as MeasurementUnit | undefined;
+  if (!u) throw new InputError(`${where}unit is required for ${metric}: one of ${allowed.join(", ")}.`);
+  if (!allowed.includes(u)) throw new InputError(`${where}unit for ${metric} must be one of ${allowed.join(", ")}; got ${JSON.stringify(u)}.`);
+  if (metric === "body_fat" && value >= 100) throw new InputError(`${where}body_fat is a percentage, under 100.`);
+  return { value, unit: u };
+}
+
+function optTime(obj: Args, key: string, where = ""): string | undefined {
+  const v = optString(obj, key);
+  if (v === undefined) return undefined;
+  if (!isTime(v)) throw new InputError(`${where}${key} must be a 24-hour local time, HH:MM; got ${JSON.stringify(v)}.`);
+  return v;
+}
+
+/**
+ * A progress photo's link. A link and nothing else: the image lives where it
+ * points, and image bytes never go in the sheet.
+ */
+function readLink(v: string | undefined, where: string): string {
+  if (!v) throw new InputError(`${where}link is required: an https link to the photo, such as its Google Drive link.`);
+  let url: URL;
+  try {
+    url = new URL(v);
+  } catch {
+    throw new InputError(`${where}link must be an https URL; got ${JSON.stringify(v.slice(0, 40))}.`);
+  }
+  if (url.protocol !== "https:") throw new InputError(`${where}link must be an https URL, not ${url.protocol}. Upload the photo somewhere first (a Drive folder) and pass its link.`);
+  if (v.length > 2000) throw new InputError(`${where}link is longer than 2000 characters.`);
+  return v;
+}
+
+function readArray(raw: unknown, key: string): Args[] {
+  if (!Array.isArray(raw) || raw.length === 0) throw new InputError(`${key} must be a non-empty array.`);
+  if (raw.length > 50) throw new InputError(`At most 50 ${key} per call.`);
+  return raw.map((r, i) => {
+    if (typeof r !== "object" || r === null || Array.isArray(r)) throw new InputError(`${key}[${i}] must be an object.`);
+    const id = optString(r as Args, "id");
+    if (id !== undefined && !ID_RE.test(id)) throw new InputError(`${key}[${i}].id must be 1–64 letters, digits, or . _ : -`);
+    return r as Args;
+  });
+}
+
+const UNITS_PROPS = {
+  weight_unit: { type: "string", enum: [...WEIGHT_UNITS], description: "Report weights in this unit. Default: the unit of the latest weigh-in, else kg." },
+  length_unit: { type: "string", enum: [...LENGTH_UNITS], description: "Report tape measurements in this unit. Default: the unit of the latest one, else cm." },
+};
+
+const getBody: ToolDefinition = {
+  name: "get_body",
+  description:
+    "The body log over a range of days: weigh-ins, body fat, tape measurements and progress photos — the " +
+    "weekly check-in in ONE call. `days` lists only days with something recorded: `weight` (the MEAN of " +
+    "that day's weigh-ins; every reading is in `records` with its time), `body_fat_pct`, the tape " +
+    "`measurements`, which photo poses exist, and each record's id (for update_body_entry). `weeks` covers " +
+    "every week the range touches, empty ones included: `average_weight` (the mean of its DAILY weights, " +
+    "so a day weighed twice counts once), `days_weighed`, `change_vs_previous_week`, the latest tape " +
+    "measurement of each kind, and `photos` {front, side, back, complete}. A day or week with no weigh-in " +
+    "has `null`, never an estimate. `summary` has the first and last weight, the change, the change " +
+    "between the first and last weekly averages, the latest of each tape measurement, and how many weeks " +
+    "have a complete photo set. Photos are links; this never returns image bytes. " +
+    `At most ${MAX_BODY_DAYS} days. Weeks start on Monday unless \`week_start\` says sunday.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      from: { ...DATE_SCHEMA, description: "First day, YYYY-MM-DD, inclusive." },
+      to: { ...DATE_SCHEMA, description: "Last day, YYYY-MM-DD, inclusive." },
+      ...UNITS_PROPS,
+      week_start: { type: "string", enum: [...WEEK_STARTS], description: 'Default "monday".' },
+    },
+    required: ["from", "to"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Get the body log for a range", readOnlyHint: true, openWorldHint: false },
+  handler: async (args, ctx) => {
+    const from = optDate(args, "from");
+    const to = optDate(args, "to");
+    if (!from || !to) throw new InputError("from and to are both required, as YYYY-MM-DD.");
+    if (to < from) throw new InputError(`to (${to}) is before from (${from}).`);
+    const span = daysBetween(from, to) + 1;
+    if (span > MAX_BODY_DAYS) throw new InputError(`That is ${span} days; get_body answers at most ${MAX_BODY_DAYS} per call.`);
+    const units = { weight: optEnum(args, "weight_unit", WEIGHT_UNITS), length: optEnum(args, "length_unit", LENGTH_UNITS) };
+    const weekStart = optEnum(args, "week_start", WEEK_STARTS);
+    return withSession(ctx, async (s) => bodyView(await s.load(), from, to, { units, weekStart }));
+  },
+};
+
+const logMeasurements: ToolDefinition = {
+  name: "log_measurements",
+  description:
+    "Record body measurements: a weigh-in, a body-fat reading, or tape measurements. Each reading is " +
+    "{metric, value, unit, time?, note?, id?}. `metric` is weight (unit kg or lb), body_fat (percent; " +
+    "unit may be left out), or a tape measurement — waist, hips, chest, neck, arm, thigh, calf — in cm or " +
+    "in. The unit is required for weight and tape measurements and is stored as given, never converted. " +
+    "Several weigh-ins on one day are fine: get_body averages them. `time` is the local time of the reading " +
+    "(HH:MM); leave it out when unknown. `source` says where the numbers came from (\"yunmai\" for a " +
+    "reading off the scale; default \"manual\"). IDEMPOTENT on a reading's `id`: pass a client-generated " +
+    "id (or an importer's own record id) and a retry that already landed records nothing twice. " +
+    "`date` defaults to today. Example: {readings: [{metric: \"weight\", value: 82.4, unit: \"kg\", " +
+    "time: \"07:10\"}, {metric: \"body_fat\", value: 18.2}], source: \"yunmai\"}.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      date: DATE_SCHEMA,
+      readings: {
+        type: "array",
+        minItems: 1,
+        maxItems: 50,
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "Client-generated id; makes the write safe to retry." },
+            metric: { type: "string", enum: [...METRICS] },
+            value: { type: "number", exclusiveMinimum: 0 },
+            unit: { type: "string", enum: ["kg", "lb", "cm", "in", "%"] },
+            time: { type: "string", description: "Local time of the reading, HH:MM (24-hour)." },
+            note: { type: "string" },
+          },
+          required: ["metric", "value"],
+        },
+      },
+      source: { type: "string", description: 'Where the readings came from: "manual" (default), "yunmai", …' },
+      written_by: { type: "string", enum: ["app", "mcp"], description: 'Who wrote it. Default "mcp".' },
+    },
+    required: ["readings"],
+    additionalProperties: false,
+  },
+  // Idempotent only for readings that carry an `id`, so not declared idempotent.
+  annotations: { title: "Log body measurements", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  handler: async (args, ctx) => {
+    const date = optDate(args, "date") ?? today(ctx).date;
+    const source = optString(args, "source") ?? "manual";
+    if (source.length > 64) throw new InputError("source is at most 64 characters.");
+    const writtenBy = optEnum(args, "written_by", ["app", "mcp"] as const) ?? "mcp";
+    const readings = readArray(args.readings, "readings");
+    // Validate everything before anything is written.
+    const parsed = readings.map((r, i) => {
+      const where = `readings[${i}].`;
+      const metric = optEnum(r, "metric", METRICS);
+      if (!metric) throw new InputError(`${where}metric is required: one of ${METRICS.join(", ")}.`);
+      const v = readMeasurementValue(metric, optNumber(r, "value"), optString(r, "unit"), where);
+      return { id: optString(r, "id"), metric, ...v, time: optTime(r, "time", where) ?? "", note: optString(r, "note") ?? "" };
+    });
+    return withSession(ctx, async (s) => {
+      const ledger = await s.load();
+      const writtenAt = nowIso(ctx);
+      const written: Measurement[] = [];
+      const skipped: Measurement[] = [];
+      const seen = new Set<string>();
+      parsed.forEach((p, i) => {
+        const existing = p.id ? ledger.measurements.get(p.id) : undefined;
+        if (existing) {
+          skipped.push(existing);
+          return;
+        }
+        const id = p.id ?? ctx.newId();
+        if (seen.has(id)) throw new InputError(`readings[${i}].id ${JSON.stringify(id)} appears twice in this call.`);
+        seen.add(id);
+        written.push({
+          id, rev: 1, date, time: p.time, metric: p.metric, value: p.value, unit: p.unit,
+          source, note: p.note, deleted: false, written_at: writtenAt, written_by: writtenBy,
+        });
+      });
+      if (written.length > 0) await s.appendMeasurements(written);
+      const units = defaultUnits(ledger);
+      const day = bodyView(ledger, date, date, { units }).days[0] ?? null;
+      return {
+        date,
+        logged: written.map((m) => measurementOut(m, units)),
+        already_logged: skipped.map((m) => measurementOut(m, units)),
+        day: day ? { weight: day.weight, weigh_ins: day.weigh_ins, body_fat_pct: day.body_fat_pct, measurements: day.measurements } : null,
+        units: { weight: units.weight, length: units.length },
+      };
+    });
+  },
+};
+
+const logPhotos: ToolDefinition = {
+  name: "log_photos",
+  description:
+    "Record progress photos BY LINK: one row per photo, {pose, link, note?, id?}, with `pose` front, side " +
+    "or back. The image stays where `link` points (an https link, such as the photo's Google Drive " +
+    "link); this server never stores or fetches image bytes, and does not check the link opens. Upload " +
+    "the photos first, then record them here. A week's set is complete when it has all three poses, which " +
+    "get_body reports. IDEMPOTENT on a photo's `id`. `date` defaults to today. Example: {photos: " +
+    "[{pose: \"front\", link: \"https://drive.google.com/file/d/…/view\"}]}.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      date: DATE_SCHEMA,
+      photos: {
+        type: "array",
+        minItems: 1,
+        maxItems: 50,
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "Client-generated id; makes the write safe to retry." },
+            pose: { type: "string", enum: [...POSES] },
+            link: { type: "string", description: "An https link to the photo, e.g. its Google Drive link." },
+            note: { type: "string" },
+          },
+          required: ["pose", "link"],
+        },
+      },
+      written_by: { type: "string", enum: ["app", "mcp"], description: 'Who wrote it. Default "mcp".' },
+    },
+    required: ["photos"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Log progress photos", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  handler: async (args, ctx) => {
+    const date = optDate(args, "date") ?? today(ctx).date;
+    const writtenBy = optEnum(args, "written_by", ["app", "mcp"] as const) ?? "mcp";
+    const parsed = readArray(args.photos, "photos").map((r, i) => {
+      const where = `photos[${i}].`;
+      const pose = optEnum(r, "pose", POSES);
+      if (!pose) throw new InputError(`${where}pose is required: one of ${POSES.join(", ")}.`);
+      return { id: optString(r, "id"), pose, link: readLink(optString(r, "link"), where), note: optString(r, "note") ?? "" };
+    });
+    return withSession(ctx, async (s) => {
+      const ledger = await s.load();
+      const writtenAt = nowIso(ctx);
+      const written: Photo[] = [];
+      const skipped: Photo[] = [];
+      const seen = new Set<string>();
+      parsed.forEach((p, i) => {
+        const existing = p.id ? ledger.photos.get(p.id) : undefined;
+        if (existing) {
+          skipped.push(existing);
+          return;
+        }
+        const id = p.id ?? ctx.newId();
+        if (seen.has(id)) throw new InputError(`photos[${i}].id ${JSON.stringify(id)} appears twice in this call.`);
+        seen.add(id);
+        written.push({ id, rev: 1, date, pose: p.pose, link: p.link, note: p.note, deleted: false, written_at: writtenAt, written_by: writtenBy });
+      });
+      if (written.length > 0) await s.appendPhotos(written);
+      return {
+        date,
+        logged: written.map(photoOut),
+        already_logged: skipped.map(photoOut),
+        day_photos: photoSet(ledger.livePhotos().filter((p) => p.date === date)),
+      };
+    });
+  },
+};
+
+const updateBodyEntry: ToolDefinition = {
+  name: "update_body_entry",
+  description:
+    "Change one body-log record by its `id` (from get_body or a log_ call): a measurement's `value`, " +
+    "`unit`, `time`, `date` or `note`, or a photo's `pose`, `link`, `date` or `note`; `deleted: true` " +
+    "deletes either, `false` undoes a delete. A changed unit does not convert the value: pass the value " +
+    "as it reads in the new unit. Each change is a new revision; nothing is lost. Returns the record as " +
+    "it now stands.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string" },
+      value: { type: "number", exclusiveMinimum: 0, description: "A measurement's value." },
+      unit: { type: "string", enum: ["kg", "lb", "cm", "in", "%"], description: "A measurement's unit." },
+      time: { type: ["string", "null"], description: "A measurement's local time, HH:MM; null clears it." },
+      pose: { type: "string", enum: [...POSES], description: "A photo's pose." },
+      link: { type: "string", description: "A photo's https link." },
+      date: DATE_SCHEMA,
+      note: { type: "string" },
+      deleted: { type: "boolean" },
+      written_by: { type: "string", enum: ["app", "mcp"] },
+    },
+    required: ["id"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Update a body-log record", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  handler: async (args, ctx) => {
+    const id = optString(args, "id");
+    if (!id) throw new InputError("id is required.");
+    const value = optNumber(args, "value");
+    const unit = optString(args, "unit");
+    const clearTime = args.time === null;
+    const time = optTime(args, "time");
+    const pose = optEnum(args, "pose", POSES);
+    const linkArg = optString(args, "link");
+    const date = optDate(args, "date");
+    const note = typeof args.note === "string" ? args.note : undefined;
+    const deleted = optBool(args, "deleted");
+    const writtenBy = optEnum(args, "written_by", ["app", "mcp"] as const) ?? "mcp";
+    if ([value, unit, time, pose, linkArg, date, note, deleted].every((x) => x === undefined) && !clearTime) {
+      throw new InputError("Nothing to change: pass at least one of value, unit, time, pose, link, date, note, deleted.");
+    }
+    return withSession(ctx, async (s) => {
+      const ledger = await s.load();
+      const stamp = { written_at: nowIso(ctx), written_by: writtenBy };
+      const m = ledger.measurements.get(id);
+      if (m) {
+        if (pose !== undefined || linkArg !== undefined) throw new InputError(`${id} is a measurement; pose and link are for photos.`);
+        const v = readMeasurementValue(m.metric, value ?? m.value, unit ?? m.unit, "");
+        const next: Measurement = {
+          ...m, ...stamp, rev: m.rev + 1, ...v,
+          ...(clearTime ? { time: "" } : time !== undefined ? { time } : {}),
+          ...(date !== undefined ? { date } : {}),
+          ...(note !== undefined ? { note } : {}),
+          ...(deleted !== undefined ? { deleted } : {}),
+        };
+        await s.appendMeasurements([next]);
+        return { measurement: measurementOut(next, defaultUnits(ledger)) };
+      }
+      const p = ledger.photos.get(id);
+      if (p) {
+        if (value !== undefined || unit !== undefined || time !== undefined || clearTime) {
+          throw new InputError(`${id} is a photo; value, unit and time are for measurements.`);
+        }
+        const next: Photo = {
+          ...p, ...stamp, rev: p.rev + 1,
+          ...(pose !== undefined ? { pose } : {}),
+          ...(linkArg !== undefined ? { link: readLink(linkArg, "") } : {}),
+          ...(date !== undefined ? { date } : {}),
+          ...(note !== undefined ? { note } : {}),
+          ...(deleted !== undefined ? { deleted } : {}),
+        };
+        await s.appendPhotos([next]);
+        return { photo: photoOut(next) };
+      }
+      throw new InputError(`No measurement or photo with id ${JSON.stringify(id)}. get_body lists them with their ids.`);
+    });
+  },
+};
+
+// ---------------------------------------------------------------------------
 // The food database (nutrition-facts, through flow-through). App-visible only:
 // an agent holds nutrition-facts itself, with its full evidence.
 
@@ -1341,6 +1698,10 @@ export const TOOLS: ToolDefinition[] = [
   getRecipe,
   syncRecipes,
   saveRecipe,
+  getBody,
+  logMeasurements,
+  logPhotos,
+  updateBodyEntry,
 ];
 export const TOOL_NAMES = TOOLS.map((t) => t.name);
 

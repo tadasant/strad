@@ -21,7 +21,7 @@
  *      added at its right-hand end. Nothing existing is moved or renamed.
  *
  * Reads ask for `format: "json"` and `UNFORMATTED_VALUE`, so numbers arrive as
- * numbers. `batch_get_sheet_values` would be one call instead of six, but it
+ * numbers. `batch_get_sheet_values` would be one call instead of eight, but it
  * renders a markdown table that it may truncate, which cannot be parsed back
  * into cells safely.
  *
@@ -43,6 +43,8 @@ import {
   goalFromRecord,
   ingredientFromRecord,
   ingredientRecord,
+  measurementFromRecord,
+  photoFromRecord,
   recipeFromRecord,
   recipeRecord,
   toRow,
@@ -50,6 +52,8 @@ import {
   type Entry,
   type Food,
   type Goal,
+  type Measurement,
+  type Photo,
   type Recipe,
   type RecipeIngredient,
   type TabName,
@@ -127,6 +131,8 @@ export class SheetStore implements Store {
       appendFoods: (rows) => this.serial(() => this.appendFoods(reach(), rows)),
       appendGoals: (rows) => this.serial(() => this.appendGoals(reach(), rows)),
       appendRecipes: (recipes, ingredients) => this.serial(() => this.appendRecipes(reach(), recipes, ingredients)),
+      appendMeasurements: (rows) => this.serial(() => this.appendMeasurements(reach(), rows)),
+      appendPhotos: (rows) => this.serial(() => this.appendPhotos(reach(), rows)),
       close: async () => {
         const c = client;
         client = undefined;
@@ -209,6 +215,14 @@ export class SheetStore implements Store {
     for (const r of records("Goals")) {
       const g = goalFromRecord(r);
       if (g) ledger.applyGoal(g);
+    }
+    for (const r of records("Measurements")) {
+      const m = measurementFromRecord(r);
+      if (m) ledger.applyMeasurement(m);
+    }
+    for (const r of records("Photos")) {
+      const p = photoFromRecord(r);
+      if (p) ledger.applyPhoto(p);
     }
 
     this.entryRowsRead = Math.max(1, (values.get("Entries") ?? []).length);
@@ -328,6 +342,18 @@ export class SheetStore implements Store {
     for (const i of ingredients) ledger.applyIngredient(i);
     await this.append(reach, "Recipes", recipes.map(recipeRecord));
     for (const r of recipes) ledger.applyRecipe(r);
+  }
+
+  private async appendMeasurements(reach: ReachClient, rows: Measurement[]): Promise<void> {
+    const ledger = await this.ensureLoaded(reach);
+    await this.append(reach, "Measurements", rows.map((m) => ({ ...m })));
+    for (const m of rows) ledger.applyMeasurement(m);
+  }
+
+  private async appendPhotos(reach: ReachClient, rows: Photo[]): Promise<void> {
+    const ledger = await this.ensureLoaded(reach);
+    await this.append(reach, "Photos", rows.map((p) => ({ ...p })));
+    for (const p of rows) ledger.applyPhoto(p);
   }
 
   private async appendGoals(reach: ReachClient, goals: Goal[]): Promise<void> {

@@ -22,6 +22,7 @@ export { MemoryStore, type Store, type StoreSession } from "./store.js";
 export { SheetStore, TTL_MS, columnLetter, quoteTab } from "./sheet.js";
 export * from "./model.js";
 export * from "./diary.js";
+export * from "./body.js";
 export * from "./nutrition.js";
 export * from "./journal.js";
 export * from "./recipes.js";

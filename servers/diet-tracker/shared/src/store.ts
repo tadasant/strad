@@ -1,4 +1,4 @@
-import { Ledger, type Entry, type Food, type Goal, type Recipe, type RecipeIngredient } from "./model.js";
+import { Ledger, type Entry, type Food, type Goal, type Measurement, type Photo, type Recipe, type RecipeIngredient } from "./model.js";
 
 /**
  * Where the diary lives. Two implementations: `SheetStore` (`sheet.ts`), the
@@ -28,6 +28,8 @@ export interface StoreSession {
   appendGoals(goals: Goal[]): Promise<void>;
   /** A recipe's new rows: its ingredient set (when recomputed) first, then the recipe row that names it. */
   appendRecipes(recipes: Recipe[], ingredients: RecipeIngredient[]): Promise<void>;
+  appendMeasurements(rows: Measurement[]): Promise<void>;
+  appendPhotos(rows: Photo[]): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -64,6 +66,14 @@ export class MemoryStore implements Store, StoreSession {
   async appendRecipes(recipes: Recipe[], ingredients: RecipeIngredient[]): Promise<void> {
     for (const i of ingredients) this.ledger.applyIngredient(i);
     for (const r of recipes) this.ledger.applyRecipe(r);
+  }
+
+  async appendMeasurements(rows: Measurement[]): Promise<void> {
+    for (const m of rows) this.ledger.applyMeasurement(m);
+  }
+
+  async appendPhotos(rows: Photo[]): Promise<void> {
+    for (const p of rows) this.ledger.applyPhoto(p);
   }
 
   async close(): Promise<void> {}

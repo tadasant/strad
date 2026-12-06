@@ -131,6 +131,7 @@
 <nav class="tabs" id="tabs">
   <button type="button" data-tab="today">Today</button>
   <button type="button" data-tab="trends">Trends</button>
+  <button type="button" data-tab="body">Body</button>
   <button type="button" data-tab="library">Library</button>
 </nav>
 <div id="scrim" hidden></div>
@@ -141,7 +142,7 @@
   "use strict";
   /*@@PURE@@*/
   const P = DietPure;
-  const APP = { name: "diet-tracker-app", version: "0.5.0" };
+  const APP = { name: "diet-tracker-app", version: "0.6.0" };
   const $ = (id) => document.getElementById(id);
 
   // ── The host bridge ────────────────────────────────────────────────
@@ -454,7 +455,7 @@
   function render() {
     for (const b of $("tabs").querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === state.route.tab);
     const main = $("main");
-    main.replaceChildren(...(state.route.tab === "library" ? renderLibrary() : state.route.tab === "trends" ? renderTrends() : renderToday()));
+    main.replaceChildren(...(state.route.tab === "library" ? renderLibrary() : state.route.tab === "trends" ? renderTrends() : state.route.tab === "body" ? renderBody() : renderToday()));
     renderSheet();
   }
 
@@ -643,6 +644,157 @@
       el("span", {}, "- - goal"));
     out.push(el("h2", {}, "kcal per day"), el("div", { class: "card", style: "padding:10px" }, g, legend),
       el("div", { class: "muted", style: "font-size:12.5px;margin-top:8px" }, "A day with nothing logged is a gap, and is in no average. Tap a day to open it."));
+    return out;
+  }
+
+  // ── Body ───────────────────────────────────────────────────────────
+  // Weigh-ins, tape measurements and progress-photo links. One get_body call
+  // for the last eight weeks, read again after every write. A write keeps its
+  // client id until it lands, so tapping Save again after a failure never
+  // records the reading twice (log_measurements and log_photos are
+  // idempotent on it).
+  const body = { data: null, loading: false, error: "", gen: 0, saving: "", formError: "",
+    weight: "", weightUnit: null, weightId: null,
+    tapeMetric: "waist", tape: "", tapeUnit: null, tapeId: null,
+    pose: "front", link: "", linkId: null };
+  function invalidateBody() {
+    body.gen += 1;
+    body.data = null;
+    body.loading = false;
+    if (state.route.tab === "body") render();
+  }
+  async function loadBody() {
+    if (body.loading) return;
+    const gen = body.gen;
+    body.loading = true;
+    body.error = "";
+    let data = null, err = "";
+    try { data = await callTool("get_body", P.bodyRange(today())); } catch (e) { err = e.message; }
+    if (gen !== body.gen) return;
+    body.loading = false;
+    if (data && Array.isArray(data.weeks)) {
+      body.data = data;
+      if (!body.weightUnit) body.weightUnit = data.units.weight;
+      if (!body.tapeUnit) body.tapeUnit = data.units.length;
+    } else body.error = err || "get_body answered with no weeks.";
+    if (state.route.tab === "body") render();
+  }
+  async function bodyWrite(kind, tool, args, done) {
+    body.saving = kind;
+    body.formError = "";
+    render();
+    try {
+      await callTool(tool, args);
+      done();
+      showToast("Saved", null);
+      invalidateBody();
+    } catch (e) {
+      body.formError = `Not saved: ${e.message} Tap Save to retry.`;
+    } finally {
+      body.saving = "";
+      render();
+    }
+  }
+  function saveReading(kind) {
+    const isWeight = kind === "weight";
+    const metric = isWeight ? "weight" : body.tapeMetric;
+    const parsed = P.parseReading(isWeight ? body.weight : body.tape, metric);
+    if (parsed.error) { body.formError = parsed.error; return render(); }
+    const idKey = isWeight ? "weightId" : "tapeId";
+    body[idKey] = body[idKey] || newId();
+    const unit = metric === "body_fat" ? "%" : isWeight ? body.weightUnit : body.tapeUnit;
+    bodyWrite(kind, "log_measurements", {
+      date: today(), written_by: "app",
+      readings: [{ id: body[idKey], metric, value: parsed.value, unit, time: P.hhmm(clock().minutes) }],
+    }, () => { body[idKey] = null; if (isWeight) body.weight = ""; else body.tape = ""; });
+  }
+  function savePhoto() {
+    const parsed = P.parseLink(body.link);
+    if (parsed.error) { body.formError = parsed.error; return render(); }
+    body.linkId = body.linkId || newId();
+    bodyWrite("photo", "log_photos", { date: today(), written_by: "app", photos: [{ id: body.linkId, pose: body.pose, link: parsed.link }] },
+      () => { body.linkId = null; body.link = ""; });
+  }
+  function deleteBodyRecord(id) {
+    bodyWrite("delete", "update_body_entry", { id, deleted: true, written_by: "app" }, () => {});
+  }
+  function numberInput(key, attrs) {
+    const input = el("input", { type: "text", inputmode: "decimal", autocomplete: "off", ...attrs });
+    input.value = body[key];
+    input.addEventListener("input", () => { body[key] = input.value; });
+    return input;
+  }
+  function unitChips(key, units) {
+    return el("div", { class: "seg", style: "justify-content:flex-start;margin:0" }, units.map((u) =>
+      btn(`chip${body[key] === u ? " on" : ""}`, u, () => { body[key] = u; render(); }, { "data-unit": u })));
+  }
+  function renderBody() {
+    const out = [];
+    const d = body.data;
+    if (!d) {
+      if (body.error) out.push(el("div", { class: "center" }, el("div", { class: "err" }, body.error), btn("chip", "Try again", () => loadBody())));
+      else { out.push(el("div", { class: "center muted" }, "Loading…")); loadBody(); }
+      return out;
+    }
+    // A background render must not rebuild a field being typed in.
+    const main = $("main");
+    if (main.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && main.querySelector("#body-weight")) return [...main.childNodes];
+    const wu = d.units.weight, lu = d.units.length;
+    const t = today();
+    const thisWeek = d.weeks[d.weeks.length - 1];
+    const todayDay = d.days.find((x) => x.date === t);
+
+    out.push(el("h2", {}, "Weigh-in"));
+    out.push(el("div", { class: "card", style: "padding:10px 12px" },
+      el("label", { class: "field", style: "border-top:0" }, el("span", {}, "Weight"), numberInput("weight", { id: "body-weight", placeholder: wu })),
+      unitChips("weightUnit", ["kg", "lb"]),
+      btn("big", body.saving === "weight" ? "Saving…" : "Save weight", () => saveReading("weight"), { id: "body-save-weight", disabled: !!body.saving }),
+      el("div", { class: "muted", style: "font-size:12.5px;margin-top:8px", id: "body-today" },
+        todayDay && todayDay.weight !== null ? `Today: ${P.bodyValue(todayDay.weight, wu)} (${todayDay.weigh_ins} weigh-in${todayDay.weigh_ins === 1 ? "" : "s"}, averaged)` : "Nothing weighed today.")));
+    if (body.formError) out.push(el("div", { class: "err", id: "body-error" }, body.formError));
+
+    out.push(el("h2", {}, "This week"));
+    out.push(el("div", { class: "card", id: "body-week" },
+      el("div", { class: "row" }, el("div", { class: "grow" }, el("div", {}, P.bodyValue(thisWeek.average_weight, wu)),
+        el("div", { class: "sub" }, `average of ${thisWeek.days_weighed} day${thisWeek.days_weighed === 1 ? "" : "s"} since ${P.shortDate(thisWeek.week_start)}`)),
+        el("span", { class: "muted" }, P.changeText(thisWeek.change_vs_previous_week, wu))),
+      el("div", { class: "row" }, el("div", { class: "grow" }, el("div", {}, "Progress photos"), el("div", { class: "sub" }, P.photoLine(thisWeek.photos))),
+        thisWeek.photos.complete ? el("span", { class: "badge" }, "complete") : null)));
+
+    out.push(el("h2", {}, "Weekly averages"));
+    out.push(el("div", { class: "card", id: "body-weeks" }, [...d.weeks].reverse().map((w) => el("div", { class: "row", "data-week": w.week_start },
+      el("div", { class: "grow" }, el("div", {}, `Week of ${P.shortDate(w.week_start)}`),
+        el("div", { class: "sub" }, [w.days_weighed ? `${w.days_weighed} day${w.days_weighed === 1 ? "" : "s"} weighed` : "not weighed", w.photos.complete ? "photos ✓" : w.photos.count ? "photos partial" : "", ...Object.entries(w.measurements).map(([k, v]) => `${P.METRIC_LABEL[k].toLowerCase()} ${P.bodyValue(v.value, lu)}`)].filter(Boolean).join(" · "))),
+      el("div", { style: "text-align:right" }, el("div", {}, P.bodyValue(w.average_weight, wu)), el("div", { class: "sub" }, P.changeText(w.change_vs_previous_week, wu)))))));
+
+    out.push(el("h2", {}, "Measurements"));
+    out.push(el("div", { class: "card", style: "padding:10px 12px" },
+      el("div", { class: "seg", style: "justify-content:flex-start;margin:0 0 6px" }, [...P.TAPE, "body_fat"].map((k) =>
+        btn(`chip${body.tapeMetric === k ? " on" : ""}`, P.METRIC_LABEL[k], () => { body.tapeMetric = k; body.tapeId = null; render(); }, { "data-metric": k }))),
+      el("label", { class: "field", style: "border-top:0" }, el("span", {}, P.METRIC_LABEL[body.tapeMetric]), numberInput("tape", { id: "body-tape", placeholder: body.tapeMetric === "body_fat" ? "%" : lu })),
+      body.tapeMetric === "body_fat" ? null : unitChips("tapeUnit", ["cm", "in"]),
+      btn("big secondary", body.saving === "tape" ? "Saving…" : `Save ${P.METRIC_LABEL[body.tapeMetric].toLowerCase()}`, () => saveReading("tape"), { id: "body-save-tape", disabled: !!body.saving })));
+
+    out.push(el("h2", {}, "Progress photo"));
+    out.push(el("div", { class: "card", style: "padding:10px 12px" },
+      el("div", { class: "seg", style: "justify-content:flex-start;margin:0 0 6px" }, ["front", "side", "back"].map((k) =>
+        btn(`chip${body.pose === k ? " on" : ""}`, k[0].toUpperCase() + k.slice(1), () => { body.pose = k; body.linkId = null; render(); }, { "data-pose": k }))),
+      (() => { const i = el("input", { type: "url", id: "body-link", placeholder: "Paste the photo's Drive link", style: "width:100%;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:16px" }); i.value = body.link; i.addEventListener("input", () => { body.link = i.value; }); return i; })(),
+      btn("big secondary", body.saving === "photo" ? "Saving…" : "Save link", savePhoto, { id: "body-save-photo", disabled: !!body.saving }),
+      el("div", { class: "muted", style: "font-size:12.5px;margin-top:8px" }, "Upload the photo to Drive first, then paste its link. The diary keeps the link, never the image.")));
+
+    const recent = d.days.filter((x) => x.records.length || x.photo_records.length).slice(-7).reverse();
+    if (recent.length) {
+      out.push(el("h2", {}, "Recent"));
+      out.push(el("div", { class: "card", id: "body-recent" }, recent.flatMap((x) => [
+        ...x.records.map((r) => el("div", { class: "row", "data-record": r.id },
+          el("div", { class: "grow" }, el("div", {}, `${P.METRIC_LABEL[r.metric]} ${P.bodyValue(r.value, r.unit)}`), el("div", { class: "sub" }, [P.shortDate(r.date), r.time, r.source && r.source !== "manual" ? r.source : ""].filter(Boolean).join(" · "))),
+          btn("chip", "Delete", () => deleteBodyRecord(r.id), { disabled: !!body.saving }))),
+        ...x.photo_records.map((p) => el("div", { class: "row", "data-record": p.id },
+          el("div", { class: "grow" }, el("div", {}, `Photo · ${p.pose}`), el("div", { class: "sub" }, P.shortDate(p.date))),
+          btn("chip", "Delete", () => deleteBodyRecord(p.id), { disabled: !!body.saving }))),
+      ])));
+    }
     return out;
   }
 

@@ -38,7 +38,7 @@ describe("schema ensure", () => {
     const ledger = await t.load();
     expect(ledger.live()).toEqual([]);
     expect(Object.keys(t.fake.state.tabs).sort()).toEqual(
-      ["Entries", "Foods", "Goals", "Meta", "RecipeIngredients", "Recipes"].sort(),
+      ["Entries", "Foods", "Goals", "Measurements", "Meta", "Photos", "RecipeIngredients", "Recipes"].sort(),
     );
     expect(t.fake.state.tabs.Entries[0]).toEqual([...COLUMNS.Entries]);
     expect(t.fake.state.tabs.Goals[0]).toEqual([...COLUMNS.Goals]);
@@ -55,6 +55,8 @@ describe("schema ensure", () => {
       Recipes: [[...COLUMNS.Recipes]],
       RecipeIngredients: [[...COLUMNS.RecipeIngredients]],
       Goals: [[...COLUMNS.Goals]],
+      Measurements: [[...COLUMNS.Measurements]],
+      Photos: [[...COLUMNS.Photos]],
       Meta: [["key", "value"], ["schema_version", "1"]],
     });
     const ledger = await t.load();
@@ -111,7 +113,7 @@ describe("reads", () => {
     t.fake.state.calls.length = 0;
     ledger = await t.load();
     expect(reads(t.fake.state.calls)).toContain("'Entries'");
-    expect(reads(t.fake.state.calls)).toHaveLength(6);
+    expect(reads(t.fake.state.calls)).toHaveLength(8);
     expect(ledger.entries.get("a")?.protein_g).toBe(99);
   });
 
@@ -120,7 +122,7 @@ describe("reads", () => {
     await t.load();
     t.fake.state.calls.length = 0;
     await t.load(true);
-    expect(reads(t.fake.state.calls)).toHaveLength(6);
+    expect(reads(t.fake.state.calls)).toHaveLength(8);
   });
 
   it("asks for JSON and unformatted values, and only ever the pinned spreadsheet", async () => {

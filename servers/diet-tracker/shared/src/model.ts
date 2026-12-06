@@ -20,6 +20,8 @@
  *   - `RecipeIngredients`: a recipe's ingredients are the rows of its LATEST
  *     `computed_at`; every compute appends a whole new set, so a recompute
  *     never edits a row and a stale set simply stops being the latest.
+ *   - `Measurements` and `Photos`: the body log, folded exactly like
+ *     `Entries` — an id's highest `rev` wins, a delete is a tombstone.
  *
  * TIMESTAMPS, NOT ROW ORDER, decide every tie. A row's position is not
  * trustworthy: Sheets appends after the table it detects from the header, and a
@@ -142,6 +144,72 @@ export interface RecipeIngredient extends Macros {
   computed_at: string;
 }
 
+// ---------------------------------------------------------------------------
+// The body log: weigh-ins, tape measurements, progress photos.
+
+/**
+ * What a measurement measures. `weight` is in kg or lb, `body_fat` in percent,
+ * the rest are tape measurements in cm or in.
+ */
+export const METRICS = ["weight", "body_fat", "waist", "hips", "chest", "neck", "arm", "thigh", "calf"] as const;
+export type Metric = (typeof METRICS)[number];
+export const LENGTH_METRICS = ["waist", "hips", "chest", "neck", "arm", "thigh", "calf"] as const satisfies readonly Metric[];
+export const WEIGHT_UNITS = ["kg", "lb"] as const;
+export type WeightUnit = (typeof WEIGHT_UNITS)[number];
+export const LENGTH_UNITS = ["cm", "in"] as const;
+export type LengthUnit = (typeof LENGTH_UNITS)[number];
+export type MeasurementUnit = WeightUnit | LengthUnit | "%";
+
+/** The units a metric may be recorded in. */
+export function unitsFor(metric: Metric): readonly MeasurementUnit[] {
+  if (metric === "weight") return WEIGHT_UNITS;
+  if (metric === "body_fat") return ["%"];
+  return LENGTH_UNITS;
+}
+
+/** One reading: a weigh-in, a body-fat reading, or one tape measurement. Stored in the unit it was given in. */
+export interface Measurement {
+  id: string;
+  rev: number;
+  date: string;
+  /** Local time of day, `HH:MM`; empty when none was given. */
+  time: string;
+  metric: Metric;
+  value: number;
+  unit: MeasurementUnit;
+  /** Where the number came from: "manual", or the device it was read off ("yunmai"). */
+  source: string;
+  note: string;
+  deleted: boolean;
+  written_at: string;
+  written_by: "app" | "mcp";
+}
+
+export const POSES = ["front", "side", "back"] as const;
+export type Pose = (typeof POSES)[number];
+
+/**
+ * One progress photo, BY REFERENCE: the image lives wherever `link` points (a
+ * Drive file, say). The sheet never holds image bytes.
+ */
+export interface Photo {
+  id: string;
+  rev: number;
+  date: string;
+  pose: Pose;
+  link: string;
+  note: string;
+  deleted: boolean;
+  written_at: string;
+  written_by: "app" | "mcp";
+}
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function isTime(s: string): boolean {
+  return TIME.test(s);
+}
+
 export interface Goal extends Macros {
   effective_from: string;
   set_at: string;
@@ -170,6 +238,10 @@ export const COLUMNS = {
     "excluded", "computed_at",
   ],
   Goals: ["effective_from", "protein_g", "carbs_g", "fat_g", "alcohol_g", "set_at"],
+  Measurements: [
+    "id", "rev", "date", "time", "metric", "value", "unit", "source", "note", "deleted", "written_at", "written_by",
+  ],
+  Photos: ["id", "rev", "date", "pose", "link", "note", "deleted", "written_at", "written_by"],
   Meta: ["key", "value"],
 } as const;
 
@@ -461,6 +533,63 @@ export function ingredientRecord(i: RecipeIngredient): Record<string, unknown> {
   };
 }
 
+/** A time cell: `HH:MM` text, or a fraction of a day when a person typed a time into the sheet. */
+export function timeCell(v: Cell): string {
+  if (typeof v === "number" && Number.isFinite(v)) {
+    const minutes = Math.round((v - Math.floor(v)) * 1440) % 1440;
+    return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  }
+  const s = str(v);
+  const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(s);
+  if (!m) return "";
+  const t = `${m[1].padStart(2, "0")}:${m[2]}`;
+  return isTime(t) ? t : "";
+}
+
+/** A stored row as a measurement, or null when it is not one (no id, date, known metric, unit it allows, or positive value). */
+export function measurementFromRecord(r: Record<string, Cell>): Measurement | null {
+  const id = str(r.id);
+  const date = dateCell(r.date);
+  const metric = str(r.metric).toLowerCase() as Metric;
+  const value = num(r.value);
+  if (!id || !date || !(METRICS as readonly string[]).includes(metric) || value === null || !(value > 0)) return null;
+  const unit = (metric === "body_fat" ? "%" : str(r.unit).toLowerCase()) as MeasurementUnit;
+  if (!unitsFor(metric).includes(unit)) return null;
+  return {
+    id,
+    rev: num(r.rev) ?? 0,
+    date,
+    time: timeCell(r.time),
+    metric,
+    value,
+    unit,
+    source: str(r.source),
+    note: str(r.note),
+    deleted: bool(r.deleted),
+    written_at: str(r.written_at),
+    written_by: str(r.written_by) === "app" ? "app" : "mcp",
+  };
+}
+
+export function photoFromRecord(r: Record<string, Cell>): Photo | null {
+  const id = str(r.id);
+  const date = dateCell(r.date);
+  const pose = str(r.pose).toLowerCase();
+  const link = str(r.link);
+  if (!id || !date || !(POSES as readonly string[]).includes(pose) || !link) return null;
+  return {
+    id,
+    rev: num(r.rev) ?? 0,
+    date,
+    pose: pose as Pose,
+    link,
+    note: str(r.note),
+    deleted: bool(r.deleted),
+    written_at: str(r.written_at),
+    written_by: str(r.written_by) === "app" ? "app" : "mcp",
+  };
+}
+
 export function goalFromRecord(r: Record<string, Cell>): Goal | null {
   const effective_from = dateCell(r.effective_from);
   if (!effective_from) return null;
@@ -483,13 +612,31 @@ export class Ledger {
   readonly recipes = new Map<string, Recipe>();
   /** Each recipe's ingredient lines from its latest compute. */
   readonly ingredients = new Map<string, { computed_at: string; rows: Map<number, RecipeIngredient> }>();
+  /** The body log, folded like `entries`: tombstones included. */
+  readonly measurements = new Map<string, Measurement>();
+  readonly photos = new Map<string, Photo>();
   private readonly goalsByDate = new Map<string, Goal>();
 
   applyEntry(e: Entry): void {
-    const current = this.entries.get(e.id);
-    if (!current || e.rev > current.rev || (e.rev === current.rev && e.written_at >= current.written_at)) {
-      this.entries.set(e.id, e);
-    }
+    applyRevision(this.entries, e);
+  }
+
+  applyMeasurement(m: Measurement): void {
+    applyRevision(this.measurements, m);
+  }
+
+  applyPhoto(p: Photo): void {
+    applyRevision(this.photos, p);
+  }
+
+  /** Live (not deleted) measurements. */
+  liveMeasurements(): Measurement[] {
+    return [...this.measurements.values()].filter((m) => !m.deleted);
+  }
+
+  /** Live (not deleted) photos. */
+  livePhotos(): Photo[] {
+    return [...this.photos.values()].filter((p) => !p.deleted);
   }
 
   applyFood(f: Food): void {
@@ -529,6 +676,14 @@ export class Ledger {
   /** Live (not deleted) entries. */
   live(): Entry[] {
     return [...this.entries.values()].filter((e) => !e.deleted);
+  }
+}
+
+/** An id's highest `rev` wins; equal revs go to the later `written_at`. */
+function applyRevision<T extends { id: string; rev: number; written_at: string }>(map: Map<string, T>, row: T): void {
+  const current = map.get(row.id);
+  if (!current || row.rev > current.rev || (row.rev === current.rev && row.written_at >= current.written_at)) {
+    map.set(row.id, row);
   }
 }
 
