@@ -107,19 +107,13 @@ xcodebuild build-for-testing \
   STRAD_DEFAULT_BASE_URL="$base_url" STRAD_DEFAULT_APPS= \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 
-# Booted is not settled. `bootstatus -b` returns once the boot finishes, while SpringBoard and
-# the launch services a test runner bootstraps through can still be busy on a fresh hosted VM;
-# run 47593782483's runner stalled in XCTest's own bootstrap minutes after `bootstatus` returned.
-# Launching and closing a system app makes the simulator do that work before the runner needs it.
+# Wait for the boot, then set the simulator up for the photographs. Run again on the rebooted
+# simulator before a second run.
 settle_simulator() {
   xcrun simctl bootstatus "$udid" -b >/dev/null || fail "the simulator did not finish booting"
   xcrun simctl ui "$udid" appearance "$appearance" || true
   # A clean status bar for the photographs.
   xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
-  if xcrun simctl launch "$udid" com.apple.Preferences >/dev/null 2>&1; then
-    sleep 5
-    xcrun simctl terminate "$udid" com.apple.Preferences >/dev/null 2>&1 || true
-  fi
 }
 settle_simulator
 

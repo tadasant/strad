@@ -172,7 +172,6 @@ echo "xcrun $*" >> "$STUB_CALLS"
 if [ "$1" = --sdk ]; then echo 27.1; exit 0; fi
 case "$2" in
   list) echo '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-0":[{"name":"iPhone 18 Pro","udid":"SIM-UDID","isAvailable":true}]}}' ;;
-  launch) exit 1 ;;
 esac
 exit 0
 """
