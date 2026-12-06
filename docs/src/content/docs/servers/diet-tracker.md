@@ -33,7 +33,7 @@ read through a third, and are computed through the same food database
 
 ## Tools
 
-Seven reads and nine writes. Every write is an **append**: nothing rewrites a
+Seven reads and ten writes. Every write is an **append**: nothing rewrites a
 row in place.
 
 | Tool             | Kind  | What it does                                                                                                                                                  |
@@ -54,6 +54,7 @@ row in place.
 | `log_measurements` | write | Weigh-ins (kg or lb), body fat (%), and tape measurements (cm or in), each with an optional time. Idempotent on each reading's `id`. |
 | `log_photos` | write | Progress photos by link — front, side or back. Never image bytes. Idempotent on each photo's `id`. |
 | `update_body_entry` | write | Change a measurement's value, unit, time, date or note, or a photo's pose, link, date or note; delete either, or undo a delete. Each change is a new revision. |
+| `import_scale_readings` | write | A smart scale's weigh-ins and body fat from a device feed, each with its own timestamp. Idempotent on source, metric and instant; a bad reading is rejected alone. See [the scale](#the-scale). |
 
 `search_library` searches only what the diary has saved. The two database tools
 carry `_meta.ui.visibility: ["app"]`: they are the app's way into
@@ -262,18 +263,156 @@ unit. `deleted: true` deletes, `false` undoes.
 
 ### The scale
 
-There is **no automatic import** from a smart scale. Consumer scales of this
-kind publish no API of their own; their phone apps write to Apple Health and
-Google Fit, and neither is reachable from a server: HealthKit has no web API and is read on the phone, Health Connect
-is on-device too, and Google Fit's REST API is being retired. An import would be
-an app on the phone reading body mass and body fat and calling
-`log_measurements`; strad's [iOS app](/operate/ios-app/) is the natural host for
-a HealthKit reader. `log_measurements` is idempotent on each reading's `id`, so
-such an importer can pass the source's own record id (a HealthKit sample UUID)
-and re-send a whole window safely. Until then a weigh-in is typed: in the app's
-Body screen, or by an agent.
+The scale is a **Yunmai**, and its weigh-ins arrive by themselves: the Yunmai
+app writes each one to Apple Health, an iOS Shortcut on the phone sends the
+scale's samples to `import_scale_readings`, and they land in the Measurements
+tab beside the hand-entered rows. `get_body`'s daily weight, weekly average and
+week-over-week change read them like any other weigh-in.
+
+```mermaid
+flowchart LR
+  scale[Yunmai scale] -- Bluetooth --> app[Yunmai app]
+  app --> health[Apple Health]
+  health -- Find Health Samples --> shortcut[iOS Shortcut]
+  shortcut -- "POST /mcp, scale-import token" --> core[strad core]
+  core -- diet-tracker-import --> dt[diet-tracker]
+  dt -- append --> sheet[(Measurements tab)]
+```
+
+**Why not Yunmai's cloud.** The app does sync to Yunmai's servers, and they
+answer (`intdata.iyunmai.com`'s weight list replies `参数错误`, "parameter error",
+to a request with no credentials). But nothing documents how to get in. Yunmai
+publishes no API. The one open-source client, `conoro/yunmai-data-extract`,
+replayed a user id, a `code` and an access token captured from the Android app's
+traffic, never knew where they came from or how they renew, and has said since
+2022 that it no longer works. GitHub has no other client. Signing in would mean
+reverse-engineering the app's login and request signing, against a vendor whose
+API had a published account-takeover chain in 2022. A server built on that
+would be a guess that fails silently the day a token expires. Google Fit's REST
+API is being retired and Health Connect is on-device, so Apple Health it is,
+and Apple Health is read on the phone.
+
+**The tool.** `import_scale_readings {source, readings}` takes each reading as
+`{taken_at, metric, value, unit}`:
+
+```json
+{
+  "source": "yunmai",
+  "readings": [
+    { "taken_at": "2026-12-06T07:05:11-08:00", "metric": "weight", "value": 181.4, "unit": "lb" },
+    { "taken_at": "2026-12-06T07:05:11-08:00", "metric": "body_fat", "value": 21.3, "unit": "%" }
+  ]
+}
+```
+
+- `taken_at` is the sample's ISO 8601 date-time **with its offset**, and the
+  reading is filed under the date and time at that offset. The Shortcut formats
+  a sample at the phone's offset when it sends it, which is the weigh-in's own
+  in all but one case: a reading first sent after the phone changed time zones
+  is filed at the new zone's clock. A timestamp with no offset is refused: its
+  instant would be a guess.
+- `metric` is `weight` (kg or lb, stored as given) or `body_fat` (percent).
+  Tape measurements come from a tape and stay with `log_measurements`.
+- A reading's id is `source:metric:instant`, e.g.
+  `yunmai:weight:20261206T150511Z`. The Shortcut re-sends the last fourteen
+  days every morning and each reading is still one row. A reading deleted with
+  `update_body_entry` (a weigh-in after breakfast, say) stays deleted, because
+  its id still exists.
+- `source` is stored on every row, so an imported reading is `yunmai` and a
+  typed one `manual`. An import may not claim `manual`, `app`, `mcp` or
+  `scale`, the sources typed readings carry.
+- Two readings at the same instant (to the second) in one call are one: the
+  first is kept and the second is listed under `rejected`, so a sample with a
+  different value is never dropped silently.
+- A phone's spellings are forgiven, and nothing else: a unit in any case or
+  with an `s` (`LBS`, `Kg`), and a value sent as a plain decimal string
+  (`"181.4"`, or `"181,4"` in a comma locale).
+- A reading that cannot be filed honestly is listed under `rejected` with its
+  reason, and the others still land: no offset, body fat sent as a fraction
+  (`0.213`, which would be a 0.2% body fat), a time in the future, a number over
+  the plausibility ceiling, a tape metric. An automatic feed that failed the
+  whole batch on one bad sample would block every later morning behind it. Over
+  200 readings fails the whole call, so keep the window at 14 days.
+- Any weight above zero is a weigh-in: there is no floor, so a pet or a bag on
+  the scale is filed if the Yunmai app files it. Delete it with
+  `update_body_entry` and it stays deleted.
+
+Nothing is converted, rounded or invented. The tool cannot tell a scale's
+sample from a typed one, so the Shortcut filters by the Health **source**, and
+only the Yunmai app's samples are sent.
+
+**The slug.** The Shortcut's token is the most exposed credential that reaches
+the diary: it lives on a phone. So it is not entitled to `diet-tracker`. It
+holds the `scale-import` role, entitled to one slug, `diet-tracker-import`: the
+same mount, with `tools: allow: [import_scale_readings]`. That token can append
+scale readings and do nothing else. It cannot read the diary, edit it or delete
+from it. Both slugs are one process and one store, so an import lands in the
+diary `diet-tracker` reads.
+
+```yaml
+roles:
+  scale-import:
+    servers: [diet-tracker-import]
+
+servers:
+  - slug: diet-tracker-import
+    kind: supplementary-image
+    image: ghcr.io/tadasant/strad-bundle:latest
+    bundle: bundle
+    path: /diet-tracker
+    entitlements: [admin, scale-import]
+    tools:
+      allow: [import_scale_readings]
+```
+
+Mint the token at the console's [`/tokens`](/auth/overview/#managing-tokens-the-tokens-console)
+with the `scale-import` role and paste it into the Shortcut. Revoking it there
+stops the import and touches nothing else.
+
+**The Shortcut.** One call to `/mcp`, no MCP client: strad's `/mcp` is
+stateless, so a single JSON-RPC `tools/call` POST is a complete request.
+
+1. **Find Health Samples** where Type is *Weight*, Start Date is in the last 14
+   days, and Source is *YUNMAI*. For each sample (**Repeat with Each**):
+   **Format Date** its Start Date as ISO 8601 with the time, then add a
+   **Dictionary** `{taken_at: <formatted date>, metric: "weight", value:
+   <Value>, unit: <Unit>}` to a `readings` variable. Set the `value` field's
+   type to **Number**. A Text field still works (the tool reads a decimal
+   string), but Number is what the tool expects.
+2. The same for *Body Fat Percentage*, with `metric: "body_fat"` and
+   `unit: "%"`.
+3. **Get Contents of URL**: `POST https://<strad host>/mcp?servers=diet-tracker-import`
+   with headers `Authorization: Bearer <token>`, `Content-Type: application/json`
+   and `Accept: application/json, text/event-stream`, and a JSON body. Set `id`
+   as a **Number** field, `params` and `arguments` as **Dictionary**, and
+   `readings` as an **Array** holding the variable:
+
+   ```json
+   {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "method": "tools/call",
+     "params": {
+       "name": "diet-tracker-import__import_scale_readings",
+       "arguments": { "source": "yunmai", "readings": "<the readings variable>" }
+     }
+   }
+   ```
+
+Run it from two personal automations, both set to run without asking: **App →
+YUNMAI → Is Closed**, which fires right after the morning weigh-in has synced,
+and a **Time of Day** backstop later in the morning. Health data cannot be read
+while the phone is locked, so a run on a locked phone does nothing, and the next
+one catches up: the window is fourteen days and re-sending is free.
+
+The answer comes back as a server-sent event, `event: message` and a `data:`
+line holding the JSON-RPC result, which Shortcuts treats as text. **Quick Look**
+on it shows what landed: `imported`, `already_imported`, and `rejected` with
+each reason. Run it by hand once after building it. If body fat comes back
+rejected as a fraction, add a **Calculate** ×100 to step 2.
 
 ## The app
+
 
 `get_day` carries `_meta.ui.resourceUri: ui://diet-tracker/app`, and the server
 serves that resource: one self-contained HTML document
@@ -554,4 +693,6 @@ See [limitations](/limitations/) #177:
 - the app has met only the dev harness, not the console;
 - the body log is health data on the same sheet, under the same grant; a photo
   is a link the server never opens, so a broken one still counts;
-- there is no scale import: weigh-ins are typed.
+- the scale import runs in an iOS Shortcut on the phone, which nothing in CI
+  runs, and Yunmai's own cloud is not used (see [the scale](#the-scale) and
+  [limitations](/limitations/) #186).

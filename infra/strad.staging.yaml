@@ -12,10 +12,10 @@
 # ---------------------------------------------------------------------------
 # CAPABILITY LIVES AT THE GATEWAY. THREE COMPONENTS, NOT THIRTEEN.
 # ---------------------------------------------------------------------------
-# This file declares forty-nine server SLUGS: forty-six supplementary-image
+# This file declares fifty server SLUGS: forty-seven supplementary-image
 # entries, the `echo` builtin in core, the `deepwiki` remote-http canary, and
 # the `anki` local-tunnel, which ships disabled — see its entry below.
-# Forty-two of the forty-six land on twenty-nine upstream mounts inside the
+# Forty-three of the forty-seven land on twenty-nine upstream mounts inside the
 # one bundle image, because capability variants share a mount; the other four
 # (`zimmer-secrets`, `whatsapp-zimmer`, and the two Messenger slugs) run that
 # same image on three bundles of their own. The image serves forty-three mounts: `/x-twitter`,
@@ -29,7 +29,7 @@
 # environment yet because its AWS credential has not been minted. The block to
 # paste once it has is in docs/servers/aws-device-farm-setup.
 #
-# FOURTEEN of the forty-six carry `enabled: false` — telegram-ro, telegram-rw,
+# FOURTEEN of the forty-seven carry `enabled: false` — telegram-ro, telegram-rw,
 # pulse-subregistry, grafana-registry, whatsapp-zimmer, messenger-tadas,
 # messenger-tadas-admin, liveoak, airtable, flightaware,
 # digitalocean-tadasant-ro, digitalocean-tadasant-rw, hetzner-pulse-ro and
@@ -219,6 +219,10 @@ roles:
   # project separation plus each slug's SECRETS_NAMESPACES fence. See issue #59.
   zimmer:
     servers: [zimmer-secrets, secrets, echo]
+  # The phone's role: an iOS Shortcut that sends the smart scale's Apple Health
+  # samples to diet-tracker. One slug, one tool (see `diet-tracker-import`).
+  scale-import:
+    servers: [diet-tracker-import]
 
 bundles:
   # THE bundle. One image, one component, and twenty-eight of the image's
@@ -246,7 +250,7 @@ bundles:
   # single Chromium's process tree accounts for ~940MB RSS, most of it shared),
   # and Node with twenty-three servers registered added ~200MB when measured.
   # 0.5GB is absurd here; 1GB would be one bad page render from an OOM that
-  # takes all 40 of this bundle's slugs down with it. image-diff and svg-tracer
+  # takes all 43 of this bundle's slugs down with it. image-diff and svg-tracer
   # add a bounded peak on top: one job at a time across both, in a worker
   # thread, at most ~400MB for a diff at their 10-megapixel limit
   # (servers/image-tools/shared/src/limits.ts). The real constraint is CPU — 1
@@ -1752,7 +1756,7 @@ servers:
   # (`reaches:` onto a google-sheets slug), holding no credential of its own.
   # Staging has no google-sheets slug to reach, so `DIET_TRACKER_STORE=memory`
   # runs it on process memory: a restart or a deploy empties it, and every tool
-  # result says `durable: false`. What staging proves is the mount, the sixteen
+  # result says `durable: false`. What staging proves is the mount, the seventeen
   # tools and the round trip through the gateway. See docs/servers/diet-tracker.
   #
   # Its FOOD DATABASE is real here: a flow-through grant onto nutrition-facts,
@@ -1776,4 +1780,25 @@ servers:
           - get_food
           - estimate_components
           - estimate_restaurant_item
-    # No `tools:` — all sixteen. No Notion slug here, so recipes are by hand only.
+    # No `tools:` — all seventeen. No Notion slug here, so recipes are by hand only.
+
+  # diet-tracker-import — the SAME mount, narrowed to the one tool a smart-scale
+  # feed needs. The importer is an iOS Shortcut on a phone, posting the Yunmai
+  # scale's Apple Health samples every morning (docs/servers/diet-tracker), so
+  # the token it holds is the most exposed credential that reaches the diary.
+  # This slug is what that token is entitled to: it can append scale readings
+  # and nothing else — no reads of the diary, no edits, no deletes. One process
+  # and one store serve both slugs, so an import lands in the diary
+  # `diet-tracker` reads. No `env:` and no `reaches:` of its own: the mount
+  # reads `diet-tracker`'s, and the grant is held by the component either way.
+  - slug: diet-tracker-import
+    kind: supplementary-image
+    title: Diet Tracker — scale import
+    description: Append a smart scale's weigh-ins and body fat to the diet-tracker body log. Import only.
+    image: ghcr.io/tadasant/strad-bundle:latest
+    bundle: bundle
+    path: /diet-tracker
+    entitlements: [admin, scale-import]
+    tools:
+      allow:
+        - import_scale_readings

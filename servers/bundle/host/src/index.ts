@@ -3,7 +3,7 @@
  * bundle — THE strad supplementary image. All 43 MCP servers (43
  * mounts, see `buildMounts`), one container, one process, one Chromium, and one
  * mcp-grafana and one mcp-victorialogs child per mount that uses them. The
- * gateway's config names more SLUGS than that — 46 supplementary-image entries
+ * gateway's config names more SLUGS than that — 47 supplementary-image entries
  * in infra/strad.staging.yaml — because capability
  * variants (gmail-ro, gmail-rw, …) are several slugs pointing at ONE mount here.
  * `/aws-device-farm` is the one that runs the other way round: it is mounted

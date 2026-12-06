@@ -72,7 +72,7 @@ A bundle runs **one image**, and any number of servers may share it, each on its
 own `path`. strad's own deployment has one main bundle: a
 `ghcr.io/tadasant/strad-bundle` container that mounts forty-three MCP servers in
 one Node process, assembled from thirty-two independently-built dependency trees.
-The staging config maps forty-two of its forty-six `supplementary-image`
+The staging config maps forty-three of its forty-seven `supplementary-image`
 entries onto twenty-nine paths, because capability variants of one upstream are two
 entries pointing at the same path. Twenty-eight of those are baked mounts;
 `/x-twitter`, `/google-sheets`, `/google-search-console`, `/grafana`, `/victorialogs`,
@@ -153,7 +153,7 @@ Three numbers, three different things:
 | ------ | -------------------------------------------------------------------------------------------- |
 | **3**  | App Platform components (`core`, `bundle`, `bundle-zimmer-secrets`)                          |
 | **43** | MCP servers mounted inside the bundle image                                                  |
-| **49** | server slugs in `infra/strad.staging.yaml` (46 supplementary + `echo` + `deepwiki` + `anki`) |
+| **50** | server slugs in `infra/strad.staging.yaml` (47 supplementary + `echo` + `deepwiki` + `anki`) |
 
 ### The two modes
 

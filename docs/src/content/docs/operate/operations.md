@@ -249,7 +249,7 @@ failure:
   - **`bundle/host`** — tests, and no separate build leg, because `npm test` is
     `npm run build && vitest run` — `tsc` over `src/`, so a type error there
     still fails the PR. The host is the process every bundle container runs: it
-    mounts every tree in the image, 43 mounts, which staging's 46
+    mounts every tree in the image, 43 mounts, which staging's 47
     supplementary-image slugs resolve to. Its suite runs over its TypeScript
     sources with no `/app/trees` to mount: the per-slug environment
     discovery, the two `degraded` verdicts, the presence route's wiring and the
@@ -1539,7 +1539,7 @@ credential. See [Known limitations](/limitations/).
 
 `infra/strad.staging.yaml` is the live staging config, and it deliberately
 exercises all four server kinds so the deploy path is proven end-to-end. It
-declares forty-nine server slugs:
+declares fifty server slugs:
 
 - `echo` — a `builtin` in `core`, in-process.
 - `deepwiki` — a `remote-http` server (`https://mcp.deepwiki.com/mcp`), a
@@ -1553,7 +1553,7 @@ declares forty-nine server slugs:
   unreachable machine, so it would fail a `?servers=` listing outright instead of
   keeping its place with the troubleshooting tool. Like `deepwiki` it costs no
   component.
-- forty-two `supplementary-image` entries on the one `bundle` component running
+- forty-three `supplementary-image` entries on the one `bundle` component running
   `ghcr.io/tadasant/strad-bundle`. They land on twenty-nine paths, because a
   read-only and a read-write variant of one upstream are two entries sharing one
   `path`: twenty-eight of the bundle image's forty-three baked mounts, plus

@@ -329,8 +329,8 @@ numbers describe "how many servers," and they count different things:
 | **3**      | App Platform components: `core`, `bundle`, `bundle-zimmer-secrets`                                 |
 | **32**     | dependency trees the bundle Dockerfile builds into `/app/trees`                                    |
 | **43**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
-| **46**     | `supplementary-image` entries in `infra/strad.staging.yaml` (capability variants included)         |
-| **49**     | total server slugs in staging (46 + `echo` builtin + `deepwiki` remote-http + `anki` local-tunnel) |
+| **47**     | `supplementary-image` entries in `infra/strad.staging.yaml` (capability variants included)         |
+| **50**     | total server slugs in staging (47 + `echo` builtin + `deepwiki` remote-http + `anki` local-tunnel) |
 
 A slug is not a mount, and a mount is not a component. Before you write a number,
 grep for the others.
@@ -554,7 +554,11 @@ slop behind when you fix a stale fact.
   USDA matches only, an unresolved line flagged and the recipe `partial`.
   Its body log — weigh-ins, body fat, tape measurements, and progress photos
   BY LINK, never bytes — is two more tabs on the same sheet, read back by
-  `get_body` as daily weights and weekly averages.
+  `get_body` as daily weights and weekly averages. A Yunmai scale's weigh-ins
+  arrive on their own: an iOS Shortcut posts its Apple Health samples to
+  `import_scale_readings` on `diet-tracker-import`, an import-only slug on the
+  same mount, keyed on source, metric and instant so a re-send never doubles —
+  Yunmai's own cloud has no usable API (`HACKS.md` #186).
   `HACKS.md` #177.
 - `servers/ssh/` — strad's own SSH server: break-glass `ssh_execute` and SFTP
   on ONE host per slug, each a store-served instance at `/_instance/ssh/{slug}`

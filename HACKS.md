@@ -9143,13 +9143,9 @@ interface if the sheet turns out too slow.
   wrong image, reads as a recorded pose. Checking would need a Drive grant
   (`get_file`, a folder to pin), and the sheet grant is the only one this
   server holds for the diary.
-- **There is no scale import.** Consumer smart scales publish no API of their
-  own; their apps write to Apple Health and Google Fit, neither of which a server can read
-  without an app on the phone (HealthKit has no web API, Health Connect is
-  on-device, and Google Fit's REST API is being retired). Weigh-ins are typed,
-  in the app or by an agent. `log_measurements` is idempotent on a reading's
-  `id`, so an importer that passes the source record's id (a HealthKit sample
-  UUID, say) can re-send a whole window without duplicating anything.
+- **The scale import runs on the phone.** A Yunmai scale's weigh-ins arrive
+  through Apple Health and an iOS Shortcut, on an import-only slug; #186 is
+  what that costs.
 
 **Undo.** Move the store to `GcsStore` on the state store, or the slug to its own
 bundle; both are config and one class, not a redesign.
@@ -9448,3 +9444,48 @@ answer is a PDF, PNG or JPEG by magic bytes.
 
 **Undo.** Drop the second bullet once a PDF has come back through BrightData's
 route. Drop the whole entry if inHere stops refusing datacenter IPs.
+
+## 186. The Yunmai scale reaches the diary through an iOS Shortcut, not through Yunmai's cloud
+
+**What.** Smart-scale weigh-ins reach `diet-tracker` along Yunmai app → Apple
+Health → an iOS Shortcut on the owner's phone → `POST /mcp` on the
+`diet-tracker-import` slug → `import_scale_readings` → the Measurements tab.
+The Shortcut holds a static `/mcp` token whose only role, `scale-import`, is
+entitled to that one slug, and the slug allows that one tool.
+
+- **Yunmai's cloud is not used.** Its hosts answer, but Yunmai publishes no API,
+  and the one open-source client (`conoro/yunmai-data-extract`) replayed
+  credentials sniffed from the Android app and has not worked since 2022. A
+  login and request-signing scheme built from a decompiled app would be a guess
+  that breaks silently, against a vendor whose API had a published
+  account-takeover chain in 2022.
+- **The Shortcut has not run on a phone.** It is written from the Shortcuts
+  actions' documented behaviour, and the request it sends was proven against a
+  local gateway by curl with the same headers and body. What a real Health sample
+  formats to, the unit string Shortcuts gives a weight, and whether body fat
+  comes as `21.3` or `0.213` are unproven. The tool forgives a unit's case and
+  a trailing `s`, and a number sent as text, and refuses the fraction by name
+  rather than guessing. Its answer is a server-sent event, which a Shortcut
+  shows only as text.
+- **A sample is filed at the phone's offset when it is sent.** A weigh-in first
+  sent after the phone changed time zones is filed at the new zone's clock.
+- **It runs only on an unlocked phone.** Health data is unreadable while the
+  phone is locked, so an automation that fires then does nothing. The 14-day
+  re-send window is what makes a missed morning harmless.
+- **The tool trusts the Shortcut's filter.** `import_scale_readings` cannot tell a
+  scale's sample from a typed one. The Shortcut sends only samples whose Health
+  source is the Yunmai app.
+
+**Why.** The ask was weigh-ins in the body log automatically. Apple Health is
+the one place the Yunmai app writes that strad can be handed, and it has no web
+API.
+
+**What it costs.** The import depends on the phone, on a Shortcut nobody
+version-controls, and on a token that lives on the phone. If the Shortcut stops,
+no error reaches strad. The symptom is `get_body` showing no weigh-ins for the
+days since. The token can append scale readings and nothing else.
+
+**Undo.** If Yunmai publishes an API, a server that calls it and posts to the
+same tool replaces the Shortcut, and the ids stay stable as long as it keys on
+the same instant. strad's own iOS app could also read HealthKit and post the same
+call. Either retires the Shortcut and this entry.

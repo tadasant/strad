@@ -417,6 +417,7 @@ describe("infra/strad.staging.yaml", () => {
       "bill-spend-ro -> /bill-spend",
       "digitalocean-tadasant-ro -> /digitalocean",
       "hetzner-pulse-ro -> /hetzner",
+      "diet-tracker-import -> /diet-tracker",
     ]);
   });
 

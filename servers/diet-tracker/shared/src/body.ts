@@ -22,6 +22,8 @@ import {
   LENGTH_METRICS,
   POSES,
   addDays,
+  isDate,
+  isTime,
   round1,
   type LengthUnit,
   type Ledger,
@@ -258,4 +260,58 @@ function daysIn(from: string, to: string): number {
 
 function stripUndefined<T extends object>(o: T): Partial<T> {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
+// ---------------------------------------------------------------------------
+// Imports from a device feed (`import_scale_readings`).
+
+/** The sources an import may name: a short lowercase word, such as "yunmai". */
+export const IMPORT_SOURCE_RE = /^[a-z][a-z0-9-]{1,23}$/;
+
+/**
+ * `taken_at` as an importer sends it: an ISO 8601 date-time WITH its UTC
+ * offset (`Z` counts), e.g. `2026-12-06T07:12:03-08:00` — what an iOS Shortcut's
+ * "Format Date → ISO 8601" produces from a Health sample's start date.
+ */
+const TAKEN_AT_RE = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
+
+export interface TakenAt {
+  /** The date and time on the wall clock at the offset the reading carries. */
+  date: string;
+  time: string;
+  /** The instant, in UTC, to the second: `20261206T151203Z`. The import key. */
+  key: string;
+  instant: Date;
+}
+
+/**
+ * Parse an import's `taken_at`. The reading is filed under the date and time at
+ * the offset it carries — not the diary's time zone. An iOS Shortcut formats a
+ * sample at the phone's offset when it SENDS it, so a reading first sent after
+ * the phone changed zones is filed at the new zone's wall clock; the key is the
+ * UTC instant either way, so a re-send never doubles it. A timestamp with no
+ * offset is refused: its instant, and so its key, would be a guess.
+ */
+export function parseTakenAt(s: string): TakenAt | string {
+  const m = TAKEN_AT_RE.exec(s.trim());
+  if (!m) {
+    return `taken_at must be an ISO 8601 date-time with its UTC offset, like 2026-12-06T07:12:03-08:00; got ${JSON.stringify(s.slice(0, 40))}.`;
+  }
+  const [, date, hh, mm] = m;
+  const time = `${hh}:${mm}`;
+  const instant = new Date(s.trim());
+  if (!isDate(date) || !isTime(time) || Number.isNaN(instant.getTime())) {
+    return `taken_at ${JSON.stringify(s.slice(0, 40))} is not a real date and time.`;
+  }
+  const key = instant.toISOString().replace(/\.\d+Z$/, "Z").replace(/[-:]/g, "");
+  return { date, time, key, instant };
+}
+
+/**
+ * The row id an imported reading is stored under: the source, the metric and
+ * the instant. Deterministic, so the same reading sent twice is the same row,
+ * and readable in the sheet. Fits the 64-character id rule.
+ */
+export function importId(source: string, metric: Metric, key: string): string {
+  return `${source}:${metric}:${key}`;
 }
