@@ -5669,6 +5669,11 @@ top frame can call them.
   come from page code. They are bounded and marked `untrustedContentHint`, not
   vetted. A call runs in the browser and never reaches strad, so strad logs
   nothing for it.
+- **The app's names, on strad's origin.** Tools keep the app's own names, so
+  an agent that approves by origin sees them as the console's.
+- **An app's error resolves.** An `isError` result comes back as
+  `{isError: true, content}`, not a thrown error, because WebMCP drops a thrown
+  error's message.
 - **Not on the phone.** The iOS host has no WebMCP.
 
 See `HACKS.md` #187.

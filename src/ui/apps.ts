@@ -738,39 +738,52 @@ function hostUrlFor(pathname, search, hash, appSearch) {
 /**
  * The bounds on what an app may put on the host page's WebMCP surface. The
  * counts and timeouts are the spec's recommendations ("Resource Limits"); the
- * schema cap is the Zimmer extension's, which drops a larger schema anyway.
+ * schema cap is twice the Zimmer extension's 8,000, so a schema the extension
+ * would keep is never the host's reason to drop a tool.
+ * `maxRawPerPage` bounds the work one `tools/list` reply can cost, invalid
+ * entries included, and `minRelistMs` spaces out listings an app keeps asking
+ * for.
  */
 export const APP_TOOL_LIMITS = {
   maxTools: 50,
   maxPages: 5,
-  maxSchemaChars: 8000,
+  maxRawPerPage: 100,
+  maxSchemaChars: 16_000,
   maxDescriptionChars: 4000,
   maxTitleChars: 200,
   maxResultChars: 1_000_000,
   listTimeoutMs: 10_000,
   callTimeoutMs: 30_000,
+  minRelistMs: 250,
 } as const;
 
 /**
  * APP-REGISTERED TOOLS, re-exposed as WebMCP tools on the host page, as
- * browser source: the host page inlines it, and `test/ui.apps.test.ts` runs it
- * in `node:vm`.
+ * browser source: the host page inlines it, and `test/ui.apps.webmcp.test.ts`
+ * runs it in `node:vm`.
  *
  * A browser agent reads `document.modelContext` in the TOP frame, and the app
  * runs in an opaque-origin frame no agent will approve, so the host does the
  * bridging over the MCP Apps wire ("Standard MCP Messages"): an app that
- * declares `appCapabilities.tools` in `ui/initialize` is sent `tools/list` once
- * it is initialized, and again on each `notifications/tools/list_changed`. Each
- * listed tool is registered here with `registerTool`, and its `execute` sends
+ * declares `appCapabilities.tools` in its first `ui/initialize` is sent
+ * `tools/list` once it is initialized, and again on each
+ * `notifications/tools/list_changed`. Each listed tool is registered here with
+ * `registerTool`, under the app's own name, and its `execute` sends
  * `tools/call` into the frame. This is the only place the host sends the frame
  * a REQUEST, so the ids are the host's own and the frame's replies are matched
- * against them and nothing else.
+ * against them and nothing else. An agent's abort cancels the call
+ * (`notifications/cancelled`).
  *
  * Everything from the frame is untrusted: names must be WebMCP names, the
- * schema must be a JSON object under a size cap, the count is capped, and
+ * schema must be a JSON object under a size cap, the counts are capped, and
  * every request times out. A tool is marked `untrustedContentHint`, because
- * its result is the app's words. With no `modelContext`, or an app that
- * declares no tools, this does nothing at all — not even the `tools/list`.
+ * its result is the app's words. A listing that fails keeps the tools already
+ * registered. With no `modelContext`, or an app that declares no tools, this
+ * does nothing at all — not even the `tools/list`.
+ *
+ * An app's `isError` result RESOLVES, as `{isError: true, content}`, rather
+ * than throwing as the spec's mirrored direction says: WebMCP turns a rejected
+ * `execute` into a bare "tool rejected", and the agent would never see why.
  */
 export const APP_TOOLS_JS = `
 const APP_TOOL_LIMITS = ${JSON.stringify(APP_TOOL_LIMITS)};
@@ -778,7 +791,9 @@ function appToolDescriptor(t) {
   const L = APP_TOOL_LIMITS;
   if (!t || typeof t !== "object") return null;
   if (typeof t.name !== "string" || !/^[A-Za-z0-9_.-]{1,128}$/.test(t.name)) return null;
-  if (typeof t.description !== "string" || !t.description.trim()) return null;
+  const title = typeof t.title === "string" && t.title.trim() ? t.title.slice(0, L.maxTitleChars) : "";
+  // WebMCP refuses an empty description; MCP makes it optional.
+  const description = typeof t.description === "string" && t.description.trim() ? t.description : title || t.name;
   let schema = t.inputSchema === undefined ? { type: "object", properties: {} } : t.inputSchema;
   if (!schema || typeof schema !== "object" || Array.isArray(schema)) return null;
   let text;
@@ -788,23 +803,24 @@ function appToolDescriptor(t) {
   schema.type = "object";
   const out = {
     name: t.name,
-    description: t.description.slice(0, L.maxDescriptionChars),
+    description: description.slice(0, L.maxDescriptionChars),
     inputSchema: schema,
     readOnly: !!(t.annotations && typeof t.annotations === "object" && t.annotations.readOnlyHint === true),
+    destructive: !!(t.annotations && typeof t.annotations === "object" && t.annotations.destructiveHint === true),
   };
-  if (typeof t.title === "string" && t.title) out.title = t.title.slice(0, L.maxTitleChars);
+  if (title) out.title = title;
   return out;
 }
 function appToolOutput(result) {
   if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("The app answered with no result.");
   const content = Array.isArray(result.content) ? result.content : [];
-  const text = content
-    .filter((c) => c && c.type === "text" && typeof c.text === "string")
-    .map((c) => c.text)
-    .join("\\n");
-  if (result.isError === true) throw new Error((text || "The app's tool failed.").slice(0, 2000));
   const sc = result.structuredContent;
-  const out = sc && typeof sc === "object" && !Array.isArray(sc) ? sc : text ? text : { content };
+  const allText = content.length > 0 && content.every((c) => c && c.type === "text" && typeof c.text === "string");
+  let out;
+  if (result.isError === true) out = { isError: true, content };
+  else if (sc && typeof sc === "object" && !Array.isArray(sc)) out = sc;
+  else if (allText) out = content.map((c) => c.text).join("\\n");
+  else out = { content };
   let size;
   try { size = typeof out === "string" ? out.length : JSON.stringify(out).length; } catch (_) { size = Infinity; }
   if (!(size <= APP_TOOL_LIMITS.maxResultChars)) throw new Error("The app's result is too large.");
@@ -814,58 +830,81 @@ function createAppTools(post, modelContext) {
   const L = APP_TOOL_LIMITS;
   const mc = modelContext && typeof modelContext.registerTool === "function" ? modelContext : null;
   let declared = false;
+  let initializedOnce = false;
+  let ready = false;
   let open = true;
   let seq = 0;
   const pending = new Map();
   let registered = [];
   let listing = null;
   let again = false;
-  const request = (method, params, ms) => new Promise((resolve, reject) => {
+  const request = (method, params, ms, signal) => new Promise((resolve, reject) => {
     if (!open) return reject(new Error("The app is closed."));
+    if (signal && signal.aborted) return reject(new Error("The call was cancelled."));
     const id = "strad-host-" + (++seq);
-    const timer = setTimeout(() => {
+    const done = () => {
       pending.delete(id);
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+    };
+    const timer = setTimeout(() => {
+      done();
       reject(new Error("The app did not answer " + method + " within " + ms / 1000 + "s."));
     }, ms);
-    pending.set(id, { resolve, reject, timer });
+    const onAbort = () => {
+      done();
+      post({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id, reason: "cancelled by the agent" } });
+      reject(new Error("The call was cancelled."));
+    };
+    if (signal) signal.addEventListener("abort", onAbort);
+    pending.set(id, { resolve: (v) => { done(); resolve(v); }, reject: (e) => { done(); reject(e); } });
     post({ jsonrpc: "2.0", id, method, params });
   });
   const unregisterAll = () => {
     const old = registered;
     registered = [];
     for (const r of old) {
+      r.gone = true;
       try { if (r.controller) r.controller.abort(); } catch (_) {}
       try { if (r.handle && typeof r.handle.unregister === "function") r.handle.unregister(); } catch (_) {}
       try { if (typeof mc.unregisterTool === "function") mc.unregisterTool(r.name); } catch (_) {}
     }
   };
-  const call = async (name, input) => {
-    let args = input;
-    if (typeof args === "string") { try { args = JSON.parse(args); } catch (_) { args = {}; } }
-    if (!args || typeof args !== "object" || Array.isArray(args)) args = {};
-    return appToolOutput(await request("tools/call", { name, arguments: args }, L.callTimeoutMs));
+  const call = async (name, input, signal) => {
+    let args = input === undefined || input === null ? {} : input;
+    if (typeof args === "string") {
+      try { args = JSON.parse(args); } catch (_) { throw new Error("The input is not valid JSON."); }
+    }
+    if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("The input must be a JSON object.");
+    return appToolOutput(await request("tools/call", { name, arguments: args }, L.callTimeoutMs, signal));
   };
   const registerAll = (tools) => {
     unregisterAll();
     for (const t of tools) {
       const controller = typeof AbortController === "function" ? new AbortController() : null;
-      const entry = { name: t.name, controller, handle: null };
+      const entry = { name: t.name, controller, handle: null, gone: false };
       const def = {
         name: t.name,
         description: t.description,
         inputSchema: t.inputSchema,
-        annotations: { readOnlyHint: t.readOnly, untrustedContentHint: true },
-        execute: (input) => call(t.name, input),
+        // WebMCP has no destructiveHint; consequentialHint is its nearest word.
+        annotations: { readOnlyHint: t.readOnly, consequentialHint: t.destructive, untrustedContentHint: true },
+        execute: (input, opts) => call(t.name, input, opts && opts.signal),
       };
       if (t.title) def.title = t.title;
+      const refused = (err) => {
+        if (entry.gone) return;
+        registered = registered.filter((r) => r !== entry);
+        try { console.warn("strad: the browser refused app tool " + t.name + ": " + String((err && err.message) || err)); } catch (_) {}
+      };
+      registered.push(entry);
       try {
         const h = controller ? mc.registerTool(def, { signal: controller.signal }) : mc.registerTool(def);
-        // The current API answers a promise, which rejects when the signal
-        // aborts; an older one answered a handle with unregister().
-        if (h && typeof h.then === "function") h.then(null, () => {});
+        // The current API answers a promise, which also rejects when the
+        // signal aborts; an older one answered a handle with unregister().
+        if (h && typeof h.then === "function") h.then(null, refused);
         else entry.handle = h;
-        registered.push(entry);
-      } catch (_) {}
+      } catch (err) { refused(err); }
     }
   };
   const listAll = async () => {
@@ -875,7 +914,7 @@ function createAppTools(post, modelContext) {
     for (let page = 0; page < L.maxPages && out.length < L.maxTools; page++) {
       const r = await request("tools/list", cursor === undefined ? {} : { cursor }, L.listTimeoutMs);
       if (!r || typeof r !== "object" || !Array.isArray(r.tools)) throw new Error("bad tools/list result");
-      for (const raw of r.tools) {
+      for (const raw of r.tools.slice(0, L.maxRawPerPage)) {
         if (out.length >= L.maxTools) break;
         const t = appToolDescriptor(raw);
         if (!t || seen.has(t.name)) continue;
@@ -887,42 +926,47 @@ function createAppTools(post, modelContext) {
     }
     return out;
   };
-  // One listing at a time. A change announced mid-listing lists once more
-  // after it, however many announcements arrived.
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  // One listing at a time, at least minRelistMs apart. A change announced
+  // mid-listing lists once more after it, however many announcements arrived,
+  // and only the newest listing is registered. A listing that fails keeps
+  // what is registered.
   const refresh = () => {
-    if (!mc || !declared || !open) return Promise.resolve();
+    if (!mc || !declared || !ready || !open) return Promise.resolve();
     if (listing) { again = true; return listing; }
     listing = (async () => {
       do {
         again = false;
-        let tools;
-        try { tools = await listAll(); } catch (_) { tools = []; }
+        let tools = null;
+        try { tools = await listAll(); } catch (_) {}
         if (!open) return;
-        if (!again) registerAll(tools);
+        if (!again && tools) registerAll(tools);
+        if (again) await pause(L.minRelistMs);
       } while (again && open);
     })().finally(() => { listing = null; });
     return listing;
   };
   return {
+    // Only the first ui/initialize decides: the spec has one per View.
     initialize(params) {
+      if (initializedOnce) return;
+      initializedOnce = true;
       const caps = params && typeof params === "object" ? params.appCapabilities : null;
       declared = !!(caps && typeof caps === "object" && caps.tools && typeof caps.tools === "object");
     },
-    initialized: refresh,
-    listChanged: refresh,
+    initialized() { ready = true; return refresh(); },
+    listChanged: () => refresh(),
     // A reply to one of the host's own requests. False for anything else.
     response(m) {
       const p = pending.get(m.id);
       if (!p) return false;
-      pending.delete(m.id);
-      clearTimeout(p.timer);
       if (m.error) p.reject(new Error(String((m.error && m.error.message) || "error").slice(0, 2000)));
       else p.resolve(m.result);
       return true;
     },
     close() {
       open = false;
-      for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error("The app is closed.")); }
+      for (const p of [...pending.values()]) p.reject(new Error("The app is closed."));
       pending.clear();
       if (mc) unregisterAll();
     },
@@ -990,6 +1034,9 @@ ${APP_TOOLS_JS}
   frame.id = "app";
   frame.title = ${jsonForScript(opts.title)};
   frame.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox");
+  // The app's tools reach WebMCP through THIS page only (APP_TOOLS_JS). A frame
+  // that registered its own as well would show the agent each one twice.
+  frame.setAttribute("allow", "tools 'none'");
   frame.referrerPolicy = "no-referrer";
   frame.src = frameSrcFor(${jsonForScript(frameSrc)}, location.search, location.hash);
   // THE BRIDGE BELONGS TO THE FIRST DOCUMENT. Every document this frame could

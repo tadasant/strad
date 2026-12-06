@@ -9511,14 +9511,25 @@ frame, answered by the app's JavaScript.
   isolated-world read of the same `ModelContext` has not been run against it.
 - **The app's words, unaudited.** Names, descriptions, schemas and results come
   from page code in an opaque-origin frame. They are checked for shape and size
-  (fifty tools, an 8,000-character schema, a 1 MB result, a 30-second call) and
+  (fifty tools, a 16,000-character schema, a 1 MB result, a 30-second call) and
   every tool is marked `untrustedContentHint`, but a description can still say
   anything. A call runs in the browser and never reaches strad, so no
   `ui.app.tool_call` event records it; a server tool the app calls in turn is
   recorded as usual.
 - **`readOnlyHint` is the app's claim.** The host carries it as the app sets it.
   A browser agent that auto-approves read-only tools trusts the app on that.
+- **Under the app's own names, on strad's origin.** A tool is registered with
+  the name the app gave it, not prefixed with the slug, so an agent that
+  approves by origin sees it as the console's. One host page frames one app and
+  registers nothing of its own, so names cannot collide; a prefix would only
+  make an app's tools harder to name from a prompt.
+- **An app's error resolves.** The spec's mirrored direction throws an
+  `isError` result's text. WebMCP turns a thrown error into a bare "tool
+  rejected", so the host resolves `{isError: true, content}` instead, and the
+  agent sees why. Host-side failures (a timeout, a closed app, bad input) still
+  throw.
 - **The phone does not do this.** The iOS host has no WebMCP to register on.
 
-**Undo.** Drop the first bullet once Chrome ships WebMCP by default, and the
-second once the extension has driven an app through it.
+**Undo.** Drop the first bullet once Chrome ships WebMCP by default, the second
+once the extension has driven an app through it, and the error rule once
+WebMCP carries a rejection's message to the agent.
