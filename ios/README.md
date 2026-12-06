@@ -286,9 +286,10 @@ with what the person said and what is on the screen. Logic in
   sends as an unreachable Zimmer, and `-StradFixtureZimmerHold` holds every answer
   back until the run opens `strad://fixture/zimmer/answer`, so a test decides
   whether a send comes back with its sheet up or after it was closed; a clock
-  cannot, on a simulator where one UI-test step has taken 28 s. `ZimmerButtonUITests` drives the button over the home
-  screen, over an open app, and from Settings, and a send that fails with its
-  sheet up and after it was closed.
+  cannot, on a simulator where one UI-test step has taken 28 s.
+  `ZimmerButtonUITests` drives the button over the home screen, over an open
+  app, and from Settings, and a send that fails with its sheet up and after it
+  was closed.
 
 `HACKS.md` #182 is what it costs.
 

@@ -86,6 +86,9 @@ final class ZimmerButtonUITests: XCTestCase {
     /// and each of those is a different, correct, behaviour of the app.
     private func answer(_ app: XCUIApplication) {
         app.open(URL(string: "strad://fixture/zimmer/answer")!)
+        // The URL goes to this app with no "Open in strad?" prompt; if that ever changes, say
+        // so here rather than as a missing error a minute later.
+        XCTAssertEqual(app.state, .runningForeground, "the answer URL went to the app")
     }
 
     /// Sending is optimistic: the sheet moves on before Zimmer answers, and can be closed. A
@@ -103,7 +106,7 @@ final class ZimmerButtonUITests: XCTestCase {
         // screen can time out on a busy simulator.
         XCTAssertTrue(app.textViews["zimmer-prompt"].waitForNonExistence(timeout: 15), "the sheet really closed")
 
-        // Only now does the send come back, failed.
+        // The send comes back, failed, only after the sheet is gone.
         answer(app)
         let error = element(app, "zimmer-error")
         XCTAssertTrue(error.waitForExistence(timeout: 60), "the failure reopens the sheet")

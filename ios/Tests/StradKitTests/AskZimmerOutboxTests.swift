@@ -156,7 +156,9 @@ final class AskZimmerOutboxTests: XCTestCase {
         let fixture = FixtureZimmer(failing: 1, held: true)
         let arguments = draft().call.arguments()
         let first = Task { try await fixture.callTool(name: QuickRouterCall.toolName, arguments: arguments) }
-        while await fixture.heldCalls == 0 { await Task.yield() }
+        for _ in 0..<10_000 where await fixture.heldCalls == 0 { await Task.yield() }
+        let held = await fixture.heldCalls
+        XCTAssertEqual(held, 1, "the call is held")
         // Held: nothing comes back while nobody lets it go.
         try await Task.sleep(for: .milliseconds(50))
         let stillHeld = await fixture.heldCalls
