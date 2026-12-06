@@ -107,10 +107,21 @@ xcodebuild build-for-testing \
   STRAD_DEFAULT_BASE_URL="$base_url" STRAD_DEFAULT_APPS= \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 
-xcrun simctl bootstatus "$udid" -b >/dev/null
-xcrun simctl ui "$udid" appearance "$appearance" || true
-# A clean status bar for the photographs.
-xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
+# Booted is not settled. `bootstatus -b` returns once the boot finishes, while SpringBoard and
+# the launch services a test runner bootstraps through can still be busy on a fresh hosted VM;
+# run 47593782483's runner stalled in XCTest's own bootstrap six minutes after the boot began.
+# Launching and closing a system app makes the simulator do that work before the runner needs it.
+settle_simulator() {
+  xcrun simctl bootstatus "$udid" -b >/dev/null
+  xcrun simctl ui "$udid" appearance "$appearance" || true
+  # A clean status bar for the photographs.
+  xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
+  if xcrun simctl launch "$udid" com.apple.Preferences >/dev/null 2>&1; then
+    sleep 5
+    xcrun simctl terminate "$udid" com.apple.Preferences >/dev/null 2>&1 || true
+  fi
+}
+settle_simulator
 
 # What the app was built with, from the built product, so the label and the gateway the
 # fixture reports cannot drift from what was asked for.
@@ -122,19 +133,42 @@ built_url="$(plutil -extract StradDefaultBaseURL raw -o - "$plist" 2>/dev/null |
 [ "$built_url" = "$base_url" ] || fail "built StradDefaultBaseURL is '$built_url', expected '${base_url:-<empty>}'"
 printf '    ok  built for %s, gateway %s\n' "$built_env" "${built_url:-none}"
 
-xcrun simctl io "$udid" recordVideo --codec h264 --force "$artifacts/run.mp4" >/dev/null 2>&1 &
-recorder=$!
+# At most two runs, and the second only when `tools/ui_test_bootstrap.py` says the first never
+# started a test because the runner failed to bootstrap. An assertion, a timeout or an app crash
+# inside a test is never run again: that is the verdict this script exists to report. Run
+# 47593782483 is the worked example. The first run's result bundle is kept beside the second's.
+attempts=2
+attempt=1
+while :; do
+  xcrun simctl io "$udid" recordVideo --codec h264 --force "$artifacts/run.mp4" >/dev/null 2>&1 &
+  recorder=$!
 
-printf '==> running the UI tests\n'
-status=0
-xcodebuild test-without-building \
-  -project App/Strad.xcodeproj -scheme StradUITests -configuration "$configuration" \
-  -sdk iphonesimulator -destination "id=$udid" -derivedDataPath "$derived" \
-  -resultBundlePath "$result" ${only_testing[@]+"${only_testing[@]}"} || status=$?
+  printf '==> running the UI tests (attempt %s of at most %s)\n' "$attempt" "$attempts"
+  output="$artifacts/xcodebuild-test.$attempt.log"
+  status=0
+  xcodebuild test-without-building \
+    -project App/Strad.xcodeproj -scheme StradUITests -configuration "$configuration" \
+    -sdk iphonesimulator -destination "id=$udid" -derivedDataPath "$derived" \
+    -resultBundlePath "$result" ${only_testing[@]+"${only_testing[@]}"} 2>&1 | tee "$output" ||
+    status=${PIPESTATUS[0]}
 
-kill -INT "$recorder" 2>/dev/null || true
-wait "$recorder" 2>/dev/null || true
-recorder=""
+  kill -INT "$recorder" 2>/dev/null || true
+  wait "$recorder" 2>/dev/null || true
+  recorder=""
+
+  [ "$status" -ne 0 ] && [ "$attempt" -lt "$attempts" ] || break
+  reason="$(python3 tools/ui_test_bootstrap.py "$output")" || break
+  printf '\n\033[1;33m==> RETRYING: %s\033[0m\n\n' "$reason"
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    printf '::warning title=UI test runner bootstrap::attempt %s never started a test (%s); rebooting the simulator and running once more\n' "$attempt" "$reason"
+  fi
+  # xcodebuild refuses a result bundle path that exists, and the failed one is evidence.
+  [ -d "$result" ] && mv "$result" "$artifacts/StradUITests.attempt$attempt.xcresult"
+  xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
+  xcrun simctl boot "$udid" || fail "could not boot the simulator again for the second run"
+  settle_simulator
+  attempt=$((attempt + 1))
+done
 
 # Every attached screenshot, as a PNG named for the attachment.
 if [ -d "$result" ]; then

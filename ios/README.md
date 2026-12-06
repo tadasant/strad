@@ -422,7 +422,9 @@ workflows, with the fork-PR guard on every job: `app` (GitHub-hosted `xcode-27`)
 runs the App Store Connect helper's tests, `testflight check`, `ci-swift` and
 `ui-test --configuration Staging --base-url https://ui-test.invalid`, and keeps
 the `ios-ui-test` artifact (the screenshots the tests attach, a video, the result
-bundle). `swift_linux` (`ubuntu-24.04`) runs `ci-swift` against the pinned
+bundle). `ui-test` runs the tests a second time, on a rebooted simulator, only
+when the first run started no test and its runner failed to bootstrap
+(`tools/ui_test_bootstrap.py`, run 47593782483); a failing test is never retried. `swift_linux` (`ubuntu-24.04`) runs `ci-swift` against the pinned
 toolchain.
 
 ## Configurations and what a build is pointed at
