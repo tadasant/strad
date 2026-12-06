@@ -80,6 +80,10 @@ export class FakeApple {
   hiddenInAlbums = false;
   /** Count of enableDeviceConsentForPCS requests (each is a prompt on the owner's devices). */
   consentPrompts = 0;
+  /** The `Origin` of every cookie-carrying CloudKit request, in order (undefined when absent). */
+  ckdbOrigins: Array<string | undefined> = [];
+  /** The one Origin CloudKit accepts a cookie request from. A test moves it to make Apple refuse ours. */
+  ckdbAllowedOrigin = ENDPOINTS.home;
   /** Count of signin/complete requests. */
   signIns = 0;
 
@@ -310,7 +314,17 @@ export class FakeApple {
   }
 
   private ckdb(u: URL, h: Record<string, string>, body: string): Response {
-    if (!this.cookieOk(h)) return json(401, { reason: "no auth method found", serverErrorCode: "AUTHENTICATION_FAILED" });
+    // Apple's order, as CloudKit answers it: no cookies at all is a 401; a
+    // cookie request is then checked for iCloud.com's Origin BEFORE its cookies.
+    // All three 421 wordings were read off a live ckdatabasews host, with junk
+    // cookies for the last.
+    if (!/X-APPLE-WEBAUTH-/.test(h.cookie ?? "")) {
+      return json(401, { reason: "no auth method found", serverErrorCode: "AUTHENTICATION_FAILED" });
+    }
+    this.ckdbOrigins.push(h.origin);
+    if (h.origin === undefined) return json(421, { reason: "Missing validate token", error: 1 });
+    if (h.origin !== this.ckdbAllowedOrigin) return json(421, { reason: "Invalid or missing Origin header", error: 1 });
+    if (!this.cookieOk(h)) return json(421, { reason: "Invalid global session", error: 2 });
     const base = "/database/1/com.apple.photos.cloud/production/private";
     const p = u.pathname.replace(base, "");
     if (this.adp && !this.pcsGranted) {

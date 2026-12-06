@@ -5536,7 +5536,7 @@ See `HACKS.md` #182.
 
 ---
 
-### 183. iCloud Photos signs in the way a browser does, and has met only a fake Apple
+### 183. iCloud Photos signs in the way a browser does, and its reads have barely met Apple
 
 The [iCloud Photos](/servers/icloud-photos/) server has no Apple API to call. It
 signs in the way iCloud.com does, with names and endpoints taken from pyicloud and
@@ -5550,9 +5550,11 @@ icloudpd, so Apple can break it without notice.
   nobody is texted until a human runs `start_login`.
 - **Advanced Data Protection** needs "Access iCloud Data on the Web" on, and one
   approval on a trusted device.
-- **It has met only a fake Apple.** The SRP arithmetic is checked against
-  independently computed vectors; Apple's real answers, the trust lifetime and the
-  Photos index names are not proven until the first real sign-in.
+- **Its reads have barely met Apple.** The sign-in has run against Apple. The
+  first real read surfaced a check no fake had: CloudKit refuses a cookie request
+  without iCloud.com's `Origin`, before it reads the session. The server sends it,
+  and the fake enforces it, but the trust lifetime and the Photos index names are
+  still unproven.
 - **The password is stored.** A silent re-sign-in needs it, so the Apple ID's own
   password lives in strad's secret store, readable by the bundle container.
 

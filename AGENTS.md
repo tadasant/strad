@@ -464,8 +464,8 @@ slop behind when you fix a stale fact.
   an SMS code a human types on the admin slug, then `2sv/trust` — and seals the
   trusted session in the shared state store, so every instance reads with it and
   re-signs in silently with the trust token for about two months. A revoked
-  trust stops every instance without texting anyone. Met only a fake Apple —
-  `HACKS.md` #183.
+  trust stops every instance without texting anyone. Its sign-in has met
+  Apple; its reads barely have — `HACKS.md` #183.
 - `servers/airtable/`, `servers/flightaware/`, `servers/digitalocean/` — strad's
   own servers over three HTTPS APIs, one static key each, mounted through one
   host loader. airtable keeps the npx package's sixteen tool and argument names;

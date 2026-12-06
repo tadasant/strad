@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig, missingCredentials } from "../src/config.js";
 import { CookieJar } from "../src/http.js";
 import { redact, registerSecret } from "../src/logging.js";
-import { decodeText, pairRecords } from "../src/photos.js";
+import { CloudKitError, decodeText, pairRecords } from "../src/photos.js";
 import { isAppleMediaUrl, isJpeg } from "../src/service.js";
 import { g, modPow, N, SrpClient, toBigInt, toBytes } from "../src/srp.js";
 import { localTime, parseSince, parseToolGroups } from "../src/tools.js";
@@ -147,5 +147,18 @@ describe("config and redaction", () => {
     expect(redact("bad hunter2pw here")).toBe("bad [redacted] here");
     expect(redact(`token ${"a".repeat(50)}`)).toBe("token [redacted]");
     expect(redact("see https://cvws.icloud-content.com/B/abc?o=1 now")).toBe("see [redacted] now");
+  });
+});
+
+describe("CloudKit's 421s", () => {
+  it("tells an Origin refusal from a dead session", () => {
+    const missing = new CloudKitError(421, undefined, "iCloud Photos answered 421: Missing validate token");
+    const foreign = new CloudKitError(421, undefined, "iCloud Photos answered 421: Invalid or missing Origin header");
+    const dead = new CloudKitError(421, undefined, "iCloud Photos answered 421: Invalid global session");
+    expect([missing.isOriginRefusal, missing.isAuth]).toEqual([true, false]);
+    expect([foreign.isOriginRefusal, foreign.isAuth]).toEqual([true, false]);
+    expect([dead.isOriginRefusal, dead.isAuth]).toEqual([false, true]);
+    const noCookie = new CloudKitError(401, "AUTHENTICATION_FAILED", "iCloud Photos answered 401 AUTHENTICATION_FAILED: no auth method found");
+    expect([noCookie.isOriginRefusal, noCookie.isAuth]).toEqual([false, true]);
   });
 });

@@ -9276,7 +9276,7 @@ renders in a fenced, untrusted block ahead of the words.
 **Undo.** Drop the second bullet once the button has started a real session on a
 phone. Drop the last once the outbox is persisted across launches.
 
-## 183. iCloud Photos signs in the way a browser does, and has met only a fake Apple
+## 183. iCloud Photos signs in the way a browser does, and its reads have barely met Apple
 
 **What.** `servers/icloud-photos` reads one Apple account's photo library through
 iCloud.com's own web services: SRP at `idmsa.apple.com`, an SMS two-factor code,
@@ -9293,10 +9293,15 @@ linked, nothing copied but protocol facts).
   sign in to iCloud.com, and a silent re-sign-in with the trust token needs the
   password. It sits beside every other bundle credential, on the bundle container.
 - **Every two months a human signs in.** Apple's trust token lasts about that long.
-- **Nothing has run against Apple.** The suites drive a fake Apple that does the
-  server half of SRP, and the SRP client is checked against vectors computed
-  independently from pysrp's formulas. Apple's real trusted-phone and code-check
-  answers, its CloudKit fields, and the trust lifetime are unproven.
+- **The sign-in has met Apple; the reads barely have.** The suites drive a fake
+  Apple that does the server half of SRP, and the SRP client is checked against
+  vectors computed independently from pysrp's formulas. The first real sign-in
+  (SMS code, `2sv/trust`, `accountLogin`, `validate`) worked. The first real read
+  did not: CloudKit checks a cookie request's `Origin` before its cookies and
+  answered `421 Missing validate token` to a good session, because nothing sent
+  one. The fake Apple enforces that check in Apple's order and with Apple's
+  wording, read off the live host. The CloudKit fields and the trust lifetime are
+  still unproven.
 
 **Why.** Apple publishes no Photos API, and the alternative — strad-hostd reading
 the Photos library on the owner's Mac — is reachable only while the laptop is
