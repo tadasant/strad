@@ -16,8 +16,9 @@
  * READ-ONLY BY CONSTRUCTION: this file sends `records/query`,
  * `records/lookup` and the count batch, and nothing that modifies a record.
  */
-import type { HttpClient } from "./http.js";
-import { CLIENT_PARAMS } from "./apple.js";
+import { asRecord, CloudKitDatabase, CloudKitError, fieldValue, num, type CkRecord } from "./cloudkit.js";
+
+export { CloudKitError } from "./cloudkit.js";
 
 export const ZONE = { zoneName: "PrimarySync", zoneType: "REGULAR_CUSTOM_ZONE" } as const;
 
@@ -58,41 +59,6 @@ export const DESIRED_KEYS = [
   "recordName",
   "recordType",
 ];
-
-/** CloudKit answered with an error. `code` is its `serverErrorCode`. */
-export class CloudKitError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string | undefined,
-    message: string,
-  ) {
-    super(message);
-    this.name = "CloudKitError";
-  }
-
-  /**
-   * CloudKit refused the request's ORIGIN, not the session: a cookie request
-   * with no `Origin` is `421 Missing validate token`, one from any origin but
-   * iCloud.com's is `421 Invalid or missing Origin header`. Apple answers both
-   * before it reads the cookies, so a good session gets them too. The read
-   * still revives once (the first wording may also name a lapsed validate
-   * cookie) and blames the headers only if the revived session is refused too.
-   */
-  get isOriginRefusal(): boolean {
-    return this.status === 421 && /missing validate token|missing origin header/i.test(this.message);
-  }
-
-  /** The cookie session is no longer accepted. */
-  get isAuth(): boolean {
-    if (this.isOriginRefusal) return false;
-    return this.status === 401 || this.status === 421 || this.code === "AUTHENTICATION_FAILED" || this.code === "AUTHENTICATION_REQUIRED";
-  }
-
-  /** The library is end-to-end encrypted and this web session has no keys for it. */
-  get isAdp(): boolean {
-    return this.code === "ZONE_NOT_FOUND" || /private db access disabled/i.test(this.message);
-  }
-}
 
 export type Rendition = "thumb" | "medium" | "large";
 /**
@@ -150,21 +116,6 @@ export interface AlbumItem {
   kind: "album" | "folder";
   parentId?: string;
 }
-
-type Fields = Record<string, { value?: unknown; type?: string } | undefined>;
-interface CkRecord {
-  recordName?: string;
-  recordType?: string;
-  fields?: Fields;
-  serverErrorCode?: string;
-  reason?: string;
-}
-
-const asRecord = (v: unknown): Record<string, unknown> | undefined =>
-  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
-
-const fieldValue = (fields: Fields | undefined, name: string): unknown => fields?.[name]?.value;
-const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
 /** `filenameEnc` and `albumNameEnc`: base64 of UTF-8, typed STRING or ENCRYPTED_BYTES. */
 export function decodeText(v: unknown): string | undefined {
@@ -243,52 +194,14 @@ export function pairRecords(records: CkRecord[]): PhotoItem[] {
 }
 
 export class PhotosClient {
-  readonly endpoint: string;
+  constructor(private readonly db: CloudKitDatabase) {}
 
-  constructor(
-    private readonly http: HttpClient,
-    ckdatabasewsUrl: string,
-    private readonly clientId: string,
-    private readonly dsid: string | undefined,
-    /** iCloud.com's origin. CloudKit refuses a cookie request without it (`isOriginRefusal`). */
-    private readonly origin: string,
-  ) {
-    this.endpoint = `${ckdatabasewsUrl.replace(/\/+$/, "")}/database/1/com.apple.photos.cloud/production/private`;
+  get endpoint(): string {
+    return this.db.endpoint;
   }
 
-  private url(path: string): string {
-    const q = new URLSearchParams({
-      ...CLIENT_PARAMS,
-      clientId: this.clientId,
-      ...(this.dsid ? { dsid: this.dsid } : {}),
-      remapEnums: "true",
-      getCurrentSyncToken: "true",
-    });
-    return `${this.endpoint}/${path}?${q}`;
-  }
-
-  private async post(path: string, body: unknown, what: string): Promise<Record<string, unknown>> {
-    const res = await this.http.request("POST", this.url(path), {
-      body: JSON.stringify(body),
-      headers: { "Content-Type": "text/plain", Accept: "application/json", Origin: this.origin, Referer: `${this.origin}/` },
-      what,
-    });
-    const json = asRecord(res.json);
-    if (res.status !== 200 || !json) {
-      const code = typeof json?.serverErrorCode === "string" ? json.serverErrorCode : undefined;
-      const reason = typeof json?.reason === "string" ? json.reason : `HTTP ${res.status}`;
-      throw new CloudKitError(res.status, code, `iCloud Photos answered ${res.status}${code ? ` ${code}` : ""}: ${reason}`);
-    }
-    return json;
-  }
-
-  private static recordsOf(json: Record<string, unknown>): CkRecord[] {
-    const records = Array.isArray(json.records) ? (json.records as CkRecord[]) : [];
-    const failed = records.find((r) => r.serverErrorCode && !r.recordType);
-    if (failed) {
-      throw new CloudKitError(200, failed.serverErrorCode, `iCloud Photos answered ${failed.serverErrorCode}: ${failed.reason ?? ""}`);
-    }
-    return records;
+  private post(path: string, body: unknown, what: string): Promise<Record<string, unknown>> {
+    return this.db.post(path, body, what);
   }
 
   /** How many items an index holds. */
@@ -311,7 +224,7 @@ export class PhotosClient {
       "the library count",
     );
     const batch = Array.isArray(json.batch) ? (json.batch as Record<string, unknown>[]) : [];
-    const records = PhotosClient.recordsOf(batch[0] ?? json);
+    const records = this.db.recordsOf(batch[0] ?? json);
     const n = num(fieldValue(records[0]?.fields, "itemCount"));
     if (n === undefined) throw new CloudKitError(200, undefined, "iCloud Photos answered the count without an itemCount.");
     return n;
@@ -348,7 +261,7 @@ export class PhotosClient {
       },
       "the photo list",
     );
-    const records = PhotosClient.recordsOf(json);
+    const records = this.db.recordsOf(json);
     // One rank per asset, paired or not: an asset whose master did not come
     // back still used a rank, and the next page starts after it.
     const ranksRead = Math.min(input.limit, records.filter((r) => r.recordType === "CPLAsset").length);
@@ -408,7 +321,7 @@ export class PhotosClient {
           },
           "the album list",
         );
-        for (const r of PhotosClient.recordsOf(json)) {
+        for (const r of this.db.recordsOf(json)) {
           const f = r.fields;
           if (!r.recordName || seen.has(r.recordName)) continue;
           if (fieldValue(f, "isDeleted") === true || fieldValue(f, "isDeleted") === 1) continue;

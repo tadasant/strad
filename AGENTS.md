@@ -267,7 +267,7 @@ not a confession.
 | `servers/bill-spend/**` — a tool, the write's body shapes, the read-back rule                                                        | `servers/bill-spend.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                  |
 | `servers/aws-device-farm/**` — a tool, the driving wire, the cost model                                                              | `servers/aws-device-farm.md`, `servers/aws-device-farm-setup.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                         |
 | `servers/liveoak/**` — a tool, the login or device flow, what the bank's API is sent                                                 | `servers/liveoak.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                     |
-| `servers/icloud-photos/**` — a tool, the sign-in steps, the sealed session, what CloudKit is sent                                    | `servers/icloud-photos.md`, `limitations.md`, `servers/icloud-photos/README.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                            |
+| `servers/icloud-photos/**` — a tool, the sign-in steps, the sealed session, what CloudKit is sent                                    | `servers/icloud-photos.md`, `servers/icloud-notes.md`, `limitations.md`, `servers/icloud-photos/README.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                 |
 | `servers/ssh/**` — a tool, the host-key pin, what an SSH slug may be entitled to                                                     | `servers/ssh.md`, `limitations.md`, `strad.config.example.yaml`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                            |
 | `servers/image-tools/**` — a tool, the URL guard, a bound in `limits.ts`, the alignment                                              | `servers/image-tools.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                 |
 | `servers/nutrition-facts/**` — a tool, a pinned source, the matching or range rules, the FatSecret budget                            | `servers/nutrition-facts.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                             |
@@ -328,7 +328,7 @@ numbers describe "how many servers," and they count different things:
 | ---------- | -------------------------------------------------------------------------------------------------- |
 | **3**      | App Platform components: `core`, `bundle`, `bundle-zimmer-secrets`                                 |
 | **32**     | dependency trees the bundle Dockerfile builds into `/app/trees`                                    |
-| **43**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
+| **44**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
 | **47**     | `supplementary-image` entries in `infra/strad.staging.yaml` (capability variants included)         |
 | **50**     | total server slugs in staging (47 + `echo` builtin + `deepwiki` remote-http + `anki` local-tunnel) |
 
@@ -399,7 +399,7 @@ slop behind when you fix a stale fact.
   "did I typo a key" is answered here, by `scripts/check-config.ts`.
 - `src/deploy/appspec.ts` — turns the config into a DigitalOcean App Platform spec.
   The server list decides the container topology.
-- `servers/bundle/` — one image, 43 mounted MCP servers, one shared Chromium,
+- `servers/bundle/` — one image, 44 mounted MCP servers, one shared Chromium,
   assembled from THIRTY-TWO independently-built dependency trees.
 - `servers/remote-filesystem/` — strad's own artifact store, behind the
   `remote-filesystem-tmp-public` slug. `is_sensitive` picks the KIND of link;
@@ -467,7 +467,13 @@ slop behind when you fix a stale fact.
   trusted session in the shared state store, so every instance reads with it and
   re-signs in silently with the trust token for about two months. A revoked
   trust stops every instance without texting anyone. Its sign-in has met
-  Apple; its reads barely have — `HACKS.md` #183.
+  Apple; its reads barely have — `HACKS.md` #183. The same tree is ALSO
+  `icloud-notes` (`/icloud-notes`), READ-ONLY Apple Notes on the SAME sealed
+  session: one sign-in serves both mounts. Folders, notes newest-modified first
+  from a `changes/zone` index kept current by sync token, a full-text search,
+  and one note's gzipped-protobuf body decoded to Markdown by strad's own
+  decoder. Locked notes are listed and never read. Its reads have met only the
+  fake — `HACKS.md` #188.
 - `servers/airtable/`, `servers/flightaware/`, `servers/digitalocean/` — strad's
   own servers over three HTTPS APIs, one static key each, mounted through one
   host loader. airtable keeps the npx package's sixteen tool and argument names;

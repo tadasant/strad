@@ -15,7 +15,7 @@
  * credential-dependent. CI has no credential, the probe fails closed, and the
  * count is the read-only 4 below.
  *
- * What it is really checking is that forty-three servers, thirty-two dependency trees and
+ * What it is really checking is that forty-four servers, thirty-two dependency trees and
  * one Chromium came up in ONE process without stepping on each other. Pass
  * `--tools` to print the names too.
  *
@@ -132,6 +132,11 @@ const EXPECT = {
   // forget the session). Nothing deletes, uploads or edits a photo, so seven is
   // also the claim that no write has crept in.
   "icloud-photos": 7,
+  // iCloud Notes: five reads (status, folders, the newest notes, a search, one
+  // note's text) and the same three admin tools as icloud-photos, over the same
+  // sign-in. Nothing creates, edits or deletes a note, so eight is also the
+  // claim that no write has crept in.
+  "icloud-notes": 8,
   // The SSH server's six: the npm ssh-agent-mcp-server's five names, plus
   // ssh_check_connection, the retry an agent calls after bringing a host back up.
   // Every SSH slug is a store-served instance of this tree at
@@ -348,7 +353,7 @@ if (unchecked.length || absent.length) {
 
 // Two trees registering the SAME slug is the collision a twelve-tree single process
 // invites, and it collapses to one route — the set above cannot see it, because a
-// Set of 43 mounts' slugs is 42 entries wide and matches EXPECT exactly.
+// Set of 44 mounts' slugs is 43 entries wide and matches EXPECT exactly.
 if (health.servers.length !== mounted.size) {
   failed += 1;
   console.log(

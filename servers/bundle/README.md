@@ -1,11 +1,11 @@
 # bundle — THE strad supplementary image
 
-Forty-three MCP servers. One container. One Chromium. One `op` binary. One
+Forty-four MCP servers. One container. One Chromium. One `op` binary. One
 `mcp-grafana` binary and one `mcp-victorialogs` binary.
 
 ```
 /slack /serpapi-hotels /tailscale /monarch-money /gcs /remote-filesystem-tmp-public
-/x-twitter /telegram /whatsapp /messenger /bill-spend /aws-device-farm /liveoak /icloud-photos /ssh /image-diff
+/x-twitter /telegram /whatsapp /messenger /bill-spend /aws-device-farm /liveoak /icloud-photos /icloud-notes /ssh /image-diff
 /svg-tracer /nutrition-facts /diet-tracker /airtable /flightaware /digitalocean /hetzner /glitchtip /vendor-billing /postgres /hatchbox
 /pulse-subregistry
 /strad-fetch /grafana /victorialogs
@@ -14,7 +14,7 @@ Forty-three MCP servers. One container. One Chromium. One `op` binary. One
 /good-eggs /fetchpet /pointsyeah
 ```
 
-Forty-three is the floor, not a constant: fourteen of those mounts (`/telegram`,
+Forty-four is the floor, not a constant: fourteen of those mounts (`/telegram`,
 `/remote-filesystem-tmp-public`, `/google-sheets`, `/google-search-console`, `/google-drive`, `/gmail`,
 `/google-docs`, `/google-calendar`, `/grafana`, `/victorialogs`, `/glitchtip`,
 `/postgres`, `/hatchbox`, `/onepassword`) are re-mounted once more per slug the container holds a separate
@@ -98,7 +98,7 @@ thirty-two different places:
 | `bill-spend` | `servers/bill-spend` | bill-spend (BILL Spend & Expense transaction coding) |
 | `aws-device-farm` | `servers/aws-device-farm` | aws-device-farm (a real iPhone, driven over the session's Appium endpoint) |
 | `liveoak` | `servers/liveoak` | liveoak (LiveOak Bank statements, read-only, as a remembered Cognito device) |
-| `icloud-photos` | `servers/icloud-photos` | icloud-photos (iCloud Photos, read-only: the newest photos and Apple's own JPEG renditions, through the iCloud.com web sign-in; strad's own) |
+| `icloud-photos` | `servers/icloud-photos` | icloud-photos and icloud-notes (iCloud Photos and Notes, read-only, on one iCloud.com web sign-in: the newest photos as Apple's own JPEG renditions; notes newest-modified first, searched, one as Markdown; strad's own) |
 | `ssh` | `servers/ssh` | ssh (break-glass shell and SFTP, one pinned host per slug, as store-served instances only) |
 | `airtable` | `servers/airtable` | airtable (bases, tables, records and comments) |
 | `flightaware` | `servers/flightaware` | flightaware (FlightAware AeroAPI v4 flight and airport data, read-only) |
@@ -221,7 +221,7 @@ could perform one. See [`servers/secrets/README.md`](../secrets/README.md).
 
 ## Blast radius, honestly
 
-Forty-three servers share a process. A crash is a forty-three-server outage. Everything
+Forty-four servers share a process. A crash is a forty-four-server outage. Everything
 that *can* be made survivable is:
 
 - a browser server whose **login fails** is marked `degraded` in `/healthz`; the

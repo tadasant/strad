@@ -12,6 +12,11 @@ whenever an agent is, so it runs in strad, not on a laptop.
 image. It is read-only: nothing in it can delete, upload, edit, favourite or move
 a photo.
 
+Its sign-in is shared. [iCloud Notes](/servers/icloud-notes/), mounted at
+`/icloud-notes` from the same tree, reads with the same sealed session, so one
+`start_login` and one texted code serve both, and `logout` on either signs both
+out.
+
 :::caution
 Apple publishes no API for a personal photo library. This server signs in the way
 iCloud.com does in a browser, and Apple can change that at any time. Nothing here
@@ -29,7 +34,7 @@ has run against Apple's real servers yet. See
 | `list_albums`       | readonly | the library's own albums and folders                                                                   |
 | `start_login`       | admin    | sign in with the stored Apple ID and password; Apple texts a six-digit code                            |
 | `submit_login_code` | admin    | answer the code; the session is trusted for about two months                                           |
-| `logout`            | admin    | delete the sealed session and any pending sign-in                                                      |
+| `logout`            | admin    | delete the sealed session and any pending sign-in (iCloud Notes reads it too)                          |
 
 An item in `list_photos` carries `photo_id`, `taken_at` (UTC), `taken_at_local`,
 `minutes_ago`, `added_at`, `filename`, `kind` (`photo`, `live_photo`, `video`),
@@ -156,7 +161,8 @@ never appears in a tool result or a log line.
 
 With any of them missing the mount still lists its seven tools, degraded, and
 every call names what is missing. One account per deployment: the conventional
-mount is one Apple ID.
+mount is one Apple ID. The `/icloud-notes` mount reads these same variables, on
+purpose — the same Apple ID, key and prefix are what make it the same session.
 
 A deployment that serves it gives agents a reader slug whose `tools:` allow list
 is the four readonly names, and humans an admin slug with no policy:

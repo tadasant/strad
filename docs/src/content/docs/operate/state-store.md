@@ -8,14 +8,14 @@ has to remember something across a restart keeps it in **one GCS bucket**: the
 state store. There is one bucket and one service account for a deployment.
 Each server gets its own folder and its own encryption key.
 
-| Consumer                                                       | Folder: the root, or one under it                   | Its own key                          | Folder variable              |
-| -------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------ | ---------------------------- |
-| [WhatsApp](/servers/whatsapp/) bridge                          | `whatsapp` (`whatsapp/prod`, `whatsapp/staging`)    | `WHATSAPP_STATE_ENCRYPTION_KEY`      | `WHATSAPP_STATE_PREFIX`      |
-| [Slack events](/servers/events/) ingest                        | `slack-events`                                      | `SLACK_EVENTS_STATE_ENCRYPTION_KEY`  | `SLACK_EVENTS_STATE_PREFIX`  |
-| [Messenger](/servers/messenger/) bridge                        | `messenger` (`messenger/prod`, `messenger/staging`) | `MESSENGER_STATE_ENCRYPTION_KEY`     | `MESSENGER_STATE_PREFIX`     |
-| [iCloud Photos](/servers/icloud-photos/) session               | `icloud-photos` (`icloud-photos/prod`)              | `ICLOUD_PHOTOS_STATE_ENCRYPTION_KEY` | `ICLOUD_PHOTOS_STATE_PREFIX` |
-| [Gmail events](/servers/events/#gmail-message_received) ingest | `gmail-events/<slug>`                               | `GMAIL_EVENTS_STATE_ENCRYPTION_KEY`  | `GMAIL_EVENTS_STATE_PREFIX`  |
-| Core's [OAuth grant records](/auth/overview/#grant-records)    | `mcp-oauth/<gateway.env>`                           | derived from the OAuth key           | none                         |
+| Consumer                                                                             | Folder: the root, or one under it                   | Its own key                          | Folder variable              |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------- | ------------------------------------ | ---------------------------- |
+| [WhatsApp](/servers/whatsapp/) bridge                                                | `whatsapp` (`whatsapp/prod`, `whatsapp/staging`)    | `WHATSAPP_STATE_ENCRYPTION_KEY`      | `WHATSAPP_STATE_PREFIX`      |
+| [Slack events](/servers/events/) ingest                                              | `slack-events`                                      | `SLACK_EVENTS_STATE_ENCRYPTION_KEY`  | `SLACK_EVENTS_STATE_PREFIX`  |
+| [Messenger](/servers/messenger/) bridge                                              | `messenger` (`messenger/prod`, `messenger/staging`) | `MESSENGER_STATE_ENCRYPTION_KEY`     | `MESSENGER_STATE_PREFIX`     |
+| [iCloud Photos](/servers/icloud-photos/) and [Notes](/servers/icloud-notes/) session | `icloud-photos` (`icloud-photos/prod`)              | `ICLOUD_PHOTOS_STATE_ENCRYPTION_KEY` | `ICLOUD_PHOTOS_STATE_PREFIX` |
+| [Gmail events](/servers/events/#gmail-message_received) ingest                       | `gmail-events/<slug>`                               | `GMAIL_EVENTS_STATE_ENCRYPTION_KEY`  | `GMAIL_EVENTS_STATE_PREFIX`  |
+| Core's [OAuth grant records](/auth/overview/#grant-records)                          | `mcp-oauth/<gateway.env>`                           | derived from the OAuth key           | none                         |
 
 The [WhatsApp `message_received` event](/servers/events/#whatsapp-message_received)
 is not a consumer of its own. Its buffer and webhook registry are

@@ -626,12 +626,12 @@ nothing warns beforehand. Publishing the OAuth app removes the expiry.
 
 ## The deployment
 
-### 24. Forty-three servers share one process and one CPU
+### 24. Forty-four servers share one process and one CPU
 
-The `bundle` component runs one Node process that mounts forty-three MCP servers,
+The `bundle` component runs one Node process that mounts forty-four MCP servers,
 launches one shared Chromium and supervises an `mcp-grafana` and an
 `mcp-victorialogs` child process per mount that uses one, on
-`apps-s-1vcpu-2gb`. A crash in the host takes all forty-three down together, and
+`apps-s-1vcpu-2gb`. A crash in the host takes all forty-four down together, and
 Chromium contends with every other server for the single vCPU.
 
 Measured working set is ~760MB with two browser servers logging in at once, against
@@ -1027,7 +1027,7 @@ rather than red — though each call still fails after eight refusals.
 keeps a listed parameter current in a supplementary container's environment
 without a redeploy. It cannot make the MCP server inside that container **look**
 at the new value — that is a property of the upstream, and the bundle image runs
-forty-three of them, most written by other people.
+forty-four of them, most written by other people.
 
 `strad-fetch` builds its scraping clients inside a factory the host invokes per
 request, so a rotated key is used by the next tool call; that is the case the
@@ -2646,7 +2646,7 @@ leak. Nothing in the cache is a credential; it is public pages someone fetched.
 
 **What the fork DID bound is the memory.** Upstream's store grows for the life of
 the process, which is fine for a subprocess the OS reclaims and an out-of-memory
-kill in a container that hosts forty-three mounts. The cache is LRU-bounded on both
+kill in a container that hosts forty-four mounts. The cache is LRU-bounded on both
 entry count and bytes, and the filesystem backend is gone (App Platform gives the
 container no persistent volume, so it was memory with extra steps).
 
@@ -5415,7 +5415,7 @@ its own. It is the first flow-through source on the public bundle image.
 
 - **The grant belongs to the component.** Core can only tell which component is
   calling, and every mount on `bundle` shares one token. Any of the bundle's
-  forty-three servers, most of them third-party code, could read or append to the
+  forty-four servers, most of them third-party code, could read or append to the
   one pinned spreadsheet. A bundle of its own for `diet-tracker` closes that, at
   the cost of a component.
 - **Staging is not durable.** Staging runs the memory store, because it has no
@@ -5687,3 +5687,22 @@ top frame can call them.
 - **Not on the phone.** The iOS host has no WebMCP.
 
 See `HACKS.md` #187.
+
+### 188. iCloud Notes reads a format Apple does not publish, and has not met Apple yet
+
+[iCloud Notes](/servers/icloud-notes/) reads `com.apple.notes` on the iCloud
+Photos sign-in, and decodes note bodies itself.
+
+- **Every name is reverse-engineered.** The zone, record types, fields and the
+  body's protobuf field numbers come from public write-ups, not from Apple. A
+  wrong field name reads as absent, not as an error: every note `(untitled)` is
+  the symptom.
+- **Weaker guesses.** Nested folders (`ParentFolder`) and attachment titles,
+  hashtags and link URLs are read from names nothing has confirmed. If they are
+  wrong, folders list flat and attachments show only their kind.
+- **The first list walks the zone.** A fresh container reads every record in the
+  Notes zone once (up to 40,000), then only what changed.
+- **Locked notes are detected, not decrypted.** Their bodies are never read.
+- **Shared notes are invisible**, and there are **no writes**.
+
+See `HACKS.md` #188.
