@@ -1,12 +1,12 @@
 # bundle — THE strad supplementary image
 
-Forty-four MCP servers. One container. One Chromium. One `op` binary. One
+Forty-five MCP servers. One container. One Chromium. One `op` binary. One
 `mcp-grafana` binary and one `mcp-victorialogs` binary.
 
 ```
 /slack /serpapi-hotels /tailscale /monarch-money /gcs /remote-filesystem-tmp-public
 /x-twitter /telegram /whatsapp /messenger /bill-spend /aws-device-farm /liveoak /icloud-photos /icloud-notes /ssh /image-diff
-/svg-tracer /nutrition-facts /diet-tracker /airtable /flightaware /digitalocean /hetzner /glitchtip /vendor-billing /postgres /hatchbox
+/svg-tracer /nutrition-facts /diet-tracker /airtable /flightaware /digitalocean /hetzner /glitchtip /yunmai /vendor-billing /postgres /hatchbox
 /pulse-subregistry
 /strad-fetch /grafana /victorialogs
 /google-flights /gmail /google-calendar /google-docs /google-sheets /google-drive /google-search-console
@@ -14,7 +14,7 @@ Forty-four MCP servers. One container. One Chromium. One `op` binary. One
 /good-eggs /fetchpet /pointsyeah
 ```
 
-Forty-four is the floor, not a constant: fourteen of those mounts (`/telegram`,
+Forty-five is the floor, not a constant: fourteen of those mounts (`/telegram`,
 `/remote-filesystem-tmp-public`, `/google-sheets`, `/google-search-console`, `/google-drive`, `/gmail`,
 `/google-docs`, `/google-calendar`, `/grafana`, `/victorialogs`, `/glitchtip`,
 `/postgres`, `/hatchbox`, `/onepassword`) are re-mounted once more per slug the container holds a separate
@@ -75,10 +75,10 @@ binaries sit in the image unused. `/healthz` reports the sidecar under
 `tailnet` and never folds it into `ok`. See
 [`docs/operate/tailnet`](../../docs/src/content/docs/operate/tailnet.md).
 
-## How thirty-two projects become one image
+## How thirty-three projects become one image
 
 `Dockerfile`'s build context is the **repo root**, because the servers live in
-thirty-two different places:
+thirty-three different places:
 
 | tree | source | servers |
 | --- | --- | --- |
@@ -105,6 +105,7 @@ thirty-two different places:
 | `digitalocean` | `servers/digitalocean` | digitalocean (droplets, App Platform apps, managed databases) |
 | `hetzner` | `servers/hetzner` | hetzner (Hetzner Cloud servers, power, metrics, firewalls, volumes; strad's own — Hetzner publishes no MCP server) |
 | `glitchtip` | `servers/glitchtip` | glitchtip (GlitchTip issues, events, projects and teams, read-only unless a slug sets `<SLUG>__GLITCHTIP_ALLOW_WRITE=true`; strad's own, over the Sentry-compatible API) |
+| `yunmai` | `servers/yunmai` | yunmai (one Yunmai account's smart-scale weigh-ins and body composition, read-only, signed in the way the YUNMAI app signs in; strad's own) |
 | `vendor-billing` | `servers/vendor-billing` | vendor-billing (fixed billing reads: OpenRouter credits and key usage, OpenAI costs, a GCP billing export's month to date and its breakdown by project, service, SKU and day; strad's own) |
 | `postgres` | `servers/postgres` | postgres (one Postgres database: schemas, tables, one read-only statement; strad's own, over node-postgres) |
 | `hatchbox` | `servers/hatchbox` | hatchbox (one Hatchbox app: running env vars over pinned SSH, env-var writes, deploys; strad's own) |
@@ -117,7 +118,7 @@ thirty-two different places:
 
 Each is built **in its own stage, with its own lockfile and its own
 `node_modules`**, exactly as its standalone image builds it, and lands at
-`/app/trees/<name>`. Nothing is merged. Merging thirty-two dependency trees is how
+`/app/trees/<name>`. Nothing is merged. Merging thirty-three dependency trees is how
 you find out in production that two of them wanted different Playwright versions.
 
 `host/` imports across the trees **by path** (`src/trees.ts`). Node resolves each
@@ -221,7 +222,7 @@ could perform one. See [`servers/secrets/README.md`](../secrets/README.md).
 
 ## Blast radius, honestly
 
-Forty-four servers share a process. A crash is a forty-four-server outage. Everything
+Forty-five servers share a process. A crash is a forty-five-server outage. Everything
 that *can* be made survivable is:
 
 - a browser server whose **login fails** is marked `degraded` in `/healthz`; the

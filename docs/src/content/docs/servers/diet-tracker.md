@@ -33,7 +33,7 @@ read through a third, and are computed through the same food database
 
 ## Tools
 
-Seven reads and ten writes. Every write is an **append**: nothing rewrites a
+Seven reads and eleven writes. Every write is an **append**: nothing rewrites a
 row in place.
 
 | Tool             | Kind  | What it does                                                                                                                                                  |
@@ -54,7 +54,8 @@ row in place.
 | `log_measurements` | write | Weigh-ins (kg or lb), body fat (%), and tape measurements (cm or in), each with an optional time. Idempotent on each reading's `id`. |
 | `log_photos` | write | Progress photos by link — front, side or back. Never image bytes. Idempotent on each photo's `id`. |
 | `update_body_entry` | write | Change a measurement's value, unit, time, date or note, or a photo's pose, link, date or note; delete either, or undo a delete. Each change is a new revision. |
-| `import_scale_readings` | write | A smart scale's weigh-ins and body fat from a device feed, each with its own timestamp. Idempotent on source, metric and instant; a bad reading is rejected alone. See [the scale](#the-scale). |
+| `import_scale_readings` | write | A smart scale's weigh-ins and body fat from a device feed, each with its own timestamp. Idempotent on source, metric and instant; a bad reading is rejected alone. See [a device feed](#a-device-feed). |
+| `sync_scale` | write | Pull the smart scale's weigh-ins into the body log now; `get_body` does the same on read. Only what the scale produced; idempotent. See [the scale](#the-scale). |
 
 `search_library` searches only what the diary has saved. The two database tools
 carry `_meta.ui.visibility: ["app"]`: they are the app's way into
@@ -263,34 +264,74 @@ unit. `deleted: true` deletes, `false` undoes.
 
 ### The scale
 
-The scale is a **Yunmai**, and its weigh-ins arrive by themselves: the Yunmai
-app writes each one to Apple Health, an iOS Shortcut on the phone sends the
-scale's samples to `import_scale_readings`, and they land in the Measurements
-tab beside the hand-entered rows. `get_body`'s daily weight, weekly average and
-week-over-week change read them like any other weigh-in.
+The scale is a **Yunmai**, and its weigh-ins arrive by themselves. The YUNMAI
+app syncs each one to Yunmai's cloud; strad's [Yunmai server](/servers/yunmai/)
+signs in to it the way the app does and reads them back; and this server files
+the scale's readings into the Measurements tab beside the hand-entered rows.
+`get_body`'s daily weight, weekly average and week-over-week change read them
+like any other weigh-in. Nothing is set up on a phone.
 
 ```mermaid
 flowchart LR
-  scale[Yunmai scale] -- Bluetooth --> app[Yunmai app]
-  app --> health[Apple Health]
-  health -- Find Health Samples --> shortcut[iOS Shortcut]
-  shortcut -- "POST /mcp, scale-import token" --> core[strad core]
-  core -- diet-tracker-import --> dt[diet-tracker]
+  scale[Yunmai scale] -- Bluetooth --> app[YUNMAI app]
+  app --> cloud[Yunmai cloud]
+  dt[diet-tracker] -- "get_body / sync_scale" --> core[strad core /_strad/reach]
+  core -- list_weigh_ins --> ym[yunmai]
+  ym -- "sign-in + scale/list.json" --> cloud
   dt -- append --> sheet[(Measurements tab)]
 ```
 
-**Why not Yunmai's cloud.** The app does sync to Yunmai's servers, and they
-answer (`intdata.iyunmai.com`'s weight list replies `参数错误`, "parameter error",
-to a request with no credentials). But nothing documents how to get in. Yunmai
-publishes no API. The one open-source client, `conoro/yunmai-data-extract`,
-replayed a user id, a `code` and an access token captured from the Android app's
-traffic, never knew where they came from or how they renew, and has said since
-2022 that it no longer works. GitHub has no other client. Signing in would mean
-reverse-engineering the app's login and request signing, against a vendor whose
-API had a published account-takeover chain in 2022. A server built on that
-would be a guess that fails silently the day a token expires. Google Fit's REST
-API is being retired and Health Connect is on-device, so Apple Health it is,
-and Apple Health is read on the phone.
+**On read.** `get_body` syncs the range it was asked for (up to today) before
+it answers, so a check-in always sees the morning's weigh-in. There is no
+schedule: strad runs none, and a timer in every bundle instance would poll
+Yunmai whether or not anyone reads. A range synced in the last five minutes is
+not asked for again (`scale_sync.status: "current"`). A failed sync never fails
+`get_body`: it answers from the sheet and says why under `scale_sync`, and the
+failure is reported rather than retried on read for five minutes, so a wrong
+password is not a sign-in attempt on every read. The scale gets eight seconds;
+past that, `get_body` answers without it. Two reads at once share one sync.
+`sync_scale {from?, to?}` does the same on request, the last 14 days by default.
+
+**Only what the scale produced.** The sync asks for readings without the ones
+typed into the YUNMAI app, and checks `source` again: a `manual` or `unknown`
+reading is never filed. Weight comes from every reading taken on the scale; body
+fat only from one with an impedance reading. Every reading goes through the
+same path as `import_scale_readings` below, under `source` `yunmai`: keyed
+`yunmai:<metric>:<instant>`, so a sync re-run any number of times files each
+reading once, a reading deleted with `update_body_entry` (a weigh-in after
+breakfast, say) stays deleted, and the same reading sent by both paths is one
+row. With a scale configured, `get_body` is listed with `readOnlyHint: false`,
+because it files those readings.
+
+**The grant.** A fourth flow-through grant, onto the scale's one read, and
+`DIET_TRACKER_SCALE_SLUG` naming the slug:
+
+```yaml
+- slug: diet-tracker
+  env:
+    DIET_TRACKER_SCALE_SLUG: yunmai
+  reaches:
+    - slug: yunmai
+      tools: [list_weigh_ins]
+
+- slug: yunmai
+  # …its usual fields…
+  reachableFrom: [diet-tracker]
+```
+
+`DIET_TRACKER_TZ` and the scale's `YUNMAI_TZ` should be the same zone: the
+range is days on the diary's clock, and the scale reads them on its own.
+
+Like the others, the grant is held by the whole `bundle` component
+([limitations](/limitations/) #177): every mount on it could read the scale's
+weigh-ins.
+
+### A device feed
+
+`import_scale_readings` files a scale's readings that something else sends:
+originally an iOS Shortcut posting Apple Health samples, before the Yunmai sync
+existed. The sync reuses it, and it stays for any scale that has no cloud to
+read.
 
 **The tool.** `import_scale_readings {source, readings}` takes each reading as
 `{taken_at, metric, value, unit}`:
@@ -613,6 +654,7 @@ for 24 hours at most, so `save_food` refuses a `source` that names FatSecret.
 | `DIET_TRACKER_NUTRITION_SLUG` | `nutrition-facts`                 | the slug the food-database grant reaches                                                           |
 | `DIET_TRACKER_NOTION_SLUG`    | `notion-t3s-marketing`            | the Notion slug the journal grant reaches                                                          |
 | `DIET_TRACKER_JOURNAL_PAGE_ID` | —                                | the Cooking Journal's bare page id; the grant pins `notion-fetch`'s `id` to exactly this string    |
+| `DIET_TRACKER_SCALE_SLUG`     | —                                 | the smart-scale slug the body log syncs from (`yunmai`); unset, there is no scale                 |
 
 `STRAD_CORE_URL` and `STRAD_INTERNAL_TOKEN` are not configured by hand: core
 puts both on every bundle container, and the bundle host passes them through to
@@ -693,6 +735,7 @@ See [limitations](/limitations/) #177:
 - the app has met only the dev harness, not the console;
 - the body log is health data on the same sheet, under the same grant; a photo
   is a link the server never opens, so a broken one still counts;
-- the scale import runs in an iOS Shortcut on the phone, which nothing in CI
-  runs, and Yunmai's own cloud is not used (see [the scale](#the-scale) and
-  [limitations](/limitations/) #186).
+- the Yunmai sync signs in to an API Yunmai does not publish, and has met
+  Yunmai only without an account (see [limitations](/limitations/) #189);
+- the device-feed path has no feed: nothing sends it Apple Health samples
+  ([limitations](/limitations/) #186).

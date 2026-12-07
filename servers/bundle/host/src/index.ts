@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * bundle — THE strad supplementary image. All 44 MCP servers (44
+ * bundle — THE strad supplementary image. All 45 MCP servers (45
  * mounts, see `buildMounts`), one container, one process, one Chromium, and one
  * mcp-grafana and one mcp-victorialogs child per mount that uses them. The
  * gateway's config names more SLUGS than that — 47 supplementary-image entries
@@ -11,7 +11,7 @@
  * is named by none BY DESIGN: every SSH host is its own store-served instance
  * at `/_instance/ssh/{slug}`, and the conventional mount is the degraded one.
  *
- * FORTY-FOUR IS THE FLOOR, not a constant. Fourteen trees (telegram,
+ * FORTY-FIVE IS THE FLOOR, not a constant. Fourteen trees (telegram,
  * remote-filesystem, google-sheets, google-search-console, google-drive, google-calendar, gmail,
  * google-docs, grafana, victorialogs, glitchtip, postgres, hatchbox,
  * onepassword) mount ONE INSTANCE PER SLUG the environment carries
@@ -24,7 +24,7 @@
  * a URL and token IS one GlitchTip, a database URI IS one Postgres database, an app id IS one Hatchbox app (one slug per tier), and a 1Password service-account token
  * IS one 1Password account at one vault scope, so each extra account is another
  * mount here. The conventional path is always mounted, so a config that asks for
- * none of this sees exactly the forty-four it saw before.
+ * none of this sees exactly the forty-five it saw before.
  *
  * STORE-SERVED INSTANCES are the other way in, and the one that needs no deploy.
  * A strad server on `path: /_instance/{tree}/{slug}` puts nothing on this
@@ -68,8 +68,8 @@
  * Capability variants (gmail-ro, gmail-rw) are two strad slugs pointing at the
  * SAME path here. This host neither knows nor cares that they exist.
  *
- * BLAST RADIUS, honestly. Forty-four servers share a process. A crash is
- * a 44-server outage, not a 1-server outage. Everything below that CAN be made
+ * BLAST RADIUS, honestly. Forty-five servers share a process. A crash is
+ * a 45-server outage, not a 1-server outage. Everything below that CAN be made
  * survivable is: a browser server whose login fails is marked degraded rather
  * than killing the container (the standalone images exit — correct for them,
  * catastrophic here); a dead Chromium is relaunched on next use; an unhandled
@@ -392,6 +392,9 @@ async function buildMounts(): Promise<Mount[]> {
   mounts.push(await loadKeyedApiServer("flightaware", "strad-flightaware"));
   mounts.push(await loadKeyedApiServer("digitalocean", "strad-digitalocean"));
   mounts.push(await loadKeyedApiServer("hetzner", "strad-hetzner"));
+  // yunmai: one account's smart-scale weigh-ins, read-only, signed in the way
+  // the YUNMAI app signs in, with the account's own username and password.
+  mounts.push(await loadKeyedApiServer("yunmai", "strad-yunmai"));
   // vendor-billing: five fixed billing reads, each tool configured on its own,
   // so the mount is degraded only while ALL five are unconfigured.
   mounts.push(await loadKeyedApiServer("vendor-billing", "strad-vendor-billing"));
@@ -1730,7 +1733,7 @@ async function loadXTwitter(): Promise<Mount> {
     // The client caches its OAuth provider for the host process, so the factory
     // is built once here and memoised inside registerHandlers. Building it
     // LAZILY matters: `createXClientFromEnv` throws when no X credential is
-    // configured at all, and a throw at boot would take all forty-four mounts down
+    // configured at all, and a throw at boot would take all forty-five mounts down
     // over one unconfigured server.
     register: (s) =>
       created.registerHandlers(s, () =>
@@ -1963,18 +1966,20 @@ async function loadBillSpend(): Promise<Mount> {
 }
 
 /**
- * airtable, flightaware, digitalocean, hetzner — strad's own servers over four
- * plain HTTPS APIs, each run on one static key (`AIRTABLE_API_KEY`,
- * `AEROAPI_API_KEY`, `DIGITALOCEAN_API_TOKEN`, `HCLOUD_TOKEN`).
+ * airtable, flightaware, digitalocean, hetzner, vendor-billing, yunmai — strad's
+ * own servers over plain HTTPS APIs: four run on one static key each
+ * (`AIRTABLE_API_KEY`, `AEROAPI_API_KEY`, `DIGITALOCEAN_API_TOKEN`,
+ * `HCLOUD_TOKEN`), vendor-billing on one per vendor, and yunmai on an account
+ * (`YUNMAI_USERNAME`, `YUNMAI_PASSWORD`).
  *
- * One loader because the four are the same shape as bill-spend and differ only
+ * One loader because the six are the same shape as bill-spend and differ only
  * in the tree: the env view is the mount's, so `<SLUG>__<NAME>` is read ahead of
  * the bare name; the key is read on each call rather than at boot; and with no
  * key the mount is degraded rather than dropped, so its tools still list and
  * every call fails naming the variable.
  */
 async function loadKeyedApiServer(
-  tree: "airtable" | "flightaware" | "digitalocean" | "hetzner" | "vendor-billing",
+  tree: "airtable" | "flightaware" | "digitalocean" | "hetzner" | "vendor-billing" | "yunmai",
   serverName: string,
 ): Promise<Mount> {
   const mod = (await loadFromTree(tree, "shared/build/index.js")) as {
@@ -3006,7 +3011,7 @@ async function main(): Promise<void> {
   //
   // NOT AWAITED, and that is deliberate. A pass is one sequential read per
   // listed variable, each with its own timeout, so awaiting it would put a slow
-  // or unreachable core directly in front of `listen()` below — forty-four
+  // or unreachable core directly in front of `listen()` below — forty-five
   // mounts held off serving because one credential could not be re-read. The
   // container starting with the value the deploy baked is exactly the behaviour
   // every deployment has today, so falling back to it costs nothing; blocking
@@ -3019,7 +3024,7 @@ async function main(): Promise<void> {
   // STORE-SERVED INSTANCES — the mounts no deploy named. See the header.
   //
   // The first sync is NOT awaited, for the reason the refresh pass above is
-  // not: a slow core must not stand in front of `listen()` for forty-four
+  // not: a slow core must not stand in front of `listen()` for forty-five
   // mounts that need nothing from it. A request that arrives before the sync
   // lands takes the miss path in the route below, which syncs then.
   const instances = createInstanceReconciler<Mount>({
@@ -3072,7 +3077,7 @@ async function main(): Promise<void> {
   const internalOnly = requireInternalToken(process.env, timingSafeEqual);
 
   // Liveness for App Platform. Reports every mount and whether it is degraded —
-  // with 44 servers behind one health check, "ok: true" alone is not information.
+  // with 45 servers behind one health check, "ok: true" alone is not information.
   //
   // Deliberately OUTSIDE `internalOnly`. The platform's health prober holds no
   // token, and a 401 here is a component App Platform takes out of service — an
@@ -3296,7 +3301,7 @@ async function main(): Promise<void> {
     });
   });
 
-  // One stray rejection from one of forty-four servers must not kill the other
+  // One stray rejection from one of forty-five servers must not kill the other
   // forty-three. The standalone images exit here (correct, when the process IS the
   // server); this one logs.
   process.on("unhandledRejection", (reason) => {

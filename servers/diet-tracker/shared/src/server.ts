@@ -13,6 +13,7 @@ import {
   missingConfig,
   notionSlug,
   nutritionSlug,
+  scaleSlug,
   storeKind,
   timeZone,
 } from "./config.js";
@@ -21,10 +22,11 @@ import { ReachError, HttpReachClient, type ReachFactory } from "./reach.js";
 import { SheetStore } from "./sheet.js";
 import { MemoryStore, type Store } from "./store.js";
 import { DatabaseError } from "./nutrition.js";
+import { newScaleSyncState, ScaleError } from "./scale.js";
 import { FatSecretWriteError, InputError, TOOLS, defaultNewId, type ToolContext } from "./tools.js";
 
 /**
- * The mount: twelve tools over one diary, its recipes and the food database, and the app (`resources.ts`) that
+ * The mount: eighteen tools over one diary, its recipes and the food database, and the app (`resources.ts`) that
  * `get_day` names. The mount must declare the `resources` capability.
  *
  * The STORE IS BUILT ON FIRST USE and kept for the life of the process — the
@@ -72,6 +74,8 @@ export function createMCPServer(options: CreateMCPServerOptions) {
     nutritionSlug: () => nutritionSlug(env),
     notionSlug: () => notionSlug(env),
     journalPageId: () => journalPageId(env),
+    scaleSlug: () => scaleSlug(env),
+    scaleState: newScaleSyncState(),
   };
 
   const call = async (name: string, args: Record<string, unknown>) => {
@@ -91,13 +95,15 @@ export function createMCPServer(options: CreateMCPServerOptions) {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       let text: string;
-      if (error instanceof InputError || error instanceof ConfigError || error instanceof FatSecretWriteError || error instanceof DatabaseError) text = message;
+      if (error instanceof InputError || error instanceof ConfigError || error instanceof FatSecretWriteError || error instanceof DatabaseError || error instanceof ScaleError) text = message;
       else if (error instanceof ReachError) {
         const what = error.tool.startsWith(`${nutritionSlug(env)}__`)
           ? "The food database"
           : error.tool.startsWith(`${notionSlug(env)}__`)
             ? "The Cooking Journal"
-            : "The diary's sheet";
+            : scaleSlug(env) && error.tool.startsWith(`${scaleSlug(env)}__`)
+              ? "The smart scale"
+              : "The diary's sheet";
         text =
           `${what} could not be reached (${error.tool}): ${message}. If this says the tool is ` +
           `not granted, the slug's reaches: grant or the target's reachableFrom: is missing.`;
@@ -116,7 +122,8 @@ export function createMCPServer(options: CreateMCPServerOptions) {
           name: t.name,
           description: t.description,
           inputSchema: t.inputSchema,
-          annotations: t.annotations,
+          // With a scale configured, get_body files its new weigh-ins before it reads: not read-only.
+          annotations: t.name === "get_body" && scaleSlug(env) ? { ...t.annotations, readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true } : t.annotations,
           ...(t._meta ? { _meta: t._meta } : {}),
         })),
       }));

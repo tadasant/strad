@@ -28,7 +28,7 @@ flowchart TB
             BI["core builtins<br/>(in-process)"]
         end
         subgraph priv["Private network (VPC)"]
-            BU["bundle (internal-only)<br/>ghcr.io/tadasant/strad-bundle<br/>44 MCP servers · 1 shared Chromium<br/>apps-s-1vcpu-2gb"]
+            BU["bundle (internal-only)<br/>ghcr.io/tadasant/strad-bundle<br/>45 MCP servers · 1 shared Chromium<br/>apps-s-1vcpu-2gb"]
         end
     end
 
@@ -70,13 +70,13 @@ for servers on it. Every non-core component gets `STRAD_CORE_URL` for it.
 
 A bundle runs **one image**, and any number of servers may share it, each on its
 own `path`. strad's own deployment has one main bundle: a
-`ghcr.io/tadasant/strad-bundle` container that mounts forty-four MCP servers in
-one Node process, assembled from thirty-two independently-built dependency trees.
+`ghcr.io/tadasant/strad-bundle` container that mounts forty-five MCP servers in
+one Node process, assembled from thirty-three independently-built dependency trees.
 The staging config maps forty-three of its forty-seven `supplementary-image`
 entries onto twenty-nine paths, because capability variants of one upstream are two
 entries pointing at the same path. Twenty-eight of those are baked mounts;
 `/x-twitter`, `/google-sheets`, `/google-search-console`, `/grafana`, `/victorialogs`,
-`/glitchtip`, `/vendor-billing`, `/postgres`, `/hatchbox`, `/google-drive`, `/aws-device-farm`, `/icloud-photos` and `/icloud-notes` are baked with no staging slug pointing at them. The twenty-ninth, `/grafana-registry`, is a **per-slug
+`/glitchtip`, `/yunmai`, `/vendor-billing`, `/postgres`, `/hatchbox`, `/google-drive`, `/aws-device-farm`, `/icloud-photos` and `/icloud-notes` are baked with no staging slug pointing at them. The twenty-ninth, `/grafana-registry`, is a **per-slug
 instance** — a mount the host stands up only when the container carries that
 slug's own credential (see below). The other two entries run on bundles of
 their own, below.
@@ -694,7 +694,7 @@ The server list drives how containers are grouped:
   per slug from [its own variables](/operate/secrets/#what-a-servers-variables-are-called-on-the-box).
 - **A browser bundle needs real headroom.** Chromium costs ~1.06s per launch and
   peaks ~545MB RSS, and CPU rather than RAM is what binds it, because 1 vCPU
-  serialises rendering. strad's own deployment puts everything (44 mounted servers,
+  serialises rendering. strad's own deployment puts everything (45 mounted servers,
   one shared Chromium, the `op` CLI) in one `apps-s-1vcpu-2gb` component: the
   measured working set is ~760MB with two browser servers logging in at once.
   Several Chromiums in one component is the thing to avoid — share one browser and
@@ -710,8 +710,8 @@ The server list drives how containers are grouped:
 
 <aside class="starlight-aside starlight-aside--caution">
 
-**One process, one core, forty-four servers is an accepted risk, not a proven
-design.** A crash in the bundle host takes all forty-four down together, and the
+**One process, one core, forty-five servers is an accepted risk, not a proven
+design.** A crash in the bundle host takes all forty-five down together, and the
 single vCPU is shared with Chromium. If it turns out to be starved, the next move
 is a dedicated CPU (`apps-d-1vcpu-2gb`), not more RAM — the binding constraint is
 compute. This is what the [telemetry](/operate/telemetry/) exists to answer. See

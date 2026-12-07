@@ -1,0 +1,14 @@
+{
+  "name": "yunmai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "strad's own Yunmai server — one account's smart-scale weigh-ins, read-only, over the Yunmai app's own cloud API, signed in the way the app signs in. A tree in the strad bundle image.",
+  "type": "module",
+  "workspaces": [
+    "shared"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace shared",
+    "test": "npm run test --workspace shared"
+  }
+}

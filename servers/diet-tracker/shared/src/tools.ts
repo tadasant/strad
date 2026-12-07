@@ -1,5 +1,5 @@
 /**
- * The tools: seven reads and ten writes. The diary's own slug lists them all;
+ * The tools: seven reads and eleven writes. The diary's own slug lists them all;
  * an import-only slug on the same mount lists `import_scale_readings` alone.
  *
  *   get_day          a day: entries by slot, the goal in force, totals,
@@ -27,6 +27,8 @@
  *                    each reading's id
  *   log_photos       progress photos BY LINK (front, side, back); never bytes
  *   update_body_entry  change, delete or undo one measurement or photo
+ *   sync_scale       pull the smart scale's weigh-ins into the body log now
+ *                    (get_body does it on read; `scale.ts`)
  *   import_scale_readings  a smart scale's weigh-ins and body fat, from a
  *                    device feed (Apple Health, through an iOS Shortcut) —
  *                    idempotent on source, metric and instant
@@ -126,6 +128,8 @@ import {
   type RecipeSource,
 } from "./recipes.js";
 import { normalise } from "./journal.js";
+import { MAX_SYNC_DAYS, syncOnRead, syncRange, syncScale, type ScaleSyncState } from "./scale.js";
+import { ConfigError, ENV as CONFIG_ENV } from "./config.js";
 import type { IngredientOverride } from "./model.js";
 import { appToolMeta, appOnlyMeta } from "./resources.js";
 import type { Store, StoreSession } from "./store.js";
@@ -146,6 +150,10 @@ export interface ToolContext {
   /** The Notion slug, and the journal page, the recipe sync reads. */
   notionSlug: () => string;
   journalPageId: () => string;
+  /** The smart-scale slug the body log syncs from; undefined when there is none. */
+  scaleSlug: () => string | undefined;
+  /** Which ranges this server instance has synced from the scale, and when. */
+  scaleState: ScaleSyncState;
 }
 
 export interface ToolDefinition {
@@ -1014,7 +1022,10 @@ const getBody: ToolDefinition = {
     "has `null`, never an estimate. `summary` has the first and last weight, the change, the change " +
     "between the first and last weekly averages, the latest of each tape measurement, and how many weeks " +
     "have a complete photo set. Photos are links; this never returns image bytes. " +
-    `At most ${MAX_BODY_DAYS} days. Weeks start on Monday unless \`week_start\` says sunday.`,
+    `At most ${MAX_BODY_DAYS} days. Weeks start on Monday unless \`week_start\` says sunday. ` +
+    "With a smart scale configured, it first files the scale's new weigh-ins for the range (up to today) " +
+    "and reports how under `scale_sync` {status: synced | current | failed, imported, error?}; a failed " +
+    "sync still answers from the log.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1038,7 +1049,56 @@ const getBody: ToolDefinition = {
     const units = { weight: optEnum(args, "weight_unit", WEIGHT_UNITS), length: optEnum(args, "length_unit", LENGTH_UNITS) };
     const weekStart = optEnum(args, "week_start", WEEK_STARTS);
     const fresh = optBool(args, "reload") ?? false;
-    return withSession(ctx, async (s) => bodyView(await s.load({ fresh }), from, to, { units, weekStart }));
+    const slug = ctx.scaleSlug();
+    return withSession(ctx, async (s) => {
+      const ledger = await s.load({ fresh });
+      // On read: the scale's new weigh-ins are filed before the log is read back.
+      const range = slug ? syncRange(from, to, today(ctx).date) : null;
+      const sync = slug && range ? await syncOnRead(ctx, s, ledger, importReadings, ctx.scaleState, slug, range) : undefined;
+      return { ...bodyView(ledger, from, to, { units, weekStart }), ...(sync ? { scale_sync: sync } : {}) };
+    });
+  },
+};
+
+const syncScaleTool: ToolDefinition = {
+  name: "sync_scale",
+  description:
+    "Pull the smart scale's weigh-ins into the body log now. get_body already does this for the range it " +
+    "reads, so this is for a sync on request: after a weigh-in, or to backfill a range. Files only what " +
+    "the scale produced — weight from every scale reading, body fat from one with an impedance reading — " +
+    "and never a reading typed into the scale's app. IDEMPOTENT: each reading is keyed on the scale, the " +
+    "metric and its instant, so syncing a range twice files nothing twice, and a reading deleted with " +
+    "update_body_entry stays deleted. `from` and `to` are YYYY-MM-DD, inclusive; the default is the last 14 " +
+    `days, at most ${MAX_SYNC_DAYS}. Returns {status, slug, from, to, imported, already_imported, ` +
+    "not_from_scale, rejected?}. Fails, naming the variable, when no scale is configured.",
+  inputSchema: {
+    type: "object",
+    properties: { from: DATE_SCHEMA, to: DATE_SCHEMA },
+    additionalProperties: false,
+  },
+  annotations: { title: "Sync the smart scale", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  handler: async (args, ctx) => {
+    const slug = ctx.scaleSlug();
+    if (!slug) {
+      throw new ConfigError(
+        `No smart scale is configured: ${CONFIG_ENV.scaleSlug} is not set. Set it to the scale's slug (e.g. yunmai), and grant ` +
+          `this slug its list_weigh_ins with reaches:. Weigh-ins can still be logged with log_measurements.`,
+      );
+    }
+    const now = today(ctx).date;
+    const to = optDate(args, "to") ?? now;
+    const from = optDate(args, "from") ?? addDays(to, -13);
+    if (to < from) throw new InputError(`to (${to}) is before from (${from}).`);
+    const span = daysBetween(from, to) + 1;
+    if (span > MAX_SYNC_DAYS) throw new InputError(`That is ${span} days; sync_scale syncs at most ${MAX_SYNC_DAYS} per call.`);
+    const range = syncRange(from, to, now);
+    if (!range) throw new InputError(`${from} is after today (${now}); there is nothing to sync yet.`);
+    return withSession(ctx, async (s) => {
+      const result = await syncScale(ctx, s, await s.load(), importReadings, slug, range.from, range.to);
+      ctx.scaleState.synced.push({ ...range, at: ctx.now().getTime() });
+      ctx.scaleState.failed = undefined;
+      return result;
+    });
   },
 };
 
@@ -1230,76 +1290,99 @@ const importScaleReadings: ToolDefinition = {
     }
     if (!Array.isArray(args.readings) || args.readings.length === 0) throw new InputError("readings must be a non-empty array.");
     if (args.readings.length > MAX_IMPORT_READINGS) throw new InputError(`At most ${MAX_IMPORT_READINGS} readings per call.`);
-    const now = ctx.now().getTime();
-
-    const rejected: Array<{ index: number; taken_at: unknown; metric: unknown; reason: string }> = [];
-    const parsed: Array<Omit<Measurement, "rev" | "written_at" | "written_by" | "note" | "deleted"> & { index: number }> = [];
-    (args.readings as unknown[]).forEach((raw, index) => {
-      const r = (typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {}) as Args;
-      const reject = (reason: string) => rejected.push({ index, taken_at: r.taken_at ?? null, metric: r.metric ?? null, reason });
-      try {
-        const metric = optEnum(r, "metric", IMPORT_METRICS);
-        if (!metric) return reject(`metric is required: one of ${IMPORT_METRICS.join(", ")}.`);
-        const takenAt = parseTakenAt(optString(r, "taken_at") ?? "");
-        if (typeof takenAt === "string") return reject(takenAt);
-        if (takenAt.instant.getTime() > now + FUTURE_SLACK_MS) return reject("taken_at is in the future; a scale cannot have taken it yet.");
-        const value = importNumber(r.value);
-        if (metric === "body_fat" && value !== undefined && value > 0 && value < 1) {
-          return reject(`body_fat ${value} looks like a fraction; send the percentage (${round1(value * 100)}), and fix the feed that sent a fraction.`);
-        }
-        const v = readMeasurementValue(metric, value, importUnit(r.unit), "");
-        parsed.push({ index, id: importId(source, metric, takenAt.key), date: takenAt.date, time: takenAt.time, metric, ...v, source });
-      } catch (err) {
-        if (err instanceof InputError) return reject(err.message);
-        throw err;
-      }
-    });
-
-    return withSession(ctx, async (s) => {
-      const ledger = await s.load();
-      const writtenAt = nowIso(ctx);
-      const written: Measurement[] = [];
-      const skipped: Measurement[] = [];
-      const first = new Map<string, number>();
-      for (const { index, ...p } of parsed) {
-        // The same instant twice in one call is one reading: the first is kept and the
-        // other is reported, so a second sample with a different value is never lost silently.
-        const earlier = first.get(p.id);
-        if (earlier !== undefined) {
-          rejected.push({ index, taken_at: (args.readings as Args[])[index].taken_at ?? null, metric: p.metric, reason: `same source, metric and instant (to the second) as readings[${earlier}], which was kept.` });
-          continue;
-        }
-        first.set(p.id, index);
-        if (ledger.photos.has(p.id)) {
-          rejected.push({ index, taken_at: (args.readings as Args[])[index].taken_at ?? null, metric: p.metric, reason: `${p.id} is already a photo's id.` });
-          continue;
-        }
-        const existing = ledger.measurements.get(p.id);
-        if (existing) {
-          skipped.push(existing);
-          continue;
-        }
-        written.push({ ...p, rev: 1, note: "", deleted: false, written_at: writtenAt, written_by: "mcp" });
-      }
-      rejected.sort((a, b) => a.index - b.index);
-      if (written.length > 0) await s.appendMeasurements(written);
-      const units = defaultUnits(ledger);
-      const dates = [...new Set(written.map((m) => m.date))].sort();
-      const days = dates.map((date) => {
-        const day = bodyView(ledger, date, date, { units }).days[0];
-        return { date, weight: day?.weight ?? null, weigh_ins: day?.weigh_ins ?? 0, body_fat_pct: day?.body_fat_pct ?? null };
-      });
-      return {
-        source,
-        imported: written.map((m) => measurementOut(m, units)),
-        already_imported: skipped.map((m) => measurementOut(m, units)),
-        rejected,
-        days,
-        units: { weight: units.weight },
-      };
-    });
+    const readings = args.readings as unknown[];
+    return withSession(ctx, async (s) => importReadings(ctx, s, await s.load(), source, readings));
   },
 };
+
+export interface ImportResult {
+  source: string;
+  imported: ReturnType<typeof measurementOut>[];
+  already_imported: ReturnType<typeof measurementOut>[];
+  rejected: Array<{ index: number; taken_at: unknown; metric: unknown; reason: string }>;
+  days: Array<{ date: string; weight: number | null; weigh_ins: number; body_fat_pct: number | null }>;
+  units: { weight: string };
+}
+
+/**
+ * Parse and file a device feed's readings, in a session the caller holds. The
+ * one write path for a scale: `import_scale_readings` and the Yunmai sync both
+ * come through here, so a reading is keyed, validated and refused the same way
+ * whichever way it arrived.
+ */
+export async function importReadings(
+  ctx: ToolContext,
+  s: StoreSession,
+  ledger: Ledger,
+  source: string,
+  readings: readonly unknown[],
+): Promise<ImportResult> {
+  const now = ctx.now().getTime();
+  const rejected: ImportResult["rejected"] = [];
+  const parsed: Array<Omit<Measurement, "rev" | "written_at" | "written_by" | "note" | "deleted"> & { index: number }> = [];
+  readings.forEach((raw, index) => {
+    const r = (typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {}) as Args;
+    const reject = (reason: string) => rejected.push({ index, taken_at: r.taken_at ?? null, metric: r.metric ?? null, reason });
+    try {
+      const metric = optEnum(r, "metric", IMPORT_METRICS);
+      if (!metric) return reject(`metric is required: one of ${IMPORT_METRICS.join(", ")}.`);
+      const takenAt = parseTakenAt(optString(r, "taken_at") ?? "");
+      if (typeof takenAt === "string") return reject(takenAt);
+      if (takenAt.instant.getTime() > now + FUTURE_SLACK_MS) return reject("taken_at is in the future; a scale cannot have taken it yet.");
+      const value = importNumber(r.value);
+      if (metric === "body_fat" && value !== undefined && value > 0 && value < 1) {
+        return reject(`body_fat ${value} looks like a fraction; send the percentage (${round1(value * 100)}), and fix the feed that sent a fraction.`);
+      }
+      const v = readMeasurementValue(metric, value, importUnit(r.unit), "");
+      parsed.push({ index, id: importId(source, metric, takenAt.key), date: takenAt.date, time: takenAt.time, metric, ...v, source });
+    } catch (err) {
+      if (err instanceof InputError) return reject(err.message);
+      throw err;
+    }
+  });
+
+  const writtenAt = nowIso(ctx);
+  const written: Measurement[] = [];
+  const skipped: Measurement[] = [];
+  const first = new Map<string, number>();
+  const takenAtOf = (index: number) => ((readings[index] ?? {}) as Args).taken_at ?? null;
+  for (const { index, ...p } of parsed) {
+    // The same instant twice in one call is one reading: the first is kept and the
+    // other is reported, so a second sample with a different value is never lost silently.
+    const earlier = first.get(p.id);
+    if (earlier !== undefined) {
+      rejected.push({ index, taken_at: takenAtOf(index), metric: p.metric, reason: `same source, metric and instant (to the second) as readings[${earlier}], which was kept.` });
+      continue;
+    }
+    first.set(p.id, index);
+    if (ledger.photos.has(p.id)) {
+      rejected.push({ index, taken_at: takenAtOf(index), metric: p.metric, reason: `${p.id} is already a photo's id.` });
+      continue;
+    }
+    const existing = ledger.measurements.get(p.id);
+    if (existing) {
+      skipped.push(existing);
+      continue;
+    }
+    written.push({ ...p, rev: 1, note: "", deleted: false, written_at: writtenAt, written_by: "mcp" });
+  }
+  rejected.sort((a, b) => a.index - b.index);
+  if (written.length > 0) await s.appendMeasurements(written);
+  const units = defaultUnits(ledger);
+  const dates = [...new Set(written.map((m) => m.date))].sort();
+  const days = dates.map((date) => {
+    const day = bodyView(ledger, date, date, { units }).days[0];
+    return { date, weight: day?.weight ?? null, weigh_ins: day?.weigh_ins ?? 0, body_fat_pct: day?.body_fat_pct ?? null };
+  });
+  return {
+    source,
+    imported: written.map((m) => measurementOut(m, units)),
+    already_imported: skipped.map((m) => measurementOut(m, units)),
+    rejected,
+    days,
+    units: { weight: units.weight },
+  };
+}
 
 const logPhotos: ToolDefinition = {
   name: "log_photos",
@@ -1897,6 +1980,7 @@ export const TOOLS: ToolDefinition[] = [
   logPhotos,
   updateBodyEntry,
   importScaleReadings,
+  syncScaleTool,
 ];
 export const TOOL_NAMES = TOOLS.map((t) => t.name);
 
