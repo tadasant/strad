@@ -182,6 +182,9 @@ servers:
     entitlements: [admin]
     params: true
     paramsWritable: [DECLARED_REFRESH_TOKEN]
+    paramsRefresh: [DECLARED_ROTATING, DECLARED_TWICE, DECLARED_CONSENTED]
+    headers:
+      X-Declared: "\${DECLARED_HEADER_TOKEN}"
     env:
       DECLARED_ENDPOINT_TOKEN: "\${DECLARED_ENV_TOKEN}"
     oauth:
@@ -504,6 +507,8 @@ describe("a params: true slug's declared variables", () => {
       "DECLARED_CLIENT_SECRET", // oauth.clientSecretVariable
       "DECLARED_REFRESH_TOKEN", // oauth.refreshTokenVariable, paramsWritable
       "DECLARED_ENV_TOKEN", // an env: ${NAME}
+      "DECLARED_HEADER_TOKEN", // a headers: ${NAME}
+      "DECLARED_ROTATING", // paramsRefresh
     ]) {
       const res = await deposit("paramsy-declared", variable, {
         bearer: CUSTODY,
@@ -552,13 +557,61 @@ describe("a params: true slug's declared variables", () => {
   });
 
   it("is still create-only: a declared name deposited twice is a 409", async () => {
+    const twice = async () =>
+      (await deposit("paramsy-declared", "DECLARED_TWICE", { bearer: CUSTODY }))
+        .status;
+    expect(await twice()).toBe(201);
+    expect(await twice()).toBe(409);
+  });
+
+  it("still refuses a declared name that already resolves for the slug from oauth/", async () => {
+    await fake.store.create({
+      path: serverParameterPath(
+        "test",
+        "paramsy-declared",
+        "oauth",
+        "DECLARED_CONSENTED",
+      ),
+      secret: true,
+      value: "consented",
+    });
     expect(
       (
-        await deposit("paramsy-declared", "DECLARED_CLIENT_ID", {
+        await deposit("paramsy-declared", "DECLARED_CONSENTED", {
           bearer: CUSTODY,
         })
       ).status,
     ).toBe(409);
+  });
+
+  it("reads what a slug declares from the checked-in config, never the overlay", () => {
+    // The running config gives paramsy a header ref a roster edit added; the
+    // checked-in document (CONFIG) does not.
+    const running = parseConfig(
+      YAML.replace(
+        "    path: /paramsy\n",
+        '    path: /paramsy\n    headers:\n      X-Added: "${OVERLAY_ADDED}"\n',
+      ),
+    );
+    const caller = running.servers.find((s) => s.slug === "custody-test-mbp")!;
+    const asCaller = caller as Parameters<typeof refusalForTarget>[1];
+    expect(
+      refusalForTarget(running, asCaller, "paramsy", "OVERLAY_ADDED", CONFIG),
+    ).toMatch(/does not declare OVERLAY_ADDED/);
+    // Same documents, no overlay: the ref is declared.
+    expect(
+      refusalForTarget(running, asCaller, "paramsy", "OVERLAY_ADDED", running),
+    ).toBeUndefined();
+    // A base that will not parse declares nothing.
+    expect(
+      refusalForTarget(
+        running,
+        asCaller,
+        "paramsy-declared",
+        "DECLARED_CLIENT_ID",
+        null,
+      ),
+    ).toMatch(/does not declare/);
   });
 
   it("is still narrowed by into:, which does not name the slug", async () => {

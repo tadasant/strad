@@ -174,12 +174,19 @@ async function callerFor(
 /**
  * Why `variable` may not be deposited for `slug`, from the config that RUNS
  * (overlay included — it is what will read the value), or undefined.
+ *
+ * `authority` is the CHECKED-IN document (`grantAuthority`), and it alone
+ * decides which names a `params: true` slug declares: a runtime roster write
+ * may add a header ref or an `oauth:` block to an instance, and must not be
+ * able to widen what a deposit caller may inject by doing so. `null` — a base
+ * that will not parse — declares nothing.
  */
 export function refusalForTarget(
   config: StradConfig,
   caller: Caller,
   slug: string,
   variable: string,
+  authority: StradConfig | null = config,
 ): string | undefined {
   if (DEPOSIT_PROCESS_CONTROL.test(variable))
     return `${variable} is a name a process reads as configuration, not a credential; it cannot be deposited`;
@@ -206,12 +213,24 @@ export function refusalForTarget(
   if (
     "params" in target &&
     target.params === true &&
-    !declaredVariables(target).has(variable) &&
+    !declaredBy(authority, slug).has(variable) &&
     !caller.deposit?.into?.includes(slug) &&
     !pairGranted(config, caller, slug, variable)
   )
     return `${slug} loads its whole namespace into its environment, and its config does not declare ${variable}; only a caller that lists it in deposit.into, or lists ${slug}: [${variable}] in deposit.paramsVariables, may deposit there`;
   return undefined;
+}
+
+/**
+ * The names `slug` declares in the checked-in document, when it is
+ * `params: true` there too. Disabled slugs count on purpose: a credential is
+ * seeded before its server is switched on.
+ */
+function declaredBy(authority: StradConfig | null, slug: string): Set<string> {
+  const target = authority?.servers.find((s) => s.slug === slug);
+  if (!target || !("params" in target) || target.params !== true)
+    return new Set();
+  return declaredVariables(target);
 }
 
 /**
@@ -797,7 +816,13 @@ export function createDepositHandler(
       );
       return;
     }
-    const targetRefusal = refusalForTarget(opts.config, caller, slug, variable);
+    const targetRefusal = refusalForTarget(
+      opts.config,
+      caller,
+      slug,
+      variable,
+      grantAuthority(opts),
+    );
     if (targetRefusal) {
       refuse(res, 403, "not_permitted", targetRefusal);
       return;

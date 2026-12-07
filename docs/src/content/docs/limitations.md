@@ -4569,9 +4569,11 @@ What that leaves:
   config file. The route bounds what they can write: only a new secret, never
   one that already resolves for the slug, never a `url:` name, never a
   process-control name such as `NODE_OPTIONS`, never on a `local-tunnel`, and
-  on a `params: true` slug only a variable that slug's own config declares,
-  unless `deposit.into:` names the slug or `deposit.paramsVariables:` names
-  that exact slug and variable. One gateway
+  on a `params: true` slug only a variable that slug's checked-in config
+  declares, unless `deposit.into:` names the slug or `deposit.paramsVariables:`
+  names that exact slug and variable. Only a `url:` name is recognised as
+  steering: an unseeded declared name that a server reads as an endpoint (an
+  `env:` `${API_BASE}`, say) can be created like any token. One gateway
   name is reachable too, when the custody slug lists it in
   `deposit.gatewayVariables:`: a bundle's `tailnet.authKey`, create-only. A
   store the slug lists in `deposit.stores:` is reachable under that store's

@@ -413,7 +413,7 @@ server's own docs for the URL it tells clients to connect to, and use that.
       Authorization: "Bearer ${HOSTD_CUSTODY_KEY}"
     deposit:
       into: [linear, granola] # optional; omitted, any slug
-      paramsVariables: # optional; exact pairs on params: true slugs
+      paramsVariables: # optional; undeclared names on params: true slugs
         ssh-example-staging: [SSH_PRIVATE_KEY]
       gatewayVariables: # optional; a bundle's tailnet.authKey, gateway namespace
         [STRAD_TAILNET_OAUTH_CLIENT_SECRET]

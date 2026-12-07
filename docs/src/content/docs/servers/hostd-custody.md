@@ -219,7 +219,11 @@ name, before the shape scrubber runs. A deposit is recorded as
     or header `${NAME}`, the three variables of its `oauth:` block, a
     `paramsWritable:` or `paramsRefresh:` entry — is one the config already
     expects in that environment, and any `deposit:` caller may create it: an
-    `oauth:` slug's client id and secret go in with `deposit: {}`. A
+    `oauth:` slug's client id and secret go in with `deposit: {}`. What a
+    slug declares is read from the checked-in config, so a runtime roster
+    edit cannot widen it. A declared name is not checked for what it does:
+    an unseeded `env:` name that carries an endpoint can be deposited like a
+    token, exactly as on a slug without `params: true`. A
     `paramsVariables:` pair grants exactly one name. Either way the name
     still meets every other refusal on this list, so it can never be a
     `STRAD_*`, `NODE_*` or proxy name.
@@ -325,7 +329,7 @@ Turn it on in the checked-in config:
     Authorization: "Bearer ${HOSTD_CUSTODY_KEY}"
   deposit:
     into: [linear, granola] # optional; omitted, any slug
-    paramsVariables: # optional; exact pairs on params: true slugs
+    paramsVariables: # optional; undeclared names on params: true slugs
       ssh-example-staging: [SSH_PRIVATE_KEY]
     gatewayVariables: # optional; a bundle's tailnet.authKey name, gateway namespace
       [STRAD_TAILNET_OAUTH_CLIENT_SECRET]

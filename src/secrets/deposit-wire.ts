@@ -192,7 +192,9 @@ export interface DepositReceipt {
  * - `unauthorized` — no deposit caller's bearer matched (401).
  * - `bad_target` — the slug or variable has an impossible shape (400).
  * - `not_permitted` — the caller's `deposit.into:` list does not name the slug,
- *   or, for `_gateway`, its `deposit.gatewayVariables:` does not name the
+ *   or the target refuses the name (a `url:` name, a process-control name, a
+ *   `local-tunnel` slug, a name a `params: true` slug does not declare without
+ *   an `into:` or `paramsVariables:` grant), or, for `_gateway`, its `deposit.gatewayVariables:` does not name the
  *   variable, or, for `_store`, its `deposit.stores:` does not name the store,
  *   no prefix of that store covers the target, or `replace` was asked of a
  *   store that does not allow it (403).
