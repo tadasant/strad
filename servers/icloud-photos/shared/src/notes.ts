@@ -94,6 +94,8 @@ export interface FolderMeta {
   id: string;
   name?: string;
   parentId?: string;
+  /** The folder record carries a CloudKit `share`: other people see it and every note in it. */
+  shared?: boolean;
 }
 
 export interface ChangesPage {
@@ -156,7 +158,12 @@ export function toNote(r: CkRecord): NoteMeta {
 export function toFolder(r: CkRecord): FolderMeta {
   const name = text(r.fields, "TitleEncrypted") ?? (r.recordName === DEFAULT_FOLDER ? "Notes" : r.recordName === TRASH_FOLDER ? "Recently Deleted" : undefined);
   const parentId = refName(fieldValue(r.fields, "ParentFolder"));
-  return { id: r.recordName ?? "", ...(name !== undefined ? { name } : {}), ...(parentId !== undefined ? { parentId } : {}) };
+  return {
+    id: r.recordName ?? "",
+    ...(name !== undefined ? { name } : {}),
+    ...(parentId !== undefined ? { parentId } : {}),
+    ...(r.share !== undefined && r.share !== null ? { shared: true } : {}),
+  };
 }
 
 export interface NoteBodyRecord {

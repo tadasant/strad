@@ -9663,7 +9663,18 @@ back. A move edits only the `Folder` reference (and `Folders` and
   change on existing characters, which this server does not make; folders cannot
   be created, renamed or deleted.
 - **Not idempotent.** A create or append whose answer is lost to a network error
-  may have landed; a retry repeats it.
+  may have landed; a retry repeats it. The error says so and asks for a
+  `get_note` first, and a revive between the send and the read-back never
+  re-sends, but nothing deduplicates a caller that retries anyway.
+- **Shared folders are found by walking up.** A note is shared when it or any
+  folder above it carries a CloudKit `share`, read fresh before every write. A
+  share that marks its members some other way, such as a record `parent` chain
+  this server does not read, would not be seen.
+- **A purge deletes the Note record only.** Whether CloudKit removes the note's
+  `Attachment` and media records with it is unknown; they may be orphaned.
+- **An admin slug with no policy gains every write.** A slug with no `tools:`
+  list is served all fourteen tools, the permanent delete included. An admin slug
+  meant only for signing in needs an allow-list of the four sign-in tools.
 
 **Undo.** Once a scratch note has been created, appended to, replaced, moved,
 deleted and purged on the real account, and the Mac and iCloud.com have shown

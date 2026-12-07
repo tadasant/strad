@@ -43,8 +43,11 @@ interface Span {
 // eslint-disable-next-line no-control-regex
 const FORBIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f￼]/g;
 
+/** Half of a surrogate pair with no other half: JSON can carry one, and UTF-8 cannot. */
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
 export function clean(text: string): string {
-  return text.replace(/\r\n?/g, "\n").replace(FORBIDDEN, "");
+  return text.replace(/\r\n?/g, "\n").replace(FORBIDDEN, "").replace(LONE_SURROGATE, "");
 }
 
 const LIST = /^( *)(?:([-*+])\s+\[([ xX])\]\s+|([-*+])\s+|(\d+)[.)]\s+)(.*)$/;
@@ -59,17 +62,18 @@ export function parseParagraphs(markdown: string, options: { title: boolean; che
   const lines = clean(markdown).split("\n");
   const out: Paragraph[] = [];
   let fenced = false;
-  lines.forEach((line, i) => {
+  lines.forEach((line) => {
     if (/^\s*```/.test(line)) {
       fenced = !fenced;
       return;
     }
-    if (fenced) {
-      out.push({ kind: "monospaced", indent: 0, text: line });
+    // The title is the first line that is not a fence marker, even inside a fence.
+    if (options.title && out.length === 0) {
+      out.push({ kind: "title", indent: 0, text: line.replace(/^#{1,6}\s+/, "") });
       return;
     }
-    if (options.title && i === 0) {
-      out.push({ kind: "title", indent: 0, text: line.replace(/^#{1,6}\s+/, "") });
+    if (fenced) {
+      out.push({ kind: "monospaced", indent: 0, text: line });
       return;
     }
     const h = /^(#{1,6})\s+(.*)$/.exec(line);

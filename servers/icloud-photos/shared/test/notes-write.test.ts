@@ -253,6 +253,47 @@ describe("append_to_note", () => {
   });
 });
 
+describe("a write is sent once", () => {
+  it("a session that lapses right after the write is revived for the read-back, and the append is not sent again", async () => {
+    const w = await world();
+    let once = true;
+    w.apple.afterNoteWrite = () => {
+      if (once) w.apple.expireCookies();
+      once = false;
+    };
+    ok(await w.call("append_to_note", { note_id: "N-GROCERIES", text: "butter" }));
+    expect(w.apple.noteWrites).toHaveLength(1);
+    expect(ok(await w.call("get_note", { note_id: "N-GROCERIES" })).text).toBe("# Groceries\n- [ ] eggs\n- [x] bread\n- [ ] butter");
+  });
+
+  it("strips a lone surrogate rather than writing text that cannot read back", async () => {
+    const w = await world();
+    ok(await w.call("append_to_note", { note_id: "N-GROCERIES", text: "pears \ud800🍐", as: "text" }));
+    expect(ok(await w.call("get_note", { note_id: "N-GROCERIES" })).text).toMatch(/\npears 🍐$/);
+  });
+});
+
+describe("shared folders", () => {
+  it("refuses a note in a shared folder, and a create or move into one", async () => {
+    const w = await world();
+    w.apple.addFolder({ id: "F-FAMILY", name: "Family", shared: true });
+    w.apple.addFolder({ id: "F-TRIPS", name: "Trips", parentId: "F-FAMILY" });
+    w.apple.addNote({ id: "N-IN-SHARED", title: "Beach", folder: "F-TRIPS", createdAt: NOW0 - H, modifiedAt: NOW0 - H, body: groceryBody().body });
+    expect((await w.call("append_to_note", { note_id: "N-IN-SHARED", text: "x" })).text).toMatch(/shared folder/);
+    expect((await w.call("delete_note", { note_id: "N-IN-SHARED" })).text).toMatch(/shared folder/);
+    expect((await w.call("create_note", { title: "x", folder_id: "F-TRIPS" })).text).toMatch(/shared with other people/);
+    expect((await w.call("move_note", { note_id: "N-GROCERIES", folder_id: "F-FAMILY" })).text).toMatch(/shared with other people/);
+    expect(w.apple.noteWrites).toHaveLength(0);
+  });
+
+  it("refuses a folder that is itself in Recently Deleted", async () => {
+    const w = await world();
+    w.apple.addFolder({ id: "F-OLD", name: "Old", parentId: TRASH });
+    expect((await w.call("move_note", { note_id: "N-GROCERIES", folder_id: "F-OLD" })).text).toMatch(/Recently Deleted/);
+    expect(w.apple.noteWrites).toHaveLength(0);
+  });
+});
+
 describe("replace_note_body", () => {
   it("replaces the whole text, title first, tombstoning the old with fresh stamps", async () => {
     const w = await world();

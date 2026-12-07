@@ -143,7 +143,16 @@ const message = (f: Wire | undefined, what: string): Buffer => {
   if (!f || f.wire !== 2 || !f.bytes) throw new NoteShapeError(`The note body has no ${what}.`);
   return f.bytes;
 };
-const intOf = (fields: Wire[], no: number): number | undefined => fields.find((f) => f.no === no && f.wire === 0)?.int;
+/**
+ * A modelled number field: at most one, and a varint. Anything else would be
+ * dropped by the re-encode, so it is refused instead.
+ */
+const intOf = (fields: Wire[], no: number): number | undefined => {
+  const all = fields.filter((f) => f.no === no);
+  if (all.length > 1) throw new NoteShapeError(`The note body repeats field ${no} where one is expected`);
+  if (all[0] && all[0].wire !== 0) throw new NoteShapeError(`The note body has field ${no} in an unexpected encoding`);
+  return all[0]?.int;
+};
 
 // ---- the model --------------------------------------------------------------------
 
@@ -225,7 +234,8 @@ function parseSubstring(buf: Buffer): Substring {
   for (const f of fields) {
     if (f.no !== 5) continue;
     if (f.wire === 0) children.push(f.int!);
-    else if (f.wire === 2) {
+    else if (f.wire !== 2) throw new NoteShapeError("The note body has a link in an unexpected encoding");
+    else {
       packed = true;
       let pos = 0;
       while (pos < f.bytes!.length) {
@@ -527,6 +537,9 @@ export function applyEdit(parsed: ParsedBody, edit: Edit, replica: Buffer): stri
   }
   const charStart = Math.max(clock.counters[0]!.clock, maxChar + 1);
   let nextTs = Math.max(clock.counters[1]!.clock, maxTs + 1);
+
+  // A body with text and no runs: give the old text one plain run, so the runs still cover it.
+  if (!edit.clear && doc.runs.length === 0 && doc.text.length > 0) doc.runs.push(Buffer.concat([encInt(1, doc.text.length)]));
 
   if (edit.clear) {
     for (const s of doc.subs) {

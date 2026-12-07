@@ -5741,7 +5741,11 @@ to.
   are lost) and is refused on a note with attachments. An append leaves existing
   formatting alone.
 - **No checkbox toggling and no folder writes.**
-- **Not idempotent.** A create or append whose answer was lost may have landed.
+- **Not idempotent.** A create or append whose answer was lost may have landed;
+  the error says to check with `get_note` before retrying.
+- **A purge may orphan attachments.** It deletes the Note record only.
+- **An admin slug with no `tools:` list gains every write**, the permanent delete
+  included. Give a sign-in-only slug an allow-list of the four sign-in tools.
 - **Locked and shared notes are never written.**
 
 See `HACKS.md` #190.

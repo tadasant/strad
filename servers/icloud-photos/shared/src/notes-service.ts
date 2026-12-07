@@ -433,6 +433,27 @@ export class ICloudNotesService {
     }
   }
 
+  /**
+   * The folders from `folderId` up to the top, read fresh. A note in a shared
+   * folder has no `share` of its own — CloudKit sets it only on the root of a
+   * share — so whether a note is shared is a question about its folders too.
+   */
+  private async chain(client: NotesClient, folderId: string | undefined): Promise<{ shared: boolean; trashed: boolean }> {
+    let shared = false;
+    let trashed = false;
+    const seen = new Set<string>();
+    for (let id = folderId; id && !seen.has(id) && seen.size < 20; ) {
+      seen.add(id);
+      if (id === TRASH_FOLDER) trashed = true;
+      if (id === DEFAULT_FOLDER || id === TRASH_FOLDER) break;
+      const f = await client.folder(id);
+      if (!f) break;
+      if (f.shared) shared = true;
+      id = f.parentId;
+    }
+    return { shared, trashed };
+  }
+
   /** The note, refused when it is not one this server writes. */
   private async writable(client: NotesClient, id: string, purpose: string): Promise<WritableNote> {
     const note = await client.forWrite(id);
@@ -440,8 +461,8 @@ export class ICloudNotesService {
     if (note.meta.locked) {
       throw new WriteRefusedError(`That note is locked with a password. This server never ${purpose} a locked note; unlock it in Notes first.`);
     }
-    if (note.shared) {
-      throw new WriteRefusedError(`That note is shared with other people. This server does not ${purpose} shared notes.`);
+    if (note.shared || (await this.chain(client, note.meta.folderId)).shared) {
+      throw new WriteRefusedError(`That note is shared with other people, or is in a shared folder. This server does not ${purpose} shared notes.`);
     }
     return note;
   }
@@ -453,17 +474,21 @@ export class ICloudNotesService {
     return (await client.folder(folderId))?.name;
   }
 
-  /** A folder a note may be filed in: it exists, and it is not Recently Deleted. */
+  /** A folder a note may be filed in: it exists, it is not in Recently Deleted, and nobody else shares it. */
   private async target(client: NotesClient, folderId: string): Promise<void> {
     if (folderId === TRASH_FOLDER) throw new ArgError("To move a note to Recently Deleted, use delete_note.");
     if (folderId === DEFAULT_FOLDER) return;
-    if (this.index?.folders.has(folderId)) return;
     if (!(await client.folder(folderId))) throw new NotFoundError(`No folder with id "${folderId}". Ids come from list_folders.`);
+    const { shared, trashed } = await this.chain(client, folderId);
+    if (trashed) throw new WriteRefusedError("That folder is in Recently Deleted. Pick a folder from list_folders.");
+    if (shared) throw new WriteRefusedError("That folder is shared with other people. This server does not write into shared folders.");
   }
 
   /**
-   * Run a write with one replay on `CONFLICT`: `attempt` reads the note fresh
-   * each time, so the second run computes the write from the newer version.
+   * Run the read-compute-send step with one replay on `CONFLICT`: `attempt`
+   * reads the note fresh each time, so the second run computes the write from
+   * the newer version. The step ENDS at the send — the read-back is separate
+   * (`readBack`) — so a session revived after a write landed never sends it again.
    */
   private async withReplay<T>(attempt: (client: NotesClient) => Promise<T>): Promise<T> {
     try {
@@ -475,7 +500,41 @@ export class ICloudNotesService {
     }
   }
 
-  /** Read a note back after a write and check its text is what was written. */
+  /** Send a write. A network failure here is AMBIGUOUS — it may have landed — and is said so, so nobody blindly retries. */
+  private async send<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (err) {
+      if (err instanceof AppleUnreachableError) {
+        throw new WriteRefusedError(
+          "Apple did not answer the write, so it may or may not have been made. Check with get_note (or list_notes) before trying again.",
+        );
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * After a write was ACCEPTED: read the note back and check its text, or its
+   * folder. Its own CloudKit call, so a revive re-reads and never re-writes. A
+   * read-back that fails says the write was made, so it is not retried.
+   */
+  private async readBack(id: string, expected: { text?: string; folderId?: string; gone?: boolean }): Promise<WriteResult | null> {
+    try {
+      return await this.withNotes(async (client) => {
+        const back = await this.verify(client, id, expected);
+        return back ? this.result(client, back, expected.text) : null;
+      });
+    } catch (err) {
+      if (err instanceof WriteRefusedError) throw err;
+      throw new WriteRefusedError(
+        `iCloud Notes accepted the write, but reading it back failed (${err instanceof Error ? err.message : String(err)}). ` +
+          "Do not repeat the write; check the note with get_note.",
+      );
+    }
+  }
+
+  /** Read a note back after a write and check it is what was written. */
   private async verify(client: NotesClient, id: string, expected: { text?: string; folderId?: string; gone?: boolean }): Promise<WritableNote | null> {
     const back = await client.forWrite(id);
     if (expected.gone) {
@@ -528,6 +587,12 @@ export class ICloudNotesService {
     return fields;
   }
 
+  /** The note as it reads back, with a detail line. */
+  private static withDetail(res: WriteResult | null, detail: string | undefined): WriteResult {
+    if (!res) throw new Error("a read-back for a write returned nothing");
+    return detail ? { ...res, detail } : res;
+  }
+
   async createNote(input: { title: string; body?: string; folderId?: string }): Promise<WriteResult> {
     const title = clean(input.title).trim();
     if (title === "") throw new ArgError("`title` must not be empty.");
@@ -539,39 +604,40 @@ export class ICloudNotesService {
     const id = newRecordName();
     // The index names existing notes whose fields' SHAPE a new one copies: one in the target folder, else any.
     const idx = await this.current();
-    return this.withNotes(async (client) => {
+    await this.withNotes(async (client) => {
       await this.target(client, folderId);
       const live = this.live(idx);
       const sample = [...live.filter((n) => n.folderId === folderId), ...live].slice(0, 5).map((n) => n.id);
       const template = await client.template(sample);
       const now = this.now();
-      await client.writeNote({
-        id,
-        fields: {
-          TextDataEncrypted: { type: "ENCRYPTED_BYTES", value: newBody(content, this.replica()) },
-          TitleEncrypted: encryptedText(titleOf(content.text), template?.TitleEncrypted),
-          SnippetEncrypted: encryptedText(snippetOf(content.text), template?.SnippetEncrypted ?? template?.TitleEncrypted),
-          Folder: folderRef(folderId, template?.Folder),
-          CreationDate: { type: "TIMESTAMP", value: now },
-          ModificationDate: { type: "TIMESTAMP", value: now },
-        },
-      });
-      this.written(id);
-      const back = (await this.verify(client, id, { text: content.text, folderId }))!;
-      return this.result(client, back, content.text);
+      await this.send(() =>
+        client.writeNote({
+          id,
+          fields: {
+            TextDataEncrypted: { type: "ENCRYPTED_BYTES", value: newBody(content, this.replica()) },
+            TitleEncrypted: encryptedText(titleOf(content.text), template?.TitleEncrypted),
+            SnippetEncrypted: encryptedText(snippetOf(content.text), template?.SnippetEncrypted ?? template?.TitleEncrypted),
+            Folder: folderRef(folderId, template?.Folder),
+            CreationDate: { type: "TIMESTAMP", value: now },
+            ModificationDate: { type: "TIMESTAMP", value: now },
+          },
+        }),
+      );
     });
+    this.written(id);
+    return ICloudNotesService.withDetail(await this.readBack(id, { text: content.text, folderId }), undefined);
   }
 
   /**
    * Add text at the end. `as`: `checklist` makes plain lines unchecked
    * checklist items; `auto` does that when the note's last paragraph is a
    * checklist item; `text` never does. Lines with their own Markdown list
-   * marker keep it either way.
+   * marker keep it.
    */
   async appendToNote(input: { id: string; text: string; as: AppendAs }): Promise<WriteResult> {
     const added = clean(input.text).replace(/\n+$/, "");
     if (added.trim() === "") throw new ArgError("`text` must not be empty.");
-    return this.withReplay(async (client) => {
+    const sent = await this.withReplay(async (client) => {
       const note = await this.writable(client, input.id, "edits");
       if (note.meta.folderId === TRASH_FOLDER) throw new WriteRefusedError("That note is in Recently Deleted. Move it out with move_note first.");
       let before = "";
@@ -588,16 +654,17 @@ export class ICloudNotesService {
       const lead = before !== "" && !before.endsWith("\n") ? { style: lastStyle } : undefined;
       const insert: Composed = compose(paragraphs, lead);
       ICloudNotesService.checkSize(before + insert.text);
-      const now = this.now();
-      let body: string;
-      let text: string;
-      if (note.body) ({ body, text } = editBody(note.body, { clear: false, insert }, this.replica()));
-      else ({ body, text } = { body: newBody(insert, this.replica()), text: insert.text });
-      await client.writeNote({ id: input.id, changeTag: note.changeTag, fields: this.bodyFields(note, body, text, now) });
-      this.written(input.id);
-      const back = (await this.verify(client, input.id, { text }))!;
-      return this.result(client, back, text, checklist ? "Plain lines were added as unchecked checklist items." : undefined);
+      const { body, text } = note.body
+        ? editBody(note.body, { clear: false, insert }, this.replica())
+        : { body: newBody(insert, this.replica()), text: insert.text };
+      await this.send(() => client.writeNote({ id: input.id, changeTag: note.changeTag, fields: this.bodyFields(note, body, text, this.now()) }));
+      return { text, checklist };
     });
+    this.written(input.id);
+    return ICloudNotesService.withDetail(
+      await this.readBack(input.id, { text: sent.text }),
+      sent.checklist ? "Plain lines were added as unchecked checklist items." : undefined,
+    );
   }
 
   /** Replace the whole note: the first line of `text` is its title. Refused on a note with attachments. */
@@ -606,69 +673,73 @@ export class ICloudNotesService {
     if (full.trim() === "") throw new ArgError("`text` must not be empty: its first line is the note's title. To remove a note, use delete_note.");
     const insert = compose(parseParagraphs(full, { title: true }));
     ICloudNotesService.checkSize(insert.text);
-    return this.withReplay(async (client) => {
+    const sent = await this.withReplay(async (client) => {
       const note = await this.writable(client, input.id, "edits");
       if (note.meta.folderId === TRASH_FOLDER) throw new WriteRefusedError("That note is in Recently Deleted. Move it out with move_note first.");
-      const now = this.now();
-      let body: string;
-      let text: string;
-      if (note.body) {
-        if (parseBody(note.body).doc.text.includes("\ufffc")) {
-          throw new WriteRefusedError(
-            "That note has attachments (images, scans, tables, drawings or links), and a replace would orphan them. " +
-              "Use append_to_note, or edit it in Notes.",
-          );
-        }
-        ({ body, text } = editBody(note.body, { clear: true, insert }, this.replica()));
-      } else {
-        ({ body, text } = { body: newBody(insert, this.replica()), text: insert.text });
+      if (note.body && parseBody(note.body).doc.text.includes("\ufffc")) {
+        throw new WriteRefusedError(
+          "That note has attachments (images, scans, tables, drawings or links), and a replace would orphan them. " +
+            "Use append_to_note, or edit it in Notes.",
+        );
       }
-      await client.writeNote({ id: input.id, changeTag: note.changeTag, fields: this.bodyFields(note, body, text, now) });
-      this.written(input.id);
-      const back = (await this.verify(client, input.id, { text }))!;
-      return this.result(client, back, text);
+      const { body, text } = note.body
+        ? editBody(note.body, { clear: true, insert }, this.replica())
+        : { body: newBody(insert, this.replica()), text: insert.text };
+      await this.send(() => client.writeNote({ id: input.id, changeTag: note.changeTag, fields: this.bodyFields(note, body, text, this.now()) }));
+      return { text };
+    });
+    this.written(input.id);
+    return ICloudNotesService.withDetail(await this.readBack(input.id, { text: sent.text }), undefined);
+  }
+
+  /** Move a note to `folderId` (Recently Deleted included, for delete_note). */
+  private async refile(id: string, folderId: string, purpose: string): Promise<{ moved: boolean; from?: string; note: WritableNote }> {
+    return this.withReplay(async (client) => {
+      if (folderId !== TRASH_FOLDER) await this.target(client, folderId);
+      const note = await this.writable(client, id, purpose);
+      if (note.meta.folderId === folderId) return { moved: false, note };
+      await this.send(() => client.refileNote(note, folderId, this.now()));
+      return { moved: true, ...(note.meta.folderId !== undefined ? { from: note.meta.folderId } : {}), note };
     });
   }
 
   /** File a note in another folder. A note in Recently Deleted is recovered this way. */
   async moveNote(input: { id: string; folderId: string }): Promise<WriteResult> {
-    return this.withReplay(async (client) => {
-      await this.target(client, input.folderId);
-      const note = await this.writable(client, input.id, "moves");
-      const from = note.meta.folderId;
-      if (from === input.folderId) return this.result(client, note, undefined, "The note was already in that folder; nothing changed.");
-      await client.refileNote(note, input.folderId, this.now());
-      this.written(input.id);
-      const back = (await this.verify(client, input.id, { folderId: input.folderId }))!;
-      return this.result(client, back, undefined, from === TRASH_FOLDER ? "Recovered from Recently Deleted." : undefined);
-    });
+    if (input.folderId === TRASH_FOLDER) throw new ArgError("To move a note to Recently Deleted, use delete_note.");
+    const r = await this.refile(input.id, input.folderId, "moves");
+    if (!r.moved) return this.withNotes((client) => this.result(client, r.note, undefined, "The note was already in that folder; nothing changed."));
+    this.written(input.id);
+    return ICloudNotesService.withDetail(
+      await this.readBack(input.id, { folderId: input.folderId }),
+      r.from === TRASH_FOLDER ? "Recovered from Recently Deleted." : undefined,
+    );
   }
 
   /** Move a note to Recently Deleted, as Notes does: recoverable there until Apple empties it. */
   async deleteNote(input: { id: string }): Promise<WriteResult> {
-    return this.withReplay(async (client) => {
-      const note = await this.writable(client, input.id, "deletes");
-      if (note.meta.folderId === TRASH_FOLDER) return this.result(client, note, undefined, "The note was already in Recently Deleted; nothing changed.");
-      await client.refileNote(note, TRASH_FOLDER, this.now());
-      this.written(input.id);
-      const back = (await this.verify(client, input.id, { folderId: TRASH_FOLDER }))!;
-      return this.result(client, back, undefined, "Moved to Recently Deleted. move_note with a folder_id recovers it.");
-    });
+    const r = await this.refile(input.id, TRASH_FOLDER, "deletes");
+    if (!r.moved) return this.withNotes((client) => this.result(client, r.note, undefined, "The note was already in Recently Deleted; nothing changed."));
+    this.written(input.id);
+    return ICloudNotesService.withDetail(
+      await this.readBack(input.id, { folderId: TRASH_FOLDER }),
+      "Moved to Recently Deleted. move_note with a folder_id recovers it.",
+    );
   }
 
   /** Delete the record for good. Only a note already in Recently Deleted. */
   async purgeNote(input: { id: string }): Promise<{ note_id: string; title?: string }> {
-    return this.withReplay(async (client) => {
-      const note = await this.writable(client, input.id, "deletes");
-      if (note.meta.folderId !== TRASH_FOLDER) {
+    const note = await this.withReplay(async (client) => {
+      const n = await this.writable(client, input.id, "deletes");
+      if (n.meta.folderId !== TRASH_FOLDER) {
         throw new WriteRefusedError("Only a note in Recently Deleted can be deleted permanently. Use delete_note first.");
       }
-      await client.purgeNote(note);
-      this.written(input.id);
-      this.index?.notes.delete(input.id);
-      await this.verify(client, input.id, { gone: true });
-      return { note_id: input.id, ...(note.meta.title !== undefined ? { title: note.meta.title } : {}) };
+      await this.send(() => client.purgeNote(n));
+      return n;
     });
+    this.written(input.id);
+    this.index?.notes.delete(input.id);
+    await this.readBack(input.id, { gone: true });
+    return { note_id: input.id, ...(note.meta.title !== undefined ? { title: note.meta.title } : {}) };
   }
 }
 

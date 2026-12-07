@@ -96,8 +96,12 @@ describe("composing Markdown into Apple's runs", () => {
   });
 
   it("drops the attachment placeholder and control characters a caller sends", () => {
-    const p = parseParagraphs("a￼b\u0007c\r\nd", { title: false });
-    expect(p.map((x) => x.text)).toEqual(["abc", "d"]);
+    const p = parseParagraphs("a\ufffcb\u0007c\r\nd\ud800e", { title: false });
+    expect(p.map((x) => x.text)).toEqual(["abc", "de"]);
+  });
+
+  it("the title is the first line that is not a fence marker", () => {
+    expect(parseParagraphs("```\ncode\n```\nafter", { title: true }).map((x) => x.kind)).toEqual(["title", "body"]);
   });
 });
 
@@ -189,6 +193,21 @@ describe("editing a note another device wrote", () => {
       [9, undefined, undefined, false],
     ]);
     expect(md(body)).toBe("# Groceries\n- [ ] eggs\n- [x] bread\nsome text");
+  });
+
+  it("emoji and other astral text: lengths in UTF-16 units, as Apple counts", () => {
+    const note = macNote({ replicas: ["mac"], chunks: [{ text: "Trip 🏖️\n", slot: 1, clock: 0 }], paragraphs: [{ text: "Trip 🏖️\n", kind: 0 }] });
+    const { body, text } = editBody(note.body, { clear: false, insert: compose(parseParagraphs("🍐 and 𝔸", { title: false })) }, ME);
+    expect(text).toBe("Trip 🏖️\n🍐 and 𝔸");
+    const doc = readDoc(body);
+    expect(new MacReplica(["mac"], note.known).check(doc)).toEqual([]);
+    expect(doc.nodes.at(-2)!.length).toBe("🍐 and 𝔸".length);
+  });
+
+  it("a body with text and no runs gets one plain run for the old text", () => {
+    const note = macNote({ replicas: ["mac"], chunks: [{ text: "abc", slot: 1, clock: 0 }], paragraphs: [], textOverride: "abc" });
+    const { body } = editBody(note.body, { clear: false, insert: compose(parseParagraphs("d", { title: false }), { style: undefined }) }, ME);
+    expect(readDoc(body).runs.map((r) => r.length)).toEqual([3, 2]);
   });
 
   it("an attachment survives an append untouched", () => {

@@ -7,8 +7,10 @@
  *
  * IN STRAD, THE GROUPS ARE NOT THE ENFORCEMENT: the bundle runs every server
  * at full capability and the gateway's per-slug `tools:` policy decides what a
- * slug may call (an `-admin` slug has no policy; a reader slug allows the
- * readonly names; a Notes writer slug allows readonly + write + destructive). They exist for running these servers outside strad, and so
+ * slug may call (a reader slug allows the readonly names; a Notes writer slug
+ * allows readonly + write + destructive). A slug with NO policy is served every
+ * tool, Notes' writes and permanent delete included, so a Notes admin slug
+ * meant only for signing in lists the four sign-in tools. They exist for running these servers outside strad, and so
  * the policy's allow-list can be derived from something.
  */
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";

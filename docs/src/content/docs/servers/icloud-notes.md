@@ -153,6 +153,13 @@ Because every edit is an insert at the end, replaying it never overwrites the
 other device's change. After every write the note is **read back** and its
 text, or its folder, checked against what was written.
 
+The send and the read-back are two separate calls to CloudKit, so a session that
+lapses and is revived in between re-reads the note and never sends the write a
+second time. A write Apple did not answer at all may or may not have landed; the
+error says so and asks for a `get_note` before any retry, rather than calling
+the failure transient. A read-back that fails after the write was accepted says
+the write was made.
+
 A body strad cannot account for is **refused before anything is sent**: more than
 one version, no end sentinel or one that is not last, nodes the tree walk misses
 or reaches twice, live nodes whose lengths do not add up to the text, or a slot
@@ -167,8 +174,11 @@ note's fields.
 
 - **Locked notes.** Not edited, moved, deleted or purged. Unlock it in Notes
   first.
-- **Notes shared with other people.** A note with a CloudKit `share` is refused
-  for every write. Notes other people shared with the account are not in this
+- **Notes shared with other people.** A note with a CloudKit `share`, or in a
+  folder that has one (CloudKit sets `share` only on the root of a share, so the
+  folders above a note are read fresh before every write), is refused for every
+  write. A note is not created in, or moved into, a shared folder or a folder in
+  Recently Deleted. Notes other people shared with the account are not in this
   zone at all.
 - **A body strad cannot account for**, as above.
 - **A replace of a note with attachments.** `append_to_note` still works on it.
@@ -187,6 +197,12 @@ deployment that wants agents to write gives them a second slug:
 
 Outside strad, `ENABLED_TOOLGROUPS` does the same with the groups: `readonly`,
 `write`, `destructive` and `admin`.
+
+:::caution
+A slug with **no** `tools:` policy is served every tool, and that now includes
+every write and the permanent delete. An admin slug kept only for signing in
+should say so: `allow: [get_status, start_login, submit_login_code, logout]`.
+:::
 
 ## Why cloud, and not the Mac
 

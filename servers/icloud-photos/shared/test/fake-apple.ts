@@ -27,6 +27,8 @@ export interface FakeFolder {
   id: string;
   name?: string;
   parentId?: string;
+  /** The folder is the root of a CloudKit share. */
+  shared?: boolean;
 }
 
 export interface FakeNote {
@@ -472,6 +474,8 @@ export class FakeApple {
    * test edits the record here (as the Mac would) to make the write's tag stale.
    */
   beforeNoteWrite?: (recordName: string) => void;
+  /** Called once a write has been applied (a test expires the session here). */
+  afterNoteWrite?: (recordName: string) => void;
   /** Accept a write but store this instead (a server that mangles what it is sent). */
   mangleNoteWrite?: (record: Record<string, any>) => Record<string, any>;
 
@@ -479,6 +483,7 @@ export class FakeApple {
     this.putNoteRecord({
       recordName: f.id,
       recordType: "Folder",
+      ...(f.shared ? { share: { recordName: `share-${f.id}`, zoneID: { zoneName: "Notes" } } } : {}),
       fields: {
         ...(f.name !== undefined ? { TitleEncrypted: { value: b64(f.name), type: "ENCRYPTED_BYTES" } } : {}),
         ...(f.parentId ? { ParentFolder: { value: { recordName: f.parentId, action: "NONE" }, type: "REFERENCE" } } : {}),
@@ -625,6 +630,7 @@ export class FakeApple {
             this.putNoteRecord(this.mangleNoteWrite ? this.mangleNoteWrite(stored) : stored);
           }
         } else return fail("BAD_REQUEST", `operation ${String(op.operationType)}`);
+        this.afterNoteWrite?.(name);
         const after = this.noteState(0).find((e) => e.record.recordName === name);
         return op.operationType === "delete"
           ? { recordName: name, deleted: true }
