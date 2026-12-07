@@ -77,8 +77,16 @@ describe("get_body syncs the scale on read", () => {
     const { call } = await connect({ scale: "yunmai", reach: scale.factory });
     const body = await call("get_body", { from: "2026-11-23", to: "2026-12-06" });
     // The read asked for the range, ending today, and never for typed-in readings.
-    expect(scale.calls).toEqual([{ name: "yunmai__list_weigh_ins", args: { from: "2026-11-23", to: "2026-11-30", include_manual: false } }]);
-    expect(body.scale_sync).toEqual({ status: "synced", slug: "yunmai", from: "2026-11-23", to: "2026-11-30", imported: 5, already_imported: 0, not_from_scale: 2 });
+    // Every reading is asked for, so the ones left out are counted here, with why.
+    expect(scale.calls).toEqual([{ name: "yunmai__list_weigh_ins", args: { from: "2026-11-23", to: "2026-11-30", include_manual: true } }]);
+    expect(body.scale_sync).toEqual({
+      status: "synced", slug: "yunmai", from: "2026-11-23", to: "2026-11-30", imported: 5, already_imported: 0,
+      readings: 5, not_from_scale: 2,
+      skipped: [
+        { taken_at: "2026-11-29T21:00:00-08:00", source: "manual", reason: "typed into the scale's app, not taken on the scale" },
+        { taken_at: "2026-11-30T07:30:00-08:00", source: "unknown", reason: 'source "unknown" is not the scale\'s' },
+      ],
+    });
     expect(body.days.map((d: any) => [d.date, d.weight, d.body_fat_pct, d.records.map((r: any) => r.source)])).toEqual([
       ["2026-11-28", 82.3, 21.3, ["yunmai", "yunmai"]],
       ["2026-11-29", 82, null, ["yunmai"]],
@@ -153,7 +161,7 @@ describe("sync_scale", () => {
     const scale = fakeScale();
     const { call } = await connect({ scale: "yunmai", reach: scale.factory });
     const r = await call("sync_scale");
-    expect(scale.calls[0].args).toEqual({ from: "2026-11-17", to: "2026-11-30", include_manual: false });
+    expect(scale.calls[0].args).toEqual({ from: "2026-11-17", to: "2026-11-30", include_manual: true });
     expect(r).toMatchObject({ status: "synced", imported: 5, not_from_scale: 2 });
     await call("update_body_entry", { id: "yunmai:weight:20261128T150511Z", deleted: true });
     const again = await call("sync_scale", { from: "2026-11-28", to: "2026-11-28" });
@@ -246,3 +254,46 @@ describe("bounds on the sync on read", () => {
   }, 20_000);
 });
 
+describe("a Wi-Fi scale's weigh-in, as production first saw it", () => {
+  // What the yunmai server answers for a Wi-Fi scale's reading that Yunmai marks
+  // dataType 3 (anonymised): the scale's, weight only, no Yunmai record id.
+  const WIFI = {
+    yunmai_id: null,
+    taken_at: "2026-11-30T05:53:12-08:00",
+    date: "2026-11-30",
+    time: "05:53",
+    source: "scale_no_impedance",
+    source_basis: "taken on YUNMAI-SIGNAL-H1WS; dataType 3, so the body composition is not used",
+    weight_kg: 88.8,
+    body_fat_pct: null,
+    bmi: 25.1,
+    device: "YUNMAI-SIGNAL-H1WS",
+  };
+
+  it("is filed once, keyed on its instant, with no record id", async () => {
+    const scale = fakeScale(() => ({ text: JSON.stringify({ readings: [WIFI] }) }));
+    let t = NOW;
+    const { call } = await connect({ scale: "yunmai", reach: scale.factory, now: () => t });
+    const body = await call("get_body", { from: "2026-11-30", to: "2026-11-30" });
+    expect(body.scale_sync).toMatchObject({ status: "synced", imported: 1, readings: 1, not_from_scale: 0 });
+    expect(body.days[0].records.map((r: any) => [r.id, r.metric, r.value, r.unit, r.time, r.source])).toEqual([
+      ["yunmai:weight:20261130T135312Z", "weight", 88.8, "kg", "05:53", "yunmai"],
+    ]);
+    // A later sync and an explicit one file nothing twice.
+    t += 6 * 60_000;
+    expect((await call("get_body", { from: "2026-11-30", to: "2026-11-30" })).scale_sync).toMatchObject({ imported: 0, already_imported: 1 });
+    expect(await call("sync_scale", { from: "2026-11-30", to: "2026-11-30" })).toMatchObject({ imported: 0, already_imported: 1 });
+    expect((await call("get_body", { from: "2026-11-30", to: "2026-11-30" })).days[0].weigh_ins).toBe(1);
+  });
+
+  it("a reading typed into the app is counted and explained, never filed", async () => {
+    const typed = { ...WIFI, source: "manual", source_basis: "typed into the app: the placeholder device the app stamps on a hand entry", device: "YUNMAI-UNKOWN" };
+    const scale = fakeScale(() => ({ text: JSON.stringify({ readings: [typed] }) }));
+    const { call } = await connect({ scale: "yunmai", reach: scale.factory });
+    const r = await call("sync_scale", { from: "2026-11-30", to: "2026-11-30" });
+    expect(r).toMatchObject({ imported: 0, readings: 1, not_from_scale: 1 });
+    expect(r.skipped).toEqual([
+      { taken_at: "2026-11-30T05:53:12-08:00", source: "manual", reason: "typed into the scale's app, not taken on the scale (typed into the app: the placeholder device the app stamps on a hand entry)" },
+    ]);
+  });
+});

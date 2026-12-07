@@ -292,9 +292,11 @@ password is not a sign-in attempt on every read. The scale gets eight seconds;
 past that, `get_body` answers without it. Two reads at once share one sync.
 `sync_scale {from?, to?}` does the same on request, the last 14 days by default.
 
-**Only what the scale produced.** The sync asks for readings without the ones
-typed into the YUNMAI app, and checks `source` again: a `manual` or `unknown`
-reading is never filed. Weight comes from every reading taken on the scale; body
+**Only what the scale produced.** The sync asks for every reading and decides
+here: a `manual` reading (typed into the YUNMAI app) or an `unknown` one is never
+filed, and each is counted under `not_from_scale` and listed under `skipped`
+with why. Which is which is the [Yunmai server's](/servers/yunmai/) call, made
+on the device a reading names. Weight comes from every reading taken on the scale; body
 fat only from one with an impedance reading. Every reading goes through the
 same path as `import_scale_readings` below, under `source` `yunmai`: keyed
 `yunmai:<metric>:<instant>`, so a sync re-run any number of times files each

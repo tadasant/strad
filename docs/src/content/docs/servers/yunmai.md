@@ -35,8 +35,15 @@ row id, `yunmai_id`.
 **Nothing is invented.** Yunmai fills a metric it did not measure with `0`; this
 server reports that as `null`, never as a measurement.
 
-**Who produced it.** `source` is the app's own record of where the reading came
-from:
+**Who produced it.** `source` is decided by the device the reading names, and
+`source_basis` says how. A weight typed into the app is stamped with a
+placeholder device — `YUNMAI-UNKOWN` (sic), MAC `00:00:00:00:00:10`, device
+number `100000000000000` (`MainDataUtil#a` in the app) — and a weigh-in on a
+scale carries that scale's name. Yunmai's `dataType` only decides what the
+device does not: the app never sends it, the server sets it, and the server
+marks a Wi-Fi scale's weigh-in `3` ("manually added") as well as a typed one.
+So a reading naming a real scale is the scale's whatever its `dataType`; its
+body composition is used only when `dataType` is `0` or `2`.
 
 | `source`             | Means                                                                                         |
 | -------------------- | --------------------------------------------------------------------------------------------- |
@@ -46,7 +53,7 @@ from:
 | `unknown`            | a data type this server does not know; never treated as the scale's                           |
 
 `include_manual: false` leaves the typed-in ones out. The diet tracker's sync
-always does.
+asks for all of them and reports, by reason, the ones it does not file.
 
 **Times.** Yunmai stores a weigh-in's time as the phone's wall clock with no
 offset, and the app reads it back in the phone's zone. `YUNMAI_TZ` is that zone;

@@ -5718,6 +5718,9 @@ the app.
   the sign-in got as far as "wrong account or password" for a made-up address,
   and the weight list as far as "invalid token". The first real sign-in is the
   proof.
+- **Who produced a reading is read from the device it names.** Yunmai's own
+  `dataType` called the first real Wi-Fi weigh-in "manually added", so it is
+  used only to decide whether a scale reading's body composition counts.
 - **Units and paging are the app's, unconfirmed.** Weight in kg and compositions
   in percent are how the app displays them. If Yunmai caps a long list, a long
   range comes back short.

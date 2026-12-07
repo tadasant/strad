@@ -9608,6 +9608,14 @@ and `dataType` values the app parses.
   before that), and the weight list with a made-up token with `131`. The suites
   drive a fake that holds a real RSA key and decrypts the password it is sent.
   The first real sign-in and the first real list are the proof.
+- **`dataType` is the server's, not the app's.** The first real weigh-in, from
+  a Wi-Fi scale (`YUNMAI-SIGNAL-H1WS`), came back with `dataType` 3, which the
+  app's own enum calls "manually added", and was dropped as typed-in. The app
+  never sends `dataType` (no upload body carries it), and it stamps a hand
+  entry with a placeholder device (`YUNMAI-UNKOWN`, MAC `00:00:00:00:00:10`),
+  so the device decides who produced a reading and `dataType` only whether its
+  body composition is used. Other values the server may send for other scales
+  are unseen.
 - **The units are the app's display units.** `weight` in kg, body fat and the
   other compositions in percent, bone in kg: what the app shows them as, not
   something a real row has confirmed.

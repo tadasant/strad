@@ -1070,7 +1070,9 @@ const syncScaleTool: ToolDefinition = {
     "metric and its instant, so syncing a range twice files nothing twice, and a reading deleted with " +
     "update_body_entry stays deleted. `from` and `to` are YYYY-MM-DD, inclusive; the default is the last 14 " +
     `days, at most ${MAX_SYNC_DAYS}. Returns {status, slug, from, to, imported, already_imported, ` +
-    "not_from_scale, rejected?}. Fails, naming the variable, when no scale is configured.",
+    "readings, not_from_scale, skipped?: [{taken_at, source, reason}], rejected?}: `imported` counts rows " +
+    "(a weigh-in with body fat is two), and every reading left out is counted and says why. Fails, naming " +
+    "the variable, when no scale is configured.",
   inputSchema: {
     type: "object",
     properties: { from: DATE_SCHEMA, to: DATE_SCHEMA },

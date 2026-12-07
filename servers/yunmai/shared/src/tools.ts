@@ -52,12 +52,13 @@ const listWeighIns: ToolDefinition = {
   description:
     "List the Yunmai smart scale's weigh-ins for one account over a date range, newest last, with the " +
     "body composition the scale measured. Each reading: {yunmai_id, taken_at (ISO 8601 with offset), date, " +
-    "time, source, weight_kg, body_fat_pct, bmi, muscle_pct, skeletal_muscle_pct, water_pct, protein_pct, " +
+    "time, source, source_basis, weight_kg, body_fat_pct, bmi, muscle_pct, skeletal_muscle_pct, water_pct, protein_pct, " +
     "bone_mass_kg, visceral_fat (a level, 1–59), bmr_kcal, body_age, device}. A metric the scale did not " +
     "measure is null, never 0 or an estimate. `source` says who produced the reading: \"scale\" (a weigh-in " +
     "on the scale), \"scale_no_impedance\" (on the scale without a body-composition reading — shoes on, " +
     "say: the weight is real and every composition metric is null), \"manual\" (typed into the app by " +
-    "hand) or \"unknown\". Dates are on the account's clock (the server's YUNMAI_TZ). `from` and `to` " +
+    "hand) or \"unknown\". The device decides first: a reading naming a real scale is the scale's, and the " +
+    "app stamps a hand entry with a placeholder device; `source_basis` says which applied. Dates are on the account's clock (the server's YUNMAI_TZ). `from` and `to` " +
     "are inclusive, YYYY-MM-DD; the default is the last 14 days, at most 366 per call. " +
     "`include_manual: false` leaves out readings typed into the app. Example result: {from: " +
     "\"2026-11-30\", to: \"2026-12-06\", time_zone: \"America/Los_Angeles\", count: 1, readings: " +
