@@ -4810,6 +4810,14 @@ refuses whichever spends it second, which re-reads the store within
 `ttlSeconds`; a provider that revokes the token family on reuse leaves the slug
 dead until a human authorizes again. Same window `paramsWritable:` has (#62).
 
+A rotation the store refuses only for a moment — a quota `429`, a 5xx, a
+timeout — is retried, the whole read-check-write attempt, for one and a half to
+three minutes (`WRITE_BACK_RETRY_BUDGET`, `src/http/params.ts`), each wait an
+Info `strad.param_write_retry`; `strad.param_write_failed` fires at Error only
+once that is spent (strad#606). The waits do not hold the process open, so a
+core stopped during them — the old core in a rolling deploy — loses a rotation
+it was still waiting to write, and records it as `reason: shutdown`.
+
 **Why.** The two environment paths are, by design, paths strad cannot write:
 `process.env` is fixed at spawn, and the whole point of the env provider is a
 deployment with no cloud credential attached. Failing the refresh instead — so a

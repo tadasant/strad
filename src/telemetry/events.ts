@@ -450,7 +450,7 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      * `strad.param_write_failed`, and that is what pages. `slug`, `variable`
      * and `reason` are the failure event's, from the same places; `attempt`
      * and `delay_ms` are numbers strad computed from its own budget; `status`
-     * is the store's numeric HTTP status.
+     * is the numeric HTTP status of the store or of its token endpoint.
      */
     "strad.param_write_retry": [
       "slug",

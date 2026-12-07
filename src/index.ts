@@ -435,6 +435,10 @@ async function main(): Promise<void> {
     // registry.close() lands would fail against a closed adapter and write a
     // "this slug serves NOTHING" line on the way out the door.
     poller?.stop();
+    // A rotated refresh token still waiting out a store refusal is about to
+    // exist nowhere: record each one as the fault it is before telemetry
+    // flushes. See `createParameterWriteBack`.
+    await writeBack?.shutdown();
     gateway.toolSurfaces.stop();
     server.close();
     await gateway.close();
