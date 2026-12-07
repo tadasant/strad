@@ -13,9 +13,11 @@
  * failed sync never fails `get_body`: the body log answers from the sheet and
  * says the sync failed, and why.
  *
- * WHAT. Only what the scale produced. A reading typed into the Yunmai app is
- * left out (`include_manual: false`, and `source` checked again here), and so is
- * one of unknown origin. Weight comes from every reading the scale took; body
+ * WHAT. Only what the scale produced. The sync asks for EVERY reading and
+ * decides here, so a reading it leaves out is counted and its reason reported:
+ * one typed into the Yunmai app (`source: "manual"`), or of unknown origin.
+ * Which is which is the yunmai server's call, made on the device the reading
+ * names (`servers/yunmai/shared/src/readings.ts`). Weight comes from every reading the scale took; body
  * fat only from one with an impedance reading. Every reading goes through
  * `importReadings`, the same path `import_scale_readings` takes: keyed
  * `yunmai:<metric>:<instant>`, so a sync re-run any number of times files a
@@ -74,23 +76,41 @@ export interface ScaleSyncResult {
   to: string;
   imported?: number;
   already_imported?: number;
+  /** How many readings the scale has for the range. */
+  readings?: number;
+  /** Set when the scale answered with only its newest readings: how many older ones were not seen. */
+  not_seen?: number;
   /** Readings the scale did not produce (typed into the app, or of unknown origin): never filed. */
   not_from_scale?: number;
+  /** Each reading left out, and why. At most `MAX_SKIPPED_LISTED`; `not_from_scale` is the full count. */
+  skipped?: Array<{ taken_at: unknown; source: string; reason: string }>;
   rejected?: Array<{ taken_at: unknown; metric: unknown; reason: string }>;
   error?: string;
 }
 
+/** How many skipped readings a result lists by name. */
+export const MAX_SKIPPED_LISTED = 20;
+
 interface ScaleReading {
   taken_at?: unknown;
   source?: unknown;
+  source_basis?: unknown;
   weight_kg?: unknown;
   body_fat_pct?: unknown;
 }
 
+interface Fetched {
+  readings: ScaleReading[];
+  /** How many the scale has for the range; more than `readings` when it truncated its answer. */
+  count: number;
+  truncated: boolean;
+}
+
 /** The scale's readings for a range, through the grant. */
-async function fetchReadings(reach: ReachClient, slug: string, from: string, to: string): Promise<ScaleReading[]> {
+async function fetchReadings(reach: ReachClient, slug: string, from: string, to: string): Promise<Fetched> {
   const name = `${slug}__${SCALE_TOOL}`;
-  const result = await reach.callTool(name, { from, to, include_manual: false });
+  // Every reading, typed-in ones included: what is left out is decided, counted and reported here.
+  const result = await reach.callTool(name, { from, to, include_manual: true });
   const text = resultText(result);
   if (result.isError) {
     if (/not granted|reach_not_granted|pinned/i.test(text)) throw new ReachError(name, text);
@@ -102,9 +122,14 @@ async function fetchReadings(reach: ReachClient, slug: string, from: string, to:
   } catch {
     throw new ReachError(name, `expected JSON, got: ${text.slice(0, 200)}`);
   }
-  const readings = (body as { readings?: unknown }).readings;
+  const { readings, count, truncated } = body as { readings?: unknown; count?: unknown; truncated?: unknown };
   if (!Array.isArray(readings)) throw new ReachError(name, "the answer had no readings list");
-  return readings.filter((r): r is ScaleReading => !!r && typeof r === "object");
+  const listed = readings.filter((r): r is ScaleReading => !!r && typeof r === "object");
+  return {
+    readings: listed,
+    count: typeof count === "number" && count >= listed.length ? count : listed.length,
+    truncated: truncated !== undefined && truncated !== false,
+  };
 }
 
 /** The scale answered, and said no. Its message is shown as-is. */
@@ -130,11 +155,11 @@ export async function syncScale(
   timeoutMs?: number,
 ): Promise<ScaleSyncResult> {
   const reach = ctx.reach();
-  let readings: ScaleReading[];
+  let fetched: Fetched;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const fetching = fetchReadings(reach, slug, from, to);
-    readings = timeoutMs
+    fetched = timeoutMs
       ? await Promise.race([
           fetching,
           new Promise<never>((_, reject) => {
@@ -148,12 +173,15 @@ export async function syncScale(
     if (timer) clearTimeout(timer);
     await reach.close();
   }
+  const readings = fetched.readings;
   const feed: Array<Record<string, unknown>> = [];
-  let notFromScale = 0;
+  const skipped: NonNullable<ScaleSyncResult["skipped"]> = [];
   for (const r of readings) {
     const source = String(r.source ?? "");
     if (!SCALE_SOURCES.has(source)) {
-      notFromScale += 1;
+      const why = source === "manual" ? "typed into the scale's app, not taken on the scale" : `source ${JSON.stringify(source || "missing")} is not the scale's`;
+      // The scale's own basis says why when it gives one; otherwise, this.
+      skipped.push({ taken_at: r.taken_at ?? null, source: source || "missing", reason: typeof r.source_basis === "string" && r.source_basis ? r.source_basis : why });
       continue;
     }
     if (typeof r.weight_kg === "number") feed.push({ taken_at: r.taken_at, metric: "weight", value: r.weight_kg, unit: "kg" });
@@ -169,7 +197,10 @@ export async function syncScale(
     to,
     imported: result?.imported.length ?? 0,
     already_imported: result?.already_imported.length ?? 0,
-    not_from_scale: notFromScale,
+    readings: fetched.count,
+    ...(fetched.count > readings.length ? { not_seen: fetched.count - readings.length } : {}),
+    not_from_scale: skipped.length,
+    ...(skipped.length ? { skipped: skipped.slice(0, MAX_SKIPPED_LISTED) } : {}),
     ...(result?.rejected.length ? { rejected: result.rejected.map(({ taken_at, metric, reason }) => ({ taken_at, metric, reason })) } : {}),
   };
 }

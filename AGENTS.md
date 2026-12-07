@@ -581,8 +581,11 @@ slop behind when you fix a stale fact.
   decompiled app: an RSA-encrypted password under a key `prelogin.json` hands
   out, a token refreshed on `131`/`132` and a fresh sign-in on `133` — and
   reports which readings the scale produced and which were typed into the app.
-  Its credential is the account's own username and password. It has met Yunmai
-  only without an account — `HACKS.md` #189.
+  The DEVICE a reading names decides who produced it — the app stamps a hand
+  entry with a placeholder device, and Yunmai's own `dataType` called a Wi-Fi
+  scale's weigh-in "manually added". Its credential is the account's own
+  username and password. It has met one real account and one scale —
+  `HACKS.md` #189.
 - `servers/ssh/` — strad's own SSH server: break-glass `ssh_execute` and SFTP
   on ONE host per slug, each a store-served instance at `/_instance/ssh/{slug}`
   reading the private key and a PINNED host key from its own namespace. No

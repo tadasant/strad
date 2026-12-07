@@ -12,7 +12,7 @@ export {
   YunmaiApiError,
   type YunmaiClient,
 } from "./client.js";
-export { fromScale, readingFrom, SOURCES, type Reading, type Source } from "./readings.js";
+export { fromScale, PLACEHOLDER_DEVICE, readingFrom, SOURCES, type Reading, type Source } from "./readings.js";
 export { addDays, isDate, isoWithOffset, offsetMinutes, todayIn, wallToInstant } from "./time.js";
 export { DEFAULT_DAYS, InputError, MAX_DAYS, MAX_READINGS, TOOL_NAMES, TOOLS, type ToolContext, type ToolDefinition } from "./tools.js";
 export { createMCPServer, scrubber, type CreateMCPServerOptions } from "./server.js";

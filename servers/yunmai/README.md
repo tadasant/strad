@@ -20,6 +20,8 @@ Yunmai publishes no API. Everything in `shared/src/client.ts` and
 | `scale/list.json` and its parameters   | `com.yunmai.scaleen.logic.http.weight.WeightHttpService`, `WeightHttpModel#r` |
 | row fields                             | `com.yunmai.scaleen.common.x#d`                                         |
 | `dataType` meanings                    | `com.yunmai.scaleen.common.EnumDataSource`                              |
+| the placeholder device on a hand entry | `ui/dialog/u.java#a0` → `com.yunmai.scaleen.common.y#a` (`MainDataUtil`)  |
+| no upload body carries `dataType`      | `com.yunmai.scaleen.logic.bean.WeightBatchVo`, `WeightHttpModel#p`      |
 | `createTime` format                    | `EnumDateFormatter.DATE_TIME_STR`, `yyyy-MM-dd HH:mm:ss`                 |
 
 `npm ci && npm test` runs the suite against `shared/test/fake-yunmai.ts`.

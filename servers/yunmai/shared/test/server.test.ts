@@ -211,10 +211,11 @@ describe("readings", () => {
       rows: [
         row("2026-12-01 07:01:00"),
         row("2026-12-02 07:02:00", { dataType: "1", fat: "0", muscle: "0", water: "0", visFat: 0 }),
-        row("2026-12-03 21:10:00", { dataType: "3", fat: "0" }),
+        // A weight typed into the app, stamped as MainDataUtil#a stamps it.
+        row("2026-12-03 21:10:00", { dataType: "3", fat: "0", deviceName: "YUNMAI-UNKOWN", macNo: "00:00:00:00:00:10", deviceNo: "100000000000000" }),
         row("2026-12-04 07:04:00", { dataType: "2" }),
-        row("2026-12-05 07:05:00", { dataType: "7" }),
-        row("2026-12-05 08:00:00", { dataType: "" }), // present but empty: not a value the app knows
+        row("2026-12-05 07:05:00", { dataType: "7", deviceName: undefined }),
+        row("2026-12-05 08:00:00", { dataType: "", deviceName: undefined }), // present but empty: not a value the app knows
         row("2026-12-06 07:06:00", { weight: "0" }), // no weight: not a weigh-in
         row("bad time"),
       ],
@@ -241,6 +242,106 @@ describe("readings", () => {
     });
     const noManual = (await call({ from: "2026-12-01", to: "2026-12-06", include_manual: false })).json!;
     expect(noManual.readings.map((x: any) => x.source)).not.toContain("manual");
+    expect(r.readings[2].source_basis).toMatch(/placeholder device/);
+    expect(r.readings[0].source_basis).toBe("taken on YUNMAI-ISM2");
+  });
+
+  it("a Wi-Fi scale's weigh-in that Yunmai marks dataType 3 is the scale's: the device decides, not dataType", async () => {
+    // The shape of the first real weigh-in seen in production, anonymised: a
+    // Wi-Fi scale's reading with no record id, no body composition, a BMI, a
+    // real device name, and dataType 3.
+    const wifi = {
+      __epoch: wallToInstant("2026-12-07", "06:41:07", "America/Los_Angeles") / 1000,
+      userId: 31415926,
+      createTime: "2026-12-07 06:41:07",
+      weight: "82.3",
+      bmi: "24.6",
+      fat: "0",
+      bone: "0",
+      bmr: "0",
+      muscle: "0",
+      water: "0",
+      protein: "0",
+      visFat: 0,
+      skeletalMuscle: "0",
+      somaAge: 0,
+      resistance: 0,
+      dataType: "3",
+      deviceName: "YUNMAI-SIGNAL-H1WS",
+    };
+    const fake = fakeYunmai({ username: USER, password: PASS, rows: [wifi] });
+    const { call } = await connect(ENV, fake.fetchImpl);
+    const r = (await call({ from: "2026-12-01", to: "2026-12-07" })).json!;
+    expect(r.readings).toEqual([
+      {
+        yunmai_id: null,
+        taken_at: "2026-12-07T06:41:07-08:00",
+        date: "2026-12-07",
+        time: "06:41",
+        source: "scale_no_impedance",
+        source_basis: "taken on YUNMAI-SIGNAL-H1WS; dataType 3, no body-fat reading, so weight only",
+        weight_kg: 82.3,
+        body_fat_pct: null,
+        bmi: 24.6,
+        muscle_pct: null,
+        skeletal_muscle_pct: null,
+        water_pct: null,
+        protein_pct: null,
+        bone_mass_kg: null,
+        visceral_fat: null,
+        bmr_kcal: null,
+        body_age: null,
+        device: "YUNMAI-SIGNAL-H1WS",
+      },
+    ]);
+    expect(r.from_scale).toBe(1);
+    // include_manual: false keeps it: it is not a hand entry.
+    expect((await call({ from: "2026-12-01", to: "2026-12-07", include_manual: false })).json!.count).toBe(1);
+  });
+
+  it("a real device with any other dataType is the scale's, its composition used only when it measured one", () => {
+    const at = { createTime: "2026-12-07 06:41:07", weight: 82.3, bmi: 24.6 };
+    const r = (o: Record<string, unknown>) => readingFrom({ ...at, deviceName: "YUNMAI-SIGNAL-H1WS", ...o }, "UTC")!;
+    expect(r({ dataType: "3", fat: "21.3", muscle: "47.2" })).toMatchObject({ source: "scale", body_fat_pct: 21.3, muscle_pct: 47.2 });
+    expect(r({ dataType: "3", fat: "0", muscle: "47.2" })).toMatchObject({ source: "scale_no_impedance", body_fat_pct: null, muscle_pct: null });
+    expect(r({ dataType: "7" }).source).toBe("scale_no_impedance");
+    expect(r({ dataType: "" }).source).toBe("scale_no_impedance");
+    // dataType 1 is the app's own "no impedance", whatever the row carries.
+    expect(r({ dataType: "1", fat: "21.3" })).toMatchObject({ source: "scale_no_impedance", body_fat_pct: null });
+  });
+
+  it("a name Java wrote for no device is no device", () => {
+    for (const name of ["null", "NULL", "undefined", "unknown", "  "]) {
+      const x = readingFrom({ createTime: "2026-12-07 06:41:07", weight: 80, dataType: "3", deviceName: name }, "UTC")!;
+      expect([x.source, x.device]).toEqual(["manual", null]);
+    }
+  });
+
+  it("the placeholder device is a hand entry whichever of its three marks is present", () => {
+    for (const mark of [
+      { deviceName: "yunmai-unkown" },
+      { deviceName: " YUNMAI-UNKNOWN " }, // a later app spelling it right
+      { macNo: "00:00:00:00:00:10" },
+      { macNo: "00-00-00-00-00-10" },
+      { macNo: "000000000010" },
+      { deviceNo: "100000000000000" },
+      // The placeholder MAC wins over a real-looking name.
+      { deviceName: "YUNMAI-SIGNAL-H1WS", macNo: "00:00:00:00:00:10" },
+    ]) {
+      expect(readingFrom({ createTime: "2026-12-07 06:41:07", weight: 80, dataType: "0", ...mark }, "UTC")?.source).toBe("manual");
+    }
+    // With no device at all, dataType 3 still means a hand entry.
+    expect(readingFrom({ createTime: "2026-12-07 06:41:07", weight: 80, dataType: "3" }, "UTC")?.source).toBe("manual");
+  });
+
+  it("include_manual: false drops a hand entry even when Yunmai marks it dataType 0", async () => {
+    const typed = row("2026-12-06 07:00:00", { dataType: "0", deviceName: "YUNMAI-UNKOWN", macNo: "00:00:00:00:00:10" });
+    const fake = fakeYunmai({ username: USER, password: PASS, rows: [typed, row("2026-12-06 07:05:00")] });
+    const { call } = await connect(ENV, fake.fetchImpl);
+    const all = (await call({ from: "2026-12-06", to: "2026-12-06" })).json!;
+    expect(all.readings.map((x: any) => x.source)).toEqual(["manual", "scale"]);
+    const scaleOnly = (await call({ from: "2026-12-06", to: "2026-12-06", include_manual: false })).json!;
+    expect(scaleOnly.readings.map((x: any) => x.source)).toEqual(["scale"]);
   });
 
   it("filters the end of the range, drops a doubled row, and bounds the range", async () => {
