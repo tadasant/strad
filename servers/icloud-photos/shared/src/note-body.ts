@@ -26,6 +26,9 @@
  */
 import { gunzipSync, inflateSync } from "node:zlib";
 
+/** A body that inflates past this is refused, not decoded: the bundle is one process with a fixed memory. */
+export const MAX_BODY_BYTES = 16 * 1024 * 1024;
+
 export class NoteBodyError extends Error {
   constructor(message: string) {
     super(message);
@@ -129,13 +132,17 @@ export interface NoteDocument {
 /** base64 → gunzip/inflate → protobuf → text and runs. */
 export function decodeNoteBody(base64: string): NoteDocument {
   const raw = Buffer.from(base64, "base64");
-  let bytes: Buffer;
+  let bytes: Buffer = raw;
+  const limit = { maxOutputLength: MAX_BODY_BYTES };
   try {
-    if (raw[0] === 0x1f && raw[1] === 0x8b) bytes = gunzipSync(raw);
-    else if (raw[0] === 0x78) bytes = inflateSync(raw);
-    else bytes = raw;
-  } catch {
-    throw new NoteBodyError("the note body did not decompress");
+    if (raw[0] === 0x1f && raw[1] === 0x8b) bytes = gunzipSync(raw, limit);
+    else if (raw[0] === 0x78) bytes = inflateSync(raw, limit);
+  } catch (err) {
+    if (err instanceof RangeError || (err as { code?: string }).code === "ERR_BUFFER_TOO_LARGE") {
+      throw new NoteBodyError(`the note body is over ${MAX_BODY_BYTES} bytes uncompressed`);
+    }
+    // 0x78 is also a plausible first byte of an uncompressed document: try it raw.
+    if (raw[0] !== 0x78) throw new NoteBodyError("the note body did not decompress");
   }
   const doc = sub(parseMessage(bytes), 2);
   const str = doc ? sub(doc, 3) : undefined;
@@ -204,6 +211,8 @@ export function attachmentKind(uti: string | undefined): AttachmentKind {
 
 /** What a renderer knows about an attachment beyond the body: from its own record, when that was read. */
 export interface AttachmentDetail {
+  /** The attachment record's own type, used when the body's run names none. */
+  uti?: string;
   title?: string;
   altText?: string;
   url?: string;
@@ -292,12 +301,13 @@ export function renderNote(doc: NoteDocument, format: "markdown" | "plain", deta
           .split(OBJECT)
           .map((chunk, j, all) => {
             if (j === all.length - 1) return inline(chunk, seg.run, markdown);
+            const detail = att ? details.get(att.id) : undefined;
+            const uti = att?.uti ?? detail?.uti;
             const a: RenderedAttachment = {
               attachment_id: att?.id ?? `unknown-${attachments.length + 1}`,
-              kind: attachmentKind(att?.uti),
-              ...(att?.uti ? { type: att.uti } : {}),
+              kind: attachmentKind(uti),
+              ...(uti ? { type: uti } : {}),
             };
-            const detail = att ? details.get(att.id) : undefined;
             if (detail?.title) a.title = detail.title;
             if (detail?.url) a.url = detail.url;
             attachments.push(a);

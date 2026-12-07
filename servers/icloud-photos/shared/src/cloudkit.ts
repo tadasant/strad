@@ -124,6 +124,21 @@ export class CloudKitDatabase {
     return json;
   }
 
+  /**
+   * A lookup's records. A name CloudKit does not know (`NOT_FOUND`) is left
+   * out; any other record-level error with no record type — Advanced Data
+   * Protection's refusal, an auth failure — is the whole answer's error, so the
+   * caller's revive and key request see it rather than a "not found".
+   */
+  lookedUp(json: Record<string, unknown>): CkRecord[] {
+    const records = Array.isArray(json.records) ? (json.records as CkRecord[]) : [];
+    const failed = records.find((r) => r.serverErrorCode && r.serverErrorCode !== "NOT_FOUND" && !r.recordType);
+    if (failed) {
+      throw new CloudKitError(200, failed.serverErrorCode, `${this.container.label} answered ${failed.serverErrorCode}: ${failed.reason ?? ""}`);
+    }
+    return records.filter((r) => r.recordType && !r.serverErrorCode);
+  }
+
   /** The records of an answer; a record-level error with no record type is the whole answer's error. */
   recordsOf(json: Record<string, unknown>): CkRecord[] {
     const records = Array.isArray(json.records) ? (json.records as CkRecord[]) : [];

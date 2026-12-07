@@ -17,6 +17,7 @@
  * someone else (they live in CloudKit's shared database, not this zone).
  */
 import { NOTES_CONTAINER, CloudKitError } from "./cloudkit.js";
+import { AppleUnreachableError } from "./http.js";
 import { ArgError, NotFoundError } from "./errors.js";
 import { logWarning } from "./logging.js";
 import { decodeNoteBody, NoteBodyError, renderNote, type AttachmentDetail, type RenderedAttachment } from "./note-body.js";
@@ -32,6 +33,17 @@ export const MAX_FULL_TEXT_NOTES = 1000;
 export const BODY_CACHE_CHARS = 20_000_000;
 /** Attachments whose own record a get_note reads (for a title or a hashtag's text). */
 export const MAX_ATTACHMENT_LOOKUPS = 100;
+
+/** Where a page of `list_notes` ended: the last note's modification time and id. */
+export interface NoteKey {
+  modifiedAt: number;
+  id: string;
+}
+
+/** The list's one order: newest-modified first, ties by id. Negative when `a` comes first. */
+export function byNewest(a: { modifiedAt?: number; id: string }, b: { modifiedAt?: number; id: string }): number {
+  return (b.modifiedAt ?? 0) - (a.modifiedAt ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
 
 export interface NotesServiceOptions {
   now?: () => number;
@@ -95,18 +107,30 @@ export class ICloudNotesService {
   }
 
   private async refresh(previous: Index | undefined): Promise<Index> {
-    return this.withNotes(async (client) => {
-      try {
-        return await this.walk(client, previous);
-      } catch (err) {
-        // A token CloudKit no longer honours: start over from nothing.
-        if (previous?.syncToken && err instanceof CloudKitError && /TOKEN_EXPIRED|BAD_REQUEST/.test(err.code ?? "")) {
-          logWarning(`notes sync token refused (${err.code}); reading the whole zone again`);
-          return this.walk(client, undefined);
+    try {
+      return await this.withNotes(async (client) => {
+        try {
+          return await this.walk(client, previous);
+        } catch (err) {
+          // A token CloudKit no longer honours: start over from nothing.
+          if (previous?.syncToken && err instanceof CloudKitError && err.code === "CHANGE_TOKEN_EXPIRED") {
+            logWarning("notes sync token expired; reading the whole zone again");
+            return this.walk(client, undefined);
+          }
+          throw err;
         }
-        throw err;
+      });
+    } catch (err) {
+      // A transient failure keeps the index this process already has: a list a
+      // few seconds stale beats no list. Anything else (signed out, ADP, a
+      // refusal) is the caller's answer.
+      const transient = err instanceof AppleUnreachableError || (err instanceof CloudKitError && err.status >= 500);
+      if (previous && transient) {
+        logWarning(`notes refresh failed, serving the last index: ${err instanceof Error ? err.message : String(err)}`);
+        return previous;
       }
-    });
+      throw err;
+    }
   }
 
   private async walk(client: NotesClient, previous: Index | undefined): Promise<Index> {
@@ -143,9 +167,7 @@ export class ICloudNotesService {
 
   /** Every note outside Recently Deleted, newest-modified first (pinned notes are not floated). */
   private live(idx: Index): NoteMeta[] {
-    return [...idx.notes.values()]
-      .filter((n) => n.folderId !== TRASH_FOLDER)
-      .sort((a, b) => (b.modifiedAt ?? 0) - (a.modifiedAt ?? 0) || a.id.localeCompare(b.id));
+    return [...idx.notes.values()].filter((n) => n.folderId !== TRASH_FOLDER).sort(byNewest);
   }
 
   // ---- reads ----------------------------------------------------------------
@@ -161,29 +183,38 @@ export class ICloudNotesService {
     return { folders, incomplete: idx.incomplete };
   }
 
-  async listNotes(input: { limit: number; offset: number; folderId?: string; modifiedSince?: number }): Promise<{
+  private checkFolder(idx: Index, folderId: string | undefined): void {
+    if (folderId === TRASH_FOLDER) throw new ArgError("Recently Deleted is not read by this server.");
+    if (folderId && !idx.folders.has(folderId)) {
+      throw new NotFoundError(`No folder with id "${folderId}". Ids come from list_folders.`);
+    }
+  }
+
+  /**
+   * A page of notes, newest-modified first. `after` is a KEYSET cursor — the
+   * last item of the previous page — not an offset: a note edited or deleted
+   * between pages moves or leaves the list without shifting the next page.
+   */
+  async listNotes(input: { limit: number; after?: NoteKey; folderId?: string; modifiedSince?: number }): Promise<{
     notes: NoteView[];
     total: number;
-    nextOffset?: number;
+    next?: NoteKey;
     incomplete: boolean;
   }> {
     const idx = await this.current();
-    if (input.folderId === TRASH_FOLDER) throw new ArgError("Recently Deleted is not read by this server.");
-    if (input.folderId && !idx.folders.has(input.folderId)) {
-      throw new NotFoundError(`No folder with id "${input.folderId}". Ids come from list_folders.`);
-    }
+    this.checkFolder(idx, input.folderId);
     let all = this.live(idx);
     if (input.folderId) all = all.filter((n) => n.folderId === input.folderId);
     if (input.modifiedSince !== undefined) all = all.filter((n) => (n.modifiedAt ?? 0) >= input.modifiedSince!);
-    if (input.offset > 0 && input.offset >= all.length) {
-      throw new ArgError("`cursor` is past the end of this list. Start again without one.");
-    }
-    const page = all.slice(input.offset, input.offset + input.limit);
-    const next = input.offset + page.length;
+    const total = all.length;
+    const after = input.after;
+    const rest = after ? all.filter((n) => byNewest(n, { modifiedAt: after.modifiedAt, id: after.id }) > 0) : all;
+    const page = rest.slice(0, input.limit);
+    const last = page[page.length - 1];
     return {
       notes: page.map((n) => this.view(idx, n)),
-      total: all.length,
-      ...(next < all.length ? { nextOffset: next } : {}),
+      total,
+      ...(last && rest.length > page.length ? { next: { modifiedAt: last.modifiedAt ?? 0, id: last.id } } : {}),
       incomplete: idx.incomplete,
     };
   }
@@ -204,6 +235,7 @@ export class ICloudNotesService {
       .filter((t) => t !== "");
     if (terms.length === 0) throw new ArgError("`query` must have at least one word.");
     const idx = await this.current();
+    this.checkFolder(idx, input.folderId);
     let pool = this.live(idx);
     if (input.folderId) pool = pool.filter((n) => n.folderId === input.folderId);
     const meta = (n: NoteMeta) =>
@@ -227,7 +259,11 @@ export class ICloudNotesService {
       const texts = await this.bodiesFor(bodyCandidates);
       for (const n of bodyCandidates) {
         const text = texts.get(n.id);
-        if (text === undefined) continue;
+        // A body that did not decode was not searched: counted as such.
+        if (text === undefined) {
+          notScanned++;
+          continue;
+        }
         scanned++;
         const lower = `${meta(n)}\n${text.toLowerCase()}`;
         if (terms.every((t) => lower.includes(t))) {
@@ -321,6 +357,7 @@ export class ICloudNotesService {
         const records = await this.withNotes((client) => client.attachments(attachmentIds.slice(0, MAX_ATTACHMENT_LOOKUPS)));
         for (const a of records) {
           details.set(a.id, {
+            ...(a.uti ? { uti: a.uti } : {}),
             ...(a.title ?? a.summary ? { title: (a.title ?? a.summary)! } : {}),
             ...(a.altText ? { altText: a.altText } : {}),
             ...(a.url ? { url: a.url } : {}),

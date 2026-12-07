@@ -9565,6 +9565,10 @@ from gzipped protobuf by strad's own decoder.
   or `PasswordProtected` is treated as locked. A locked note whose lock fields
   CloudKit does not return would have its body decode as garbage or fail; it
   would never be decrypted.
+- **Memory in a shared process.** The full-text search keeps decoded bodies in
+  memory, up to 20 million UTF-16 units (about 40 MB), and a body that inflates
+  past 16 MB is refused. Both sit beside Chromium and forty-three other servers
+  (#24).
 - **Shared notes are invisible.** Notes other people shared with the account are
   in the shared database, which this server does not read.
 - **No writes.** Creating or appending to a note means writing Apple's CRDT body

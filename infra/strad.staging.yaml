@@ -226,7 +226,7 @@ roles:
 
 bundles:
   # THE bundle. One image, one component, and twenty-eight of the image's
-  # forty-three upstream MCP servers — the bundle-api fleet, the Google
+  # forty-four upstream MCP servers — the bundle-api fleet, the Google
   # servers, 1Password (with the `op` CLI baked in), telegram, liveoak,
   # airtable, flightaware, digitalocean, hetzner, image-diff, svg-tracer, diet-tracker and the
   # three browser servers, which share ONE Chromium (never one per server: see
@@ -240,7 +240,7 @@ bundles:
   # staging slug uses yet, `/aws-device-farm`, whose AWS credential does
   # not exist yet, `/whatsapp`, whose one slug is served from
   # `bundle-whatsapp`, and `/ssh`, whose hosts are store-served instances.
-  # The PROCESS registers all forty-three either way — including `/telegram`,
+  # The PROCESS registers all forty-four either way — including `/telegram`,
   # `/liveoak`, `/airtable`, `/flightaware`, `/digitalocean` and `/hetzner`,
   # whose slugs are disabled until their secrets are seeded — which is what the
   # sizing below is about.

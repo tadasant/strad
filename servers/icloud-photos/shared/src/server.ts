@@ -13,6 +13,18 @@ import { parseToolGroups, registerTools, type ToolGroup } from "./tools.js";
 /** Which mount: the photo library, or the notes. Both read the same sealed session. */
 export type ICloudApp = "photos" | "notes";
 
+/**
+ * What two factory calls in ONE process share so they are one session in
+ * memory too, not just in the store: a logout or a sign-in on either mount
+ * applies to the other at once, and a lapsed session is revived once rather
+ * than raced by both. Pass the same object to both calls.
+ */
+export interface SessionGroup {
+  session?: ICloudSession;
+}
+
+export const newSessionGroup = (): SessionGroup => ({});
+
 export interface CreateMCPServerOptions {
   version: string;
   /** Default `photos`. */
@@ -29,19 +41,22 @@ export interface CreateMCPServerOptions {
   fetch?: FetchLike;
   now?: () => number;
   isMediaUrlAllowed?: (url: string) => boolean;
+  /** Shared with the other app's factory call in this process. Default: a group of one. */
+  group?: SessionGroup;
 }
 
 /**
  * The factory, in the shape every server in this repo uses.
  *
- * ONE SESSION PER FACTORY CALL, for the life of the process, built on the
+ * ONE SESSION PER GROUP, for the life of the process, built on the
  * first tool call: the bundle host builds a fresh MCP Server per request and
  * calls `registerHandlers` on it, and every one of those shares the session
  * cache built here. Nothing touches Apple or GCS until a tool is called.
  *
  * The Photos mount and the Notes mount are two factory calls over the same
- * environment, so they read the same Apple ID, key and prefix — the same
- * sealed session object — and a sign-in through either serves both.
+ * environment and one `group`, so they read the same Apple ID, key and prefix —
+ * the same sealed session object — through the same in-memory session, and a
+ * sign-in or a logout through either applies to both at once.
  */
 export function createMCPServer(options: CreateMCPServerOptions) {
   const env = options.env ?? process.env;
@@ -51,13 +66,13 @@ export function createMCPServer(options: CreateMCPServerOptions) {
     { capabilities: { tools: {} } },
   );
 
-  let session: ICloudSession | undefined;
+  const group = options.group ?? newSessionGroup();
   const getSession = (): ICloudSession => {
-    if (!session) {
+    if (!group.session) {
       // Throws a ConfigError naming what is missing; not memoised, so a
       // variable that arrives with a redeploy is picked up.
       const config = options.config ?? loadConfig(env);
-      session = new ICloudSession({
+      group.session = new ICloudSession({
         config,
         blobs:
           options.blobs ??
@@ -65,7 +80,7 @@ export function createMCPServer(options: CreateMCPServerOptions) {
             bucket: config.bucket,
             clientEmail: config.clientEmail,
             privateKey: config.privateKey,
-            who: app === "notes" ? "the iCloud Notes server" : "the iCloud Photos server",
+            who: "the iCloud Photos and Notes servers",
             ...(config.privateKeyVariable ? { privateKeyVariable: config.privateKeyVariable } : {}),
             warn: logWarning,
           }),
@@ -74,7 +89,7 @@ export function createMCPServer(options: CreateMCPServerOptions) {
         ...(options.now ? { now: options.now } : {}),
       });
     }
-    return session;
+    return group.session;
   };
 
   let photos: ICloudPhotosService | undefined;

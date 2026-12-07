@@ -42,6 +42,10 @@ monospaced paragraphs as a code block, and bold, italic, strikethrough and links
 inline. `format: "plain"` is the bare text with checklist items as `[ ]` and
 `[x]`. Long notes are cut at `max_chars` (default 50,000) and say so.
 
+`list_notes` pages with a keyset cursor, the last note of the page, not a
+position. A note edited while an agent pages moves to the top of the list
+instead of shifting every later page by one.
+
 ### Never read
 
 - **Locked notes.** A password-protected note is listed, with `locked: true` and
@@ -98,8 +102,9 @@ in memory in each container and is never written anywhere.
 **Bodies are read on demand.** `get_note` looks up one note's
 `TextDataEncrypted`. A full-text search looks up the bodies of the newest notes
 the title did not match, 50 per request and at most 1,000, and keeps each decoded
-text against the note's modification time, within a fixed memory budget, so a
-repeat search reads nothing again. `scanned` and `not_scanned` say how far it
+text against the note's modification time, within a fixed memory budget (about
+40 MB), so a repeat search reads nothing again. A body that inflates past 16 MB
+is refused rather than decoded. `scanned` and `not_scanned` say how far it
 looked.
 
 **The body is decoded here.** It is gzip (or zlib) of a protobuf document: the
@@ -121,8 +126,10 @@ It is iCloud Photos' sign-in, sealed in the same object. See
 [How it signs in](/servers/icloud-photos/#how-it-signs-in) there: SRP, a texted
 code a human types on an admin slug, `2sv/trust`, and silent re-sign-ins with the
 trust token for about two months. Both mounts register the same three admin
-tools, so the human may sign in from either admin slug. `logout` on either signs
-both out.
+tools, so the human may sign in from either admin slug. In one container the two
+mounts share one session in memory as well as in the store, so `logout` on either
+stops both at once. Other containers stop within the minute they keep a session
+warm, as for iCloud Photos alone.
 
 ## Advanced Data Protection
 
@@ -170,9 +177,10 @@ servers:
 
 Proven, against the fake Apple in `servers/icloud-photos/shared/test/`: a session
 signed in on the Photos mount reading notes and the other way round, one logout
-ending both, the zone walk across pages and the incremental read after it
+ending both at once even after both mounts have read, the zone walk across pages and the incremental read after it
 (edits and deletions), a refused sync token starting over, newest-modified
-ordering and paging, Recently Deleted and locked notes kept out, the Notes key
+ordering and keyset paging across an edit, an ADP refusal on `get_note` answered
+as ADP rather than "not found", an oversized body refused, Recently Deleted and locked notes kept out, the Notes key
 request under ADP, and that CloudKit receives only change walks and lookups. Note
 bodies are built by an encoder written separately from the decoder, so a wrong
 field number in one is not mirrored by the other.

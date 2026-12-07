@@ -1,4 +1,4 @@
-export { createMCPServer, type CreateMCPServerOptions, type ICloudApp } from "./server.js";
+export { createMCPServer, newSessionGroup, type CreateMCPServerOptions, type ICloudApp, type SessionGroup } from "./server.js";
 export {
   APPLE_ENDPOINTS,
   ConfigError,

@@ -48,8 +48,11 @@ export const INDEX_KEYS = [
   "CryptoSalt",
 ];
 
-/** What `get_note` reads on top: the body and its attachment list. */
-export const BODY_KEYS = [...INDEX_KEYS, "TextDataEncrypted", "Attachments"];
+/** What `get_note` reads on top: the body. */
+export const BODY_KEYS = [...INDEX_KEYS, "TextDataEncrypted"];
+
+/** What a full-text search reads: the body, and the lock fields, so a note locked since the index was built is dropped. */
+export const SEARCH_KEYS = ["TextDataEncrypted", "PasswordProtected", "CryptoInitializationVector", "CryptoWrappedKey", "CryptoSalt"];
 
 /** What an attachment lookup reads. Any of them may be absent; none is required. */
 export const ATTACHMENT_KEYS = ["UTI", "UTIEncrypted", "TitleEncrypted", "AltTextEncrypted", "URLStringEncrypted", "SummaryEncrypted"];
@@ -149,8 +152,6 @@ export interface NoteBodyRecord {
   meta: NoteMeta;
   /** `TextDataEncrypted`, still base64. Absent on a locked note and on an empty one. */
   body?: string;
-  /** The attachment record names the note lists. */
-  attachmentIds: string[];
 }
 
 export interface AttachmentRecord {
@@ -210,16 +211,12 @@ export class NotesClient {
       { records: [{ recordName: id }], zoneID: NOTES_ZONE, desiredKeys: BODY_KEYS },
       "the note",
     );
-    const records = Array.isArray(json.records) ? (json.records as CkRecord[]) : [];
-    const r = records.find((x) => x.recordName === id && x.recordType && !x.serverErrorCode);
+    const r = this.db.lookedUp(json).find((x) => x.recordName === id);
     if (!r || r.recordType !== "Note") return null;
-    const body = fieldValue(r.fields, "TextDataEncrypted");
-    const attachments = fieldValue(r.fields, "Attachments");
-    return {
-      meta: toNote(r),
-      ...(typeof body === "string" && body !== "" ? { body } : {}),
-      attachmentIds: Array.isArray(attachments) ? attachments.map(refName).filter((x): x is string => x !== undefined) : [],
-    };
+    const meta = toNote(r);
+    // A locked note's body is ciphertext; it is never handed on, not even undecoded.
+    const body = meta.locked ? undefined : fieldValue(r.fields, "TextDataEncrypted");
+    return { meta, ...(typeof body === "string" && body !== "" ? { body } : {}) };
   }
 
   /** One folder, for a note read before the index was built. */
@@ -229,8 +226,7 @@ export class NotesClient {
       { records: [{ recordName: id }], zoneID: NOTES_ZONE, desiredKeys: INDEX_KEYS },
       "the note's folder",
     );
-    const records = Array.isArray(json.records) ? (json.records as CkRecord[]) : [];
-    const r = records.find((x) => x.recordName === id && x.recordType === "Folder" && !x.serverErrorCode);
+    const r = this.db.lookedUp(json).find((x) => x.recordName === id && x.recordType === "Folder");
     return r ? toFolder(r) : null;
   }
 
@@ -240,13 +236,13 @@ export class NotesClient {
     if (ids.length === 0) return out;
     const json = await this.db.post(
       "records/lookup",
-      { records: ids.map((recordName) => ({ recordName })), zoneID: NOTES_ZONE, desiredKeys: ["TextDataEncrypted"] },
+      { records: ids.map((recordName) => ({ recordName })), zoneID: NOTES_ZONE, desiredKeys: SEARCH_KEYS },
       "the note bodies",
     );
-    const records = Array.isArray(json.records) ? (json.records as CkRecord[]) : [];
-    for (const r of records) {
+    for (const r of this.db.lookedUp(json)) {
+      if (r.recordType !== "Note" || isLocked(r.fields)) continue;
       const body = fieldValue(r.fields, "TextDataEncrypted");
-      if (r.recordName && r.recordType === "Note" && typeof body === "string" && body !== "") out.set(r.recordName, body);
+      if (r.recordName && typeof body === "string" && body !== "") out.set(r.recordName, body);
     }
     return out;
   }
@@ -259,10 +255,9 @@ export class NotesClient {
       { records: ids.map((recordName) => ({ recordName })), zoneID: NOTES_ZONE, desiredKeys: ATTACHMENT_KEYS },
       "the note's attachments",
     );
-    const records = Array.isArray(json.records) ? (json.records as CkRecord[]) : [];
     const out: AttachmentRecord[] = [];
-    for (const r of records) {
-      if (!r.recordName || !r.recordType || r.serverErrorCode) continue;
+    for (const r of this.db.lookedUp(json)) {
+      if (!r.recordName) continue;
       const f = r.fields;
       const uti = text(f, "UTIEncrypted") ?? (typeof fieldValue(f, "UTI") === "string" ? (fieldValue(f, "UTI") as string) : undefined);
       const title = text(f, "TitleEncrypted");

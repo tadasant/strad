@@ -13,7 +13,7 @@
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 
 import { ArgError } from "./errors.js";
-import type { ICloudNotesService, NoteView } from "./notes-service.js";
+import type { ICloudNotesService, NoteKey, NoteView } from "./notes-service.js";
 import {
   ALL_GROUPS,
   boundedInt,
@@ -60,10 +60,22 @@ function presentNote(n: NoteView): Record<string, unknown> {
 const INCOMPLETE =
   "The account has more notes than one refresh reads (40,000 records); the oldest may be missing. Retry in a minute to read further.";
 
-function parseOffset(raw: string | undefined): number {
-  if (raw === undefined) return 0;
-  if (!/^\d+$/.test(raw)) throw new ArgError("`cursor` must be the next_cursor an earlier list_notes call returned.");
-  return Number(raw);
+/** `next_cursor`: the last note of a page, as `{modifiedAt}~{id}`. Opaque to a caller. */
+/** The first `max` UTF-16 units, never ending on half a surrogate pair. */
+function cut(text: string, max: number): string {
+  const code = text.charCodeAt(max - 1);
+  return text.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
+}
+
+export function encodeCursor(key: NoteKey): string {
+  return `${key.modifiedAt}~${key.id}`;
+}
+
+export function parseCursor(raw: string | undefined): NoteKey | undefined {
+  if (raw === undefined) return undefined;
+  const m = /^(-?\d+)~(.+)$/s.exec(raw);
+  if (!m) throw new ArgError("`cursor` must be the next_cursor an earlier list_notes call returned.");
+  return { modifiedAt: Number(m[1]), id: m[2]! };
 }
 
 function listFoldersTool(service: NotesServiceFactory): ToolDefinition {
@@ -106,9 +118,9 @@ function listNotesTool(service: NotesServiceFactory, now: () => number): ToolDef
       "password-protected note — listed so you know it exists, but its text is never read.\n\n" +
       'Example: {"total":243,"notes":[{"note_id":"5A0C…","title":"Groceries","folder":"Notes",' +
       '"folder_id":"DefaultFolder-CloudKit","modified_at":"2026-12-06T08:12:40.000Z","created_at":"2026-11-02T19:00:01.000Z",' +
-      '"snippet":"eggs, oat milk, …"}],"next_cursor":"20"}\n\n' +
+      '"snippet":"eggs, oat milk, …"}],"next_cursor":"1765008760000~5A0C…"}\n\n' +
       "Narrow with `folder_id` (from list_folders) or `modified_since` (\"2h\", \"3d\", an ISO time). Page with " +
-      "`next_cursor`. To find a note by what it says, use search_notes. " +
+      "`next_cursor`; a note edited while you page moves to the top rather than shifting the pages. To find a note by what it says, use search_notes. " +
       NOT_READ +
       UNOFFICIAL,
     inputSchema: {
@@ -129,16 +141,17 @@ function listNotesTool(service: NotesServiceFactory, now: () => number): ToolDef
       guard(async () => {
         const since = optionalString(args, "modified_since");
         const folderId = optionalString(args, "folder_id");
+        const cursor = parseCursor(optionalString(args, "cursor"));
         const res = await service().listNotes({
           limit: boundedInt(args, "limit", 20, 200),
-          offset: parseOffset(optionalString(args, "cursor")),
+          ...(cursor ? { after: cursor } : {}),
           ...(folderId ? { folderId } : {}),
           ...(since ? { modifiedSince: parseSince(since, now()) } : {}),
         });
         return ok({
           total: res.total,
           notes: res.notes.map(presentNote),
-          ...(res.nextOffset !== undefined ? { next_cursor: String(res.nextOffset) } : {}),
+          ...(res.next !== undefined ? { next_cursor: encodeCursor(res.next) } : {}),
           ...(res.incomplete ? { note: INCOMPLETE } : {}),
         });
       }),
@@ -258,7 +271,7 @@ function getNoteTool(service: NotesServiceFactory): ToolDefinition {
         return ok({
           ...base,
           format,
-          text: text.length > max ? text.slice(0, max) : text,
+          text: text.length > max ? cut(text, max) : text,
           ...(text.length > max ? { truncated: true, total_chars: text.length } : {}),
           attachments: read.attachments.map((a) => ({
             attachment_id: a.attachment_id,

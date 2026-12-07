@@ -2256,8 +2256,9 @@ async function loadLiveOak(): Promise<Mount> {
  * one note as Markdown). TWO MOUNTS, ONE TREE, ONE SIGN-IN: both are built
  * from the same environment view — the `icloud-photos` one, on purpose — so
  * they read the same Apple ID, seal key and state prefix, which is the same
- * sealed session object. A human signs in once, on either admin slug, and
- * both mounts read with it.
+ * sealed session object — and share one session GROUP, so they are one session
+ * in memory as well. A human signs in once, on either admin slug, and both
+ * mounts read with it.
  *
  * MOUNTED EVEN WITH NO CREDENTIAL, degraded, like liveoak: every call then
  * names the missing variables. Nothing touches Apple or GCS until a tool is
@@ -2267,14 +2268,18 @@ async function loadLiveOak(): Promise<Mount> {
  */
 async function loadICloud(): Promise<Mount[]> {
   const mod = (await loadFromTree("icloud-photos", "shared/build/index.js")) as {
-    createMCPServer: (options: { version: string; env: NodeJS.ProcessEnv; app: "photos" | "notes" }) => Created;
+    createMCPServer: (options: { version: string; env: NodeJS.ProcessEnv; app: "photos" | "notes"; group: object }) => Created;
     missingCredentials: (env?: NodeJS.ProcessEnv) => string[];
+    newSessionGroup: () => object;
   };
 
   const env = slugEnvView(process.env, "icloud-photos");
   const degraded = missingCredentialsDegraded(mod.missingCredentials(env));
+  // One group: one in-memory session for both mounts, so a logout on either
+  // stops the other at once instead of after its minute-long cache.
+  const group = mod.newSessionGroup();
   return (["photos", "notes"] as const).map((app) => {
-    const created = mod.createMCPServer({ version: VERSION, env, app });
+    const created = mod.createMCPServer({ version: VERSION, env, app, group });
     return {
       slug: `icloud-${app}`,
       tree: "icloud-photos",
@@ -3292,7 +3297,7 @@ async function main(): Promise<void> {
   });
 
   // One stray rejection from one of forty-four servers must not kill the other
-  // forty-two. The standalone images exit here (correct, when the process IS the
+  // forty-three. The standalone images exit here (correct, when the process IS the
   // server); this one logs.
   process.on("unhandledRejection", (reason) => {
     logError("unhandledRejection", reason);

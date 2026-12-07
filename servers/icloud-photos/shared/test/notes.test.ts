@@ -9,8 +9,8 @@ import { randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-import { createMCPServer, MemoryBlobStore, notesToolNames, type ICloudApp, type ICloudPhotosConfig } from "../src/index.js";
-import { decodeNoteBody, renderNote } from "../src/note-body.js";
+import { createMCPServer, MemoryBlobStore, newSessionGroup, notesToolNames, type ICloudApp, type ICloudPhotosConfig, type SessionGroup } from "../src/index.js";
+import { decodeNoteBody, MAX_BODY_BYTES, renderNote } from "../src/note-body.js";
 import { CHANGES_PAGE } from "../src/notes.js";
 import { ENDPOINTS, FakeApple, photo } from "./fake-apple.js";
 import { encodeRuns, plainBody } from "./note-proto.js";
@@ -50,8 +50,9 @@ function setup(): Setup {
   return { apple, blobs: new MemoryBlobStore(), cfg, clock: { now: NOW0 } };
 }
 
-async function connect(s: Setup, app: ICloudApp = "notes", groups?: ("readonly" | "admin")[]): Promise<Harness> {
+async function connect(s: Setup, app: ICloudApp = "notes", groups?: ("readonly" | "admin")[], group?: SessionGroup): Promise<Harness> {
   const created = createMCPServer({
+    ...(group ? { group } : {}),
     version: "test",
     app,
     config: s.cfg,
@@ -184,6 +185,21 @@ describe("one sign-in for Photos and Notes", () => {
     expect((await photos.call("list_photos", { limit: 1 })).isError).toBe(false);
     expect(s.apple.texts).toHaveLength(2);
   });
+
+  it("is one session in memory for the two mounts of one process: a logout stops the other at once", async () => {
+    const s = setup();
+    seed(s.apple);
+    const group = newSessionGroup();
+    const photos = await connect(s, "photos", undefined, group);
+    const notes = await connect(s, "notes", undefined, group);
+    await signIn(photos, s.apple);
+    // Both mounts have read, so both would hold a warm session if they had their own.
+    expect((await photos.call("list_photos", { limit: 1 })).isError).toBe(false);
+    expect((await notes.call("list_notes")).isError).toBe(false);
+    await notes.call("logout");
+    expect((await photos.call("list_photos", { limit: 1 })).text).toMatch(/not signed in/);
+    expect((await notes.call("get_note", { note_id: "N-SOUP" })).text).toMatch(/not signed in/);
+  });
 });
 
 describe("reads", () => {
@@ -210,8 +226,8 @@ describe("reads", () => {
     expect(res.json.notes[3]).toMatchObject({ pinned: true });
 
     const page = await h.call("list_notes", { limit: 2 });
-    expect(page.json.next_cursor).toBe("2");
-    const rest = await h.call("list_notes", { limit: 2, cursor: "2" });
+    expect(page.json.next_cursor).toBe(`${NOW0 - 2 * H}~N-LOCKED`);
+    const rest = await h.call("list_notes", { limit: 2, cursor: page.json.next_cursor });
     expect(rest.json.notes.map((n: any) => n.note_id)).toEqual(["N-SOUP", "N-WIFI"]);
     expect(rest.json.next_cursor).toBeUndefined();
 
@@ -294,6 +310,66 @@ describe("reads", () => {
     await h.call("search_notes", { query: "cumin" });
     expect(s.apple.notesPaths.filter((p) => p === "/records/lookup").length).toBe(lookups);
     expect((await h.call("search_notes", { query: "  " })).text).toMatch(/`query` is required/);
+  });
+});
+
+describe("paging and refusals", () => {
+  it("pages by keyset: a note edited between pages moves to the top without shifting the next page", async () => {
+    const s = setup();
+    seed(s.apple);
+    const h = await connect(s);
+    await signIn(h, s.apple);
+    const first = await h.call("list_notes", { limit: 2 });
+    expect(first.json.notes.map((n: any) => n.note_id)).toEqual(["N-GROCERIES", "N-LOCKED"]);
+    // N-WIFI (last) is edited: it is now the newest, and N-SOUP must still be next.
+    s.apple.addNote({ id: "N-WIFI", title: "House", folder: "DefaultFolder-CloudKit", createdAt: NOW0 - 400 * H, modifiedAt: NOW0 });
+    s.clock.now += 20_000;
+    const second = await h.call("list_notes", { limit: 2, cursor: first.json.next_cursor });
+    expect(second.json.notes.map((n: any) => n.note_id)).toEqual(["N-SOUP"]);
+    expect(second.json.next_cursor).toBeUndefined();
+    expect((await h.call("list_notes", { cursor: "12" })).text).toMatch(/next_cursor an earlier list_notes/);
+  });
+
+  it("refuses an unknown or trashed folder in search as list_notes does", async () => {
+    const s = setup();
+    seed(s.apple);
+    const h = await connect(s);
+    await signIn(h, s.apple);
+    expect((await h.call("search_notes", { query: "cumin", folder_id: "NOPE" })).text).toMatch(/No folder/);
+    expect((await h.call("search_notes", { query: "cumin", folder_id: "TrashFolder-CloudKit" })).text).toMatch(/Recently Deleted/);
+  });
+
+  it("answers an ADP refusal on get_note as ADP, asking for the Notes keys, not as a missing note", async () => {
+    const s = setup();
+    seed(s.apple);
+    s.apple.adp = true;
+    s.apple.notesAdp = true;
+    s.apple.adpConsented = false;
+    const h = await connect(s);
+    await signIn(h, s.apple);
+    const res = await h.call("get_note", { note_id: "N-SOUP" });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/iCloud Notes is end-to-end encrypted/);
+    expect(res.text).not.toMatch(/No note/);
+    expect(s.apple.pcsApps).toEqual(["notes"]);
+  });
+
+  it("refuses to inflate a body past the limit, and says so without failing the call", async () => {
+    const s = setup();
+    s.apple.addFolder({ id: "DefaultFolder-CloudKit" });
+    s.apple.addNote({
+      id: "N-BIG",
+      title: "Big",
+      folder: "DefaultFolder-CloudKit",
+      createdAt: NOW0 - H,
+      modifiedAt: NOW0 - H,
+      body: encodeRuns([{ text: "x".repeat(MAX_BODY_BYTES + 10) }]),
+    });
+    const h = await connect(s);
+    await signIn(h, s.apple);
+    const res = await h.call("get_note", { note_id: "N-BIG" });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.json.skipped).toMatch(/over \d+ bytes uncompressed/);
   });
 });
 
