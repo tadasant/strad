@@ -29,3 +29,6 @@ export class LoginStepError extends UserFacingError {}
 
 /** A download was refused or failed. */
 export class MediaError extends UserFacingError {}
+
+/** A write this server will not make: a locked or shared note, a note in the wrong place. Nothing was sent. */
+export class WriteRefusedError extends UserFacingError {}

@@ -95,7 +95,8 @@ describe("arguments and presentation", () => {
   });
 
   it("tool groups fail closed to readonly", () => {
-    expect(parseToolGroups(undefined)).toEqual(["readonly", "admin"]);
+    expect(parseToolGroups(undefined)).toEqual(["readonly", "write", "destructive", "admin"]);
+    expect(parseToolGroups("readonly,write")).toEqual(["readonly", "write"]);
     expect(parseToolGroups("admin")).toEqual(["admin"]);
     expect(parseToolGroups("nonsense")).toEqual(["readonly"]);
   });

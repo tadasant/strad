@@ -9576,9 +9576,7 @@ from gzipped protobuf by strad's own decoder.
   (#24).
 - **Shared notes are invisible.** Notes other people shared with the account are
   in the shared database, which this server does not read.
-- **No writes.** Creating or appending to a note means writing Apple's CRDT body
-  format back, and a malformed one is a note the Mac silently skips or corrupts.
-  Not done.
+- **Writes are their own entry.** See #190.
 
 **Undo.** Drop the first two bullets once the first live reads have confirmed
 (or corrected) the names, as #183's did for Photos.
@@ -9626,3 +9624,47 @@ on the bundle container. A broken sign-in stops new weigh-ins arriving; every
 **Undo.** If Yunmai publishes an API, move `client.ts` onto it. Drop the first
 two bullets once a real sign-in and list have confirmed (or corrected) the
 names and units.
+
+## 190. iCloud Notes writes Apple's CRDT body format from observation, and has not met Apple yet
+
+**What.** `icloud-notes` writes (`create_note`, `append_to_note`,
+`replace_note_body`, `move_note`, `delete_note`, `delete_note_permanently`).
+A body write edits Apple's `topotext` CRDT directly
+(`servers/icloud-photos/shared/src/note-crdt.ts`): the whole string parsed,
+strad's fixed v4 replica promoted to slot 1 and every node renumbered, new
+characters given clocks past every existing one, new nodes and new tombstones
+stamped fresh, the insert placed in the end sentinel's slot, every unmodelled
+field re-emitted as read, and `ReplicaIDToNotesVersionDataEncrypted` passed
+back. A move edits only the `Folder` reference (and `Folders` and
+`FoldersModificationDate` when present); a delete is a move to
+`TrashFolder-CloudKit`; a purge is a `records/modify` delete, only from there.
+
+**What it costs.**
+
+- **The rules are second-hand.** They are what iCloud.com was observed to send,
+  as recorded by an independent iCloud Notes client (Notes-Of-Fruit), whose own
+  README says its create path was not yet confirmed end to end. Nothing here
+  has written to Apple. The Mac judges a write on its next sync, possibly
+  minutes later: a rule this server has wrong shows up there as a duplicated
+  body or a note moved to Recently Deleted, not as an error to the caller.
+- **The counters are a guess where the record is unclear.** The second
+  `replicaClock` of strad's own clock is kept at one past its highest style
+  timestamp, as that client's notes describe, not as its code does. If the Mac
+  disagrees, edits after the first are where it would show.
+- **Folder and field shapes are copied, not known.** A new note copies an
+  existing note's `Folder` reference and field types; a move copies the note's
+  own. A moved-to-trash note carries no record of where it was, so Notes'
+  "Recover" may file it in "Notes".
+- **Formatting is rewritten by a replace.** `replace_note_body` rebuilds every
+  run from Markdown: underline, colours, fonts, alignment and block quotes are
+  lost, and checklist items get new ids. `append_to_note` leaves existing runs
+  alone. A replace is refused on a note with attachments.
+- **No toggling a checkbox, no folder writes.** Checking an item off is a style
+  change on existing characters, which this server does not make; folders cannot
+  be created, renamed or deleted.
+- **Not idempotent.** A create or append whose answer is lost to a network error
+  may have landed; a retry repeats it.
+
+**Undo.** Once a scratch note has been created, appended to, replaced, moved,
+deleted and purged on the real account, and the Mac and iCloud.com have shown
+each step correctly after a sync, drop the first two bullets.

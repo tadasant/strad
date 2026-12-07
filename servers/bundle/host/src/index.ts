@@ -2255,10 +2255,10 @@ async function loadLiveOak(): Promise<Mount> {
 }
 
 /**
- * icloud-photos and icloud-notes — strad's own iCloud servers, read-only: the
- * newest photos in one Apple account's library (one of them as Apple's own
- * JPEG), and the account's notes (folders, newest-modified first, a search,
- * one note as Markdown). TWO MOUNTS, ONE TREE, ONE SIGN-IN: both are built
+ * icloud-photos and icloud-notes — strad's own iCloud servers: the newest
+ * photos in one Apple account's library (one of them as Apple's own JPEG),
+ * read-only, and the account's notes (folders, newest-modified first, a search,
+ * one note as Markdown; create, append, replace, move, delete). TWO MOUNTS, ONE TREE, ONE SIGN-IN: both are built
  * from the same environment view — the `icloud-photos` one, on purpose — so
  * they read the same Apple ID, seal key and state prefix, which is the same
  * sealed session object — and share one session GROUP, so they are one session

@@ -15,13 +15,39 @@
  * NEVER READ: a locked note's body (listed with `locked: true`, its body
  * skipped), anything in Recently Deleted, notes shared WITH the account by
  * someone else (they live in CloudKit's shared database, not this zone).
+ *
+ * THE WRITES (create, append, replace, move, delete to Recently Deleted,
+ * permanent delete) each read the note fresh, compute the write from that
+ * version, and send it with that version's change tag. A note edited in
+ * between answers `CONFLICT`, and the write is computed again ONCE from the
+ * newer version — a body edit is an append or a replace at the end of
+ * Apple's CRDT (`note-crdt.ts`), so replaying it on a newer version is the
+ * same edit. Every write is then READ BACK and checked before it is reported.
+ *
+ * NEVER WRITTEN: a locked note (not edited, moved, deleted or purged), a note
+ * shared with other people, a body `note-crdt.ts` cannot account for, and —
+ * by a replace — a note with attachments, whose records a replace would
+ * orphan.
  */
 import { NOTES_CONTAINER, CloudKitError } from "./cloudkit.js";
 import { AppleUnreachableError } from "./http.js";
-import { ArgError, NotFoundError } from "./errors.js";
+import { ArgError, NotFoundError, WriteRefusedError } from "./errors.js";
 import { logWarning } from "./logging.js";
-import { decodeNoteBody, NoteBodyError, renderNote, type AttachmentDetail, type RenderedAttachment } from "./note-body.js";
-import { MAX_CHANGE_PAGES, NotesClient, TRASH_FOLDER, type FolderMeta, type NoteMeta } from "./notes.js";
+import { decodeNoteBody, NoteBodyError, parseMessage, renderNote, type AttachmentDetail, type RenderedAttachment } from "./note-body.js";
+import { clean, compose, KIND, parseParagraphs, snippetOf, titleOf } from "./note-compose.js";
+import { editBody, newBody, newRecordName, parseBody, replicaUuid, runParagraphStyle, type Composed } from "./note-crdt.js";
+import {
+  DEFAULT_FOLDER,
+  MAX_CHANGE_PAGES,
+  NotesClient,
+  TRASH_FOLDER,
+  encryptedText,
+  folderRef,
+  type FieldValue,
+  type FolderMeta,
+  type NoteMeta,
+  type WritableNote,
+} from "./notes.js";
 import type { ICloudSession } from "./session.js";
 
 /** How stale the index may be before a call asks CloudKit what changed. */
@@ -44,6 +70,23 @@ export interface NoteKey {
 export function byNewest(a: { modifiedAt?: number; id: string }, b: { modifiedAt?: number; id: string }): number {
   return (b.modifiedAt ?? 0) - (a.modifiedAt ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
+
+/** The longest note body a write sends, in characters: Apple's own editor slows long before this. */
+export const MAX_WRITE_CHARS = 200_000;
+
+/** What a write reports: the note as it now reads back. */
+export interface WriteResult {
+  note: NoteView;
+  /** The note's whole text after the write, plain. */
+  text?: string;
+  /** What happened, in a sentence, when it is not obvious from the call. */
+  detail?: string;
+}
+
+export type AppendAs = "auto" | "checklist" | "text";
+
+const isConflict = (err: unknown) =>
+  err instanceof CloudKitError && (err.code === "CONFLICT" || /oplock/i.test(err.message));
 
 export interface NotesServiceOptions {
   now?: () => number;
@@ -371,6 +414,261 @@ export class ICloudNotesService {
     const rendered = renderNote(doc, format, details);
     this.remember(record.meta, format === "plain" ? rendered.text : renderNote(doc, "plain").text);
     return { note, text: rendered.text, attachments: rendered.attachments };
+  }
+
+  // ---- writes ---------------------------------------------------------------
+
+  /** This server's replica in every note it edits: fixed per Apple ID (`note-crdt.ts`). */
+  private replica(): Buffer {
+    return replicaUuid(this.session.appleId);
+  }
+
+  /** A write lands: the next list re-reads what changed, and the body cache forgets the note. */
+  private written(id: string): void {
+    if (this.index) this.index.refreshedAt = Number.NEGATIVE_INFINITY;
+    const old = this.bodyCache.get(id);
+    if (old) {
+      this.bodyCacheChars -= old.text.length;
+      this.bodyCache.delete(id);
+    }
+  }
+
+  /** The note, refused when it is not one this server writes. */
+  private async writable(client: NotesClient, id: string, purpose: string): Promise<WritableNote> {
+    const note = await client.forWrite(id);
+    if (!note) throw new NotFoundError(`No note with id "${id}". Ids come from list_notes or search_notes.`);
+    if (note.meta.locked) {
+      throw new WriteRefusedError(`That note is locked with a password. This server never ${purpose} a locked note; unlock it in Notes first.`);
+    }
+    if (note.shared) {
+      throw new WriteRefusedError(`That note is shared with other people. This server does not ${purpose} shared notes.`);
+    }
+    return note;
+  }
+
+  private async nameOf(client: NotesClient, folderId: string | undefined): Promise<string | undefined> {
+    if (!folderId) return undefined;
+    const known = this.index?.folders.get(folderId);
+    if (known) return known.name;
+    return (await client.folder(folderId))?.name;
+  }
+
+  /** A folder a note may be filed in: it exists, and it is not Recently Deleted. */
+  private async target(client: NotesClient, folderId: string): Promise<void> {
+    if (folderId === TRASH_FOLDER) throw new ArgError("To move a note to Recently Deleted, use delete_note.");
+    if (folderId === DEFAULT_FOLDER) return;
+    if (this.index?.folders.has(folderId)) return;
+    if (!(await client.folder(folderId))) throw new NotFoundError(`No folder with id "${folderId}". Ids come from list_folders.`);
+  }
+
+  /**
+   * Run a write with one replay on `CONFLICT`: `attempt` reads the note fresh
+   * each time, so the second run computes the write from the newer version.
+   */
+  private async withReplay<T>(attempt: (client: NotesClient) => Promise<T>): Promise<T> {
+    try {
+      return await this.withNotes(attempt);
+    } catch (err) {
+      if (!isConflict(err)) throw err;
+      logWarning("notes write met a newer version; computing it again from that one");
+      return this.withNotes(attempt);
+    }
+  }
+
+  /** Read a note back after a write and check its text is what was written. */
+  private async verify(client: NotesClient, id: string, expected: { text?: string; folderId?: string; gone?: boolean }): Promise<WritableNote | null> {
+    const back = await client.forWrite(id);
+    if (expected.gone) {
+      if (back) throw new WriteRefusedError("iCloud Notes accepted the permanent delete, but the note still reads back. Check it in Notes.");
+      return null;
+    }
+    if (!back) throw new WriteRefusedError("iCloud Notes accepted the write, but the note does not read back. Check it in Notes.");
+    if (expected.folderId !== undefined && back.meta.folderId !== expected.folderId) {
+      throw new WriteRefusedError(`iCloud Notes accepted the move, but the note reads back in folder "${back.meta.folderId}". Check it in Notes.`);
+    }
+    if (expected.text !== undefined) {
+      let text = "";
+      try {
+        text = back.body ? decodeNoteBody(back.body).text : "";
+      } catch (err) {
+        if (!(err instanceof NoteBodyError)) throw err;
+        throw new WriteRefusedError(`iCloud Notes accepted the write, but the note's body no longer decodes (${err.message}). Check it in Notes.`);
+      }
+      if (text !== expected.text) {
+        throw new WriteRefusedError("iCloud Notes accepted the write, but the note's text reads back different from what was written. Check it in Notes.");
+      }
+    }
+    return back;
+  }
+
+  private async result(client: NotesClient, note: WritableNote, text?: string, detail?: string): Promise<WriteResult> {
+    const name = await this.nameOf(client, note.meta.folderId).catch(() => undefined);
+    return {
+      note: { ...note.meta, ...(name !== undefined ? { folderName: name } : {}) },
+      ...(text !== undefined ? { text } : {}),
+      ...(detail ? { detail } : {}),
+    };
+  }
+
+  private static checkSize(text: string): void {
+    if (text.length > MAX_WRITE_CHARS) throw new ArgError(`A note this server writes is at most ${MAX_WRITE_CHARS} characters; this one would be ${text.length}.`);
+  }
+
+  /** The fields a body edit sends: the body, the title and snippet Apple derives from it, the time, and the replica map passed back. */
+  private bodyFields(note: WritableNote | undefined, body: string, text: string, now: number): Record<string, FieldValue> {
+    const f = note?.fields ?? {};
+    const fields: Record<string, FieldValue> = {
+      TextDataEncrypted: { type: f.TextDataEncrypted?.type ?? "ENCRYPTED_BYTES", value: body },
+      TitleEncrypted: encryptedText(titleOf(text), f.TitleEncrypted),
+      SnippetEncrypted: encryptedText(snippetOf(text), f.SnippetEncrypted ?? f.TitleEncrypted),
+      ModificationDate: { type: "TIMESTAMP", value: now },
+    };
+    const replicas = f.ReplicaIDToNotesVersionDataEncrypted;
+    if (replicas && replicas.value !== undefined) fields.ReplicaIDToNotesVersionDataEncrypted = { type: replicas.type ?? "ENCRYPTED_BYTES", value: replicas.value };
+    return fields;
+  }
+
+  async createNote(input: { title: string; body?: string; folderId?: string }): Promise<WriteResult> {
+    const title = clean(input.title).trim();
+    if (title === "") throw new ArgError("`title` must not be empty.");
+    if (title.includes("\n")) throw new ArgError("`title` is one line: put the rest in `body`.");
+    const body = input.body === undefined ? "" : clean(input.body).replace(/\n+$/, "");
+    const folderId = input.folderId ?? DEFAULT_FOLDER;
+    const content = compose(parseParagraphs(body === "" ? title : `${title}\n${body}`, { title: true }));
+    ICloudNotesService.checkSize(content.text);
+    const id = newRecordName();
+    // The index names existing notes whose fields' SHAPE a new one copies: one in the target folder, else any.
+    const idx = await this.current();
+    return this.withNotes(async (client) => {
+      await this.target(client, folderId);
+      const live = this.live(idx);
+      const sample = [...live.filter((n) => n.folderId === folderId), ...live].slice(0, 5).map((n) => n.id);
+      const template = await client.template(sample);
+      const now = this.now();
+      await client.writeNote({
+        id,
+        fields: {
+          TextDataEncrypted: { type: "ENCRYPTED_BYTES", value: newBody(content, this.replica()) },
+          TitleEncrypted: encryptedText(titleOf(content.text), template?.TitleEncrypted),
+          SnippetEncrypted: encryptedText(snippetOf(content.text), template?.SnippetEncrypted ?? template?.TitleEncrypted),
+          Folder: folderRef(folderId, template?.Folder),
+          CreationDate: { type: "TIMESTAMP", value: now },
+          ModificationDate: { type: "TIMESTAMP", value: now },
+        },
+      });
+      this.written(id);
+      const back = (await this.verify(client, id, { text: content.text, folderId }))!;
+      return this.result(client, back, content.text);
+    });
+  }
+
+  /**
+   * Add text at the end. `as`: `checklist` makes plain lines unchecked
+   * checklist items; `auto` does that when the note's last paragraph is a
+   * checklist item; `text` never does. Lines with their own Markdown list
+   * marker keep it either way.
+   */
+  async appendToNote(input: { id: string; text: string; as: AppendAs }): Promise<WriteResult> {
+    const added = clean(input.text).replace(/\n+$/, "");
+    if (added.trim() === "") throw new ArgError("`text` must not be empty.");
+    return this.withReplay(async (client) => {
+      const note = await this.writable(client, input.id, "edits");
+      if (note.meta.folderId === TRASH_FOLDER) throw new WriteRefusedError("That note is in Recently Deleted. Move it out with move_note first.");
+      let before = "";
+      let lastStyle: Buffer | undefined;
+      if (note.body) {
+        const parsed = parseBody(note.body);
+        before = parsed.doc.text;
+        const lastRun = parsed.doc.runs[parsed.doc.runs.length - 1];
+        lastStyle = lastRun ? runParagraphStyle(lastRun) : undefined;
+      }
+      const lastIsChecklist = lastStyle !== undefined && parseMessage(lastStyle).find((f) => f.no === 1)?.int === KIND.checklist;
+      const checklist = input.as === "checklist" || (input.as === "auto" && lastIsChecklist);
+      const paragraphs = parseParagraphs(added, { title: before === "", checklist });
+      const lead = before !== "" && !before.endsWith("\n") ? { style: lastStyle } : undefined;
+      const insert: Composed = compose(paragraphs, lead);
+      ICloudNotesService.checkSize(before + insert.text);
+      const now = this.now();
+      let body: string;
+      let text: string;
+      if (note.body) ({ body, text } = editBody(note.body, { clear: false, insert }, this.replica()));
+      else ({ body, text } = { body: newBody(insert, this.replica()), text: insert.text });
+      await client.writeNote({ id: input.id, changeTag: note.changeTag, fields: this.bodyFields(note, body, text, now) });
+      this.written(input.id);
+      const back = (await this.verify(client, input.id, { text }))!;
+      return this.result(client, back, text, checklist ? "Plain lines were added as unchecked checklist items." : undefined);
+    });
+  }
+
+  /** Replace the whole note: the first line of `text` is its title. Refused on a note with attachments. */
+  async replaceNoteBody(input: { id: string; text: string }): Promise<WriteResult> {
+    const full = clean(input.text).replace(/\n+$/, "");
+    if (full.trim() === "") throw new ArgError("`text` must not be empty: its first line is the note's title. To remove a note, use delete_note.");
+    const insert = compose(parseParagraphs(full, { title: true }));
+    ICloudNotesService.checkSize(insert.text);
+    return this.withReplay(async (client) => {
+      const note = await this.writable(client, input.id, "edits");
+      if (note.meta.folderId === TRASH_FOLDER) throw new WriteRefusedError("That note is in Recently Deleted. Move it out with move_note first.");
+      const now = this.now();
+      let body: string;
+      let text: string;
+      if (note.body) {
+        if (parseBody(note.body).doc.text.includes("\ufffc")) {
+          throw new WriteRefusedError(
+            "That note has attachments (images, scans, tables, drawings or links), and a replace would orphan them. " +
+              "Use append_to_note, or edit it in Notes.",
+          );
+        }
+        ({ body, text } = editBody(note.body, { clear: true, insert }, this.replica()));
+      } else {
+        ({ body, text } = { body: newBody(insert, this.replica()), text: insert.text });
+      }
+      await client.writeNote({ id: input.id, changeTag: note.changeTag, fields: this.bodyFields(note, body, text, now) });
+      this.written(input.id);
+      const back = (await this.verify(client, input.id, { text }))!;
+      return this.result(client, back, text);
+    });
+  }
+
+  /** File a note in another folder. A note in Recently Deleted is recovered this way. */
+  async moveNote(input: { id: string; folderId: string }): Promise<WriteResult> {
+    return this.withReplay(async (client) => {
+      await this.target(client, input.folderId);
+      const note = await this.writable(client, input.id, "moves");
+      const from = note.meta.folderId;
+      if (from === input.folderId) return this.result(client, note, undefined, "The note was already in that folder; nothing changed.");
+      await client.refileNote(note, input.folderId, this.now());
+      this.written(input.id);
+      const back = (await this.verify(client, input.id, { folderId: input.folderId }))!;
+      return this.result(client, back, undefined, from === TRASH_FOLDER ? "Recovered from Recently Deleted." : undefined);
+    });
+  }
+
+  /** Move a note to Recently Deleted, as Notes does: recoverable there until Apple empties it. */
+  async deleteNote(input: { id: string }): Promise<WriteResult> {
+    return this.withReplay(async (client) => {
+      const note = await this.writable(client, input.id, "deletes");
+      if (note.meta.folderId === TRASH_FOLDER) return this.result(client, note, undefined, "The note was already in Recently Deleted; nothing changed.");
+      await client.refileNote(note, TRASH_FOLDER, this.now());
+      this.written(input.id);
+      const back = (await this.verify(client, input.id, { folderId: TRASH_FOLDER }))!;
+      return this.result(client, back, undefined, "Moved to Recently Deleted. move_note with a folder_id recovers it.");
+    });
+  }
+
+  /** Delete the record for good. Only a note already in Recently Deleted. */
+  async purgeNote(input: { id: string }): Promise<{ note_id: string; title?: string }> {
+    return this.withReplay(async (client) => {
+      const note = await this.writable(client, input.id, "deletes");
+      if (note.meta.folderId !== TRASH_FOLDER) {
+        throw new WriteRefusedError("Only a note in Recently Deleted can be deleted permanently. Use delete_note first.");
+      }
+      await client.purgeNote(note);
+      this.written(input.id);
+      this.index?.notes.delete(input.id);
+      await this.verify(client, input.id, { gone: true });
+      return { note_id: input.id, ...(note.meta.title !== undefined ? { title: note.meta.title } : {}) };
+    });
   }
 }
 

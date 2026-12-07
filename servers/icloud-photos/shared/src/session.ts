@@ -93,6 +93,11 @@ export class ICloudSession {
     return this.options.config;
   }
 
+  /** The configured Apple ID: what a Notes write derives its fixed replica id from. */
+  get appleId(): string {
+    return this.config.appleId;
+  }
+
   // ---- status -------------------------------------------------------------
 
   async status(check: boolean): Promise<StatusReport> {

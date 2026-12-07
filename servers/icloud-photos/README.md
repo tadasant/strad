@@ -20,12 +20,14 @@ This file is what someone working in the tree needs.
 | `shared/src/photos.ts` | CloudKit's `com.apple.photos.cloud` private database: count, newest-first page (rank 0 is the newest; walked `ASCENDING`), lookup, albums. Sends nothing that writes, and sends iCloud.com's `Origin` on every request: CloudKit refuses a cookie request without it (`421 Missing validate token`) |
 | `shared/src/session-store.ts` | the two sealed objects in the shared state bucket |
 | `shared/src/service.ts` | the Photos reads |
-| `shared/src/notes.ts` | CloudKit's `com.apple.notes` private database, zone `Notes`: the `changes/zone` walk and lookups. Sends nothing that writes |
+| `shared/src/notes.ts` | CloudKit's `com.apple.notes` private database, zone `Notes`: the `changes/zone` walk and lookups, and `records/modify` for the writes, always with the change tag the write was computed from |
 | `shared/src/note-body.ts` | a note body: gzipped protobuf → text and attribute runs → Markdown or plain |
-| `shared/src/notes-service.ts` | the Notes reads: the in-memory index kept current by sync token, search, one note |
+| `shared/src/note-crdt.ts` | WRITING a body: Apple's topotext CRDT parsed whole, edited (slot promotion, fresh clocks, insert at the end) and re-encoded, every unmodelled field kept; refuses any shape it cannot account for |
+| `shared/src/note-compose.ts` | Markdown → a note's text and attribute runs, the reverse of `renderNote` |
+| `shared/src/notes-service.ts` | the Notes reads (the in-memory index kept current by sync token, search, one note) and writes (create, append, replace, move, delete, purge), each replayed once on `CONFLICT` and read back |
 | `shared/src/tool-kit.ts` | what both tool lists share: argument parsing, the error guard, `get_status` and the three admin tools |
 | `shared/src/tools.ts` | the seven Photos tools |
-| `shared/src/notes-tools.ts` | the eight Notes tools |
+| `shared/src/notes-tools.ts` | the fourteen Notes tools |
 | `shared/src/state-store.ts` | GENERATED from `src/state/store.ts` by `npm run statestore:sync` |
 
 ## Tools
@@ -43,9 +45,11 @@ Photos (`/icloud-photos`):
 | `logout` | admin |
 
 Notes (`/icloud-notes`): `get_status`, `list_folders`, `list_notes`,
-`search_notes`, `get_note` (readonly), and the same three admin tools.
+`search_notes`, `get_note` (readonly); `create_note`, `append_to_note`,
+`replace_note_body`, `move_note`, `delete_note` (write);
+`delete_note_permanently` (destructive); and the same three admin tools.
 
-No write tool on either, by design. `servers/bundle/scripts/smoke.mjs` pins both
+Photos has no write tool, by design. `servers/bundle/scripts/smoke.mjs` pins both
 counts.
 
 ## Environment

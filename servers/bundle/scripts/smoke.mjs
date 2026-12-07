@@ -133,10 +133,10 @@ const EXPECT = {
   // also the claim that no write has crept in.
   "icloud-photos": 7,
   // iCloud Notes: five reads (status, folders, the newest notes, a search, one
-  // note's text) and the same three admin tools as icloud-photos, over the same
-  // sign-in. Nothing creates, edits or deletes a note, so eight is also the
-  // claim that no write has crept in.
-  "icloud-notes": 8,
+  // note's text), five writes (create, append, replace, move, delete to Recently
+  // Deleted), one destructive (delete from Recently Deleted for good) and the
+  // same three admin tools as icloud-photos, over the same sign-in.
+  "icloud-notes": 14,
   // The SSH server's six: the npm ssh-agent-mcp-server's five names, plus
   // ssh_check_connection, the retry an agent calls after bringing a host back up.
   // Every SSH slug is a store-served instance of this tree at

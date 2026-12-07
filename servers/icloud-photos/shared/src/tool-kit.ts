@@ -8,7 +8,7 @@
  * IN STRAD, THE GROUPS ARE NOT THE ENFORCEMENT: the bundle runs every server
  * at full capability and the gateway's per-slug `tools:` policy decides what a
  * slug may call (an `-admin` slug has no policy; a reader slug allows the
- * readonly names). They exist for running these servers outside strad, and so
+ * readonly names; a Notes writer slug allows readonly + write + destructive). They exist for running these servers outside strad, and so
  * the policy's allow-list can be derived from something.
  */
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -23,8 +23,13 @@ import { redact } from "./logging.js";
 import type { ICloudSession } from "./session.js";
 import { GcsHttpError, SealError, TokenFetchFailed, TransientStoreError } from "./state-store.js";
 
-export type ToolGroup = "readonly" | "admin";
-export const ALL_GROUPS: ToolGroup[] = ["readonly", "admin"];
+/**
+ * `readonly` reads; `write` creates, edits, moves and deletes to Recently
+ * Deleted (Notes only); `destructive` deletes for good (Notes only); `admin`
+ * signs in and out. Photos has no tool in the two write groups.
+ */
+export type ToolGroup = "readonly" | "write" | "destructive" | "admin";
+export const ALL_GROUPS: ToolGroup[] = ["readonly", "write", "destructive", "admin"];
 
 /** Unset means everything; a value that names no group fails closed to readonly. */
 export function parseToolGroups(raw?: string): ToolGroup[] {

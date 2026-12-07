@@ -1,36 +1,48 @@
 ---
 title: iCloud Notes
-description: How strad reads one Apple account's Notes through iCloud — folders, notes newest-modified first, a full-text search and one note as Markdown — on the same sign-in as iCloud Photos.
+description: How strad reads and writes one Apple account's Notes through iCloud — folders, notes newest-modified first, a full-text search, one note as Markdown, and create, append, replace, move and delete — on the same sign-in as iCloud Photos.
 ---
 
 Ask an agent what is in the grocery note, or where the wifi password was written
-down, and it can look, whether or not the Mac is on.
+down, and it can look, whether or not the Mac is on. Ask it to put butter on the
+grocery list, and it can do that too.
 
 `icloud-notes` is strad's own MCP server. It lives in the same tree as
 [iCloud Photos](/servers/icloud-photos/) (`servers/icloud-photos/`), is mounted
 at `/icloud-notes` inside the bundle image, and reads with the **same sign-in**:
-a human signs the Apple ID in once, and both mounts read with that session. It is
-read-only: nothing in it creates, edits, moves or deletes a note.
+a human signs the Apple ID in once, and both mounts use that session. It reads,
+and it writes: it creates notes, appends to them, replaces their text, moves them
+between folders, and deletes them to Recently Deleted or, as a separate tool, for
+good. A deployment splits reading from writing by slug (see
+[Two tiers](#two-tiers-reading-and-writing)).
 
 :::caution
 Apple publishes no API for Notes. This server reads it the way iCloud.com's Notes
 app does, through CloudKit with the browser's sign-in, and Apple can change that
-at any time. The reads have not met Apple's real servers yet. See
+at any time. A write is in a body format Apple does not publish either, written
+the way iCloud.com was observed to write it. Neither the reads nor the writes
+have met Apple's real servers yet. See
 [What has and has not been proven](#what-has-and-has-not-been-proven).
 :::
 
 ## Tools
 
-| Tool                | Group    | What it does                                                                                                  |
-| ------------------- | -------- | ------------------------------------------------------------------------------------------------------------- |
-| `get_status`        | readonly | signed in or not, when the trust runs out, any code pending; `check: true` also asks Apple                    |
-| `list_folders`      | readonly | the folders, with note counts and parents                                                                     |
-| `list_notes`        | readonly | newest-modified first, with `modified_at` and `created_at`; `folder_id`, `modified_since`, a cursor           |
-| `search_notes`      | readonly | every word in the title, snippet, folder name or (by default) body; newest first, with an excerpt             |
-| `get_note`          | readonly | one note's text as Markdown (default) or plain, with its attachments named                                    |
-| `start_login`       | admin    | the same sign-in as iCloud Photos: the stored Apple ID and password, then a texted code                       |
-| `submit_login_code` | admin    | answer the code; the session is trusted for about two months                                                  |
-| `logout`            | admin    | delete the sealed session — for iCloud Photos too                                                             |
+| Tool                      | Group       | What it does                                                                                        |
+| ------------------------- | ----------- | --------------------------------------------------------------------------------------------------- |
+| `get_status`              | readonly    | signed in or not, when the trust runs out, any code pending; `check: true` also asks Apple          |
+| `list_folders`            | readonly    | the folders, with note counts and parents                                                           |
+| `list_notes`              | readonly    | newest-modified first, with `modified_at` and `created_at`; `folder_id`, `modified_since`, a cursor |
+| `search_notes`            | readonly    | every word in the title, snippet, folder name or (by default) body; newest first, with an excerpt   |
+| `get_note`                | readonly    | one note's text as Markdown (default) or plain, with its attachments named                          |
+| `create_note`             | write       | a new note: a title, a Markdown body, a folder (default "Notes")                                    |
+| `append_to_note`          | write       | add Markdown to the end of a note; plain lines become checklist items on a checklist                |
+| `replace_note_body`       | write       | replace a note's whole text, title first; refused on a note with attachments                        |
+| `move_note`               | write       | file a note in another folder; recovers a note from Recently Deleted                                |
+| `delete_note`             | write       | move a note to Recently Deleted, as Notes does                                                      |
+| `delete_note_permanently` | destructive | delete a note in Recently Deleted for good                                                          |
+| `start_login`             | admin       | the same sign-in as iCloud Photos: the stored Apple ID and password, then a texted code             |
+| `submit_login_code`       | admin       | answer the code; the session is trusted for about two months                                        |
+| `logout`                  | admin       | delete the sealed session — for iCloud Photos too                                                   |
 
 A note in a list carries `note_id`, `title`, `folder` and `folder_id`,
 `modified_at`, `created_at`, Apple's own `snippet`, `pinned` when pinned, and
@@ -47,6 +59,9 @@ position. A note edited while an agent pages moves to the top of the list
 instead of shifting every later page by one.
 
 ### Never read
+
+What follows is about reading. What is never written is in
+[Never written](#never-written).
 
 - **Locked notes.** A password-protected note is listed, with `locked: true` and
   its title, so an agent knows it exists. Its snippet and body are never read, and
@@ -66,6 +81,113 @@ mention is written as its own text (`#weekend`) when the attachment's record
 carries it. An image's pixels, a scan's pages and a table's cells are not
 returned.
 
+## Writing
+
+Every write takes **Markdown**, the same subset `get_note` returns, so a note can
+be read, changed and written back: the title as the first line, `##` and `###`
+headings, `- [ ]` and `- [x]` checklist items, `-`, `*` or `+` bullets, `1.`
+numbered items, two spaces of indent per list level, fenced code as monospaced
+paragraphs, and `**bold**`, `*italic*`, `~~strikethrough~~` and `[links](https://…)`.
+A link is written only for `http`, `https` and `mailto`; any other scheme stays
+text. Images, tables and drawings cannot be written.
+
+- **`create_note`** takes a one-line `title`, an optional `body` and an optional
+  `folder_id`. Called twice, it makes two notes.
+- **`append_to_note`** adds text at the end and leaves everything already in the
+  note as it is: text, formatting, checklist state and attachments. With
+  `as: "auto"` (the default), when the note's last paragraph is a checklist item,
+  each plain line is added as an unchecked checklist item, so "eggs" and "oat
+  milk" appended to a grocery list are two new boxes. `as: "checklist"` does
+  that on any note and `as: "text"` never does. A line with its own list marker
+  keeps it.
+- **`replace_note_body`** replaces the whole text. The first line is the title.
+  It is **refused on a note with attachments**: a replace would leave the
+  attachment records orphaned. The old text is kept in the note's history only
+  as Apple keeps any deleted text, which this server cannot read.
+- **`move_note`** files a note in another folder, and is how a note in Recently
+  Deleted is recovered.
+- **`delete_note`** moves a note to Recently Deleted, as the Notes app does,
+  where Apple keeps it for up to 30 days. Recently Deleted is not listed or
+  searched, so keep the `note_id` to recover it.
+- **`delete_note_permanently`** deletes the record for good, and **only** a note
+  already in Recently Deleted: a permanent delete is always two calls. It is the
+  one tool in the `destructive` group, so an allow-list can leave it out.
+
+Every write answers with the note as it reads back afterwards: `note_id`,
+`title`, `folder`, the times and, for a text write, `text_chars`.
+
+### How a write is made safe
+
+A note's body is not a document but a **CRDT**: a replicated string every device
+merges. Each character ever typed has a permanent id (a replica and a clock),
+deleted characters stay as tombstones, and the Mac merges an incoming body
+against its own copy by those ids. A write that ignores them, such as a fresh
+body for an existing note, is merged as a stranger's edit: the Mac duplicates
+the text, or moves the note to Recently Deleted.
+
+So strad writes the CRDT (`servers/icloud-photos/shared/src/note-crdt.ts`). It
+parses the whole body, keeps every field it does not model byte for byte, and
+makes each edit the way iCloud.com was observed to make it:
+
+- **One fixed replica.** strad writes as one replica per Apple ID, the same on
+  every container. It is an RFC 4122 version 4 UUID, because the Mac was observed
+  to trash notes written by a replica that is not one.
+- **Slot 1.** Every edit moves strad's replica to the first slot of the note's
+  clock list and renumbers every character through that move, as iCloud.com does.
+  The Mac treats the rotation as its cue to re-read the note.
+- **Fresh ids.** New characters take clocks past every one in the note. Each new
+  node, and each NEW tombstone, gets a fresh timestamp from strad's replica. A
+  tombstone that keeps its old timestamp is not news to the Mac, which ignores it.
+- **At the end only.** An append inserts one node in the end sentinel's place,
+  and a replace tombstones every live node and then does the same. No existing
+  node moves and no existing link changes.
+- **Apple's bookkeeping passed back.** The record's
+  `ReplicaIDToNotesVersionDataEncrypted` is sent back unchanged with every body
+  edit; a client observed dropping it had the Mac duplicate the body. The title
+  and snippet are recomputed from the new text, and `ModificationDate` is set.
+
+Each write is computed from the note as it was just read and sent with that
+version's change tag. If the note changed in between, CloudKit answers
+`CONFLICT` and strad computes the write again, once, from the newer version.
+Because every edit is an insert at the end, replaying it never overwrites the
+other device's change. After every write the note is **read back** and its
+text, or its folder, checked against what was written.
+
+A body strad cannot account for is **refused before anything is sent**: more than
+one version, no end sentinel or one that is not last, nodes the tree walk misses
+or reaches twice, live nodes whose lengths do not add up to the text, or a slot
+with no clock. That includes any body in a newer shape than this one.
+
+A move edits only the note's `Folder` reference (and its `Folders` list and
+`FoldersModificationDate`, when the note carries them), copying the shape of the
+reference the note already has. A new note copies the shape of an existing
+note's fields.
+
+### Never written
+
+- **Locked notes.** Not edited, moved, deleted or purged. Unlock it in Notes
+  first.
+- **Notes shared with other people.** A note with a CloudKit `share` is refused
+  for every write. Notes other people shared with the account are not in this
+  zone at all.
+- **A body strad cannot account for**, as above.
+- **A replace of a note with attachments.** `append_to_note` still works on it.
+
+## Two tiers, reading and writing
+
+In strad the boundary is a slug's `tools:` allow-list. The bundle runs every tool
+at full capability, and the gateway decides which ones a slug may call. A
+deployment that wants agents to write gives them a second slug:
+
+| Tier                       | `tools: allow`                                                                                                                                                  |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| read only                  | `get_status`, `list_folders`, `list_notes`, `search_notes`, `get_note`                                                                                         |
+| read and write             | the five above, and `create_note`, `append_to_note`, `replace_note_body`, `move_note`, `delete_note`                                                            |
+| read, write and purge      | the ten above, and `delete_note_permanently`                                                                                                                    |
+
+Outside strad, `ENABLED_TOOLGROUPS` does the same with the groups: `readonly`,
+`write`, `destructive` and `admin`.
+
 ## Why cloud, and not the Mac
 
 The brief was: over the cloud if possible, the way iCloud Photos works, and only
@@ -82,6 +204,12 @@ Messages. The cloud route was possible, and cheaper than it first looked:
   as gzipped protobuf, which strad decodes itself (below).
 - **The Mac costs what it always costs.** Full Disk Access for strad-hostd to read
   `NoteStore.sqlite`, and nothing at all while the laptop is asleep or closed.
+- **Writes are possible too.** iCloud.com's Notes app edits notes over the same
+  CloudKit calls, and an independent client has written notes that round-trip
+  with the Mac that way. The rules it recorded are the ones strad follows
+  ([How a write is made safe](#how-a-write-is-made-safe)). Driving Notes.app with
+  AppleScript through strad-hostd would let Apple write its own format, but only
+  while the laptop is awake, so it stays the fallback.
 
 The Mac route stays the fallback if Apple closes the web route, or if the account
 turns on Advanced Data Protection and leaves web access off.
@@ -148,12 +276,14 @@ None of its own. The Notes mount reads the iCloud Photos mount's environment —
 `STRAD_STATE_GCS_*` state store — on purpose: the same Apple ID, key and prefix
 are what make it the same sealed session. See
 [iCloud Photos' configuration](/servers/icloud-photos/#configuration). With any of
-them missing the mount still lists its eight tools, degraded, and every call
+them missing the mount still lists its fourteen tools, degraded, and every call
 names what is missing.
 
-A deployment adds a reader slug and, if it wants a second place to sign in from,
-an admin slug, on the same bundle as the iCloud Photos slugs. They carry no
-credentials of their own: the iCloud Photos slug's are already on that container.
+A deployment adds a reader slug, a writer slug if agents should write, and, if it
+wants a second place to sign in from, an admin slug, all on the same bundle as the
+iCloud Photos slugs. They carry no credentials of their own: the iCloud Photos
+slug's are already on that container, and writing needs no new secret and no new
+sign-in.
 
 ```yaml
 servers:
@@ -171,6 +301,32 @@ servers:
       STRAD_STATE_GCS_PRIVATE_KEY: "${STRAD_STATE_GCS_PRIVATE_KEY}"
     tools:
       allow: [get_status, list_folders, list_notes, search_notes, get_note]
+
+  - slug: icloud-notes-tadas-rw
+    kind: supplementary-image
+    title: iCloud Notes (read, write, delete)
+    image: ghcr.io/tadasant/strad-bundle:latest
+    bundle: bundle
+    path: /icloud-notes
+    entitlements: [admin]
+    env:
+      ICLOUD_PHOTOS_STATE_PREFIX: icloud-photos/prod
+      STRAD_STATE_GCS_BUCKET: "${STRAD_STATE_GCS_BUCKET}"
+      STRAD_STATE_GCS_CLIENT_EMAIL: "${STRAD_STATE_GCS_CLIENT_EMAIL}"
+      STRAD_STATE_GCS_PRIVATE_KEY: "${STRAD_STATE_GCS_PRIVATE_KEY}"
+    tools:
+      allow:
+        - get_status
+        - list_folders
+        - list_notes
+        - search_notes
+        - get_note
+        - create_note
+        - append_to_note
+        - replace_note_body
+        - move_note
+        - delete_note
+        - delete_note_permanently
 ```
 
 ## What has and has not been proven
@@ -181,16 +337,34 @@ ending both at once even after both mounts have read, the zone walk across pages
 (edits and deletions), a refused sync token starting over, newest-modified
 ordering and keyset paging across an edit, an ADP refusal on `get_note` answered
 as ADP rather than "not found", an oversized body refused, Recently Deleted and locked notes kept out, the Notes key
-request under ADP, and that CloudKit receives only change walks and lookups. Note
-bodies are built by an encoder written separately from the decoder, so a wrong
-field number in one is not mirrored by the other.
+request under ADP, and that the reads send CloudKit only change walks and
+lookups. Note bodies are built by an encoder written separately from the
+decoder, so a wrong field number in one is not mirrored by the other.
+
+Proven for writes, against the same fake: every tool through a real MCP client;
+the body a write stores checked by an independent topotext reader and by a model
+of the Mac's replica (every character it knew still there under the same id and
+in the same place, new ids never reused, the sentinel last), on chain-shaped and
+branching trees, through repeated edits by strad and by another device; slot
+promotion and its renumbering; fresh tombstone stamps; the checklist append;
+an attachment left alone by an append; a `CONFLICT` replayed onto the other
+device's newer body with neither edit lost; a write that reads back wrong
+reported as such; every refusal (locked, shared, unknown shapes, a replace with
+attachments, a purge outside Recently Deleted) sending nothing.
 
 Proven against Apple: the sign-in, the session and CloudKit's `Origin` rule, by
 iCloud Photos.
 
-Not proven yet: every Notes read. The record and field names (`Note`, `Folder`,
+Not proven yet: every Notes read, and every write. The record and field names (`Note`, `Folder`,
 `TitleEncrypted`, `SnippetEncrypted`, `TextDataEncrypted`, `Folder`,
 `ModificationDate`, the lock fields) and the body's field numbers come from
 public reverse-engineering, not from a live answer; so do the attachment record's
 fields and the `ParentFolder` reference a nested folder is read from. See
 [limitation #188](/limitations/#188-icloud-notes-reads-a-format-apple-does-not-publish-and-has-not-met-apple-yet).
+
+The write rules are a second-hand record of what iCloud.com does, and the Mac's
+merge is what judges them, possibly minutes after a write, on its next sync. The
+first live writes should be to a scratch note made with `create_note`, checked in
+the Notes app on the Mac and on iCloud.com, then appended to, replaced, deleted
+and purged, before any write touches a note that matters. See
+[limitation #190](/limitations/#190-icloud-notes-writes-apples-crdt-body-format-from-observation-and-has-not-met-apple-yet).

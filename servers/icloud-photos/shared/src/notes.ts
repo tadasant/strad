@@ -21,8 +21,12 @@
  * A note in Recently Deleted is filed in the trash folder, which is how it is
  * told apart; the `Deleted` field is not a reliable signal.
  *
- * READ-ONLY BY CONSTRUCTION: this file sends `changes/zone` and
- * `records/lookup`, and nothing that modifies a record.
+ * THE READS send `changes/zone` and `records/lookup`. THE WRITES are
+ * `records/modify`, and only three shapes of it (`writeNote`, `refileNote`,
+ * `purgeNote`): every update names the `recordChangeTag` it was computed
+ * from, so a note edited in between is refused with `CONFLICT` rather than
+ * overwritten. The body of a write is `note-crdt.ts`'s; this file only
+ * carries it.
  */
 import { CloudKitDatabase, CloudKitError, fieldValue, num, asRecord, type CkRecord, type Fields } from "./cloudkit.js";
 import { decodeText } from "./photos.js";
@@ -50,6 +54,13 @@ export const INDEX_KEYS = [
 
 /** What `get_note` reads on top: the body. */
 export const BODY_KEYS = [...INDEX_KEYS, "TextDataEncrypted"];
+
+/**
+ * What a write reads first. `ReplicaIDToNotesVersionDataEncrypted` is passed
+ * back untouched on a body edit: a client that drops it has the Mac duplicate
+ * the body (observed by an independent client; see `note-crdt.ts`).
+ */
+export const WRITE_KEYS = [...BODY_KEYS, "ReplicaIDToNotesVersionDataEncrypted", "FoldersModificationDate"];
 
 /** What a full-text search reads: the body, and the lock fields, so a note locked since the index was built is dropped. */
 export const SEARCH_KEYS = ["TextDataEncrypted", "PasswordProtected", "CryptoInitializationVector", "CryptoWrappedKey", "CryptoSalt"];
@@ -163,6 +174,35 @@ export interface AttachmentRecord {
   summary?: string;
 }
 
+/** A note as a write needs it: its version, raw fields and still-encoded body. */
+export interface WritableNote {
+  meta: NoteMeta;
+  changeTag: string;
+  /** `TextDataEncrypted`, base64; absent on an empty note (and never read on a locked one). */
+  body?: string;
+  fields: Fields;
+  /** Shared with other people: this server does not write it. */
+  shared: boolean;
+}
+
+/** One field as `records/modify` takes it. */
+export interface FieldValue {
+  value: unknown;
+  type?: string;
+}
+
+/** A Folder reference: the shape a note already carries, when there is one to copy. */
+export function folderRef(folderId: string, template?: unknown): FieldValue {
+  const t = asRecord(template);
+  const value = asRecord(t?.value);
+  return { type: typeof t?.type === "string" ? t.type : "REFERENCE", value: { ...(value ?? { action: "NONE" }), recordName: folderId } };
+}
+
+/** An `ENCRYPTED_*` field's value: base64 of UTF-8, typed as the record already types it. */
+export function encryptedText(text: string, existing?: { type?: string }, fallback = "ENCRYPTED_STRING"): FieldValue {
+  return { type: existing?.type ?? fallback, value: Buffer.from(text, "utf8").toString("base64") };
+}
+
 export class NotesClient {
   constructor(private readonly db: CloudKitDatabase) {}
 
@@ -217,6 +257,99 @@ export class NotesClient {
     // A locked note's body is ciphertext; it is never handed on, not even undecoded.
     const body = meta.locked ? undefined : fieldValue(r.fields, "TextDataEncrypted");
     return { meta, ...(typeof body === "string" && body !== "" ? { body } : {}) };
+  }
+
+  /** A note, its change tag and raw fields, for a write; null when CloudKit does not know it. */
+  async forWrite(id: string): Promise<WritableNote | null> {
+    const json = await this.db.post(
+      "records/lookup",
+      { records: [{ recordName: id }], zoneID: NOTES_ZONE, desiredKeys: WRITE_KEYS },
+      "the note",
+    );
+    const r = this.db.lookedUp(json).find((x) => x.recordName === id);
+    if (!r || r.recordType !== "Note") return null;
+    if (typeof r.recordChangeTag !== "string" || r.recordChangeTag === "") {
+      throw new CloudKitError(200, undefined, "iCloud Notes answered the note without a change tag, so it cannot be edited safely.");
+    }
+    const meta = toNote(r);
+    const body = meta.locked ? undefined : fieldValue(r.fields, "TextDataEncrypted");
+    return {
+      meta,
+      changeTag: r.recordChangeTag,
+      ...(typeof body === "string" && body !== "" ? { body } : {}),
+      fields: r.fields ?? {},
+      shared: r.share !== undefined && r.share !== null,
+    };
+  }
+
+  /**
+   * One `records/modify` operation. A record-level refusal (`CONFLICT` when the
+   * tag is stale, `NOT_FOUND`, a validation error) is a `CloudKitError` with
+   * CloudKit's code.
+   */
+  private async modify(operation: Record<string, unknown>, what: string): Promise<CkRecord> {
+    const json = await this.db.post("records/modify", { operations: [operation], zoneID: NOTES_ZONE }, what);
+    const records = Array.isArray(json.records) ? (json.records as CkRecord[]) : [];
+    const r = records[0];
+    if (!r) throw new CloudKitError(200, undefined, `iCloud Notes answered ${what} without a record.`);
+    if (r.serverErrorCode) {
+      throw new CloudKitError(200, r.serverErrorCode, `iCloud Notes refused ${what}: ${r.serverErrorCode}${r.reason ? ` (${r.reason})` : ""}`);
+    }
+    return r;
+  }
+
+  /** Create a note (no tag) or update one (its tag), with exactly these fields. */
+  writeNote(input: { id: string; changeTag?: string; fields: Record<string, FieldValue> }): Promise<CkRecord> {
+    return this.modify(
+      {
+        operationType: input.changeTag ? "update" : "create",
+        record: {
+          recordName: input.id,
+          recordType: "Note",
+          ...(input.changeTag ? { recordChangeTag: input.changeTag } : {}),
+          fields: input.fields,
+        },
+      },
+      input.changeTag ? "the note edit" : "the new note",
+    );
+  }
+
+  /** Move a note to a folder (Recently Deleted included): its folder fields, nothing else. */
+  refileNote(note: WritableNote, folderId: string, now: number): Promise<CkRecord> {
+    const fields: Record<string, FieldValue> = { Folder: folderRef(folderId, note.fields.Folder) };
+    const list = note.fields.Folders;
+    if (list && Array.isArray(list.value)) {
+      fields.Folders = { type: list.type ?? "REFERENCE_LIST", value: [folderRef(folderId, { value: list.value[0] }).value] };
+    }
+    if (note.fields.FoldersModificationDate) fields.FoldersModificationDate = { type: "TIMESTAMP", value: now };
+    return this.writeNote({ id: note.meta.id, changeTag: note.changeTag, fields });
+  }
+
+  /** Delete the record itself. Only ever called on a note already in Recently Deleted. */
+  purgeNote(note: WritableNote): Promise<CkRecord> {
+    return this.modify(
+      { operationType: "delete", record: { recordName: note.meta.id, recordType: "Note", recordChangeTag: note.changeTag } },
+      "the permanent delete",
+    );
+  }
+
+  /**
+   * The fields of an existing note, so a new one copies their SHAPE: the
+   * folder reference's form and the title and snippet's field types. Apple
+   * documents neither; an existing note is the one authority at hand.
+   */
+  async template(noteIds: string[]): Promise<Fields | undefined> {
+    if (noteIds.length === 0) return undefined;
+    const json = await this.db.post(
+      "records/lookup",
+      {
+        records: noteIds.slice(0, 5).map((recordName) => ({ recordName })),
+        zoneID: NOTES_ZONE,
+        desiredKeys: ["Folder", "TitleEncrypted", "SnippetEncrypted"],
+      },
+      "an existing note's shape",
+    );
+    return this.db.lookedUp(json).find((r) => r.recordType === "Note" && r.fields?.Folder)?.fields;
   }
 
   /** One folder, for a note read before the index was built. */
