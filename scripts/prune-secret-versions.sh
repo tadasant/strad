@@ -9,6 +9,8 @@
 # create() writes. Anything else in the project is listed as skipped, because
 # its reader may pin a numbered version. `--include-unlabelled` widens the pass
 # to every secret in the project, for one created before strad labelled them.
+# `--prefix <p>` narrows the pass to secrets whose name starts with <p>, so a
+# project shared with other systems is only touched where the readers are known.
 #
 # Why it exists: a rotate added a version and never destroyed the one it
 # replaced (tadasant/strad#241), and Secret Manager bills every version that is
@@ -37,14 +39,17 @@ set -uo pipefail
 project=""
 apply=0
 unlabelled=0
-usage() { echo "usage: $0 --project <gcp-project> [--apply] [--include-unlabelled]" >&2; exit 2; }
+prefix=""
+usage() { echo "usage: $0 --project <gcp-project> [--apply] [--include-unlabelled] [--prefix <name-prefix>]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) [ $# -ge 2 ] || usage; project="$2"; shift 2 ;;
     --project=*) project="${1#--project=}"; shift ;;
     --apply) apply=1; shift ;;
     --include-unlabelled) unlabelled=1; shift ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    --prefix) [ $# -ge 2 ] || usage; prefix="$2"; shift 2 ;;
+    --prefix=*) prefix="${1#--prefix=}"; shift ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -54,6 +59,11 @@ if ! roster=$(gcloud secrets list --project "$project" \
     --format='value(name.basename(),labels.managed-by)'); then
   echo "could not list the secrets in $project" >&2
   exit 1
+fi
+if [ -n "$prefix" ]; then
+  outside=$(printf '%s\n' "$roster" | awk -F'\t' -v p="$prefix" 'NF && index($1, p) != 1' | wc -l | tr -d ' ')
+  roster=$(printf '%s\n' "$roster" | awk -F'\t' -v p="$prefix" 'NF && index($1, p) == 1')
+  echo "$outside secrets not named $prefix*; skipped"
 fi
 secrets=$(printf '%s\n' "$roster" | awk -F'\t' -v all="$unlabelled" 'NF && ($2 == "strad" || all == 1) { print $1 }')
 printf '%s\n' "$roster" | awk -F'\t' -v all="$unlabelled" \

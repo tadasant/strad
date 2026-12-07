@@ -217,4 +217,25 @@ describe("prune-secret-versions.sh", () => {
     );
     expect(wide.destroyed).toContain("rt 1");
   });
+
+  it("with --prefix touches only secrets whose name starts with it", () => {
+    const r = run(
+      STATE,
+      [
+        "--project",
+        "test-project",
+        "--apply",
+        "--include-unlabelled",
+        "--prefix",
+        "part",
+      ],
+      { STUB_UNLABELLED: "rt partial" },
+    );
+    expect(r.status).toBe(0);
+    expect(r.destroyed).toEqual(["partial 2"]);
+    expect(r.stdout).toContain("4 secrets not named part*; skipped");
+    expect(r.stdout).toContain(
+      "test-project: 1 secrets, 1 of 1 superseded versions destroyed, 0 failures. Billed versions: 2 before, 1 after.",
+    );
+  });
 });
