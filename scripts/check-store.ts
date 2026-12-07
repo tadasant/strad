@@ -63,7 +63,10 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { parseConfig } from "../src/config/load.ts";
 import { checkStore } from "../src/deploy/store-check.ts";
-import { resolverFromEnv } from "../src/secrets/parameters/index.ts";
+import {
+  DEPLOY_READ_RETRY_BUDGET,
+  resolverFromEnv,
+} from "../src/secrets/parameters/index.ts";
 import { RESOLVER_ENV } from "../src/secrets/parameters/resolver.ts";
 import { parseServiceAccount } from "../src/secrets/parameters/service-account.ts";
 import { errorSummary } from "../src/util/error-text.ts";
@@ -128,8 +131,13 @@ const config = (() => {
 // running as the console admin would answer a question nobody asked.
 // Same one-shot, read-only enumeration reuse as `render-spec`: this check
 // resolves every namespace, and without it each one re-reads a version of every
-// parameter in the project. See `resolverFromEnv`'s `snapshotTtlMs`.
-const store = resolverFromEnv(process.env, { snapshotTtlMs: 10 * 60_000 });
+// parameter in the project. See `resolverFromEnv`'s `snapshotTtlMs`. And the
+// same deploy-sized retry budget, for the same per-minute quota: see
+// `DEPLOY_READ_RETRY_BUDGET`.
+const store = resolverFromEnv(process.env, {
+  snapshotTtlMs: 10 * 60_000,
+  retry: DEPLOY_READ_RETRY_BUDGET,
+});
 if (!store) {
   // Two different failures, and telling someone to set a variable they have
   // already set is how a corrupt key gets diagnosed as a missing one.

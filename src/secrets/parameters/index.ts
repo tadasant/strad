@@ -27,7 +27,11 @@ export {
   type GcpParameterStoreConfig,
 } from "./gcp.ts";
 
-export { resolverFromEnv, RESOLVER_ENV } from "./resolver.ts";
+export {
+  resolverFromEnv,
+  RESOLVER_ENV,
+  DEPLOY_READ_RETRY_BUDGET,
+} from "./resolver.ts";
 
 export {
   SERVER_PARAM_KINDS,

@@ -283,8 +283,13 @@ export function createGcpParameterStore(
    * is read off whichever error arrived.
    *
    * Nothing is logged. A retry that succeeded is not news, and a retry that gave
-   * up throws the original error unchanged — the status a caller switches on
-   * (`404` to `null`, `409` to "already exists") must survive the loop exactly.
+   * up throws the original error — the status a caller switches on (`404` to
+   * `null`, `409` to "already exists") must survive the loop exactly. The one
+   * thing added is to a store call that WAS retried: a `ParameterStoreError`
+   * with the same status and `retryAfterMs`, whose message also says how many
+   * attempts and how much backoff it spent. A deploy log that reads only
+   * "429 Too Many Requests" cannot tell a store that refused for two minutes
+   * from one that was never asked twice.
    *
    * A server-named `Retry-After` is honoured for a store call, which is where
    * one has ever been seen. `mintAccessToken` raises a `ServiceAccountAuthError`,
@@ -320,11 +325,30 @@ export function createGcpParameterStore(
             err instanceof ParameterStoreError ? err.retryAfterMs : undefined,
           budget,
         });
-        if (delay === undefined) throw err;
+        if (delay === undefined) throw gaveUp(err, n + 1, spentMs);
         await sleep(delay);
         spentMs += delay;
       }
     }
+  }
+
+  /**
+   * The error a retried store call gives up with: the same status, the same
+   * `retryAfterMs`, and a message that says what was spent before giving up.
+   * A call that failed on its first answer, and any error that is not a
+   * `ParameterStoreError`, is passed through untouched.
+   */
+  function gaveUp(err: unknown, attempts: number, spentMs: number): unknown {
+    if (!(err instanceof ParameterStoreError) || attempts < 2) return err;
+    const out = new ParameterStoreError(
+      `${err.message} (gave up after ${attempts} attempts and ` +
+        `${(spentMs / 1_000).toFixed(1)}s of backoff)`,
+      err.status,
+      err.retryAfterMs,
+    );
+    // Keep the frames of the attempt that was refused, under the new message.
+    if (err.stack) out.stack = err.stack.replace(err.message, out.message);
+    return out;
   }
 
   async function call(

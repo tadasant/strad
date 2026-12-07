@@ -1010,11 +1010,16 @@ The store client also retries a refused request — `429` or a transient `5xx`, 
 idempotent method only — with exponential backoff and jitter, bounded at three
 retries and at most 2.8s of backoff. A write is never retried, because a refusal
 can post-date the write and a retried `POST` that landed comes back `409`. That
-clears a burst that overran the quota for a second or two. It does not clear a quota exhausted for a whole minute: the budget
-runs out and the deploy fails as it did before, just later. The bound is deliberate
-— every read has to SETTLE, and a budget long enough to cross a minute boundary
-would put minutes of sleep on a deploy's critical path, multiplied by every call in
-a store-wide read.
+clears a burst that overran the quota for a second or two, and no more, for the
+gateway and the console: every read there has to SETTLE quickly.
+
+The two deploy-time readers, `render-spec` and `store:check`, back off for up to
+two minutes per call instead (`DEPLOY_READ_RETRY_BUDGET`), so a call's last attempt
+lands in the next quota window. A `429` there is usually somebody else's reads
+spending the same minute, and a deploy failed on exactly that. What it costs: a
+quota that stays exhausted fails the deploy up to two minutes later than it
+would have, and a quota too small for the render makes the render slower rather
+than red, bounded only by the job's timeout.
 
 ### 71. A refreshed parameter only reaches an upstream that re-reads its environment
 

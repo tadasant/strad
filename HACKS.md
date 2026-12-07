@@ -3707,12 +3707,21 @@ read their rules from). A write is never retried, not even on a `429`: a refusal
 from a fronting proxy can post-date the write, and a retried `POST` that landed
 comes back `409`, which sends `create()`'s rollback down the branch that strands
 a versionless parameter. That clears a burst that overran the quota for a second
-or two. It does NOT clear a quota exhausted for a whole minute: the budget
-runs out and the original `429` is thrown. The bound is deliberate — the store's
-other invariant is that every read SETTLES, and a budget long enough to cross a
-minute boundary would put minutes of sleep on a deploy's critical path, multiplied
-by every call in a store-wide read. A `Retry-After` longer than the remaining budget
-gives up immediately rather than sleeping past the bound.
+or two. A `Retry-After` longer than the remaining budget gives up immediately
+rather than sleeping past the bound.
+
+That default does NOT clear a quota exhausted for a whole minute, and the deploy
+readers met one anyway: other sessions reading `strad-secrets-prod` in the same
+minute 429'd `render-spec` (tadasant/tadasant-internal run 47717418181), and four
+refusals in 2.8s failed the deploy. So `render-spec` and `store:check` pass
+`DEPLOY_READ_RETRY_BUDGET` (`src/secrets/parameters/resolver.ts`): eight attempts,
+2s doubling to 30s, at most 120s of backoff per call, so the last attempt always
+lands in the next quota window. The gateway and the console keep the default —
+their reads have something waiting on them. What the deploy budget costs: a quota
+that stays exhausted fails the step up to two minutes later (the error names the
+attempts and the backoff spent), and a quota too small for one render makes the
+render slow rather than red, bounded only by the job's timeout. Fewer reads,
+below, is still the real lever.
 
 **Undo.** Label a parameter with its namespace at `create()`, backfill the existing
 ones, and filter the listing server-side. Then an enumeration costs the namespace

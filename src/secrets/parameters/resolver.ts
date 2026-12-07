@@ -1,5 +1,6 @@
 import { createGcpParameterStore } from "./gcp.ts";
 import { parseServiceAccount } from "./service-account.ts";
+import type { RetryBudget } from "../../http/retry.ts";
 import type { ParameterStore } from "./types.ts";
 
 /**
@@ -58,9 +59,51 @@ export interface ResolverOptions {
    * off, because it writes and re-lists in the same breath.
    */
   snapshotTtlMs?: number;
+  /**
+   * How hard a refused read is tried again. Omitted, the store's own
+   * `DEFAULT_RETRY_BUDGET`. The two deploy-time readers pass
+   * `DEPLOY_READ_RETRY_BUDGET`.
+   */
+  retry?: Partial<RetryBudget>;
   /** Test seam: the clock the snapshot's age is measured on. */
   now?: () => number;
 }
+
+/**
+ * The retry budget for a read that runs INSIDE a deploy step: `render-spec`
+ * and `store:check`. Up to two minutes of backoff per call, and the last try
+ * lands at least a minute after the first refusal.
+ *
+ * Parameter Manager's read quota is per project, per MINUTE. A refusal says the
+ * minute's quota is spent, and nothing it does is answered until the minute
+ * rolls over — up to sixty seconds away, and a `429` from it carries no
+ * `Retry-After` to say how far. `DEFAULT_RETRY_BUDGET`'s 2.8 seconds of backoff
+ * is sized for a request a person or the gateway is waiting on, and against an
+ * exhausted minute it is four refusals in a row: a production deploy failed
+ * that way while other sessions were reading the same project
+ * (tadasant/tadasant-internal run 47717418181).
+ *
+ * Equal jitter puts each sleep in [term/2, term]. The terms are 2, 4, 8, 16,
+ * 30, 30 and 30 seconds, so the seven sleeps before the eighth try sum to
+ * between 60 and 120 seconds: whatever second of the window the burst was
+ * refused in, the final attempt is in the next window. Most lanes need far
+ * fewer — the second or third retry of a call refused late in a window is
+ * already past the boundary — and the jitter scatters the ten lanes of a pooled
+ * read so they do not all come back on the same second and trip it again.
+ *
+ * A deploy step can afford this and a request cannot. It is also still a
+ * BOUND: a quota that stays exhausted, or a project whose quota is too small
+ * for one render, still fails the step — eight refusals and at most two
+ * minutes later, naming the status and how long it waited. `totalDelayMs` is
+ * also the ceiling a server-named `Retry-After` is honoured against, so a
+ * `Retry-After: 60` is waited out rather than given up on.
+ */
+export const DEPLOY_READ_RETRY_BUDGET: RetryBudget = {
+  attempts: 8,
+  baseDelayMs: 2_000,
+  maxDelayMs: 30_000,
+  totalDelayMs: 120_000,
+};
 
 export function resolverFromEnv(
   env: NodeJS.ProcessEnv = process.env,
@@ -81,6 +124,7 @@ export function resolverFromEnv(
     smApiBase: env[RESOLVER_ENV.smApiBase],
     tokenUrl: env[RESOLVER_ENV.tokenUrl],
     snapshotTtlMs: opts.snapshotTtlMs,
+    retry: opts.retry,
     now: opts.now,
   });
 }
