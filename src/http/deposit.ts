@@ -34,6 +34,7 @@ import {
 } from "../secrets/parameters/index.ts";
 import type { ServerSecretProviders } from "../secrets/provider/index.ts";
 import { refsIn } from "../secrets/provider/resolve.ts";
+import { declaredVariables } from "../deploy/server-namespaces.ts";
 import {
   createSecretManagerDepositor,
   type SecretManagerDepositor,
@@ -88,8 +89,10 @@ import { asyncRoute, jsonFailure } from "./async-route.ts";
  * trusts — a runtime roster write cannot add one). Its bearer is derived from
  * that entry's own key (`depositToken`), so the caller is identified by which
  * key matched, never by anything it claims, and `deposit.into:` narrows which
- * slugs it may name. A `params: true` slug takes one more grant: `into:`
- * naming it, or `deposit.paramsVariables:` naming the exact (slug, VARIABLE).
+ * slugs it may name. On a `params: true` slug, a variable its own config
+ * declares (`declaredVariables`) needs nothing more; any OTHER name takes one
+ * more grant: `into:` naming the slug, or `deposit.paramsVariables:` naming the
+ * exact (slug, VARIABLE).
  *
  * ## The one gateway door
  *
@@ -194,16 +197,20 @@ export function refusalForTarget(
   )
     return `${variable} is part of ${slug}'s url, which decides where its traffic goes; it cannot be deposited`;
   // A `params: true` server takes its whole namespace into its environment,
-  // so a deposit there is a new environment variable on a container. Only a
-  // caller that names the slug in `into:`, or this exact pair in
-  // `paramsVariables:`, may do that.
+  // so a deposit there under a name its config does NOT declare is a new
+  // environment variable on a container. A name it declares — an `env:` or
+  // header ref, an `oauth:` connector variable, a `paramsWritable:` or
+  // `paramsRefresh:` entry — is one the config already expects there, and any
+  // deposit caller may create it. An undeclared name takes `into:` naming the
+  // slug, or this exact pair in `paramsVariables:`.
   if (
     "params" in target &&
     target.params === true &&
+    !declaredVariables(target).has(variable) &&
     !caller.deposit?.into?.includes(slug) &&
     !pairGranted(config, caller, slug, variable)
   )
-    return `${slug} loads its whole namespace into its environment; only a caller that lists it in deposit.into, or lists ${slug}: [${variable}] in deposit.paramsVariables, may deposit there`;
+    return `${slug} loads its whole namespace into its environment, and its config does not declare ${variable}; only a caller that lists it in deposit.into, or lists ${slug}: [${variable}] in deposit.paramsVariables, may deposit there`;
   return undefined;
 }
 

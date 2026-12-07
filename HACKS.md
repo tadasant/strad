@@ -7517,8 +7517,9 @@ a tool that never returns the value. Design: Zimmer session 27977.
   a caller can do is bounded by the route: create a secret parameter that does
   not exist and does not resolve in any layer for that slug, not in a `url:`,
   not a process-control name, not on a `local-tunnel`, and on a `params: true`
-  slug only if `into:` names it or `paramsVariables:` names the exact slug and
-  variable. A listed pair is a new environment variable on that container,
+  slug only a name that slug's config declares, unless `into:` names it or
+  `paramsVariables:` names the exact slug and variable. A listed pair is a new
+  environment variable on that container,
   which is why it is one name at a time and never a process-control name.
   Keeping the key where the shell server cannot read it (a Keychain item behind
   the helper) is the follow-up that closes it.

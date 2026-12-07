@@ -1020,7 +1020,7 @@ const LocalTunnelServer = ServerBase.extend({
    *
    *   deposit:
    *     into: [granola, linear]   # optional; omitted, any slug
-   *     paramsVariables:          # optional; exact pairs on params: true slugs
+   *     paramsVariables:          # optional; undeclared names on params: true slugs
    *       ssh-example-staging: [SSH_PRIVATE_KEY]
    *
    * What a deposit can do is fixed by the route, not by this block: create a
@@ -1030,7 +1030,10 @@ const LocalTunnelServer = ServerBase.extend({
    * `into:` only narrows which slugs.
    *
    * A `params: true` slug loads its whole namespace into its environment, so a
-   * deposit there is refused unless `into:` names the slug — or
+   * deposit there of a name its own config does NOT declare (an `env:` or
+   * header `${NAME}`, its `oauth:` variables, `paramsWritable:`,
+   * `paramsRefresh:` — `declaredVariables` in src/deploy/server-namespaces.ts)
+   * is refused unless `into:` names the slug — or
    * `paramsVariables:` names the exact (slug, VARIABLE) pair. The second form
    * widens by one name and narrows nothing: a listed pair is allowed even when
    * `into:` does not name its slug, and every other slug keeps the rule it

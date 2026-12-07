@@ -211,13 +211,18 @@ name, before the shape scrubber runs. A deposit is recorded as
     `NODE_*`, `LD_*`, `DYLD_*`, `STRAD_*`, `OTEL_*`, the `*_PROXY` names, `PATH`
     and similar.
   - A slug that is itself a `local-tunnel` machine, whose keys a human places.
-  - A `params: true` slug, unless the caller names it in `deposit.into:` or
-    names that exact slug and variable in `deposit.paramsVariables:`. Such a
-    slug loads its whole namespace into its container's environment, so a
-    deposit there is a new environment variable on a container. A
-    `paramsVariables:` pair grants exactly one name. It still meets every
-    other refusal on this list, so it can never be a `STRAD_*`, `NODE_*` or
-    proxy name.
+  - A name a `params: true` slug's config does not declare, unless the caller
+    names the slug in `deposit.into:` or names that exact slug and variable in
+    `deposit.paramsVariables:`. Such a slug loads its whole namespace into its
+    container's environment, so an undeclared name there is a new environment
+    variable on a container. A name the slug's own config declares — an `env:`
+    or header `${NAME}`, the three variables of its `oauth:` block, a
+    `paramsWritable:` or `paramsRefresh:` entry — is one the config already
+    expects in that environment, and any `deposit:` caller may create it: an
+    `oauth:` slug's client id and secret go in with `deposit: {}`. A
+    `paramsVariables:` pair grants exactly one name. Either way the name
+    still meets every other refusal on this list, so it can never be a
+    `STRAD_*`, `NODE_*` or proxy name.
 - **One namespace per form.** The slug form's path is always
   `/strad/<env>/mcp/<slug>/static/<VAR>`, built from the literal `static` kind
   and two shape-checked segments. No spelling reaches `oauth/`. The gateway
@@ -328,8 +333,10 @@ Turn it on in the checked-in config:
 
 - The `Authorization` header must be exactly `Bearer ${NAME}`. The schema
   refuses `deposit:` otherwise.
-- `into:` narrows the slugs the machine may deposit into. `paramsVariables:`
-  only widens: each entry lets one `params: true` slug take one named variable,
+- `into:` narrows the slugs the machine may deposit into. A `params: true`
+  slug takes the names its own config declares with no further grant.
+  `paramsVariables:` only widens: each entry lets one `params: true` slug take
+  one more named variable,
   even if `into:` leaves the slug out, and it changes nothing for any other
   slug. The schema refuses a listed slug that is not `params: true`, and a
   listed name the route would refuse anyway. A listed slug that does not exist grants nothing.
