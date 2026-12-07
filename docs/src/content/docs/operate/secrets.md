@@ -958,6 +958,8 @@ So the store client separates the two:
   retries, and at most **2.8s** of backoff. A `Retry-After` header is honoured
   verbatim when it fits the call's 6s ceiling, and declined outright when it does
   not — a `Retry-After: 600` costs one attempt, not ten minutes of a deploy step.
+  The two deploy-time readers, `render-spec` and `store:check`, carry a bigger
+  budget — see [below](#a-deploy-read-waits-out-the-minute).
 - **A call that hits its own deadline is retried once.** A `GET`, `HEAD` or
   `DELETE`, and the token exchange in front of them, that rejects with undici's
   `TimeoutError` gets one more try inside the same budget; a second expiry fails
@@ -1007,14 +1009,36 @@ walk](/operate/operations/#when-ghcr-refuses-the-walk). The budgets differ —
 each caller sizes its own — but the rules do not, which is the point of having
 one module rather than three.
 
-:::caution[The retry survives a blip, not an exhausted quota]
+### A deploy read waits out the minute
+
 Three retries and at most 2.8s of backoff clear a burst that overran the quota for
-a second or two. They do not clear a quota exhausted for the
-whole minute — the budget runs out and the deploy fails as it did before, just
-later. Reading the store fewer times is the other lever, and it is the one below;
-retrying harder is not. See [Known
+a second or two. They do not clear a quota exhausted for the whole minute, and a
+`429` from Parameter Manager carries no `Retry-After` to say how much of the
+minute is left. That is how a production deploy failed with the store's own reads
+well under the quota: other sessions were reading the same project in the same
+minute, the render's fan-out was refused, and four refusals in under three
+seconds threw out of `render-spec`.
+
+So `render-spec` and `store:check` read with `DEPLOY_READ_RETRY_BUDGET`
+(`src/secrets/parameters/resolver.ts`) instead: up to seven retries, the backoff
+doubling from 2s to a 30s ceiling, at most two minutes of it per call. With equal
+jitter the seven sleeps sum to between 60s and 120s, so a call's last attempt
+always lands at least a minute after its first refusal, in a later quota window,
+and most calls are answered a retry or two after the window turns. A `Retry-After`
+that fits what is left of the two minutes is waited out.
+
+It is still a bound, and a real failure still fails the deploy. A quota that stays
+exhausted fails the step after eight refusals and at most two minutes of backoff,
+and the error says so: `… failed: 429 Too Many Requests (gave up after 8 attempts
+and 98.4s of backoff)`. A quota too small for the render, but not zero, usually
+makes the render slower rather than red — each minute serves what it can — but
+every call keeps its own bound, so a call that loses the race for three windows
+in a row still fails the step. The gateway and the console keep the small budget:
+something is waiting on their reads, and every read there has to SETTLE quickly.
+
+Reading the store fewer times is the other lever, and it is the one below. See
+[Known
 limitations](/limitations/#69-a-namespace-is-not-addressable-so-reading-one-means-reading-the-whole-store).
-:::
 
 ## One enumeration per deploy, not one per namespace
 

@@ -28,10 +28,12 @@
  *
  * Retrying trades a bound the caller already had — every call SETTLES — for a
  * bigger one, so the bigger one is written down rather than left to emerge: at
- * most `attempts` tries and at most `totalDelayMs` of added sleep per call. A
- * quota that is exhausted for the whole minute is not something a caller can
- * wait out inside a deploy step, and pretending otherwise turns a fast failure
- * into a hung job.
+ * most `attempts` tries and at most `totalDelayMs` of added sleep per call.
+ * `DEFAULT_RETRY_BUDGET` does not try to wait out a quota exhausted for the
+ * whole minute: something is waiting on most reads, and for them a fast failure
+ * beats a minute of sleep. A deploy step is the exception, and opts into
+ * `DEPLOY_READ_RETRY_BUDGET` in `src/secrets/parameters/resolver.ts`, which
+ * does wait it out — within a ceiling of its own.
  *
  * `DEFAULT_RETRY_BUDGET` is sized for ONE call. A caller that makes the same
  * call fifty times in a row multiplies it, and should say what it chose and

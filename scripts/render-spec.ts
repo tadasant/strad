@@ -80,6 +80,7 @@ import {
 } from "../src/deploy/spec-size.ts";
 import { BUNDLE_BOOT_ENV_KEYS } from "../src/secrets/provider/hydrate.ts";
 import {
+  DEPLOY_READ_RETRY_BUDGET,
   gatewayNamespace,
   gatewayParameterPath,
   layerNamespaces,
@@ -461,7 +462,15 @@ if (!storeBacked) {
 // and 429'd a production deploy. This render is one-shot and reads only, so
 // reusing the enumeration is safe here in a way it is not for the gateway or the
 // console, both of which write.
-const store = resolverFromEnv(process.env, { snapshotTtlMs: 10 * 60_000 });
+//
+// Its reads also back off for up to two minutes on a refusal, rather than the
+// default's three seconds: a `429` here is the project's per-minute quota,
+// spent by this render or by anyone else reading the store that minute, and
+// only the next minute answers it. See `DEPLOY_READ_RETRY_BUDGET`.
+const store = resolverFromEnv(process.env, {
+  snapshotTtlMs: 10 * 60_000,
+  retry: DEPLOY_READ_RETRY_BUDGET,
+});
 if (storeBacked && !store) {
   console.error(
     `::error::gateway.secrets.provider is "gcp-parameter-store" but ` +
