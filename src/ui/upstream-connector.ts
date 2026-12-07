@@ -13,6 +13,7 @@ import {
 import {
   ConnectorError,
   connectorRedirectUri,
+  upstreamClientVariables,
   type ConnectorErrorCode,
 } from "../connectors/index.ts";
 import {
@@ -58,10 +59,14 @@ import {
 import {
   clientReadDetail,
   clientReadFailure,
+  clientRepairPanel,
   connectFailed,
+  grantClientRead,
+  grantFailed,
   notice,
   type ConnectorUiOptions,
   type ConnectRefusal,
+  type GrantRefusal,
 } from "./connector.ts";
 
 /**
@@ -220,6 +225,8 @@ export async function handleUpstreamConnect(
       status: 409,
       state,
       flash: { tone: "error", message },
+      // The one refusal with a button behind it, as on the `oauth:` page.
+      repair: reason === "client_unreadable",
       ...(blocked || pasted.resource || pasted.authorizationServer
         ? { paste: { values: pasted, ...(blocked ? { blocked } : {}) } }
         : {}),
@@ -775,6 +782,101 @@ export async function handleUpstreamCallback(
 }
 
 // ---------------------------------------------------------------------------
+// POST /ui/:server/grant-client
+// ---------------------------------------------------------------------------
+
+/**
+ * The read-access repair for a `remote-http` server's seeded client — the
+ * button behind this page's `client_unreadable` refusal, dispatched here by
+ * `handleGrantClient` in src/ui/connector.ts.
+ *
+ * The same rules as the `oauth:` page's: the POST carries no fields, the
+ * variables are `oauthRefresh.clientId` / `clientSecret` as the config names
+ * them, the paths are the copies one listing found, and `grantClientRead` puts
+ * every one through the checked-in-config fence before it binds anything and
+ * reads each back after. A client Connect REGISTERED lives under `oauth/` and
+ * is refused by that fence, which is right: the console never needs to read it
+ * back from the store.
+ */
+export async function handleUpstreamGrantClient(
+  _req: Request,
+  res: Response,
+  opts: ConnectorUiOptions,
+  entry: UpstreamConnector,
+): Promise<void> {
+  const signedInAs = signedInLabel(res);
+  const slug = entry.server.slug;
+  const plan = upstreamPlan(entry);
+
+  const refuse = async (
+    reason: GrantRefusal,
+    message: string,
+    state?: UpstreamState,
+    detail: Record<string, string | number> = {},
+  ): Promise<void> => {
+    grantFailed(slug, reason, detail);
+    await renderUpstreamConnectorPage(res, opts, entry, {
+      signedInAs,
+      status: 409,
+      state,
+      flash: { tone: "error", message },
+      repair: true,
+    });
+  };
+
+  const state = await readUpstreamState(opts, entry, plan);
+  if (state.kind !== "ready" && state.kind !== "connected") {
+    await refuse(
+      state.kind,
+      "strad cannot see an OAuth client to grant read access to on this " +
+        "server. See the setup below. Nothing was changed.",
+      state,
+    );
+    return;
+  }
+
+  // The configured client variables that are actually seeded, at the copy the
+  // resolver would read. One the config names and nobody seeded has nothing to
+  // bind; Connect's own refusal says what to seed.
+  const targets = upstreamClientVariables(entry.oauth).flatMap((variable) => {
+    const meta = state.held.get(variable);
+    return meta ? [{ variable, path: meta.path }] : [];
+  });
+  if (targets.length === 0) {
+    await refuse(
+      "incomplete",
+      `This server's config names no seeded OAuth client for strad to read: ` +
+        `oauthRefresh.clientId and clientSecret are each a literal, absent, ` +
+        `or not seeded under ` +
+        `${staticNamespace(opts.config.gateway.env, slug)}. Nothing was changed.`,
+      state,
+    );
+    return;
+  }
+
+  const granted = await grantClientRead(opts, state.store, slug, targets);
+  if (!granted.ok) {
+    await refuse(granted.reason, granted.message, state, granted.detail);
+    return;
+  }
+
+  await renderUpstreamConnectorPage(res, opts, entry, {
+    signedInAs,
+    state,
+    flash: {
+      tone: "ok",
+      message:
+        `strad can now read this server's OAuth client. ` +
+        `${targets.map((t) => t.variable).join(" and ")} ` +
+        `${targets.length === 1 ? "was" : "were"} read back after the ` +
+        `binding, so Connect has what it needs. The grant is on ` +
+        `${targets.length === 1 ? "that secret" : "those secrets"} only — this ` +
+        `server's refresh token stays unreadable to the console.`,
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
 // GET /ui/:server — the page
 // ---------------------------------------------------------------------------
 
@@ -791,6 +893,12 @@ export interface UpstreamPageExtras {
     values: { resource: string; authorizationServer: string };
     blocked?: { document: MetadataDocument; url: string };
   };
+  /**
+   * Offer the read-access repair, `POST /<slug>/grant-client`. Set by a
+   * `client_unreadable` refusal and by the repair route's own answers, for the
+   * reason `ConnectorPageExtras.repair` gives.
+   */
+  repair?: boolean;
 }
 
 /**
@@ -983,6 +1091,20 @@ ${button(
       break;
   }
 
+  // Only in reply to a refusal, and only when the config names a client a
+  // human seeds — a literal client id and a public client with no secret name
+  // nothing the console would read.
+  const clientVariables = upstreamClientVariables(entry.oauth);
+  const repairBlock =
+    extras.repair && clientVariables.length > 0
+      ? clientRepairPanel(
+          slug,
+          `A <code>remote-http</code> server with <code>oauthRefresh:</code> is one of the exceptions`,
+          clientVariables,
+          "Connect",
+        )
+      : "";
+
   const clientVariable =
     plan.clientId?.mode === "write" ? plan.clientId.variable : "";
   // Shown only where the route serves it: an eligible plan on a deployment
@@ -1027,6 +1149,7 @@ ${button(
 
 ${flash}
 ${statusBlock}
+${repairBlock}
 ${state.kind === "ready" || state.kind === "connected" ? pasteForm(action, entry.server.url, extras.paste) : ""}
 
 <section class="panel">
@@ -1143,7 +1266,8 @@ export function upstreamFlash(
     client_unreadable:
       `Refused: strad could not read this server's client secret from its own ` +
       `namespace, so nothing was exchanged and nothing was written. strad's ` +
-      `logs name why, under strad.connector_connect_failed.`,
+      `logs name why, under strad.connector_connect_failed. If this console ` +
+      `lacks read access on it, Grant read on this client below repairs that.`,
     store_failed:
       `The authorization succeeded but the parameter store refused a write, ` +
       `so the stored values may be partly replaced. Connect again to write a ` +

@@ -1,4 +1,9 @@
-import type { ServerConfig, StradConfig } from "../config/schema.ts";
+import type {
+  OAuthRefresh,
+  ServerConfig,
+  StradConfig,
+} from "../config/schema.ts";
+import { soleRefName } from "../config/schema.ts";
 import type { RuntimeConfig } from "../config/runtime.ts";
 import type { SecretBag } from "../secrets/index.ts";
 import {
@@ -255,6 +260,40 @@ export function connectorClientVariables(
 }
 
 /**
+ * The client variables of a `remote-http` server's `oauthRefresh:` block — its
+ * `clientId` and `clientSecret`, each only when it is exactly one `${NAME}`.
+ *
+ * A literal `clientId` is the config's own and lives in no store, and a public
+ * client has no secret, so either can contribute nothing. The refresh token is
+ * excluded BY NAME as well as by kind: a block that pointed `clientId` and
+ * `refreshToken` at the same variable would otherwise nominate the minted
+ * credential for the console to read.
+ */
+export function upstreamClientVariables(oauth: OAuthRefresh): string[] {
+  const refresh = soleRefName(oauth.refreshToken);
+  const names: string[] = [];
+  for (const field of [oauth.clientId, oauth.clientSecret]) {
+    const name = field === undefined ? null : soleRefName(field);
+    if (name && name !== refresh && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * The variables of a server's OAuth CLIENT, whichever kind of connector
+ * declares it: an `oauth:` block's client id and client secret, or a
+ * `remote-http` server's `oauthRefresh.clientId` / `clientSecret`. Empty for a
+ * server that declares neither.
+ */
+export function clientVariablesOf(server: ServerConfig): string[] {
+  if (server.oauth) return connectorClientVariables(server.oauth);
+  if (server.kind === "remote-http" && server.oauthRefresh) {
+    return upstreamClientVariables(server.oauthRefresh);
+  }
+  return [];
+}
+
+/**
  * Is this store path one of a DECLARED connector's OAuth client variables?
  *
  * The ONE derivation behind both halves of the console's read grant: the
@@ -263,7 +302,10 @@ export function connectorClientVariables(
  * secrets may the console read" and it is computed from config — the same
  * discipline `writableTarget()`/`kindsOf()` keep for `/_strad/params`. No part
  * of a request reaches it: the caller passes a path it composed itself, and a
- * path that is not one an enabled server's `oauth:` block names is a no.
+ * path that is not one an enabled server's `oauth:` block — or a `remote-http`
+ * server's `oauthRefresh:` block — names as its client is a no. Both kinds of
+ * connector begin by reading a client a human seeded, so both need the grant;
+ * `clientVariablesOf` is the one list of which variables those are.
  *
  * `declared` IS THE CHECKED-IN DOCUMENT, NOT THE SERVED ONE, and that is the
  * whole security boundary rather than a refinement. `oauth:` is not among
@@ -296,10 +338,12 @@ export function isConnectorClientPath(
   if (!declared) return false;
   const variable = variableOf(path);
   for (const server of declared.servers) {
-    if (!server.enabled || !server.oauth) continue;
+    if (!server.enabled) continue;
+    const clients = clientVariablesOf(server);
+    if (clients.length === 0) continue;
     const namespace = staticNamespace(declared.gateway.env, server.slug);
     if (!path.startsWith(namespace)) continue;
-    if (connectorClientVariables(server.oauth).includes(variable)) return true;
+    if (clients.includes(variable)) return true;
   }
   return false;
 }

@@ -55,6 +55,7 @@ import {
 import {
   handleUpstreamCallback,
   handleUpstreamConnect,
+  handleUpstreamGrantClient,
 } from "./upstream-connector.ts";
 import { errorSummary } from "../util/error-text.ts";
 import { ServiceAccountAuthError } from "../secrets/parameters/service-account.ts";
@@ -729,8 +730,11 @@ async function handleCallback(
  * the whole point of reading the value back is that this route says so instead
  * of claiming success and letting **Connect** fail after the consent screen.
  */
-type GrantRefusal =
+export type GrantRefusal =
   | Exclude<ConnectorState["kind"], "ready" | "connected">
+  // The upstream connector's own not-ready words (src/ui/upstream-connector.ts).
+  | "not_connectable"
+  | "env_provider"
   | "unsupported"
   | "not_eligible"
   | "write_refused"
@@ -749,7 +753,7 @@ type GrantRefusal =
  * The value that was read back is not here, not counted, and not hinted at —
  * `grantConsoleRead` reads it and drops it, and only the boolean comes back.
  */
-function grantFailed(
+export function grantFailed(
   slug: string,
   reason: GrantRefusal,
   detail: Record<string, string | number> = {},
@@ -760,6 +764,124 @@ function grantFailed(
     reason,
     ...detail,
   });
+}
+
+/** What `grantClientRead` did: done, or a refusal to render beside the button. */
+export type ClientGrantOutcome =
+  | { ok: true }
+  | {
+      ok: false;
+      reason: GrantRefusal;
+      message: string;
+      detail: Record<string, string | number>;
+    };
+
+/**
+ * The grant itself, shared by both connector pages: the `oauth:` connector's
+ * (`handleGrantClient`) and a `remote-http` server's `oauthRefresh:` one
+ * (`handleUpstreamGrantClient` in src/ui/upstream-connector.ts).
+ *
+ * `targets` are the paths the CALLER found from config and one listing; every
+ * one is put through `isConnectorClientPath` against the checked-in config
+ * before any binding is written, so neither caller can widen what is granted.
+ * Then each is bound and READ BACK, and the first that fails is reported in
+ * `clientReadFailure`'s words. A `strad.connector_client_granted` event per
+ * variable on success; the caller events a refusal with `grantFailed`.
+ */
+export async function grantClientRead(
+  opts: ConnectorUiOptions,
+  store: ParameterStore,
+  slug: string,
+  targets: readonly { variable: string; path: string }[],
+): Promise<ClientGrantOutcome> {
+  const refused = (
+    reason: GrantRefusal,
+    message: string,
+    detail: Record<string, string | number> = {},
+  ): ClientGrantOutcome => ({ ok: false, reason, message, detail });
+
+  const grant = store.grantConsoleRead?.bind(store);
+  if (!grant) {
+    return refused(
+      "unsupported",
+      `This deployment's parameter store (${store.backend}) does not express ` +
+        `per-secret access grants, so strad cannot repair this from the ` +
+        `console. Nothing was changed.`,
+    );
+  }
+
+  // THE FENCE, AND EVERY PATH PASSES IT BEFORE ANY OF THEM IS WRITTEN. Checked
+  // in its own pass rather than inside the loop because a refusal on the SECOND
+  // variable after the first was already bound would be a page saying "nothing
+  // was changed" over a binding that had just been made permanent.
+  //
+  // Two things it refuses. A client hand-seeded under `oauth/`: that kind is the
+  // one strad mints the refresh token into, and the console being unable to read
+  // it back is what the kind means. And a variable the CHECKED-IN config does
+  // not nominate — `grantAuthority` reads the declared document, so a runtime
+  // roster write that edited this slug's `oauth:` block cannot aim the grant at
+  // a secret the deploy never approved.
+  const declared = grantAuthority(opts);
+  for (const { variable, path } of targets) {
+    if (isConnectorClientPath(declared, path)) continue;
+    return refused(
+      "not_eligible",
+      `${variable} for this server is held at ${path}, which is not a path ` +
+        `this deployment's checked-in config nominates as this slug's OAuth ` +
+        `client, so strad will not grant itself read access to it. Only a ` +
+        `connector's client id and client secret under its own static/ ` +
+        `namespace are eligible — the oauth/ kind holds credentials strad ` +
+        `minted and no person has seen, and an oauth: or oauthRefresh: block ` +
+        `added by a runtime roster write nominates nothing. Nothing was changed.`,
+      { variable },
+    );
+  }
+
+  for (const { variable, path } of targets) {
+    let outcome: ConsoleReadGrant;
+    try {
+      outcome = await grant(path);
+    } catch (err) {
+      // The BINDING ITSELF was refused — usually the console credential lacking
+      // `secretmanager.secrets.setIamPolicy`, which is a different problem from
+      // the read being denied and deserves different words.
+      const read = clientReadFailure(err, variable, path);
+      return refused(
+        "write_refused",
+        `strad could not write the binding for ${variable}: ${read.sentence} ` +
+          `Nothing was changed.`,
+        clientReadDetail(variable, read, err),
+      );
+    }
+
+    if (!outcome.readable) {
+      const read = clientReadFailure(outcome.error, variable, path);
+      return refused(
+        "denied",
+        `This console's own service account ` +
+          `${outcome.changed ? "is now bound" : "was already bound"} ` +
+          `roles/secretmanager.secretAccessor on the secret behind ${path}, ` +
+          `and the value still cannot be read — so Connect would still refuse. ` +
+          `${read.sentence}` +
+          (read.failure === "denied"
+            ? ` A binding that is in place and grants nothing is what an IAM ` +
+              `deny policy looks like: deny is evaluated before allow and ` +
+              `cannot be granted around. strad-console-no-read, on the Secrets ` +
+              `IAM page, is the one this deployment may have applied — a ` +
+              `deployment that has it has decided connectors need a human.`
+            : ""),
+        clientReadDetail(variable, read, outcome.error),
+      );
+    }
+
+    event({
+      evt: "strad.connector_client_granted",
+      slug,
+      variable,
+      result: outcome.changed ? "granted" : "already",
+    });
+  }
+  return { ok: true };
 }
 
 /**
@@ -794,6 +916,15 @@ async function handleGrantClient(
   const slug = req.params.server ?? "";
   const signedInAs = signedInLabel(res);
   const entry = connectorFor(opts.config, slug);
+
+  // A `remote-http` server minting with `oauthRefresh:` reads a seeded client
+  // the same way and is refused the same way, so it is repaired the same way —
+  // behind this route, with its own page around `grantClientRead`.
+  const upstream = entry ? null : upstreamConnectorFor(opts.config, slug);
+  if (upstream) {
+    await handleUpstreamGrantClient(req, res, opts, upstream);
+    return;
+  }
 
   // NO EVENT, for the reason `handleConnect` gives: there is no connector here
   // to have failed, and `slug` is the caller's own path segment.
@@ -852,19 +983,6 @@ async function handleGrantClient(
     await refuse("no_store", resolved.reason, state);
     return;
   }
-  const store = resolved.store;
-  const grant = store.grantConsoleRead?.bind(store);
-  if (!grant) {
-    await refuse(
-      "unsupported",
-      `This deployment's parameter store (${store.backend}) does not express ` +
-        `per-secret access grants, so strad cannot repair this from the ` +
-        `console. Nothing was changed.`,
-      state,
-    );
-    return;
-  }
-
   // The two CLIENT variables, from config, in the order the flow reads them —
   // the client id first, because that is the one the connect POST needs and the
   // one whose failure a human sees before consenting.
@@ -872,83 +990,15 @@ async function handleGrantClient(
     variable,
     path: connectorVariablePath(opts.config, entry, state.presence, variable),
   }));
-
-  // THE FENCE, AND EVERY PATH PASSES IT BEFORE ANY OF THEM IS WRITTEN. Checked
-  // in its own pass rather than inside the loop because a refusal on the SECOND
-  // variable after the first was already bound would be a page saying "nothing
-  // was changed" over a binding that had just been made permanent.
-  //
-  // Two things it refuses. A client hand-seeded under `oauth/`: that kind is the
-  // one strad mints the refresh token into, and the console being unable to read
-  // it back is what the kind means. And a variable the CHECKED-IN config does
-  // not nominate — `grantAuthority` reads the declared document, so a runtime
-  // roster write that edited this slug's `oauth:` block cannot aim the grant at
-  // a secret the deploy never approved.
-  const declared = grantAuthority(opts);
-  for (const { variable, path } of targets) {
-    if (isConnectorClientPath(declared, path)) continue;
-    await refuse(
-      "not_eligible",
-      `${variable} for this server is held at ${path}, which is not a path ` +
-        `this deployment's checked-in config nominates as this slug's OAuth ` +
-        `client, so strad will not grant itself read access to it. Only a ` +
-        `connector's client id and client secret under its own static/ ` +
-        `namespace are eligible — the oauth/ kind holds credentials strad ` +
-        `minted and no person has seen, and an oauth: block added by a runtime ` +
-        `roster write nominates nothing. Nothing was changed.`,
-      state,
-      { variable },
-    );
+  const granted = await grantClientRead(
+    opts,
+    resolved.store,
+    entry.server.slug,
+    targets,
+  );
+  if (!granted.ok) {
+    await refuse(granted.reason, granted.message, state, granted.detail);
     return;
-  }
-
-  for (const { variable, path } of targets) {
-    let outcome: ConsoleReadGrant;
-    try {
-      outcome = await grant(path);
-    } catch (err) {
-      // The BINDING ITSELF was refused — usually the console credential lacking
-      // `secretmanager.secrets.setIamPolicy`, which is a different problem from
-      // the read being denied and deserves different words.
-      const read = clientReadFailure(err, variable, path);
-      await refuse(
-        "write_refused",
-        `strad could not write the binding for ${variable}: ${read.sentence} ` +
-          `Nothing was changed.`,
-        state,
-        clientReadDetail(variable, read, err),
-      );
-      return;
-    }
-
-    if (!outcome.readable) {
-      const read = clientReadFailure(outcome.error, variable, path);
-      await refuse(
-        "denied",
-        `This console's own service account ` +
-          `${outcome.changed ? "is now bound" : "was already bound"} ` +
-          `roles/secretmanager.secretAccessor on the secret behind ${path}, ` +
-          `and the value still cannot be read — so Connect would still refuse. ` +
-          `${read.sentence}` +
-          (read.failure === "denied"
-            ? ` A binding that is in place and grants nothing is what an IAM ` +
-              `deny policy looks like: deny is evaluated before allow and ` +
-              `cannot be granted around. strad-console-no-read, on the Secrets ` +
-              `IAM page, is the one this deployment may have applied — a ` +
-              `deployment that has it has decided connectors need a human.`
-            : ""),
-        state,
-        clientReadDetail(variable, read, outcome.error),
-      );
-      return;
-    }
-
-    event({
-      evt: "strad.connector_client_granted",
-      slug: entry.server.slug,
-      variable,
-      result: outcome.changed ? "granted" : "already",
-    });
   }
 
   await renderConnectorPage(res, opts, entry, {
@@ -1162,6 +1212,44 @@ export function offersClientRepair(query: Request["query"]): boolean {
 }
 
 /**
+ * The read-access repair panel — the button for `POST /<slug>/grant-client` —
+ * as both connector pages render it.
+ *
+ * `static/` is named out loud because the fence is real: a client hand-placed
+ * under `oauth/` is refused, and a human reading this should know that before
+ * pressing it. `exceptionHtml` and `variables` are config-derived and say which
+ * kind of connector this is and which secrets the grant lands on.
+ */
+export function clientRepairPanel(
+  slug: string,
+  exceptionHtml: string,
+  variables: readonly string[],
+  holder: string,
+): string {
+  const names = variables
+    .map((v) => `<code>${esc(v)}</code>`)
+    .join(variables.length === 2 ? " and " : ", ");
+  return `
+<section class="panel">
+  <div class="panel-head"><h2>Let strad read this server's OAuth client</h2>
+    <span class="panel-note">${variables.length === 1 ? "one secret" : "two secrets"}, never the project</span></div>
+  <div class="field">
+    <span class="field-h">This console's service account can write a secret and not read one
+      back, which is how strad's Secrets IAM page says to run it. ${exceptionHtml} — the consent
+      flow reads this slug's own OAuth client to begin and to exchange. Granting binds
+      <code>roles/secretmanager.secretAccessor</code> for this console's service account on
+      ${names}, under this server's <code>static/</code> namespace, and on nothing else.
+      The credential ${esc(holder)} stores under <code>oauth/</code> stays unreadable.</span>
+  </div>
+  <form method="post" action="${esc(`${serverConsolePath(slug)}/grant-client`)}" class="connect-form">
+    <button class="btn btn-primary">Grant read on this client</button>
+    <span class="field-h">strad writes the binding and then reads the client back.
+      If a deny policy overrides the grant, this page says so rather than reporting success.</span>
+  </form>
+</section>`;
+}
+
+/**
  * The console detail page for a server with a connector.
  *
  * It states the terms BEFORE the button: which provider, which account (or that
@@ -1201,25 +1289,12 @@ export async function renderConnectorPage(
   // out loud because the fence is real: a client hand-placed under `oauth/` is
   // refused, and a human reading this should know that before pressing it.
   const repairBlock = extras.repair
-    ? `
-<section class="panel">
-  <div class="panel-head"><h2>Let strad read this server's OAuth client</h2>
-    <span class="panel-note">two secrets, never the project</span></div>
-  <div class="field">
-    <span class="field-h">This console's service account can write a secret and not read one
-      back, which is how strad's Secrets IAM page says to run it. An <code>oauth:</code> connector
-      is the one exception — the consent flow reads this slug's own client id and client secret to
-      begin and to exchange. Granting binds
-      <code>roles/secretmanager.secretAccessor</code> for this console's service account on those
-      two secrets, under this server's <code>static/</code> namespace, and on nothing else. The
-      credential this connector stores under <code>oauth/</code> stays unreadable.</span>
-  </div>
-  <form method="post" action="${esc(`${serverConsolePath(slug)}/grant-client`)}" class="connect-form">
-    <button class="btn btn-primary">Grant read on this client</button>
-    <span class="field-h">strad writes the binding and then reads the client id and secret back.
-      If a deny policy overrides the grant, this page says so rather than reporting success.</span>
-  </form>
-</section>`
+    ? clientRepairPanel(
+        slug,
+        `An <code>oauth:</code> connector is the one exception`,
+        connectorClientVariables(oauth),
+        "this connector",
+      )
     : "";
 
   const scopeRows = scopes

@@ -58,9 +58,10 @@ boundary on its own, because a secret create also needs
 `secretmanager.secrets.setIamPolicy`, and that permission can grant read back to
 its holder — see [the danger note below](#1-prod-console-write-but-never-read).
 
-One console feature is a reveal under another name: an `oauth:` connector reads
-its own OAuth client through it, so a connector needs `versions.access` on its two
-client secrets and nowhere else. That is the one exception to §1, granted per
+One console feature is a reveal under another name: a connector — an `oauth:`
+block, or a `remote-http` server's `oauthRefresh:` — reads its own OAuth client
+through it, so a connector needs `versions.access` on its client secrets and
+nowhere else. That is the one exception to §1, granted per
 secret — see
 [An `oauth:` connector reads its own OAuth client](#an-oauth-connector-reads-its-own-oauth-client).
 
@@ -182,7 +183,7 @@ own reporting stays honest about which path is open.
 
 **Goal.** `strad-secrets-admin@strad-secrets-prod.iam.gserviceaccount.com` can
 add, rotate, note and delete secrets, and cannot read one back. The one exception
-is an `oauth:` connector's own OAuth client, which the console has to read to run
+is a connector's own OAuth client (`oauth:` or `oauthRefresh:`), which the console has to read to run
 the consent. It is granted secret by secret, never here at project level, and the
 console makes that grant itself — see
 [An `oauth:` connector reads its own OAuth client](#an-oauth-connector-reads-its-own-oauth-client),
@@ -497,20 +498,41 @@ refuses. The page names the permission and the exact Secret Manager resource, an
 `strad.connector_connect_failed` records `reason: client_unreadable` with
 `status: 403` (see [Connectors](/operate/connectors/#telemetry)).
 
-**strad makes this grant itself.** Both halves of it:
+A `remote-http` server with
+[`oauthRefresh:`](/operate/connectors/#remote-http-with-oauthrefresh-connect-an-upstream-mcp-server)
+meets the same refusal when its client is one a human registered and seeded —
+Google's BigQuery MCP is the worked example. Its connect POST reads
+`oauthRefresh.clientId`, and its callback reads `oauthRefresh.clientSecret`.
 
-- **On create.** Creating a secret parameter whose path is a declared
-  connector's `oauth.clientIdVariable` or `oauth.clientSecretVariable`, under
-  that slug's own `static/` namespace, also binds the console's service account
-  `secretAccessor` on that one secret. The console derives which paths qualify
-  from the config's `oauth:` blocks — no field on the create form can ask for
-  it — so a connector seeded from `/ui/<secrets-slug>` today is connectable
-  without anyone opening a terminal.
+**Which connectors the grant covers.** Both kinds, and in each only the client a
+human seeds:
+
+| Connector                       | The variables the console may be granted read on                                                    |
+| ------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `oauth:`                        | `oauth.clientIdVariable` and `oauth.clientSecretVariable`                                           |
+| `remote-http` + `oauthRefresh:` | `oauthRefresh.clientId` and `oauthRefresh.clientSecret`, each only when it is exactly one `${NAME}` |
+
+A literal `clientId` is in no store, and a public client has no secret, so
+either contributes nothing. No other `static/` parameter of the slug qualifies,
+and the refresh token never does, even if a block names it as a client variable
+too.
+
+**strad makes this grant itself.** Both halves of it, for both kinds:
+
+- **On create.** Creating a secret parameter whose path is one of the variables
+  above, under that slug's own `static/` namespace, also binds the console's
+  service account `secretAccessor` on that one secret. The same rule applies to a
+  value custody deposits through `POST /_strad/deposit`. The console derives
+  which paths qualify from the checked-in config's `oauth:` and `oauthRefresh:`
+  blocks — no field on the create form can ask for it — so a connector seeded
+  from `/ui/<secrets-slug>` today is connectable without anyone opening a
+  terminal.
 - **On the connector's own page.** Every connector that already exists was
   seeded before that, so a slug whose client is present and unreadable gets a
-  **Grant read on this client** button beside the refusal it just produced. It
-  binds the same member on the same two secrets, and then **reads the values
-  back** before it claims anything.
+  **Grant read on this client** button beside the refusal it just produced —
+  the `oauth:` page and the `oauthRefresh:` page alike, both through
+  `POST /ui/<slug>/grant-client`. It binds the same member on the same secrets,
+  and then **reads the values back** before it claims anything.
 
 **The read-back is the point, not a formality.** The deny policy in §1 is
 evaluated before any allow, so on a deployment that applied it the `setIamPolicy`
