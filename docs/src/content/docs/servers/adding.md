@@ -323,7 +323,7 @@ a `local-tunnel` (`anki`, which ships disabled),
 and forty-seven `supplementary-image` entries — forty-three sharing ONE bundle
 over the private network, which resolve onto twenty-nine paths because every
 read-only / read-write pair is two entries on one path. Twenty-eight of those are
-among the bundle image's forty-four baked mounts; the twenty-ninth,
+among the bundle image's forty-five baked mounts; the twenty-ninth,
 `/grafana-registry`, is a per-slug instance the host stands up because the
 container carries that slug's own Grafana credential. One of
 those, `secrets`, is also the worked example for the split `env:` / `consoleEnv:`

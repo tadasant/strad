@@ -11,6 +11,7 @@ export {
   missingConfig,
   journalPageId,
   notionSlug,
+  scaleSlug,
   nutritionSlug,
   storeKind,
   timeZone,
@@ -26,6 +27,7 @@ export * from "./body.js";
 export * from "./nutrition.js";
 export * from "./journal.js";
 export * from "./recipes.js";
-export { FatSecretWriteError, InputError, assertNoFatSecret, TOOLS, TOOL_NAMES, type ToolContext, type ToolDefinition } from "./tools.js";
+export { MAX_SYNC_DAYS, SCALE_SOURCE, SCALE_TOOL, SYNC_FRESH_MS, ScaleError, syncRange, type ScaleSyncResult, type ScaleSyncState } from "./scale.js";
+export { FatSecretWriteError, InputError, assertNoFatSecret, importReadings, TOOLS, TOOL_NAMES, type ToolContext, type ToolDefinition } from "./tools.js";
 export { APP_LIST_ENTRY, APP_TOOL, APP_URI, MCP_APP_MIME, appHtml, appOnlyMeta, appToolMeta, readApp } from "./resources.js";
 export { buildStore, createMCPServer, type CreateMCPServerOptions } from "./server.js";

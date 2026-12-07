@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 #
-# bundle — THE strad supplementary image. Forty-four MCP servers, one container.
+# bundle — THE strad supplementary image. Forty-five MCP servers, one container.
 #
 # BUILD CONTEXT IS THE REPO ROOT (not servers/bundle/), because this image is
-# assembled from thirty-two existing projects that live in different places:
+# assembled from thirty-three existing projects that live in different places:
 #
 #   servers/bundle-api      slack, serpapi-hotels, tailscale, monarch-money,
 #                           gcs, google-flights
@@ -37,6 +37,8 @@
 #                                                  firewalls, volumes)
 #   servers/glitchtip       glitchtip              (GlitchTip issues and events,
 #                                                  read-only; strad's own)
+#   servers/yunmai          yunmai                 (one Yunmai account's scale
+#                                                  weigh-ins, read-only; strad's own)
 #   servers/vendor-billing  vendor-billing         (fixed billing reads: OpenRouter,
 #                                                  OpenAI, a GCP billing export)
 #   servers/postgres        postgres               (one Postgres database,
@@ -58,7 +60,7 @@
 #
 # Each is built in its OWN stage with its OWN lockfile and its OWN node_modules,
 # exactly as its standalone image builds it, and copied into /app/trees/<name>.
-# Nothing is merged. That is on purpose: merging thirty-two dependency trees is how you
+# Nothing is merged. That is on purpose: merging thirty-three dependency trees is how you
 # discover in production that two of them wanted different Playwright versions.
 # The host (servers/bundle/host) imports across them by path — Node resolves each
 # package's own imports from its own tree — and owns the one thing that MUST be
@@ -306,6 +308,16 @@ COPY servers/glitchtip/package.json servers/glitchtip/package-lock.json ./
 COPY servers/glitchtip/shared/package.json ./shared/
 RUN npm ci --no-audit --no-fund
 COPY servers/glitchtip/shared ./shared
+RUN npm run build && npm prune --omit=dev
+
+# yunmai: strad's own, one Yunmai account's weigh-ins over the YUNMAI app's
+# cloud API. Read-only; its only dependency is the MCP SDK.
+FROM ${PW} AS build-yunmai
+WORKDIR /src
+COPY servers/yunmai/package.json servers/yunmai/package-lock.json ./
+COPY servers/yunmai/shared/package.json ./shared/
+RUN npm ci --no-audit --no-fund
+COPY servers/yunmai/shared ./shared
 RUN npm run build && npm prune --omit=dev
 
 # vendor-billing: strad's own, four fixed read-only billing reads. Its only
@@ -588,7 +600,7 @@ RUN npm run build && npm prune --omit=dev
 FROM ${PW}
 
 LABEL org.opencontainers.image.source="https://github.com/tadasant/strad"
-LABEL org.opencontainers.image.description="strad's single supplementary image — 44 MCP servers (API, Google, X.com, Telegram, WhatsApp, Messenger, iCloud Photos and Notes, web fetching, Grafana, VictoriaLogs, banking, Airtable, FlightAware, DigitalOcean, Hetzner Cloud, GlitchTip, Postgres, Hatchbox, vendor billing, image diff/tracing, nutrition facts, a macro diary, 1Password, secrets, browser) over streamable-HTTP, one shared Chromium, credential-free."
+LABEL org.opencontainers.image.description="strad's single supplementary image — 45 MCP servers (API, Google, X.com, Telegram, WhatsApp, Messenger, iCloud Photos and Notes, web fetching, Grafana, VictoriaLogs, banking, Airtable, FlightAware, DigitalOcean, Hetzner Cloud, GlitchTip, Yunmai scale, Postgres, Hatchbox, vendor billing, image diff/tracing, nutrition facts, a macro diary, 1Password, secrets, browser) over streamable-HTTP, one shared Chromium, credential-free."
 LABEL org.opencontainers.image.licenses="MIT"
 
 # --- 1Password CLI (op), pinned ----------------------------------------------
@@ -620,7 +632,7 @@ RUN set -eux; \
 ENV NODE_ENV=production
 WORKDIR /app
 
-# The thirty-two trees, each with the node_modules it was built against.
+# The thirty-three trees, each with the node_modules it was built against.
 COPY --from=build-api /src /app/trees/bundle-api
 COPY --from=build-google /src /app/trees/bundle-google
 COPY --from=build-op /src /app/trees/onepassword
@@ -646,6 +658,7 @@ COPY --from=build-flightaware /src /app/trees/flightaware
 COPY --from=build-digitalocean /src /app/trees/digitalocean
 COPY --from=build-hetzner /src /app/trees/hetzner
 COPY --from=build-glitchtip /src /app/trees/glitchtip
+COPY --from=build-yunmai /src /app/trees/yunmai
 COPY --from=build-vendor-billing /src /app/trees/vendor-billing
 COPY --from=build-postgres /src /app/trees/postgres
 COPY --from=build-hatchbox /src /app/trees/hatchbox

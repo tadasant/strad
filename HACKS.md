@@ -392,7 +392,7 @@ one (hack #4).
 **✅ RESOLVED.** Core presents the internal token to every `supplementary-image`
 component, and the `strad-bundle` host refuses a mount request without it.
 
-**What.** The `strad-bundle` container — forty-four mounts, and every upstream
+**What.** The `strad-bundle` container — forty-five mounts, and every upstream
 credential behind them — serves every mount unauthenticated. Its only protection
 is the network boundary: an internal-only App Platform component
 (`internal_ports: [8080]`, no public route), reachable by core over the private
@@ -789,10 +789,10 @@ still what makes prod's read-only variants read-only.
 policies) → confirm → _then_ delete the per-server images, their workflows and the
 toggle plumbing.
 
-## 24. Forty-four servers share one process, and one Chromium
+## 24. Forty-five servers share one process, and one Chromium
 
-The collapsed bundle is one container running forty-four MCP servers and one
-headless Chromium. An OOM there is a forty-four-server outage; it used to be a
+The collapsed bundle is one container running forty-five MCP servers and one
+headless Chromium. An OOM there is a forty-five-server outage; it used to be a
 one-server outage.
 
 Mitigated where it could be:
@@ -3800,7 +3800,7 @@ behaviour, which is the pre-change one.
 a listed parameter current in a supplementary container's `process.env` without a
 redeploy. What it cannot do is make the MCP server inside that container LOOK at
 the new value. That is a property of the upstream, and this image runs
-forty-four of them, most written by other people.
+forty-five of them, most written by other people.
 
 The split is real and it is not subtle:
 
@@ -9074,7 +9074,7 @@ interface if the sheet turns out too slow.
   (`src/config/reach.ts`): every server on one component shares one
   `process.env`, and so one `STRAD_INTERNAL_TOKEN`. Until now the only
   flow-through sources ran on `bundle-internal`, which hosts strad's own code
-  alone. On `bundle`, any of the forty-four mounts — most of them vendored
+  alone. On `bundle`, any of the forty-five mounts — most of them vendored
   upstream code — could call `/_strad/reach/diet-tracker/mcp` and read or append
   to the one pinned spreadsheet. The grant is narrow (four Sheets tools, one
   spreadsheet), and the data is a food diary, but it is standing authority that
@@ -9464,50 +9464,32 @@ answer is a PDF, PNG or JPEG by magic bytes.
 **Undo.** Drop the second bullet once a PDF has come back through BrightData's
 route. Drop the whole entry if inHere stops refusing datacenter IPs.
 
-## 186. The Yunmai scale reaches the diary through an iOS Shortcut, not through Yunmai's cloud
+## 186. `import_scale_readings` and its import-only slug have no feed
 
-**What.** Smart-scale weigh-ins reach `diet-tracker` along Yunmai app → Apple
-Health → an iOS Shortcut on the owner's phone → `POST /mcp` on the
-`diet-tracker-import` slug → `import_scale_readings` → the Measurements tab.
-The Shortcut holds a static `/mcp` token whose only role, `scale-import`, is
-entitled to that one slug, and the slug allows that one tool.
+**What.** `import_scale_readings` files a device feed's weigh-ins into the body
+log, and `diet-tracker-import` is an import-only slug for it, entitled to the
+`scale-import` role. Both were built for an iOS Shortcut posting the Yunmai
+scale's Apple Health samples, at a time when Yunmai's own cloud looked
+unreachable. #189 reads that cloud directly, so the Shortcut was never built,
+and nothing sends the slug anything.
 
-- **Yunmai's cloud is not used.** Its hosts answer, but Yunmai publishes no API,
-  and the one open-source client (`conoro/yunmai-data-extract`) replayed
-  credentials sniffed from the Android app and has not worked since 2022. A
-  login and request-signing scheme built from a decompiled app would be a guess
-  that breaks silently, against a vendor whose API had a published
-  account-takeover chain in 2022.
-- **The Shortcut has not run on a phone.** It is written from the Shortcuts
-  actions' documented behaviour, and the request it sends was proven against a
-  local gateway by curl with the same headers and body. What a real Health sample
-  formats to, the unit string Shortcuts gives a weight, and whether body fat
-  comes as `21.3` or `0.213` are unproven. The tool forgives a unit's case and
-  a trailing `s`, and a number sent as text, and refuses the fraction by name
-  rather than guessing. Its answer is a server-sent event, which a Shortcut
-  shows only as text.
-- **A sample is filed at the phone's offset when it is sent.** A weigh-in first
-  sent after the phone changed time zones is filed at the new zone's clock.
-- **It runs only on an unlocked phone.** Health data is unreadable while the
-  phone is locked, so an automation that fires then does nothing. The 14-day
-  re-send window is what makes a missed morning harmless.
-- **The tool trusts the Shortcut's filter.** `import_scale_readings` cannot tell a
-  scale's sample from a typed one. The Shortcut sends only samples whose Health
-  source is the Yunmai app.
+- **The tool stays and is used.** The Yunmai sync files every reading through
+  the same code (`importReadings`), so a reading is keyed and refused the same
+  way whichever path it takes, and the same reading by both is one row.
+- **The slug and the role are idle.** No token holds `scale-import` until
+  someone mints one. A minted one could append scale readings and nothing else.
+- **The Shortcut recipe in the docs is unproven.** Nothing in it has run on a
+  phone: how a Health sample formats, the unit string, a fraction for body fat.
+  The tool forgives a unit's case and a number sent as text, and refuses a
+  fraction by name.
 
-**Why.** The ask was weigh-ins in the body log automatically. Apple Health is
-the one place the Yunmai app writes that strad can be handed, and it has no web
-API.
+**Why.** It shipped first (#594), before the app's sign-in was read.
 
-**What it costs.** The import depends on the phone, on a Shortcut nobody
-version-controls, and on a token that lives on the phone. If the Shortcut stops,
-no error reaches strad. The symptom is `get_body` showing no weigh-ins for the
-days since. The token can append scale readings and nothing else.
+**What it costs.** One idle slug and role in the config, and a docs section for
+a path nobody uses.
 
-**Undo.** If Yunmai publishes an API, a server that calls it and posts to the
-same tool replaces the Shortcut, and the ids stay stable as long as it keys on
-the same instant. strad's own iOS app could also read HealthKit and post the same
-call. Either retires the Shortcut and this entry.
+**Undo.** Remove `diet-tracker-import` and `scale-import` from the staging and
+production configs, and the Shortcut recipe from the docs. Keep the tool.
 
 ## 187. An app's own tools reach a browser agent only through WebMCP, which Chrome ships behind a flag
 
@@ -9596,3 +9578,47 @@ from gzipped protobuf by strad's own decoder.
 
 **Undo.** Drop the first two bullets once the first live reads have confirmed
 (or corrected) the names, as #183's did for Photos.
+
+## 189. The Yunmai server signs in the way the app does, and has met Yunmai only without an account
+
+**What.** `servers/yunmai` reads one Yunmai account's weigh-ins through the
+YUNMAI app's own cloud API, which Yunmai does not publish. Every endpoint,
+parameter and field was read out of the app (YUNMAI 3.10 for Android,
+`com.yunmai.scaleen`, decompiled): the RSA-encrypted sign-in
+(`user/prelogin.json`, `user/login.d`), the token refresh (`auth/token.d`),
+the weight list (`scale/list.json`), the `code` timestamp, and the row fields
+and `dataType` values the app parses.
+
+- **No real sign-in has run.** Without an account, the live hosts answered the
+  prelogin with its key, a sign-in for a made-up `example.com` address with
+  `107` (wrong account or password, so the request shape passed every check
+  before that), and the weight list with a made-up token with `131`. The suites
+  drive a fake that holds a real RSA key and decrypts the password it is sent.
+  The first real sign-in and the first real list are the proof.
+- **The units are the app's display units.** `weight` in kg, body fat and the
+  other compositions in percent, bone in kg: what the app shows them as, not
+  something a real row has confirmed.
+- **The time zone is configuration.** Yunmai stores a weigh-in's time as the
+  phone's wall clock with no offset; `YUNMAI_TZ` says which zone. A weigh-in
+  while travelling is read in the home zone.
+- **The list's paging is unknown.** The app asks for everything since a time
+  and reads one answer. If Yunmai caps that answer, a long range is short, and
+  nothing here would notice.
+- **The account's own password is in the store**, because the API has no other
+  credential. An account made through Google, Apple or Facebook has no password
+  until one is set in the app.
+- **Yunmai can change any of it.** The app's native request signature is not
+  needed for these calls today. If Yunmai starts requiring it on sign-in or the
+  list, every call fails with Yunmai's own message, and `get_body` reports the
+  sync as failed while still answering from the sheet.
+
+**Why.** The ask was the scale's weigh-ins in the body log with nothing to set
+up on a phone. Yunmai's cloud is the one place they all are.
+
+**What it costs.** A dependency on an undocumented API, and an account password
+on the bundle container. A broken sign-in stops new weigh-ins arriving; every
+`get_body` says so under `scale_sync`.
+
+**Undo.** If Yunmai publishes an API, move `client.ts` onto it. Drop the first
+two bullets once a real sign-in and list have confirmed (or corrected) the
+names and units.

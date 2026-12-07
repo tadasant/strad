@@ -15,7 +15,7 @@
  * credential-dependent. CI has no credential, the probe fails closed, and the
  * count is the read-only 4 below.
  *
- * What it is really checking is that forty-four servers, thirty-two dependency trees and
+ * What it is really checking is that forty-five servers, thirty-three dependency trees and
  * one Chromium came up in ONE process without stepping on each other. Pass
  * `--tools` to print the names too.
  *
@@ -159,6 +159,9 @@ const EXPECT = {
   // sets GLITCHTIP_ALLOW_WRITE, so its two writes are not listed here; an
   // eighth tool is a new capability, not a version bump.
   glitchtip: 7,
+  // yunmai: one read, an account's weigh-ins — strad's own. Nothing on this
+  // mount writes; a second tool is a new capability, not a version bump.
+  yunmai: 1,
   // vendor-billing: five fixed billing reads and nothing else — strad's own.
   // A sixth tool is a new capability, not a version bump.
   "vendor-billing": 5,
@@ -353,7 +356,7 @@ if (unchecked.length || absent.length) {
 
 // Two trees registering the SAME slug is the collision a twelve-tree single process
 // invites, and it collapses to one route — the set above cannot see it, because a
-// Set of 44 mounts' slugs is 43 entries wide and matches EXPECT exactly.
+// Set of 45 mounts' slugs is 44 entries wide and matches EXPECT exactly.
 if (health.servers.length !== mounted.size) {
   failed += 1;
   console.log(

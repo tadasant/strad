@@ -272,6 +272,7 @@ not a confession.
 | `servers/image-tools/**` — a tool, the URL guard, a bound in `limits.ts`, the alignment                                              | `servers/image-tools.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                 |
 | `servers/nutrition-facts/**` — a tool, a pinned source, the matching or range rules, the FatSecret budget                            | `servers/nutrition-facts.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                             |
 | `servers/diet-tracker/**` — a tool, the fold, the store, the sheet's tabs, the reach grant                                           | `servers/diet-tracker.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                |
+| `servers/yunmai/**` — a tool, the sign-in, a field or a `dataType`, what the sync may file                                           | `servers/yunmai.md`, `servers/diet-tracker.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                           |
 | `servers/{airtable,flightaware,digitalocean}/**` — a tool, a tier, what a result may carry                                           | `servers/airtable.md`, `servers/flightaware.md`, `servers/digitalocean.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                               |
 | `servers/hetzner/**` — a tool, a tier, the blast-radius text, what a result may carry                                                | `servers/hetzner.md`, `limitations.md`, the `hetzner-pulse-ro` allow list in `infra/strad.staging.yaml`, and the counts in `servers/bundle/scripts/smoke.mjs`                                    |
 | `servers/glitchtip/**` — a tool, the path guard, the https rule, the result cap                                                      | `servers/glitchtip.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                   |
@@ -327,8 +328,8 @@ numbers describe "how many servers," and they count different things:
 | The number | What it counts                                                                                     |
 | ---------- | -------------------------------------------------------------------------------------------------- |
 | **3**      | App Platform components: `core`, `bundle`, `bundle-zimmer-secrets`                                 |
-| **32**     | dependency trees the bundle Dockerfile builds into `/app/trees`                                    |
-| **44**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
+| **33**     | dependency trees the bundle Dockerfile builds into `/app/trees`                                    |
+| **45**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
 | **47**     | `supplementary-image` entries in `infra/strad.staging.yaml` (capability variants included)         |
 | **50**     | total server slugs in staging (47 + `echo` builtin + `deepwiki` remote-http + `anki` local-tunnel) |
 
@@ -399,8 +400,8 @@ slop behind when you fix a stale fact.
   "did I typo a key" is answered here, by `scripts/check-config.ts`.
 - `src/deploy/appspec.ts` — turns the config into a DigitalOcean App Platform spec.
   The server list decides the container topology.
-- `servers/bundle/` — one image, 44 mounted MCP servers, one shared Chromium,
-  assembled from THIRTY-TWO independently-built dependency trees.
+- `servers/bundle/` — one image, 45 mounted MCP servers, one shared Chromium,
+  assembled from THIRTY-THREE independently-built dependency trees.
 - `servers/remote-filesystem/` — strad's own artifact store, behind the
   `remote-filesystem-tmp-public` slug. `is_sensitive` picks the KIND of link;
   GCS's 7-day V4 ceiling is why the 14-day default is signed with V2.
@@ -562,12 +563,21 @@ slop behind when you fix a stale fact.
   USDA matches only, an unresolved line flagged and the recipe `partial`.
   Its body log — weigh-ins, body fat, tape measurements, and progress photos
   BY LINK, never bytes — is two more tabs on the same sheet, read back by
-  `get_body` as daily weights and weekly averages. A Yunmai scale's weigh-ins
-  arrive on their own: an iOS Shortcut posts its Apple Health samples to
-  `import_scale_readings` on `diet-tracker-import`, an import-only slug on the
-  same mount, keyed on source, metric and instant so a re-send never doubles —
-  Yunmai's own cloud has no usable API (`HACKS.md` #186).
+  `get_body` as daily weights and weekly averages. The Yunmai scale's weigh-ins
+  arrive on their own: `get_body` (and `sync_scale`) reach the `yunmai` slug's
+  `list_weigh_ins` through a fourth grant and file only what the scale produced,
+  through `import_scale_readings`' path, keyed on source, metric and instant so
+  a re-sync never doubles. The tool's import-only slug, `diet-tracker-import`,
+  has no feed (`HACKS.md` #186).
   `HACKS.md` #177.
+- `servers/yunmai/` — strad's own Yunmai server, READ-ONLY: one account's
+  smart-scale weigh-ins and body composition. Yunmai publishes no API, so it
+  signs in the way the YUNMAI Android app does — every name read out of the
+  decompiled app: an RSA-encrypted password under a key `prelogin.json` hands
+  out, a token refreshed on `131`/`132` and a fresh sign-in on `133` — and
+  reports which readings the scale produced and which were typed into the app.
+  Its credential is the account's own username and password. It has met Yunmai
+  only without an account — `HACKS.md` #189.
 - `servers/ssh/` — strad's own SSH server: break-glass `ssh_execute` and SFTP
   on ONE host per slug, each a store-served instance at `/_instance/ssh/{slug}`
   reading the private key and a PINNED host key from its own namespace. No

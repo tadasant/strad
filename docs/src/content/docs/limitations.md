@@ -5641,28 +5641,21 @@ See `HACKS.md` #185.
 
 ---
 
-### 186. The Yunmai scale reaches the diary through an iOS Shortcut
+### 186. `import_scale_readings` and its import-only slug have no feed
 
-[Diet tracker](/servers/diet-tracker/#the-scale)'s weigh-ins arrive from a
-Yunmai scale by way of Apple Health and an iOS Shortcut on the phone, which
-posts them to `import_scale_readings` on the import-only `diet-tracker-import`
-slug.
+[Diet tracker](/servers/diet-tracker/#a-device-feed)'s `import_scale_readings`
+and the import-only `diet-tracker-import` slug were built for an iOS Shortcut
+posting Apple Health samples. The Yunmai sync (#189) made the Shortcut
+unnecessary, so it was never built.
 
-- **Yunmai's own cloud is not used.** Yunmai publishes no API, and the only
-  open-source client has not worked since 2022. Signing in would mean
-  reverse-engineering the app.
-- **The Shortcut has not run on a phone yet.** Its request was proven against a
-  local gateway. How a real Health sample formats, and whether body fat comes as
-  a percentage or a fraction, are not. The tool refuses a fraction by name
-  rather than guessing.
-- **A sample is filed at the phone's offset when it is sent**, so a weigh-in
-  first sent after a time-zone change lands on the new zone's clock.
-- **It needs an unlocked phone.** Health data cannot be read while the phone is
-  locked. A missed run is caught up by the next, which re-sends 14 days.
-- **A stopped Shortcut is silent.** strad sees no error. The sign is `get_body`
-  showing no weigh-ins since a given day.
-- **The tool trusts the Shortcut's filter** to send only the Yunmai app's
-  samples.
+- **The tool is used**: the Yunmai sync files every reading through it.
+- **The slug and the `scale-import` role are idle** until someone mints a token
+  for them.
+- **The Shortcut recipe in the docs has not run on a phone.**
+
+See `HACKS.md` #186.
+
+---
 
 ### 187. An app's own tools reach a browser agent only through WebMCP, which Chrome ships behind a flag
 
@@ -5706,3 +5699,27 @@ Photos sign-in, and decodes note bodies itself.
 - **Shared notes are invisible**, and there are **no writes**.
 
 See `HACKS.md` #188.
+
+---
+
+### 189. The Yunmai server signs in the way the app does, and has met Yunmai only without an account
+
+[Yunmai](/servers/yunmai/) reads one account's weigh-ins through the YUNMAI
+app's own cloud API, which Yunmai does not publish. The names were read out of
+the app.
+
+- **No real sign-in has run.** The live hosts were reached without an account:
+  the sign-in got as far as "wrong account or password" for a made-up address,
+  and the weight list as far as "invalid token". The first real sign-in is the
+  proof.
+- **Units and paging are the app's, unconfirmed.** Weight in kg and compositions
+  in percent are how the app displays them. If Yunmai caps a long list, a long
+  range comes back short.
+- **The time zone is configuration** (`YUNMAI_TZ`): Yunmai stores the phone's
+  wall clock with no offset.
+- **The account's password is in the store.** An account made through Google,
+  Apple or Facebook needs a password set in the app first.
+- **Yunmai can change it.** A broken sign-in stops new weigh-ins; `get_body`
+  still answers from the sheet and reports the failed sync.
+
+See `HACKS.md` #189.

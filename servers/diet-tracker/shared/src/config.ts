@@ -45,6 +45,7 @@ export const ENV = {
   sheetsSlug: "DIET_TRACKER_SHEETS_SLUG",
   nutritionSlug: "DIET_TRACKER_NUTRITION_SLUG",
   notionSlug: "DIET_TRACKER_NOTION_SLUG",
+  scaleSlug: "DIET_TRACKER_SCALE_SLUG",
   journalPageId: "DIET_TRACKER_JOURNAL_PAGE_ID",
   timeZone: "DIET_TRACKER_TZ",
   coreUrl: "STRAD_CORE_URL",
@@ -62,6 +63,15 @@ export function nutritionSlug(env: Env): string {
 
 /** The Notion slug the recipe sync reaches (`recipes.ts`). */
 export const DEFAULT_NOTION_SLUG = "notion-t3s-marketing";
+
+/**
+ * The smart-scale slug the body log syncs from (`scale.ts`): a `yunmai` slug,
+ * reached through a fourth grant, onto its one read. No default: unset, there
+ * is no scale and `get_body` reads the sheet alone.
+ */
+export function scaleSlug(env: Env): string | undefined {
+  return read(env, ENV.scaleSlug);
+}
 
 export function notionSlug(env: Env): string {
   return read(env, ENV.notionSlug) ?? DEFAULT_NOTION_SLUG;
