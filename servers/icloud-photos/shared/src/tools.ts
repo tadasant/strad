@@ -1,147 +1,42 @@
 /**
- * The tools, and the two groups they fall in.
+ * The Photos tools, and the two groups they fall in.
  *
  * - `readonly`  is it signed in, the newest photos, one photo as an image, the albums
- * - `admin`     + sign in (start, answer the SMS code), sign out
+ * - `admin`     + sign in (start, answer the SMS code), sign out — shared with
+ *                 the Notes mount, in `tool-kit.ts`
  *
  * There is NO write tool and no group that has one: nothing here deletes,
  * uploads, edits, favourites or moves a photo, and nothing in `photos.ts` can.
- *
- * IN STRAD, THESE GROUPS ARE NOT THE ENFORCEMENT: the bundle runs every server
- * at full capability and the gateway's per-slug `tools:` policy decides what a
- * slug may call (an `-admin` slug has no policy; the reader slug allows the
- * readonly names). They exist for running this server outside strad, and so
- * the policy's allow-list can be derived from something.
  */
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
-import { AppleAuthError, AppleProtocolError } from "./apple.js";
-import { ConfigError } from "./config.js";
-import { ArgError, UserFacingError } from "./errors.js";
-import { AppleUnreachableError } from "./http.js";
-import { redact } from "./logging.js";
-import { CloudKitError, type PhotoItem, type Rendition } from "./photos.js";
+import { ArgError } from "./errors.js";
+import type { PhotoItem, Rendition } from "./photos.js";
 import type { ICloudPhotosService } from "./service.js";
-import { GcsHttpError, SealError, TokenFetchFailed, TransientStoreError } from "./state-store.js";
+import {
+  ALL_GROUPS,
+  boundedInt,
+  guard,
+  logoutTool,
+  ok,
+  optionalString,
+  parseSince,
+  registerToolList,
+  startLoginTool,
+  statusTool,
+  submitCodeTool,
+  unofficial,
+  type Product,
+  type ToolDefinition,
+  type ToolGroup,
+} from "./tool-kit.js";
 
-export type ToolGroup = "readonly" | "admin";
-const ALL_GROUPS: ToolGroup[] = ["readonly", "admin"];
-
-/** Unset means everything; a value that names no group fails closed to readonly. */
-export function parseToolGroups(raw?: string): ToolGroup[] {
-  if (!raw) return ALL_GROUPS;
-  const valid = raw
-    .split(",")
-    .map((g) => g.trim().toLowerCase())
-    .filter((g): g is ToolGroup => ALL_GROUPS.includes(g as ToolGroup));
-  return valid.length > 0 ? valid : ["readonly"];
-}
-
-type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
-
-export interface ToolResult {
-  [key: string]: unknown;
-  content: Content[];
-  structuredContent?: Record<string, unknown>;
-  isError?: boolean;
-}
-
-export interface ToolDefinition {
-  name: string;
-  group: ToolGroup;
-  description: string;
-  inputSchema: {
-    type: "object";
-    properties: Record<string, unknown>;
-    required?: string[];
-    additionalProperties?: boolean;
-  };
-  annotations?: Record<string, boolean>;
-  handler: (args: Record<string, unknown>) => Promise<ToolResult>;
-}
+export { parseSince, parseToolGroups, type ToolGroup } from "./tool-kit.js";
 
 export type ServiceFactory = () => ICloudPhotosService;
 
-const UNOFFICIAL =
-  "UNOFFICIAL: Apple offers no API to a personal photo library, so this server signs in the way iCloud.com does in a " +
-  "browser. Apple can change that at any time.";
-
-function ok(payload: object, extra: Content[] = []): ToolResult {
-  return {
-    content: [{ type: "text", text: JSON.stringify(payload) }, ...extra],
-    structuredContent: payload as Record<string, unknown>,
-  };
-}
-
-function fail(message: string): ToolResult {
-  return { content: [{ type: "text", text: redact(message) }], isError: true };
-}
-
-async function guard(run: () => Promise<ToolResult>): Promise<ToolResult> {
-  try {
-    return await run();
-  } catch (err) {
-    if (
-      err instanceof UserFacingError ||
-      err instanceof ConfigError ||
-      err instanceof AppleAuthError ||
-      err instanceof AppleProtocolError ||
-      err instanceof AppleUnreachableError ||
-      err instanceof CloudKitError ||
-      err instanceof SealError ||
-      err instanceof TransientStoreError ||
-      err instanceof GcsHttpError ||
-      err instanceof TokenFetchFailed
-    ) {
-      return fail(err.message);
-    }
-    return fail(`Unexpected failure: ${err instanceof Error ? err.message : String(err)}`);
-  }
-}
-
-// ---- arguments --------------------------------------------------------------
-
-function optionalString(args: Record<string, unknown>, key: string): string | undefined {
-  const v = args[key];
-  if (v === undefined || v === null || v === "") return undefined;
-  if (typeof v !== "string") throw new ArgError(`\`${key}\` must be a string.`);
-  return v.trim();
-}
-
-function boundedInt(args: Record<string, unknown>, key: string, fallback: number, max: number): number {
-  const v = args[key];
-  if (v === undefined || v === null) return fallback;
-  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > max) {
-    throw new ArgError(`\`${key}\` must be a whole number from 1 to ${max}.`);
-  }
-  return v;
-}
-
-function optionalBool(args: Record<string, unknown>, key: string): boolean {
-  const v = args[key];
-  if (v === undefined || v === null) return false;
-  if (typeof v !== "boolean") throw new ArgError(`\`${key}\` must be true or false.`);
-  return v;
-}
-
-const DURATION = /^(\d+)\s*(m|min|mins|minutes?|h|hr|hrs|hours?|d|days?)$/i;
-
-/** ISO 8601, or a duration back from now: "30m", "2h", "3d". */
-export function parseSince(raw: string, now: number): number {
-  const d = DURATION.exec(raw);
-  if (d) {
-    const n = Number(d[1]);
-    const unit = d[2]!.toLowerCase()[0];
-    const ms = unit === "m" ? 60_000 : unit === "h" ? 3_600_000 : 86_400_000;
-    return now - n * ms;
-  }
-  const t = Date.parse(raw);
-  if (Number.isNaN(t)) {
-    throw new ArgError('`since` must be an ISO 8601 time ("2026-12-04T09:00:00Z") or a duration back from now ("30m", "2h", "3d").');
-  }
-  return t;
-}
+const PHOTOS: Product = { label: "iCloud Photos", reads: "list_photos or get_photo", what: "a personal photo library" };
+const UNOFFICIAL = unofficial(PHOTOS);
 
 function parseCursor(raw: string | undefined): number | undefined {
   if (raw === undefined) return undefined;
@@ -180,36 +75,6 @@ function presentPhoto(p: PhotoItem, now: number): Record<string, unknown> {
 }
 
 // ---- readonly -----------------------------------------------------------------
-
-function statusTool(service: ServiceFactory): ToolDefinition {
-  return {
-    name: "get_status",
-    group: "readonly",
-    description:
-      "Is iCloud Photos signed in, and until when? Returns `state` (`signed_in` is the only one that reads; " +
-      "`not_signed_in`, `code_sent`, `reauth_required` and `signed_in_as_other_apple_id` mean a human must run " +
-      "start_login / submit_login_code on the admin slug — `next_step` says which), the Apple ID masked, when the session was trusted and roughly when Apple's ~60-day trust runs " +
-      "out, and any sign-in waiting for its code. With `check: true` it also asks Apple whether the session still works " +
-      "and whether Advanced Data Protection is on — reviving the session if it lapsed, which can mean a silent sign-in.\n\n" +
-      'Example: {"state":"signed_in","apple_id":"t•••@example.com","trusted_at":"2026-12-04T09:00:00.000Z",' +
-      '"trust_expires_around":"2027-02-02T09:00:00.000Z"}\n\n' +
-      "Call this first when list_photos or get_photo fails with a sign-in error. " +
-      UNOFFICIAL,
-    inputSchema: {
-      type: "object",
-      properties: {
-        check: {
-          type: "boolean",
-          description:
-            "Also ask Apple whether the session works, reviving it if it lapsed (a few requests). Default false: report stored state only.",
-        },
-      },
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: true, openWorldHint: true },
-    handler: (args) => guard(async () => ok(await service().status(optionalBool(args, "check")))),
-  };
-}
 
 function listPhotosTool(service: ServiceFactory, now: () => number): ToolDefinition {
   return {
@@ -353,89 +218,15 @@ function listAlbumsTool(service: ServiceFactory): ToolDefinition {
   };
 }
 
-// ---- admin ------------------------------------------------------------------
-
-const HUMAN_ONLY =
-  "WHO RUNS THIS: a human, from strad's console playground on the admin slug. The Apple ID and password are read from " +
-  "strad's secret store and never pass through this tool; the six-digit code Apple texts is typed by the person who " +
-  "received it. An agent must never ask anyone to paste a password into a chat.";
-
-function startLoginTool(service: ServiceFactory): ToolDefinition {
-  return {
-    name: "start_login",
-    group: "admin",
-    description:
-      "Step 1 of signing iCloud Photos in: sign in to Apple with the stored Apple ID and password, and — when Apple " +
-      "wants a second factor — have Apple TEXT a six-digit code to the account's trusted phone number. Then call " +
-      "submit_login_code with it within 15 minutes. If Apple still trusts this server from an earlier sign-in, no " +
-      "code is needed and this returns `signed_in`.\n\n" +
-      'Example: {"state":"code_sent","phone":"(•••) •••-••12","expires_at":"2026-12-04T09:15:00.000Z"}\n\n' +
-      "Apple trusts a completed sign-in for about two months; get_status says when. " +
-      HUMAN_ONLY,
-    inputSchema: {
-      type: "object",
-      properties: {
-        force: {
-          type: "boolean",
-          description: "Start over even though a code was texted in the last 15 minutes (Apple texts a new one). Default false.",
-        },
-      },
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    handler: (args) => guard(async () => ok(await service().startLogin(optionalBool(args, "force")))),
-  };
-}
-
-function submitCodeTool(service: ServiceFactory): ToolDefinition {
-  return {
-    name: "submit_login_code",
-    group: "admin",
-    description:
-      "Step 2 of signing in: answer the six-digit code Apple texted after start_login. On success the session is " +
-      "trusted (about two months) and sealed in strad's state store, and every reader can use it. Three wrong codes " +
-      "end the attempt.\n\n" +
-      'Example: {"state":"signed_in","trusted_at":"2026-12-04T09:03:00.000Z","trust_expires_around":"2027-02-02T09:03:00.000Z"}\n\n' +
-      HUMAN_ONLY,
-    inputSchema: {
-      type: "object",
-      properties: { code: { type: "string", description: 'The six digits Apple texted, e.g. "123456".' } },
-      required: ["code"],
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    handler: (args) =>
-      guard(async () => {
-        const code = optionalString(args, "code");
-        if (!code) throw new ArgError("`code` is required.");
-        return ok(await service().submitCode(code));
-      }),
-  };
-}
-
-function logoutTool(service: ServiceFactory): ToolDefinition {
-  return {
-    name: "logout",
-    group: "admin",
-    description:
-      "Forget the iCloud session: delete the sealed session and any pending sign-in from strad's state store. Reads " +
-      "stop until a human signs in again. Nothing in the photo library is touched. To also revoke it on Apple's side, " +
-      "remove the browser from the Apple ID's device list (appleid.apple.com → Devices).",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-    handler: () => guard(async () => ok(await service().logout())),
-  };
-}
-
 export function toolDefinitions(service: ServiceFactory, groups: ToolGroup[] = ALL_GROUPS, now: () => number = Date.now): ToolDefinition[] {
   return [
-    statusTool(service),
+    statusTool(() => service().session, PHOTOS),
     listPhotosTool(service, now),
     getPhotoTool(service, now),
     listAlbumsTool(service),
-    startLoginTool(service),
-    submitCodeTool(service),
-    logoutTool(service),
+    startLoginTool(() => service().session),
+    submitCodeTool(() => service().session),
+    logoutTool(() => service().session),
   ].filter((t) => groups.includes(t.group));
 }
 
@@ -445,18 +236,5 @@ export const toolNames = (groups: ToolGroup[] = ALL_GROUPS): string[] =>
   }, groups).map((t) => t.name);
 
 export function registerTools(server: Server, service: ServiceFactory, groups: ToolGroup[] = ALL_GROUPS, now: () => number = Date.now): void {
-  const tools = toolDefinitions(service, groups, now);
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: tools.map((t) => ({
-      name: t.name,
-      description: t.description,
-      inputSchema: t.inputSchema,
-      ...(t.annotations ? { annotations: t.annotations } : {}),
-    })),
-  }));
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    const tool = tools.find((t) => t.name === request.params.name);
-    if (!tool) return fail(`Unknown tool: ${request.params.name}`);
-    return tool.handler((request.params.arguments ?? {}) as Record<string, unknown>);
-  });
+  registerToolList(server, toolDefinitions(service, groups, now));
 }

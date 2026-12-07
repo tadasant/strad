@@ -18,10 +18,10 @@
 # Forty-three of the forty-seven land on twenty-nine upstream mounts inside the
 # one bundle image, because capability variants share a mount; the other four
 # (`zimmer-secrets`, `whatsapp-zimmer`, and the two Messenger slugs) run that
-# same image on three bundles of their own. The image serves forty-three mounts: `/x-twitter`,
+# same image on three bundles of their own. The image serves forty-four mounts: `/x-twitter`,
 # `/google-search-console`,
 # `/google-sheets`, `/grafana`, `/victorialogs`, `/glitchtip`, `/vendor-billing`, `/postgres`,
-# `/hatchbox`, `/google-drive`, `/aws-device-farm`, `/icloud-photos` and `/ssh` are in it with no staging slug pointing at any of them — every SSH host is a store-served
+# `/hatchbox`, `/google-drive`, `/aws-device-farm`, `/icloud-photos`, `/icloud-notes` and `/ssh` are in it with no staging slug pointing at any of them — every SSH host is a store-served
 # instance at `/_instance/ssh/{slug}` rather than the conventional `/ssh`, and
 # none is configured here because the hosts it exists for are production's;
 # `grafana-registry` is served by a per-slug instance at `/grafana-registry`, not

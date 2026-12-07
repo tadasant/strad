@@ -319,12 +319,12 @@ export class AppleClient {
     return asRecord(res.json)?.isDeviceConsentNotificationSent === true;
   }
 
-  /** Under ADP: fetch this session's Photos keys. Resolves Apple's status message. */
-  async requestPhotosKeys(dsid?: string): Promise<{ ok: boolean; message: string }> {
+  /** Under ADP: fetch this session's keys to one app (`photos`, `notes`). Resolves Apple's status message. */
+  async requestAppKeys(appName: string, dsid?: string): Promise<{ ok: boolean; message: string }> {
     const res = await this.http.request("POST", this.setupUrl("requestPCS", dsid), {
-      json: { appName: "photos", derivedFromUserAction: true },
+      json: { appName, derivedFromUserAction: true },
       headers: this.setupHeaders(),
-      what: "the Photos key request",
+      what: `the ${appName} key request`,
     });
     const body = asRecord(res.json);
     return {

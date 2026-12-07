@@ -121,6 +121,7 @@ export default defineConfig({
             { label: "BILL Spend & Expense", slug: "servers/bill-spend" },
             { label: "LiveOak Bank", slug: "servers/liveoak" },
             { label: "iCloud Photos", slug: "servers/icloud-photos" },
+            { label: "iCloud Notes", slug: "servers/icloud-notes" },
             { label: "SSH", slug: "servers/ssh" },
             { label: "Airtable", slug: "servers/airtable" },
             { label: "FlightAware AeroAPI", slug: "servers/flightaware" },

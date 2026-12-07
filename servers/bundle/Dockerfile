@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# bundle — THE strad supplementary image. Forty-three MCP servers, one container.
+# bundle — THE strad supplementary image. Forty-four MCP servers, one container.
 #
 # BUILD CONTEXT IS THE REPO ROOT (not servers/bundle/), because this image is
 # assembled from thirty-two existing projects that live in different places:
@@ -25,8 +25,9 @@
 #                                                  the session's Appium endpoint)
 #   servers/liveoak         liveoak                (LiveOak Bank statements,
 #                                                  read-only; Cognito + Apiture)
-#   servers/icloud-photos   icloud-photos          (iCloud Photos, read-only; the
-#                                                  iCloud.com web sign-in, SMS 2FA)
+#   servers/icloud-photos   icloud-photos,         (iCloud Photos and Notes,
+#                           icloud-notes           read-only; one iCloud.com web
+#                                                  sign-in, SMS 2FA)
 #   servers/ssh             ssh                    (break-glass shell + SFTP, one
 #                                                  pinned host per slug)
 #   servers/airtable        airtable               (bases, tables, records)
@@ -236,8 +237,9 @@ COPY servers/liveoak/shared ./shared
 RUN npm run build && npm prune --omit=dev
 
 # ---- icloud-photos --------------------------------------------------------------
-# strad's own iCloud Photos server: read-only access to one Apple account's
-# photo library through iCloud.com's web services, with the trusted session
+# strad's own iCloud Photos and iCloud Notes servers (two mounts, one tree, one
+# sign-in): read-only access to one Apple account's photo library and notes
+# through iCloud.com's web services, with the trusted session
 # sealed in the shared state bucket. Its one dependency is the MCP SDK; the SRP
 # sign-in is native BigInt and Apple serves the JPEGs, so nothing native.
 FROM ${PW} AS build-icloud-photos
@@ -586,7 +588,7 @@ RUN npm run build && npm prune --omit=dev
 FROM ${PW}
 
 LABEL org.opencontainers.image.source="https://github.com/tadasant/strad"
-LABEL org.opencontainers.image.description="strad's single supplementary image — 43 MCP servers (API, Google, X.com, Telegram, WhatsApp, Messenger, iCloud Photos, web fetching, Grafana, VictoriaLogs, banking, Airtable, FlightAware, DigitalOcean, Hetzner Cloud, GlitchTip, Postgres, Hatchbox, vendor billing, image diff/tracing, nutrition facts, a macro diary, 1Password, secrets, browser) over streamable-HTTP, one shared Chromium, credential-free."
+LABEL org.opencontainers.image.description="strad's single supplementary image — 44 MCP servers (API, Google, X.com, Telegram, WhatsApp, Messenger, iCloud Photos and Notes, web fetching, Grafana, VictoriaLogs, banking, Airtable, FlightAware, DigitalOcean, Hetzner Cloud, GlitchTip, Postgres, Hatchbox, vendor billing, image diff/tracing, nutrition facts, a macro diary, 1Password, secrets, browser) over streamable-HTTP, one shared Chromium, credential-free."
 LABEL org.opencontainers.image.licenses="MIT"
 
 # --- 1Password CLI (op), pinned ----------------------------------------------

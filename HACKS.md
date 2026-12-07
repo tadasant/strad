@@ -392,7 +392,7 @@ one (hack #4).
 **✅ RESOLVED.** Core presents the internal token to every `supplementary-image`
 component, and the `strad-bundle` host refuses a mount request without it.
 
-**What.** The `strad-bundle` container — forty-three mounts, and every upstream
+**What.** The `strad-bundle` container — forty-four mounts, and every upstream
 credential behind them — serves every mount unauthenticated. Its only protection
 is the network boundary: an internal-only App Platform component
 (`internal_ports: [8080]`, no public route), reachable by core over the private
@@ -789,10 +789,10 @@ still what makes prod's read-only variants read-only.
 policies) → confirm → _then_ delete the per-server images, their workflows and the
 toggle plumbing.
 
-## 24. Forty-three servers share one process, and one Chromium
+## 24. Forty-four servers share one process, and one Chromium
 
-The collapsed bundle is one container running forty-three MCP servers and one
-headless Chromium. An OOM there is a forty-three-server outage; it used to be a
+The collapsed bundle is one container running forty-four MCP servers and one
+headless Chromium. An OOM there is a forty-four-server outage; it used to be a
 one-server outage.
 
 Mitigated where it could be:
@@ -3789,7 +3789,7 @@ behaviour, which is the pre-change one.
 a listed parameter current in a supplementary container's `process.env` without a
 redeploy. What it cannot do is make the MCP server inside that container LOOK at
 the new value. That is a property of the upstream, and this image runs
-forty-three of them, most written by other people.
+forty-four of them, most written by other people.
 
 The split is real and it is not subtle:
 
@@ -9063,7 +9063,7 @@ interface if the sheet turns out too slow.
   (`src/config/reach.ts`): every server on one component shares one
   `process.env`, and so one `STRAD_INTERNAL_TOKEN`. Until now the only
   flow-through sources ran on `bundle-internal`, which hosts strad's own code
-  alone. On `bundle`, any of the forty-three mounts — most of them vendored
+  alone. On `bundle`, any of the forty-four mounts — most of them vendored
   upstream code — could call `/_strad/reach/diet-tracker/mcp` and read or append
   to the one pinned spreadsheet. The grant is narrow (four Sheets tools, one
   spreadsheet), and the data is a food diary, but it is standing authority that
@@ -9533,3 +9533,43 @@ frame, answered by the app's JavaScript.
 **Undo.** Drop the first bullet once Chrome ships WebMCP by default, the second
 once the extension has driven an app through it, and the error rule once
 WebMCP carries a rejection's message to the agent.
+
+## 188. iCloud Notes reads a format Apple does not publish, and has not met Apple yet
+
+**What.** `icloud-notes` (`servers/icloud-photos/shared/src/notes*.ts`,
+`note-body.ts`) reads the `com.apple.notes` CloudKit container on the iCloud
+Photos sign-in (#183): an index of every note's metadata from `changes/zone`,
+kept current by sync token, and one note's body from `records/lookup`, decoded
+from gzipped protobuf by strad's own decoder.
+
+**What it costs.**
+
+- **Every name is reverse-engineered.** The zone (`Notes`), the record types
+  (`Note`, `Folder`, `Attachment`), the fields (`TitleEncrypted`,
+  `SnippetEncrypted`, `TextDataEncrypted`, `Folder`, `CreationDate`,
+  `ModificationDate`, `IsPinned`, the `Crypto…` lock fields) and the body's
+  protobuf field numbers come from public forensic write-ups and open-source
+  clients, read for reference only. None has been answered by Apple to this
+  server. A wrong field name reads as absent, not as an error: a title missing
+  everywhere, or every note `(untitled)`, is the symptom.
+- **Weaker guesses still.** A nested folder's parent is read from a
+  `ParentFolder` reference, and an attachment's title, a hashtag's text and a
+  link's URL from `TitleEncrypted`, `AltTextEncrypted` and `URLStringEncrypted`
+  on its own record. If those names are wrong, folders list flat and attachments
+  show only their kind.
+- **The list costs a zone walk per container.** The first list on a fresh
+  container reads every record in the zone (attachments and media included —
+  `desiredRecordTypes` is not relied on), 200 per request, up to 40,000 records;
+  past that it says the list is incomplete. Each container keeps its own index.
+- **Locked notes are detected, not decrypted.** A note with any `Crypto…` field
+  or `PasswordProtected` is treated as locked. A locked note whose lock fields
+  CloudKit does not return would have its body decode as garbage or fail; it
+  would never be decrypted.
+- **Shared notes are invisible.** Notes other people shared with the account are
+  in the shared database, which this server does not read.
+- **No writes.** Creating or appending to a note means writing Apple's CRDT body
+  format back, and a malformed one is a note the Mac silently skips or corrupts.
+  Not done.
+
+**Undo.** Drop the first two bullets once the first live reads have confirmed
+(or corrected) the names, as #183's did for Photos.

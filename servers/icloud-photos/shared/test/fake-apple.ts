@@ -19,6 +19,31 @@ export const ENDPOINTS = {
   home: "https://www.icloud.test",
 };
 const CKDB = "https://p01-ckdatabasews.icloud.test:443";
+const NOTES_BASE = "/database/1/com.apple.notes/production/private";
+
+const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
+
+export interface FakeFolder {
+  id: string;
+  name?: string;
+  parentId?: string;
+}
+
+export interface FakeNote {
+  id: string;
+  title: string;
+  snippet?: string;
+  folder: string;
+  createdAt: number;
+  modifiedAt: number;
+  /** CloudKit's `TextDataEncrypted` value: base64 of gzipped protobuf (see note-proto.ts). */
+  body?: string;
+  pinned?: boolean;
+  locked?: boolean;
+  attachments?: string[];
+  /** Leave the ModificationDate field off: the record's own `modified` is the time. */
+  noModificationDate?: boolean;
+}
 const MEDIA = "https://cvws.icloud-content.com";
 
 export interface FakePhoto {
@@ -95,6 +120,8 @@ export class FakeApple {
   ckdbOrigins: Array<string | undefined> = [];
   /** The one Origin CloudKit accepts a cookie request from. A test moves it to make Apple refuse ours. */
   ckdbAllowedOrigin = ENDPOINTS.home;
+  /** The `appName` of every requestPCS, in order. */
+  readonly pcsApps: string[] = [];
   /** Count of signin/complete requests. */
   signIns = 0;
 
@@ -262,6 +289,7 @@ export class FakeApple {
     if (p === "/enableDeviceConsentForPCS") this.consentPrompts++;
     if (p === "/enableDeviceConsentForPCS") return json(200, { isDeviceConsentNotificationSent: true });
     if (p === "/requestPCS") {
+      this.pcsApps.push(String((JSON.parse(body || "{}") as { appName?: string }).appName));
       if (this.adp && this.adpConsented) {
         this.pcsGranted = true;
         return json(200, { status: "success", message: "" });
@@ -353,6 +381,7 @@ export class FakeApple {
     if (h.origin === undefined) return json(421, { reason: "Missing validate token", error: 1 });
     if (h.origin !== this.ckdbAllowedOrigin) return json(421, { reason: "Invalid or missing Origin header", error: 1 });
     if (!this.cookieOk(h)) return json(421, { reason: "Invalid global session", error: 2 });
+    if (u.pathname.startsWith(NOTES_BASE)) return this.notesDb(u.pathname.slice(NOTES_BASE.length), body);
     const base = "/database/1/com.apple.photos.cloud/production/private";
     const p = u.pathname.replace(base, "");
     if (this.adp && !this.pcsGranted) {
@@ -417,6 +446,132 @@ export class FakeApple {
         out.push(ph.asset === recordName ? asset : master);
       }
       return json(200, { records: out });
+    }
+    return json(404, {});
+  }
+
+  // ---- Notes: com.apple.notes, zone Notes ------------------------------------
+
+  /** Every Notes record ever written, newest version last; a sync token is a version. */
+  private noteLog: Array<{ version: number; record: Record<string, unknown> }> = [];
+  private noteVersion = 0;
+  /** The Notes requests, by path: a test asserts nothing writes. */
+  readonly notesPaths: string[] = [];
+  /** Answer a sync token with CHANGE_TOKEN_EXPIRED once. */
+  expireNotesToken = false;
+  /** The Notes zone is end-to-end encrypted (ADP) until `pcsGranted`. */
+  notesAdp = false;
+
+  addFolder(f: FakeFolder): void {
+    this.putNoteRecord({
+      recordName: f.id,
+      recordType: "Folder",
+      fields: {
+        ...(f.name !== undefined ? { TitleEncrypted: { value: b64(f.name), type: "ENCRYPTED_BYTES" } } : {}),
+        ...(f.parentId ? { ParentFolder: { value: { recordName: f.parentId, action: "NONE" }, type: "REFERENCE" } } : {}),
+      },
+    });
+  }
+
+  addNote(n: FakeNote): void {
+    this.putNoteRecord({
+      recordName: n.id,
+      recordType: "Note",
+      created: { timestamp: n.createdAt },
+      modified: { timestamp: n.modifiedAt },
+      fields: {
+        TitleEncrypted: { value: b64(n.title), type: "ENCRYPTED_BYTES" },
+        ...(n.snippet !== undefined ? { SnippetEncrypted: { value: b64(n.snippet), type: "ENCRYPTED_BYTES" } } : {}),
+        Folder: { value: { recordName: n.folder, action: "NONE" }, type: "REFERENCE" },
+        CreationDate: { value: n.createdAt, type: "TIMESTAMP" },
+        ...(n.noModificationDate ? {} : { ModificationDate: { value: n.modifiedAt, type: "TIMESTAMP" } }),
+        ...(n.pinned ? { IsPinned: { value: 1, type: "INT64" } } : {}),
+        ...(n.locked
+          ? { CryptoInitializationVector: { value: "aXY=", type: "BYTES" }, CryptoWrappedKey: { value: "a2V5", type: "BYTES" } }
+          : {}),
+        ...(n.body !== undefined && !n.locked ? { TextDataEncrypted: { value: n.body, type: "ENCRYPTED_BYTES" } } : {}),
+        ...(n.attachments
+          ? { Attachments: { value: n.attachments.map((recordName) => ({ recordName, action: "NONE" })), type: "REFERENCE_LIST" } }
+          : {}),
+      },
+    });
+  }
+
+  addAttachment(a: { id: string; uti: string; title?: string; altText?: string; url?: string }): void {
+    this.putNoteRecord({
+      recordName: a.id,
+      recordType: "Attachment",
+      fields: {
+        UTI: { value: a.uti, type: "STRING" },
+        ...(a.title ? { TitleEncrypted: { value: b64(a.title), type: "ENCRYPTED_BYTES" } } : {}),
+        ...(a.altText ? { AltTextEncrypted: { value: b64(a.altText), type: "ENCRYPTED_BYTES" } } : {}),
+        ...(a.url ? { URLStringEncrypted: { value: b64(a.url), type: "ENCRYPTED_BYTES" } } : {}),
+      },
+    });
+  }
+
+  deleteNoteRecord(recordName: string): void {
+    this.noteLog.push({ version: ++this.noteVersion, record: { recordName, deleted: true } });
+  }
+
+  private putNoteRecord(record: Record<string, unknown>): void {
+    this.noteLog.push({ version: ++this.noteVersion, record });
+  }
+
+  /** The latest state of every record, or the change log after `since`. */
+  private noteState(since: number): Array<{ version: number; record: Record<string, unknown> }> {
+    const latest = new Map<string, { version: number; record: Record<string, unknown> }>();
+    for (const e of this.noteLog) if (e.version > since) latest.set(e.record.recordName as string, e);
+    return [...latest.values()].sort((a, b) => a.version - b.version);
+  }
+
+  private notesDb(p: string, body: string): Response {
+    this.notesPaths.push(p);
+    const j = JSON.parse(body) as Record<string, any>;
+    if (this.notesAdp && !this.pcsGranted) {
+      return json(200, { records: [{ serverErrorCode: "ZONE_NOT_FOUND", reason: "Private db access disabled for this account." }] });
+    }
+    const pick = (record: Record<string, unknown>, keys: string[] | undefined) => {
+      if (!keys || record.deleted) return record;
+      const fields = (record.fields ?? {}) as Record<string, unknown>;
+      return { ...record, fields: Object.fromEntries(Object.entries(fields).filter(([k]) => keys.includes(k))) };
+    };
+    if (p === "/changes/zone") {
+      const zone = j.zones[0];
+      if (zone.zoneID.zoneName !== "Notes") return json(200, { zones: [{ zoneID: zone.zoneID, serverErrorCode: "ZONE_NOT_FOUND" }] });
+      let since = 0;
+      if (zone.syncToken) {
+        if (this.expireNotesToken) {
+          this.expireNotesToken = false;
+          return json(200, { zones: [{ zoneID: zone.zoneID, serverErrorCode: "CHANGE_TOKEN_EXPIRED", reason: "token expired" }] });
+        }
+        since = Number(String(zone.syncToken).replace("v", ""));
+      }
+      const changes = this.noteState(since);
+      // A first walk never reports deletions: there is nothing to delete yet.
+      const visible = since === 0 ? changes.filter((e) => !e.record.deleted) : changes;
+      const page = visible.slice(0, j.resultsLimit);
+      return json(200, {
+        zones: [
+          {
+            zoneID: zone.zoneID,
+            records: page.map((e) => pick(e.record, zone.desiredKeys)),
+            // Mid-walk, the token is the last version on the page; at the end, the zone's current one.
+            syncToken: `v${page.length < visible.length ? page[page.length - 1]!.version : this.noteVersion}`,
+            moreComing: page.length < visible.length,
+          },
+        ],
+      });
+    }
+    if (p === "/records/lookup") {
+      const state = new Map(this.noteState(0).map((e) => [e.record.recordName as string, e.record]));
+      return json(200, {
+        records: (j.records as Array<{ recordName: string }>).map(({ recordName }) => {
+          const r = state.get(recordName);
+          if (!r || r.deleted) return { recordName, serverErrorCode: "NOT_FOUND", reason: "Record not found" };
+          return pick(r, j.desiredKeys);
+        }),
+      });
     }
     return json(404, {});
   }
