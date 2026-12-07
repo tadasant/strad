@@ -299,6 +299,37 @@ describe("rotation write-back", () => {
     expect(written).toEqual(["rt-1", "rt-3"]);
   });
 
+  it("tells a running write when a later rotation has superseded it, so a retrying persister can stop", async () => {
+    let releaseFirst = (): void => {};
+    const firstWrite = new Promise<void>((r) => {
+      releaseFirst = r;
+    });
+    const staleAtEnd: boolean[] = [];
+    const persist = vi.fn(
+      async (_value: string, _ours: unknown, stale: () => boolean) => {
+        const before = stale();
+        if (staleAtEnd.length === 0) await firstWrite;
+        staleAtEnd.push(before, stale());
+      },
+    );
+    const { m, advance } = minter(
+      [
+        { json: { access_token: "a", expires_in: 600, refresh_token: "rt-1" } },
+        { json: { access_token: "b", expires_in: 600, refresh_token: "rt-2" } },
+      ],
+      { persist },
+    );
+    await m.accessToken(GRANT);
+    advance(600_000);
+    await m.accessToken(GRANT);
+    releaseFirst();
+    await m.settled();
+
+    // rt-1: fresh when it started, superseded by rt-2 while it ran. rt-2:
+    // fresh throughout.
+    expect(staleAtEnd).toEqual([false, true, false, false]);
+  });
+
   it("a write-back that fails does not fail the request", async () => {
     const persist = vi.fn(async () => {
       throw new Error("store down");
@@ -309,7 +340,11 @@ describe("rotation write-back", () => {
     );
     expect(await m.accessToken(GRANT)).toBe("a");
     await m.settled();
-    expect(persist).toHaveBeenCalledWith("rt-1", expect.any(Function));
+    expect(persist).toHaveBeenCalledWith(
+      "rt-1",
+      expect.any(Function),
+      expect.any(Function),
+    );
   });
 
   it("a persister that throws synchronously fails its own write and not every later one", async () => {

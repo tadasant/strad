@@ -431,7 +431,41 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      * answered — enough to tell a 403 from an outage without core's stderr.
      */
     "strad.param_written": ["slug", "variable"],
-    "strad.param_write_failed": ["slug", "variable", "reason", "status"],
+    /**
+     * `attempts` is how many whole write-back attempts were made before this
+     * one gave up — a number strad counted against its own budget. More than
+     * one means the store kept refusing transiently until the budget was spent.
+     */
+    "strad.param_write_failed": [
+      "slug",
+      "variable",
+      "reason",
+      "status",
+      "attempts",
+    ],
+    /**
+     * One transient refusal of the in-core write-back that its retry budget
+     * absorbed (`WRITE_BACK_RETRY_BUDGET` in src/http/params.ts), at Info. NOT
+     * a fault: a write-back still refused when the budget is spent emits
+     * `strad.param_write_failed`, and that is what pages. `slug`, `variable`
+     * and `reason` are the failure event's, from the same places; `attempt`
+     * and `delay_ms` are numbers strad computed from its own budget; `status`
+     * is the store's numeric HTTP status.
+     */
+    "strad.param_write_retry": [
+      "slug",
+      "variable",
+      "reason",
+      "status",
+      "attempt",
+      "delay_ms",
+    ],
+    /**
+     * A retrying write-back that stopped because a later rotation, or a new
+     * lineage, superseded its value. Info: the newer value's own write is
+     * queued behind it. Both fields come from the config.
+     */
+    "strad.param_write_superseded": ["slug", "variable"],
     /**
      * A secret rotate's best-effort destroy of the Secret Manager versions it
      * superseded (`pruneSupersededSecretVersions` in
