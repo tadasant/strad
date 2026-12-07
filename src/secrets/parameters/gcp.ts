@@ -347,7 +347,8 @@ export function createGcpParameterStore(
       err.retryAfterMs,
     );
     // Keep the frames of the attempt that was refused, under the new message.
-    if (err.stack) out.stack = err.stack.replace(err.message, out.message);
+    if (err.stack)
+      out.stack = err.stack.replace(err.message, () => out.message);
     return out;
   }
 

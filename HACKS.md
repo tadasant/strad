@@ -3715,12 +3715,14 @@ readers met one anyway: other sessions reading `strad-secrets-prod` in the same
 minute 429'd `render-spec` (tadasant/tadasant-internal run 47717418181), and four
 refusals in 2.8s failed the deploy. So `render-spec` and `store:check` pass
 `DEPLOY_READ_RETRY_BUDGET` (`src/secrets/parameters/resolver.ts`): eight attempts,
-2s doubling to 30s, at most 120s of backoff per call, so the last attempt always
-lands in the next quota window. The gateway and the console keep the default —
+2s doubling to 30s, at most 120s of backoff per call. Equal jitter puts the
+seven sleeps at no less than 60s, so the last attempt lands in a later quota
+window. The gateway and the console keep the default —
 their reads have something waiting on them. What the deploy budget costs: a quota
 that stays exhausted fails the step up to two minutes later (the error names the
-attempts and the backoff spent), and a quota too small for one render makes the
-render slow rather than red, bounded only by the job's timeout. Fewer reads,
+attempts and the backoff spent), and a quota too small for one render usually
+makes the render slow rather than red, though each call still fails after eight
+refusals. Fewer reads,
 below, is still the real lever.
 
 **Undo.** Label a parameter with its namespace at `create()`, backfill the existing

@@ -86,17 +86,20 @@ export interface ResolverOptions {
  * Equal jitter puts each sleep in [term/2, term]. The terms are 2, 4, 8, 16,
  * 30, 30 and 30 seconds, so the seven sleeps before the eighth try sum to
  * between 60 and 120 seconds: whatever second of the window the burst was
- * refused in, the final attempt is in the next window. Most lanes need far
+ * refused in, the final attempt is at least a minute later, in a later window
+ * (a short server-named `Retry-After` spends an attempt on less sleep, but
+ * Parameter Manager has never sent one with a 429). Most lanes need far
  * fewer — the second or third retry of a call refused late in a window is
  * already past the boundary — and the jitter scatters the ten lanes of a pooled
  * read so they do not all come back on the same second and trip it again.
  *
  * A deploy step can afford this and a request cannot. It is also still a
- * BOUND: a quota that stays exhausted, or a project whose quota is too small
+ * BOUND: a quota that stays exhausted, or a project whose quota is far too small
  * for one render, still fails the step — eight refusals and at most two
  * minutes later, naming the status and how long it waited. `totalDelayMs` is
- * also the ceiling a server-named `Retry-After` is honoured against, so a
- * `Retry-After: 60` is waited out rather than given up on.
+ * also the ceiling a server-named `Retry-After` is honoured against, so one
+ * that fits what is left of the two minutes is waited out rather than given
+ * up on.
  */
 export const DEPLOY_READ_RETRY_BUDGET: RetryBudget = {
   attempts: 8,

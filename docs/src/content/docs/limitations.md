@@ -1015,11 +1015,11 @@ gateway and the console: every read there has to SETTLE quickly.
 
 The two deploy-time readers, `render-spec` and `store:check`, back off for up to
 two minutes per call instead (`DEPLOY_READ_RETRY_BUDGET`), so a call's last attempt
-lands in the next quota window. A `429` there is usually somebody else's reads
+lands at least a minute after its first refusal, in a later quota window. A `429` there is usually somebody else's reads
 spending the same minute, and a deploy failed on exactly that. What it costs: a
 quota that stays exhausted fails the deploy up to two minutes later than it
-would have, and a quota too small for the render makes the render slower rather
-than red, bounded only by the job's timeout.
+would have, and a quota too small for the render usually makes the render slower
+rather than red — though each call still fails after eight refusals.
 
 ### 71. A refreshed parameter only reaches an upstream that re-reads its environment
 

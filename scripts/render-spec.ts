@@ -80,11 +80,11 @@ import {
 } from "../src/deploy/spec-size.ts";
 import { BUNDLE_BOOT_ENV_KEYS } from "../src/secrets/provider/hydrate.ts";
 import {
+  DEPLOY_READ_RETRY_BUDGET,
   gatewayNamespace,
   gatewayParameterPath,
   layerNamespaces,
   resolverFromEnv,
-  DEPLOY_READ_RETRY_BUDGET,
   staticNamespace,
   RESOLVER_ENV,
   type ServerParamKind,

@@ -1023,15 +1023,17 @@ So `render-spec` and `store:check` read with `DEPLOY_READ_RETRY_BUDGET`
 (`src/secrets/parameters/resolver.ts`) instead: up to seven retries, the backoff
 doubling from 2s to a 30s ceiling, at most two minutes of it per call. With equal
 jitter the seven sleeps sum to between 60s and 120s, so a call's last attempt
-always lands in the next quota window, and most calls are answered a retry or two
-after the window turns. A `Retry-After` of up to two minutes is waited out.
+always lands at least a minute after its first refusal, in a later quota window,
+and most calls are answered a retry or two after the window turns. A `Retry-After`
+that fits what is left of the two minutes is waited out.
 
 It is still a bound, and a real failure still fails the deploy. A quota that stays
 exhausted fails the step after eight refusals and at most two minutes of backoff,
 and the error says so: `… failed: 429 Too Many Requests (gave up after 8 attempts
-and 98.4s of backoff)`. A quota too small for the render, but not zero, makes the
-render slower rather than red — each minute serves what it can — and the job's own
-timeout is what bounds that. The gateway and the console keep the small budget:
+and 98.4s of backoff)`. A quota too small for the render, but not zero, usually
+makes the render slower rather than red — each minute serves what it can — but
+every call keeps its own bound, so a call that loses the race for three windows
+in a row still fails the step. The gateway and the console keep the small budget:
 something is waiting on their reads, and every read there has to SETTLE quickly.
 
 Reading the store fewer times is the other lever, and it is the one below. See
