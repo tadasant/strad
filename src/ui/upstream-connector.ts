@@ -835,20 +835,31 @@ export async function handleUpstreamGrantClient(
     return;
   }
 
-  // The configured client variables that are actually seeded, at the copy the
-  // resolver would read. One the config names and nobody seeded has nothing to
-  // bind; Connect's own refusal says what to seed.
-  const targets = upstreamClientVariables(entry.oauth).flatMap((variable) => {
-    const meta = state.held.get(variable);
+  // The configured client variables that are actually seeded, at the copy a
+  // human seeded: the `static/` one when there is one, which is the copy
+  // Connect reads for a hand-seeded client even when an earlier registration
+  // left one under `oauth/`. Only without a `static/` copy is the `oauth/` one
+  // the target — and the fence then refuses it, as it should. One the config
+  // names and nobody seeded has nothing to bind, and is named in the answer.
+  const staticNs = staticNamespace(opts.config.gateway.env, slug);
+  const declared = upstreamClientVariables(entry.oauth);
+  const targets = declared.flatMap((variable) => {
+    const seeded = state.metas.find(
+      (m) =>
+        m.hasValue && m.variable === variable && m.path.startsWith(staticNs),
+    );
+    const meta = seeded ?? state.held.get(variable);
     return meta ? [{ variable, path: meta.path }] : [];
   });
+  const unseeded = declared.filter(
+    (variable) => !targets.some((t) => t.variable === variable),
+  );
   if (targets.length === 0) {
     await refuse(
       "incomplete",
       `This server's config names no seeded OAuth client for strad to read: ` +
         `oauthRefresh.clientId and clientSecret are each a literal, absent, ` +
-        `or not seeded under ` +
-        `${staticNamespace(opts.config.gateway.env, slug)}. Nothing was changed.`,
+        `or not seeded under ${staticNs}. Nothing was changed.`,
       state,
     );
     return;
@@ -869,7 +880,13 @@ export async function handleUpstreamGrantClient(
         `strad can now read this server's OAuth client. ` +
         `${targets.map((t) => t.variable).join(" and ")} ` +
         `${targets.length === 1 ? "was" : "were"} read back after the ` +
-        `binding, so Connect has what it needs. The grant is on ` +
+        `binding. ` +
+        (unseeded.length === 0
+          ? `Connect has what it needs. `
+          : `${unseeded.join(" and ")} is not seeded under ${staticNs}, so ` +
+            `seed it as a secret parameter from the console's secrets page — ` +
+            `that create makes the same grant — before Connect can use it. `) +
+        `The grant is on ` +
         `${targets.length === 1 ? "that secret" : "those secrets"} only — this ` +
         `server's refresh token stays unreadable to the console.`,
     },

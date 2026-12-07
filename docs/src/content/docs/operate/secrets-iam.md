@@ -525,7 +525,7 @@ too.
   value custody deposits through `POST /_strad/deposit`. The console derives
   which paths qualify from the checked-in config's `oauth:` and `oauthRefresh:`
   blocks — no field on the create form can ask for it — so a connector seeded
-  from `/ui/<secrets-slug>` today is connectable without anyone opening a
+  from `/ui/<secrets-slug>` is connectable without anyone opening a
   terminal.
 - **On the connector's own page.** Every connector that already exists was
   seeded before that, so a slug whose client is present and unreadable gets a

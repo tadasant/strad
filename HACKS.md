@@ -5298,16 +5298,20 @@ checking the row count). Do it before core runs more than one replica, not after
 strad's now, and both are derived from config rather than from a request
 (`isConnectorClientPath()` in `src/connectors/index.ts` is the one derivation):
 
-- A secret parameter created at a declared connector's `oauth.clientIdVariable`
-  or `oauth.clientSecretVariable`, under that slug's own `static/` namespace,
+- A secret parameter created (from the console, or deposited through
+  `POST /_strad/deposit`) at a declared connector's `oauth.clientIdVariable` or
+  `oauth.clientSecretVariable` — or a `remote-http` server's
+  `oauthRefresh.clientId` or `oauthRefresh.clientSecret`, each exactly one
+  `${NAME}` — under that slug's own `static/` namespace,
   also binds the console's own service account `secretAccessor` on that one
   secret — `create({ consoleReadable })` → `bindSecretAccessors()` in
   `src/secrets/parameters/gcp.ts`, the same read-modify-write that already
   granted the parameter's own principal, with a second member in it.
 - Every connector that already exists was seeded before that, so the connector
-  page offers **Grant read on this client** beside the `client_unreadable`
-  refusal: `POST /ui/<slug>/grant-client`, which is `grantConsoleRead()` on the
-  two client paths.
+  page — the `oauth:` one and the `oauthRefresh:` one alike — offers **Grant
+  read on this client** beside the `client_unreadable` refusal:
+  `POST /ui/<slug>/grant-client`, which is `grantConsoleRead()` on the client
+  paths, through one shared `grantClientRead()` in `src/ui/connector.ts`.
 
 **The grant is VERIFIED, not assumed**, and that is the whole reason the repair
 is worth having rather than a doc paragraph. The §1 deny policy (#31) is

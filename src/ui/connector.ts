@@ -56,6 +56,7 @@ import {
   handleUpstreamCallback,
   handleUpstreamConnect,
   handleUpstreamGrantClient,
+  type UpstreamState,
 } from "./upstream-connector.ts";
 import { errorSummary } from "../util/error-text.ts";
 import { ServiceAccountAuthError } from "../secrets/parameters/service-account.ts";
@@ -731,10 +732,10 @@ async function handleCallback(
  * of claiming success and letting **Connect** fail after the consent screen.
  */
 export type GrantRefusal =
-  | Exclude<ConnectorState["kind"], "ready" | "connected">
-  // The upstream connector's own not-ready words (src/ui/upstream-connector.ts).
-  | "not_connectable"
-  | "env_provider"
+  | Exclude<
+      ConnectorState["kind"] | UpstreamState["kind"],
+      "ready" | "connected"
+    >
   | "unsupported"
   | "not_eligible"
   | "write_refused"

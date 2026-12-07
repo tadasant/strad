@@ -10,6 +10,7 @@ import { tokenStoreFromConfig } from "../src/auth/index.ts";
 import { parseConfig } from "../src/config/load.ts";
 import {
   clientVariablesOf,
+  grantAuthority,
   isConnectorClientPath,
   upstreamClientVariables,
 } from "../src/connectors/index.ts";
@@ -187,6 +188,25 @@ describe("isConnectorClientPath for an oauthRefresh: server", () => {
         : null,
     ).toEqual([CLIENT_SECRET_VAR]);
     expect(isConnectorClientPath(same, `${NS}${REFRESH_VAR}`)).toBe(false);
+  });
+
+  it("a runtime roster write cannot aim the grant: the fence reads the DECLARED config", () => {
+    // `oauthRefresh:` edited at runtime to name some other secret in the
+    // slug's static/ namespace nominates it on the MERGED document only.
+    const overlaid = parseConfig(
+      configYaml("https://bigquery.googleapis.com/mcp").replace(
+        `clientSecret: "\${${CLIENT_SECRET_VAR}}"`,
+        `clientSecret: "\${SOME_OTHER_TOKEN}"`,
+      ),
+    );
+    const aimed = `${NS}SOME_OTHER_TOKEN`;
+    expect(isConnectorClientPath(overlaid, aimed)).toBe(true);
+    const authority = grantAuthority({
+      config: overlaid,
+      runtimeConfig: () => ({ baseConfig: () => CONFIG }) as never,
+    });
+    expect(authority).toBe(CONFIG);
+    expect(isConnectorClientPath(authority, aimed)).toBe(false);
   });
 
   it("does not reach a DISABLED server", () => {
@@ -517,6 +537,40 @@ describe("an oauthRefresh: client is granted at create and repaired from the ups
     expect(
       exported("strad.connector_client_grant_failed")[0]!.attributes,
     ).toMatchObject({ reason: "not_eligible", variable: CLIENT_ID_VAR });
+  });
+
+  it("grants the hand-seeded static/ copy even when an earlier registration left one under oauth/", async () => {
+    const h = await harness();
+    // A client Connect registered once, then a human-registered one seeded.
+    await h.console.create({
+      path: `${ns(SLUG, "oauth")}${CLIENT_ID_VAR}`,
+      secret: false,
+      value: "registered-client-id",
+    });
+    await seedUngranted(h);
+
+    const res = await grantClient(h);
+    expect(res.status).toBe(200);
+    expect(consoleCanReach(h, `${NS}${CLIENT_ID_VAR}`)).toBe(true);
+    expect(consoleCanReach(h, `${NS}${CLIENT_SECRET_VAR}`)).toBe(true);
+    expect(consoleCanReach(h, `${ns(SLUG, "oauth")}${CLIENT_ID_VAR}`)).toBe(
+      false,
+    );
+  });
+
+  it("does not claim Connect is ready when one declared half is not seeded", async () => {
+    const h = await harness();
+    await h.console.create({
+      path: `${NS}${CLIENT_ID_VAR}`,
+      secret: true,
+      value: CLIENT_ID,
+    });
+    const res = await grantClient(h);
+    expect(res.status).toBe(200);
+    const flash = flashOf(await res.text());
+    expect(flash).toContain(`${CLIENT_ID_VAR} was read back`);
+    expect(flash).toContain(`${CLIENT_SECRET_VAR} is not seeded`);
+    expect(flash).not.toContain("Connect has what it needs");
   });
 
   it("refuses when nothing is seeded, and when the config names no client at all", async () => {

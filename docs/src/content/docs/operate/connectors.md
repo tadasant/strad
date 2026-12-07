@@ -487,9 +487,10 @@ client secret at the callback.
 `clientIdVariable` and `clientSecretVariable`, and a
 [`remote-http` server with `oauthRefresh:`](#remote-http-with-oauthrefresh-connect-an-upstream-mcp-server)
 whose `clientId` and `clientSecret` are each one `${NAME}` a human seeded under
-`static/` — BigQuery's shape. A literal client id and a client Connect
-registered itself (written under `oauth/`) are never granted; the console does
-not read either from the store in a way the grant would fix.
+`static/` — BigQuery's shape. A literal client id is in no store and needs no
+grant. The console never grants itself read on `oauth/`, so a client Connect
+registered itself (written there) is refused by the button; a client the
+console must read has to be seeded under `static/`.
 
 So the refusal carries a **Grant read on this client** button. Pressing it binds
 `roles/secretmanager.secretAccessor` for the console's own service account on
@@ -638,7 +639,9 @@ payload on stderr and is not exported.
   `strad.connector_client_grant_failed` (slug, reason, variable, failure,
   status): the console binding its own credential read access to one of this
   slug's client values. `result` is `granted` (the IAM policy was written) or
-  `already`. On the failure, `reason` is `not_ready`, `no_store`, `unsupported`,
+  `already`. On the failure, `reason` is the page's not-ready state
+  (`incomplete`, `no_store`, `store_error`, `no_redirect_uri`, and on an
+  `oauthRefresh:` page `not_connectable` or `env_provider`), or `unsupported`,
   `not_eligible`, `write_refused` or `denied` — and `denied` is the one worth
   alerting on, because it means the binding landed and the value still could not
   be read, which is what a deny policy looks like. It ends `_failed`, so it ships
