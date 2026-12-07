@@ -27,6 +27,8 @@ export interface FakeFolder {
   id: string;
   name?: string;
   parentId?: string;
+  /** The folder is the root of a CloudKit share. */
+  shared?: boolean;
 }
 
 export interface FakeNote {
@@ -43,6 +45,10 @@ export interface FakeNote {
   attachments?: string[];
   /** Leave the ModificationDate field off: the record's own `modified` is the time. */
   noModificationDate?: boolean;
+  /** Shared with other people: the record carries a `share`. */
+  shared?: boolean;
+  /** Raw extra fields, as CloudKit would return them. */
+  extraFields?: Record<string, { value: unknown; type: string }>;
 }
 const MEDIA = "https://cvws.icloud-content.com";
 
@@ -461,11 +467,23 @@ export class FakeApple {
   expireNotesToken = false;
   /** The Notes zone is end-to-end encrypted (ADP) until `pcsGranted`. */
   notesAdp = false;
+  /** Every `records/modify` operation, in order. */
+  readonly noteWrites: Array<Record<string, any>> = [];
+  /**
+   * Called before an update or delete is applied, with the record's name: a
+   * test edits the record here (as the Mac would) to make the write's tag stale.
+   */
+  beforeNoteWrite?: (recordName: string) => void;
+  /** Called once a write has been applied (a test expires the session here). */
+  afterNoteWrite?: (recordName: string) => void;
+  /** Accept a write but store this instead (a server that mangles what it is sent). */
+  mangleNoteWrite?: (record: Record<string, any>) => Record<string, any>;
 
   addFolder(f: FakeFolder): void {
     this.putNoteRecord({
       recordName: f.id,
       recordType: "Folder",
+      ...(f.shared ? { share: { recordName: `share-${f.id}`, zoneID: { zoneName: "Notes" } } } : {}),
       fields: {
         ...(f.name !== undefined ? { TitleEncrypted: { value: b64(f.name), type: "ENCRYPTED_BYTES" } } : {}),
         ...(f.parentId ? { ParentFolder: { value: { recordName: f.parentId, action: "NONE" }, type: "REFERENCE" } } : {}),
@@ -477,6 +495,7 @@ export class FakeApple {
     this.putNoteRecord({
       recordName: n.id,
       recordType: "Note",
+      ...(n.shared ? { share: { recordName: `share-${n.id}`, zoneID: { zoneName: "Notes" } } } : {}),
       created: { timestamp: n.createdAt },
       modified: { timestamp: n.modifiedAt },
       fields: {
@@ -493,6 +512,7 @@ export class FakeApple {
         ...(n.attachments
           ? { Attachments: { value: n.attachments.map((recordName) => ({ recordName, action: "NONE" })), type: "REFERENCE_LIST" } }
           : {}),
+        ...(n.extraFields ?? {}),
       },
     });
   }
@@ -508,6 +528,18 @@ export class FakeApple {
         ...(a.url ? { URLStringEncrypted: { value: b64(a.url), type: "ENCRYPTED_BYTES" } } : {}),
       },
     });
+  }
+
+  /** The latest stored state of a Notes record (a test inspects what a write left). */
+  noteRecord(recordName: string): Record<string, any> | undefined {
+    const e = this.noteState(0).find((x) => x.record.recordName === recordName);
+    return e && !e.record.deleted ? (e.record as Record<string, any>) : undefined;
+  }
+
+  /** Change fields of a stored record, as another device would: a new version, a new tag. */
+  editNoteRecord(recordName: string, fields: Record<string, unknown>): void {
+    const r = this.noteRecord(recordName)!;
+    this.putNoteRecord({ ...r, fields: { ...r.fields, ...fields } });
   }
 
   deleteNoteRecord(recordName: string): void {
@@ -564,14 +596,47 @@ export class FakeApple {
       });
     }
     if (p === "/records/lookup") {
-      const state = new Map(this.noteState(0).map((e) => [e.record.recordName as string, e.record]));
+      const state = new Map(this.noteState(0).map((e) => [e.record.recordName as string, e]));
       return json(200, {
         records: (j.records as Array<{ recordName: string }>).map(({ recordName }) => {
-          const r = state.get(recordName);
-          if (!r || r.deleted) return { recordName, serverErrorCode: "NOT_FOUND", reason: "Record not found" };
-          return pick(r, j.desiredKeys);
+          const e = state.get(recordName);
+          if (!e || e.record.deleted) return { recordName, serverErrorCode: "NOT_FOUND", reason: "Record not found" };
+          return { ...pick(e.record, j.desiredKeys), recordChangeTag: `t${e.version}` };
         }),
       });
+    }
+    if (p === "/records/modify") {
+      if (j.zoneID?.zoneName !== "Notes") return json(400, { serverErrorCode: "BAD_REQUEST", reason: "zone" });
+      const records = (j.operations as Array<Record<string, any>>).map((op) => {
+        this.noteWrites.push(op);
+        const rec = op.record as Record<string, any>;
+        const name = rec.recordName as string;
+        if (op.operationType !== "create") this.beforeNoteWrite?.(name);
+        const current = this.noteState(0).find((e) => e.record.recordName === name && !e.record.deleted);
+        const fail = (code: string, reason: string) => ({ recordName: name, serverErrorCode: code, reason });
+        if (op.operationType === "create") {
+          if (current) return fail("CONFLICT", "record already exists");
+          for (const [k, v] of Object.entries(rec.fields ?? {})) {
+            if (!(v as any)?.type) return fail("BAD_REQUEST", `field ${k} has no type`);
+          }
+          const stored = { recordName: name, recordType: rec.recordType, fields: rec.fields };
+          this.putNoteRecord(this.mangleNoteWrite ? this.mangleNoteWrite(stored) : stored);
+        } else if (op.operationType === "update" || op.operationType === "delete") {
+          if (!current) return fail("NOT_FOUND", "Record not found");
+          if (rec.recordChangeTag !== `t${current.version}`) return fail("CONFLICT", "oplock error");
+          if (op.operationType === "delete") this.deleteNoteRecord(name);
+          else {
+            const stored = { ...current.record, fields: { ...(current.record.fields as object), ...rec.fields } };
+            this.putNoteRecord(this.mangleNoteWrite ? this.mangleNoteWrite(stored) : stored);
+          }
+        } else return fail("BAD_REQUEST", `operation ${String(op.operationType)}`);
+        this.afterNoteWrite?.(name);
+        const after = this.noteState(0).find((e) => e.record.recordName === name);
+        return op.operationType === "delete"
+          ? { recordName: name, deleted: true }
+          : { ...after!.record, recordChangeTag: `t${after!.version}` };
+      });
+      return json(200, { records });
     }
     return json(404, {});
   }

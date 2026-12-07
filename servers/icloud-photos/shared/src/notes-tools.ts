@@ -1,19 +1,23 @@
 /**
- * The Notes tools, and the two groups they fall in.
+ * The Notes tools, and the four groups they fall in.
  *
- * - `readonly`  is it signed in, the folders, the notes newest-modified first,
- *               a search, one note's text
- * - `admin`     + sign in (start, answer the SMS code), sign out — the SAME
- *               three tools as the Photos mount (`tool-kit.ts`), over the same
- *               sealed session
+ * - `readonly`     is it signed in, the folders, the notes newest-modified
+ *                  first, a search, one note's text
+ * - `write`        create a note, append to one, replace one's text, move one
+ *                  between folders, delete one to Recently Deleted
+ * - `destructive`  delete a note in Recently Deleted for good
+ * - `admin`        sign in (start, answer the SMS code), sign out — the SAME
+ *                  three tools as the Photos mount (`tool-kit.ts`), over the
+ *                  same sealed session
  *
- * There is NO write tool: nothing here creates, edits, moves or deletes a
- * note, and nothing in `notes.ts` can.
+ * In strad the split is a slug's `tools:` allow-list: a reader slug lists the
+ * five `readonly` names, a writer slug adds `write` and, if it should, the one
+ * `destructive` name.
  */
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 
 import { ArgError } from "./errors.js";
-import type { ICloudNotesService, NoteKey, NoteView } from "./notes-service.js";
+import type { AppendAs, ICloudNotesService, NoteKey, NoteView, WriteResult } from "./notes-service.js";
 import {
   ALL_GROUPS,
   boundedInt,
@@ -40,6 +44,17 @@ const UNOFFICIAL = unofficial(NOTES);
 const NOT_READ =
   "Never read: locked (password-protected) notes' text, Recently Deleted, and notes other people shared with this " +
   "account. ";
+
+const WRITTEN =
+  "UNVERIFIED FORMAT: Apple publishes nothing about how a note is stored, so this server writes it the way " +
+  "iCloud.com was observed to. Every write is read back and checked before it is reported; a write the server " +
+  "cannot account for is refused before anything is sent. Never written: locked (password-protected) notes, " +
+  "notes shared with other people. ";
+
+const MARKDOWN =
+  "Markdown, the same subset get_note returns: `## Heading`, `### Subheading`, `- [ ] item` / `- [x] item` " +
+  "(checklist), `- item` (bulleted), `1. item` (numbered), two spaces of indent per list level, ``` fences " +
+  "(monospaced), **bold**, *italic*, ~~strikethrough~~, [text](https://…). Images and tables cannot be written.";
 
 const iso = (ms: number | undefined) => (ms === undefined ? undefined : new Date(ms).toISOString());
 
@@ -285,6 +300,213 @@ function getNoteTool(service: NotesServiceFactory): ToolDefinition {
   };
 }
 
+function presentWrite(res: WriteResult): Record<string, unknown> {
+  const out = presentNote(res.note);
+  delete out.snippet;
+  return {
+    ...out,
+    ...(res.text !== undefined ? { text_chars: res.text.length } : {}),
+    ...(res.detail ? { detail: res.detail } : {}),
+  };
+}
+
+const noteIdArg = {
+  note_id: { type: "string", description: "A `note_id` from list_notes, search_notes or create_note." },
+};
+
+function createNoteTool(service: NotesServiceFactory): ToolDefinition {
+  return {
+    name: "create_note",
+    group: "write",
+    description:
+      "Create a note. `title` becomes its first line (Apple's title); `body` is the rest, in " +
+      MARKDOWN +
+      " It goes in the \"Notes\" folder unless `folder_id` (from list_folders) says otherwise.\n\n" +
+      'Example: {"note_id":"7D1E…","title":"Groceries","folder":"Notes","folder_id":"DefaultFolder-CloudKit",' +
+      '"modified_at":"2026-12-07T09:00:00.000Z","created_at":"2026-12-07T09:00:00.000Z","text_chars":27}\n\n' +
+      "Calling it twice makes two notes. To add to a note that exists, use append_to_note. " +
+      WRITTEN +
+      UNOFFICIAL,
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: 'One line: the note\'s title, e.g. "Groceries".' },
+        body: { type: "string", description: 'The rest of the note, in Markdown, e.g. "- [ ] eggs\\n- [ ] oat milk". Default empty.' },
+        folder_id: { type: "string", description: "A `folder_id` from list_folders. Default: the \"Notes\" folder." },
+      },
+      required: ["title"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    handler: (args) =>
+      guard(async () => {
+        const title = optionalString(args, "title");
+        if (!title) throw new ArgError("`title` is required.");
+        const body = optionalString(args, "body");
+        const folderId = optionalString(args, "folder_id");
+        const res = await service().createNote({ title, ...(body !== undefined ? { body } : {}), ...(folderId ? { folderId } : {}) });
+        return ok(presentWrite(res));
+      }),
+  };
+}
+
+function appendToNoteTool(service: NotesServiceFactory): ToolDefinition {
+  return {
+    name: "append_to_note",
+    group: "write",
+    description:
+      "Add text to the END of a note, leaving everything already in it — text, formatting, attachments — as it is. " +
+      "`text` is " +
+      MARKDOWN +
+      "\n\nCHECKLISTS: with `as: \"auto\"` (the default), when the note's last paragraph is a checklist item, " +
+      "each plain line of `text` is added as an unchecked checklist item — so appending \"eggs\\noat milk\" to a " +
+      "grocery list adds two boxes. `as: \"checklist\"` does that on any note; `as: \"text\"` never does. Lines with " +
+      "their own list marker keep it.\n\n" +
+      'Example: {"note_id":"5A0C…","title":"Groceries","folder":"Notes","modified_at":"2026-12-07T09:01:12.000Z",' +
+      '"text_chars":58,"detail":"Plain lines were added as unchecked checklist items."}\n\n' +
+      "Not idempotent: calling it twice adds the text twice. A note edited elsewhere at the same moment is re-read and " +
+      "appended to once more, so nothing is overwritten. " +
+      WRITTEN +
+      UNOFFICIAL,
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...noteIdArg,
+        text: { type: "string", description: "What to add, in Markdown. Starts on a new line." },
+        as: {
+          type: "string",
+          enum: ["auto", "checklist", "text"],
+          description:
+            "auto (default): plain lines become checklist items when the note ends in one. checklist: always. text: never.",
+        },
+      },
+      required: ["note_id", "text"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    handler: (args) =>
+      guard(async () => {
+        const id = optionalString(args, "note_id");
+        if (!id) throw new ArgError("`note_id` is required.");
+        const text = optionalString(args, "text");
+        if (!text) throw new ArgError("`text` is required.");
+        const as = optionalString(args, "as") ?? "auto";
+        if (as !== "auto" && as !== "checklist" && as !== "text") throw new ArgError("`as` must be auto, checklist or text.");
+        return ok(presentWrite(await service().appendToNote({ id, text, as: as as AppendAs })));
+      }),
+  };
+}
+
+function replaceNoteBodyTool(service: NotesServiceFactory): ToolDefinition {
+  return {
+    name: "replace_note_body",
+    group: "write",
+    description:
+      "Replace a note's WHOLE text. The first line of `text` is the title (a leading `# ` is dropped); the rest is " +
+      MARKDOWN +
+      "\n\nTo edit a note, read it with get_note (markdown), change the text, and pass all of it back here. To only " +
+      "add to the end, use append_to_note: it keeps the note's formatting exactly, which a replace rewrites from the " +
+      "Markdown. REFUSED on a note with attachments (images, scans, tables, drawings, links), which a replace would " +
+      "orphan. The old text is not kept anywhere this server can read.\n\n" +
+      'Example: {"note_id":"5A0C…","title":"Groceries","folder":"Notes","modified_at":"2026-12-07T09:03:40.000Z","text_chars":41}\n\n' +
+      WRITTEN +
+      UNOFFICIAL,
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...noteIdArg,
+        text: { type: "string", description: 'The note\'s full new text, title first, e.g. "Groceries\\n- [ ] eggs".' },
+      },
+      required: ["note_id", "text"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    handler: (args) =>
+      guard(async () => {
+        const id = optionalString(args, "note_id");
+        if (!id) throw new ArgError("`note_id` is required.");
+        const text = optionalString(args, "text");
+        if (!text) throw new ArgError("`text` is required.");
+        return ok(presentWrite(await service().replaceNoteBody({ id, text })));
+      }),
+  };
+}
+
+function moveNoteTool(service: NotesServiceFactory): ToolDefinition {
+  return {
+    name: "move_note",
+    group: "write",
+    description:
+      "Move a note to another folder (`folder_id` from list_folders). A note delete_note put in Recently Deleted is " +
+      "recovered the same way: move it to any folder. Its text is not touched.\n\n" +
+      'Example: {"note_id":"5A0C…","title":"Groceries","folder":"Recipes","folder_id":"8E1F…","modified_at":"2026-12-06T08:12:40.000Z"}\n\n' +
+      WRITTEN +
+      UNOFFICIAL,
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...noteIdArg,
+        folder_id: { type: "string", description: "Where to: a `folder_id` from list_folders. Not Recently Deleted — use delete_note." },
+      },
+      required: ["note_id", "folder_id"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    handler: (args) =>
+      guard(async () => {
+        const id = optionalString(args, "note_id");
+        const folderId = optionalString(args, "folder_id");
+        if (!id || !folderId) throw new ArgError("`note_id` and `folder_id` are required.");
+        return ok(presentWrite(await service().moveNote({ id, folderId })));
+      }),
+  };
+}
+
+function deleteNoteTool(service: NotesServiceFactory): ToolDefinition {
+  return {
+    name: "delete_note",
+    group: "write",
+    description:
+      "Delete a note the way Notes does: it moves to Recently Deleted, where Apple keeps it for up to 30 days and " +
+      "move_note (or the Notes app) recovers it. Keep the `note_id`: list_notes and search_notes do not show " +
+      "Recently Deleted.\n\n" +
+      'Example: {"note_id":"5A0C…","title":"Groceries","folder":"Recently Deleted","folder_id":"TrashFolder-CloudKit",' +
+      '"detail":"Moved to Recently Deleted. move_note with a folder_id recovers it."}\n\n' +
+      WRITTEN +
+      UNOFFICIAL,
+    inputSchema: { type: "object", properties: { ...noteIdArg }, required: ["note_id"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    handler: (args) =>
+      guard(async () => {
+        const id = optionalString(args, "note_id");
+        if (!id) throw new ArgError("`note_id` is required.");
+        return ok(presentWrite(await service().deleteNote({ id })));
+      }),
+  };
+}
+
+function deleteNotePermanentlyTool(service: NotesServiceFactory): ToolDefinition {
+  return {
+    name: "delete_note_permanently",
+    group: "destructive",
+    description:
+      "Delete a note FOR GOOD: it cannot be recovered, by this server or in Notes. Only a note already in Recently " +
+      "Deleted (put there by delete_note) — anything else is refused, so a permanent delete is always two calls.\n\n" +
+      'Example: {"deleted":true,"note_id":"5A0C…","title":"Groceries"}\n\n' +
+      WRITTEN +
+      UNOFFICIAL,
+    inputSchema: { type: "object", properties: { ...noteIdArg }, required: ["note_id"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    handler: (args) =>
+      guard(async () => {
+        const id = optionalString(args, "note_id");
+        if (!id) throw new ArgError("`note_id` is required.");
+        const res = await service().purgeNote({ id });
+        return ok({ deleted: true, ...res });
+      }),
+  };
+}
+
 export function notesToolDefinitions(
   service: NotesServiceFactory,
   groups: ToolGroup[] = ALL_GROUPS,
@@ -296,6 +518,12 @@ export function notesToolDefinitions(
     listNotesTool(service, now),
     searchNotesTool(service),
     getNoteTool(service),
+    createNoteTool(service),
+    appendToNoteTool(service),
+    replaceNoteBodyTool(service),
+    moveNoteTool(service),
+    deleteNoteTool(service),
+    deleteNotePermanentlyTool(service),
     startLoginTool(() => service().session),
     submitCodeTool(() => service().session),
     logoutTool(() => service().session),

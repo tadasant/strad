@@ -5697,7 +5697,7 @@ Photos sign-in, and decodes note bodies itself.
 - **The first list walks the zone.** A fresh container reads every record in the
   Notes zone once (up to 40,000), then only what changed.
 - **Locked notes are detected, not decrypted.** Their bodies are never read.
-- **Shared notes are invisible**, and there are **no writes**.
+- **Shared notes are invisible.** Writes are #190.
 
 See `HACKS.md` #188.
 
@@ -5724,3 +5724,28 @@ the app.
   still answers from the sheet and reports the failed sync.
 
 See `HACKS.md` #189.
+
+---
+
+### 190. iCloud Notes writes Apple's CRDT body format from observation, and has not met Apple yet
+
+[iCloud Notes](/servers/icloud-notes/) creates, appends to, replaces, moves and
+deletes notes by editing Apple's note-body CRDT the way iCloud.com was observed
+to.
+
+- **The rules are second-hand and unproven against Apple.** The Mac judges a
+  write on its next sync: a wrong rule shows up as a duplicated body or a note in
+  Recently Deleted, not as an error. The first live writes belong on a scratch
+  note.
+- **A replace rewrites formatting from Markdown** (underline, colours and fonts
+  are lost) and is refused on a note with attachments. An append leaves existing
+  formatting alone.
+- **No checkbox toggling and no folder writes.**
+- **Not idempotent.** A create or append whose answer was lost may have landed;
+  the error says to check with `get_note` before retrying.
+- **A purge may orphan attachments.** It deletes the Note record only.
+- **An admin slug with no `tools:` list gains every write**, the permanent delete
+  included. Give a sign-in-only slug an allow-list of the four sign-in tools.
+- **Locked and shared notes are never written.**
+
+See `HACKS.md` #190.

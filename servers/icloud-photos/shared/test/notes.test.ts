@@ -9,7 +9,16 @@ import { randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-import { createMCPServer, MemoryBlobStore, newSessionGroup, notesToolNames, type ICloudApp, type ICloudPhotosConfig, type SessionGroup } from "../src/index.js";
+import {
+  createMCPServer,
+  MemoryBlobStore,
+  newSessionGroup,
+  notesToolNames,
+  type ICloudApp,
+  type ICloudPhotosConfig,
+  type SessionGroup,
+  type ToolGroup,
+} from "../src/index.js";
 import { decodeNoteBody, MAX_BODY_BYTES, renderNote } from "../src/note-body.js";
 import { CHANGES_PAGE } from "../src/notes.js";
 import { ENDPOINTS, FakeApple, photo } from "./fake-apple.js";
@@ -50,7 +59,7 @@ function setup(): Setup {
   return { apple, blobs: new MemoryBlobStore(), cfg, clock: { now: NOW0 } };
 }
 
-async function connect(s: Setup, app: ICloudApp = "notes", groups?: ("readonly" | "admin")[], group?: SessionGroup): Promise<Harness> {
+async function connect(s: Setup, app: ICloudApp = "notes", groups?: ToolGroup[], group?: SessionGroup): Promise<Harness> {
   const created = createMCPServer({
     ...(group ? { group } : {}),
     version: "test",
@@ -154,12 +163,29 @@ function seed(apple: FakeApple) {
 }
 
 describe("tool surface", () => {
-  it("lists eight tools, five of them readonly, and no write tool", async () => {
+  it("lists fourteen tools: five readonly, five write, one destructive, three admin", async () => {
     const h = await connect(setup());
     expect((await h.list()).sort()).toEqual(
-      ["get_note", "get_status", "list_folders", "list_notes", "logout", "search_notes", "start_login", "submit_login_code"].sort(),
+      [
+        "get_note",
+        "get_status",
+        "list_folders",
+        "list_notes",
+        "logout",
+        "search_notes",
+        "start_login",
+        "submit_login_code",
+        "create_note",
+        "append_to_note",
+        "replace_note_body",
+        "move_note",
+        "delete_note",
+        "delete_note_permanently",
+      ].sort(),
     );
     expect(notesToolNames(["readonly"])).toEqual(["get_status", "list_folders", "list_notes", "search_notes", "get_note"]);
+    expect(notesToolNames(["write"])).toEqual(["create_note", "append_to_note", "replace_note_body", "move_note", "delete_note"]);
+    expect(notesToolNames(["destructive"])).toEqual(["delete_note_permanently"]);
     const ro = await connect(setup(), "notes", ["readonly"]);
     expect(await ro.list()).toEqual(["get_status", "list_folders", "list_notes", "search_notes", "get_note"]);
   });

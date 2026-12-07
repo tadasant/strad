@@ -469,12 +469,17 @@ slop behind when you fix a stale fact.
   re-signs in silently with the trust token for about two months. A revoked
   trust stops every instance without texting anyone. Its sign-in has met
   Apple; its reads barely have — `HACKS.md` #183. The same tree is ALSO
-  `icloud-notes` (`/icloud-notes`), READ-ONLY Apple Notes on the SAME sealed
-  session: one sign-in serves both mounts. Folders, notes newest-modified first
-  from a `changes/zone` index kept current by sync token, a full-text search,
-  and one note's gzipped-protobuf body decoded to Markdown by strad's own
-  decoder. Locked notes are listed and never read. Its reads have met only the
-  fake — `HACKS.md` #188.
+  `icloud-notes` (`/icloud-notes`), Apple Notes on the SAME sealed session: one
+  sign-in serves both mounts. Folders, notes newest-modified first from a
+  `changes/zone` index kept current by sync token, a full-text search, and one
+  note's gzipped-protobuf body decoded to Markdown by strad's own decoder. It
+  WRITES too — create, append (checklist-aware), replace, move, delete to
+  Recently Deleted, and a separate `destructive` permanent delete — by editing
+  Apple's topotext CRDT in `note-crdt.ts` the way iCloud.com was observed to:
+  its own fixed v4 replica promoted to slot 1, fresh clocks, inserts only at the
+  end, every write read back. Locked and shared notes are never written. A
+  reader slug allows five tools, a writer slug adds the rest. Reads and writes
+  have met only the fake — `HACKS.md` #188, #190.
 - `servers/airtable/`, `servers/flightaware/`, `servers/digitalocean/` — strad's
   own servers over three HTTPS APIs, one static key each, mounted through one
   host loader. airtable keeps the npx package's sixteen tool and argument names;

@@ -71,6 +71,10 @@ export interface CkRecord {
   modified?: { timestamp?: number };
   /** Set on a record `changes/zone` reports as deleted. */
   deleted?: boolean;
+  /** CloudKit's optimistic-concurrency token: an update names the version it edits. */
+  recordChangeTag?: string;
+  /** Present on a record shared with other people. */
+  share?: unknown;
   serverErrorCode?: string;
   reason?: string;
 }

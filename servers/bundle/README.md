@@ -98,7 +98,7 @@ thirty-three different places:
 | `bill-spend` | `servers/bill-spend` | bill-spend (BILL Spend & Expense transaction coding) |
 | `aws-device-farm` | `servers/aws-device-farm` | aws-device-farm (a real iPhone, driven over the session's Appium endpoint) |
 | `liveoak` | `servers/liveoak` | liveoak (LiveOak Bank statements, read-only, as a remembered Cognito device) |
-| `icloud-photos` | `servers/icloud-photos` | icloud-photos and icloud-notes (iCloud Photos and Notes, read-only, on one iCloud.com web sign-in: the newest photos as Apple's own JPEG renditions; notes newest-modified first, searched, one as Markdown; strad's own) |
+| `icloud-photos` | `servers/icloud-photos` | icloud-photos and icloud-notes (iCloud Photos and Notes on one iCloud.com web sign-in: the newest photos as Apple's own JPEG renditions, read-only; notes newest-modified first, searched, one as Markdown, and created, appended to, replaced, moved and deleted; strad's own) |
 | `ssh` | `servers/ssh` | ssh (break-glass shell and SFTP, one pinned host per slug, as store-served instances only) |
 | `airtable` | `servers/airtable` | airtable (bases, tables, records and comments) |
 | `flightaware` | `servers/flightaware` | flightaware (FlightAware AeroAPI v4 flight and airport data, read-only) |
