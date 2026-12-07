@@ -1,6 +1,6 @@
 ---
 title: Operations & CI
-description: The GitHub Actions workflows that build, test, release, deploy, tear down, and seed secrets for strad — ci, release-image, deploy-staging, teardown-staging, and secrets-sync.
+description: The GitHub Actions workflows that build, test, release, deploy, tear down, and seed secrets for strad — ci, release-image, deploy-staging, teardown-staging, secrets-sync, and secret-versions.
 sidebar:
   order: 2
 ---
@@ -1313,6 +1313,39 @@ gh workflow run secrets-sync.yml \
   -f admin_bootstrap_token='<token>' \
   [-f internal_token='<token>']
 ```
+
+### `secret-versions.yml` — the census and the backlog pass
+
+The sync prunes what it writes, and tadasant-internal's `strad-secrets-sync.yml`
+does the same for `strad-prod-*`. What neither reaches is a version that piled up
+some other way: a hand-run `gcloud secrets versions add`, a secret no sync writes
+any more. `secret-versions.yml` covers that. It runs in the same `staging`
+environment under the same `GCP_SA_KEY`, against the project `GCP_PROJECT_ID`
+names (`strad-e252e4`), and does two things:
+
+- **A census.** One line per secret: its billed versions (every one not
+  `DESTROYED`), its enabled ones, and when its newest version was written. A
+  project with no backlog has one billed version per secret. The last-written
+  date is the evidence for retiring a secret nothing writes any more. Names and
+  metadata only, never a value.
+- **`scripts/prune-secret-versions.sh --include-unlabelled`.** It keeps each
+  secret's newest `ENABLED` version and destroys every non-`DESTROYED` version
+  numbered below it. It is a dry run unless dispatched with `apply: true`.
+  `--include-unlabelled` is needed because the sync workflows create secrets with
+  plain `gcloud secrets create`, so nothing in this project carries
+  `managed-by=strad`. That is safe here: every reader of this project reads
+  `versions/latest`.
+
+```bash
+gh workflow run secret-versions.yml                 # census + dry run
+gh workflow run secret-versions.yml -f apply=true   # destroy the backlog
+```
+
+A pull request that touches the workflow or the script also runs it, dry, so a
+change to the pass is exercised against the real project before it can destroy
+anything. `apply` only exists on `workflow_dispatch`, which runs from `main`. The
+workflow shares `secrets-sync.yml`'s concurrency group, so a prune never races a
+sync.
 
 ## The image workflows
 

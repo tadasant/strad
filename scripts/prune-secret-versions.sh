@@ -60,6 +60,7 @@ printf '%s\n' "$roster" | awk -F'\t' -v all="$unlabelled" \
   'NF && $2 != "strad" && all != 1 { print $1 ": not labelled managed-by=strad; skipped" }'
 
 scanned=0
+billed=0
 superseded=0
 destroyed=0
 failed=0
@@ -74,6 +75,8 @@ for s in $secrets; do
   # gcloud prints the state in lowercase (`enabled`) while the API's enum is
   # uppercase; compare on one spelling.
   listing=$(printf '%s\n' "$listing" | tr '[:lower:]' '[:upper:]')
+  here_billed=$(printf '%s\n' "$listing" | awk -F'\t' '$1 ~ /^[0-9]+$/ && $2 != "DESTROYED"' | wc -l | tr -d ' ')
+  billed=$((billed + here_billed))
   keep=$(printf '%s\n' "$listing" | awk -F'\t' '$1 ~ /^[0-9]+$/ && $2 == "ENABLED" { print $1 }' | sort -n | tail -1)
   if [ -z "$keep" ]; then
     echo "$s: no ENABLED version; skipped"
@@ -103,9 +106,11 @@ done
 
 # $0.06 per version per month (Secret Manager list price), as a daily figure.
 dollars_per_day=$(awk -v n="$superseded" 'BEGIN { printf "%.2f", n * 0.06 / 30 }')
+# The census: versions not DESTROYED (what Secret Manager bills) against the
+# secret count. A project with no backlog has one per secret.
 if [ "$apply" -eq 0 ]; then
-  echo "DRY RUN — $project: $scanned secrets, $superseded superseded versions (~\$${dollars_per_day}/day). Re-run with --apply to destroy them."
+  echo "DRY RUN — $project: $scanned secrets, $billed billed versions, $superseded superseded versions (~\$${dollars_per_day}/day). Re-run with --apply to destroy them."
 else
-  echo "$project: $scanned secrets, $destroyed of $superseded superseded versions destroyed, $failed failures."
+  echo "$project: $scanned secrets, $destroyed of $superseded superseded versions destroyed, $failed failures. Billed versions: $billed before, $((billed - destroyed)) after."
 fi
 [ "$failed" -eq 0 ]
