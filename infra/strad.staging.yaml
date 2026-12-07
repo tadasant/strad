@@ -1756,7 +1756,7 @@ servers:
   # (`reaches:` onto a google-sheets slug), holding no credential of its own.
   # Staging has no google-sheets slug to reach, so `DIET_TRACKER_STORE=memory`
   # runs it on process memory: a restart or a deploy empties it, and every tool
-  # result says `durable: false`. What staging proves is the mount, the seventeen
+  # result says `durable: false`. What staging proves is the mount, the eighteen
   # tools and the round trip through the gateway. See docs/servers/diet-tracker.
   #
   # Its FOOD DATABASE is real here: a flow-through grant onto nutrition-facts,
@@ -1780,7 +1780,7 @@ servers:
           - get_food
           - estimate_components
           - estimate_restaurant_item
-    # No `tools:` — all seventeen. No Notion slug here, so recipes are by hand only.
+    # No `tools:` — all eighteen. No Notion slug here, so recipes are by hand only.
 
   # diet-tracker-import — the SAME mount, narrowed to the one tool a smart-scale
   # feed needs. The importer is an iOS Shortcut on a phone, posting the Yunmai

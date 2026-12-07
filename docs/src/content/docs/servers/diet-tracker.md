@@ -286,7 +286,10 @@ it answers, so a check-in always sees the morning's weigh-in. There is no
 schedule: strad runs none, and a timer in every bundle instance would poll
 Yunmai whether or not anyone reads. A range synced in the last five minutes is
 not asked for again (`scale_sync.status: "current"`). A failed sync never fails
-`get_body`: it answers from the sheet and says why under `scale_sync`.
+`get_body`: it answers from the sheet and says why under `scale_sync`, and the
+failure is reported rather than retried on read for five minutes, so a wrong
+password is not a sign-in attempt on every read. The scale gets eight seconds;
+past that, `get_body` answers without it. Two reads at once share one sync.
 `sync_scale {from?, to?}` does the same on request, the last 14 days by default.
 
 **Only what the scale produced.** The sync asks for readings without the ones
@@ -315,6 +318,9 @@ because it files those readings.
   # …its usual fields…
   reachableFrom: [diet-tracker]
 ```
+
+`DIET_TRACKER_TZ` and the scale's `YUNMAI_TZ` should be the same zone: the
+range is days on the diary's clock, and the scale reads them on its own.
 
 Like the others, the grant is held by the whole `bundle` component
 ([limitations](/limitations/) #177): every mount on it could read the scale's

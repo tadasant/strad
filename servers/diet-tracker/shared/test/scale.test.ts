@@ -8,6 +8,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
 import { createMCPServer, MemoryStore, syncRange, type ReachClient } from "../src/index.js";
 
 // 2026-11-30 12:00 in Los Angeles: a Monday.
@@ -177,3 +180,69 @@ describe("syncRange", () => {
     expect(syncRange("2025-01-01", "2026-11-30", "2026-11-30")).toEqual({ from: "2025-11-30", to: "2026-11-30" });
   });
 });
+
+describe("the built module", () => {
+  it("loads under plain node: no import cycle leaves a constant uninitialised", () => {
+    // Vitest's loader orders modules differently from Node's, so a cycle can pass here and crash the bundle.
+    const build = fileURLToPath(new URL("../build/index.js", import.meta.url));
+    const out = execFileSync(process.execPath, ["-e", `import(${JSON.stringify(build)}).then((m) => console.log(m.TOOL_NAMES.length))`]).toString();
+    expect(out.trim()).toBe("18");
+  });
+});
+
+describe("bounds on the sync on read", () => {
+  it("reports a failure without retrying it on every read, and sync_scale retries at once", async () => {
+    let n = 0;
+    const refused = fakeScale(() => {
+      n += 1;
+      return { text: "Yunmai refused the sign-in (code 107).", isError: true };
+    });
+    let t = NOW;
+    const { call } = await connect({ scale: "yunmai", reach: refused.factory, now: () => t });
+    await call("get_body", { from: "2026-11-30", to: "2026-11-30" });
+    const again = await call("get_body", { from: "2026-11-29", to: "2026-11-30" });
+    expect(again.scale_sync.error).toMatch(/Not retried on read for another 5 min; sync_scale retries now\./);
+    expect(n).toBe(1);
+    expect((await call("sync_scale")).error).toMatch(/code 107/);
+    expect(n).toBe(2);
+    t += 6 * 60_000;
+    await call("get_body", { from: "2026-11-30", to: "2026-11-30" });
+    expect(n).toBe(3);
+  });
+
+  it("two reads at once share one sync, and file each reading once", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    const client: ReachClient = {
+      async callTool() {
+        calls += 1;
+        await gate;
+        return { content: [{ type: "text", text: JSON.stringify({ readings: WEEK }) }] };
+      },
+      async close() {},
+    };
+    const { call } = await connect({ scale: "yunmai", reach: () => client });
+    const a = call("get_body", { from: "2026-11-23", to: "2026-11-30" });
+    const b = call("get_body", { from: "2026-11-23", to: "2026-11-30" });
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    const [ra, rb] = await Promise.all([a, b]);
+    expect(calls).toBe(1);
+    expect([ra.scale_sync.status, rb.scale_sync.status].sort()).toEqual(["current", "synced"]);
+    expect(rb.days.flatMap((d: any) => d.records)).toHaveLength(5);
+  });
+
+  it("answers without the scale when it does not answer in time", async () => {
+    const client: ReachClient = {
+      callTool: () => new Promise(() => {}),
+      async close() {},
+    };
+    const { call } = await connect({ scale: "yunmai", reach: () => client });
+    const started = Date.now();
+    const body = await call("get_body", { from: "2026-11-30", to: "2026-11-30" });
+    expect(body.scale_sync).toMatchObject({ status: "failed", error: "The scale (yunmai) did not answer in 8s." });
+    expect(Date.now() - started).toBeLessThan(15_000);
+  }, 20_000);
+});
+

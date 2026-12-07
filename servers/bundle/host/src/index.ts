@@ -1966,12 +1966,13 @@ async function loadBillSpend(): Promise<Mount> {
 }
 
 /**
- * airtable, flightaware, digitalocean, hetzner — strad's own servers over four
- * plain HTTPS APIs, each run on one static key (`AIRTABLE_API_KEY`,
- * `AEROAPI_API_KEY`, `DIGITALOCEAN_API_TOKEN`, `HCLOUD_TOKEN`) — and yunmai,
- * whose one credential is an account (`YUNMAI_USERNAME`, `YUNMAI_PASSWORD`).
+ * airtable, flightaware, digitalocean, hetzner, vendor-billing, yunmai — strad's
+ * own servers over plain HTTPS APIs: four run on one static key each
+ * (`AIRTABLE_API_KEY`, `AEROAPI_API_KEY`, `DIGITALOCEAN_API_TOKEN`,
+ * `HCLOUD_TOKEN`), vendor-billing on one per vendor, and yunmai on an account
+ * (`YUNMAI_USERNAME`, `YUNMAI_PASSWORD`).
  *
- * One loader because the four are the same shape as bill-spend and differ only
+ * One loader because the six are the same shape as bill-spend and differ only
  * in the tree: the env view is the mount's, so `<SLUG>__<NAME>` is read ahead of
  * the bare name; the key is read on each call rather than at boot; and with no
  * key the mount is degraded rather than dropped, so its tools still list and

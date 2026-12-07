@@ -11,8 +11,10 @@ import { InputError, TOOLS } from "./tools.js";
  * one slug's view in the strad bundle — never from a global. `tools/list` needs
  * none, so an unconfigured mount still shows what it would offer.
  *
- * NO SECRET LEAVES. The password and the tokens are never in a result or an
- * error: every text is scrubbed of them before it is returned.
+ * NO SECRET LEAVES. No result or message is built from the password or a
+ * token. Error text, which can carry Yunmai's own words, is also scrubbed of
+ * the password and the base64 username before it is returned. A result is not
+ * scrubbed: it carries numbers and dates, which a numeric password could match.
  */
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -57,8 +59,8 @@ export function createMCPServer(options: CreateMCPServerOptions) {
       });
       const result = await tool.handler(args, { client, config, now });
       return {
-        content: [{ type: "text" as const, text: scrub(JSON.stringify(result, null, 2)) }],
-        structuredContent: JSON.parse(scrub(JSON.stringify(result))) as Record<string, unknown>,
+        content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+        structuredContent: result as Record<string, unknown>,
       };
     } catch (error) {
       const known = error instanceof ConfigError || error instanceof InputError || error instanceof YunmaiApiError;

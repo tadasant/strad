@@ -26,7 +26,9 @@ import { ConfigError } from "./config.js";
 import { addDays, type Ledger } from "./model.js";
 import { ReachError, resultText, type ReachClient } from "./reach.js";
 import type { StoreSession } from "./store.js";
-import { importReadings, type ToolContext } from "./tools.js";
+// Types only: `tools.ts` imports this module, and a value import back would be a
+// cycle that leaves a constant uninitialised when the built module loads.
+import type { ImportResult, ToolContext } from "./tools.js";
 
 /** The `source` every synced row carries. */
 export const SCALE_SOURCE = "yunmai";
@@ -36,12 +38,33 @@ export const SCALE_TOOL = "list_weigh_ins";
 export const SYNC_FRESH_MS = 5 * 60_000;
 /** The longest range one sync asks for: list_weigh_ins answers at most this. */
 export const MAX_SYNC_DAYS = 366;
+/** After a failed sync on read, how long `get_body` reports it rather than retrying. */
+export const SYNC_BACKOFF_MS = 5 * 60_000;
+/** How long `get_body` waits for the scale before answering without it. */
+export const ON_READ_TIMEOUT_MS = 8_000;
+
+/** `importReadings` from `tools.ts`, passed in so this module needs no value import from it. */
+export type Importer = (
+  ctx: ToolContext,
+  s: StoreSession,
+  ledger: Ledger,
+  source: string,
+  readings: readonly unknown[],
+) => Promise<ImportResult>;
 
 const SCALE_SOURCES = new Set(["scale", "scale_no_impedance"]);
 
 /** Which ranges this process has synced, and when. Per server instance. */
 export interface ScaleSyncState {
   synced: Array<{ from: string; to: string; at: number }>;
+  /** The last failed sync on read: reported, not retried, for `SYNC_BACKOFF_MS`. */
+  failed?: { at: number; error: string };
+  /** The sync on read in progress, which a concurrent read waits on rather than repeats. */
+  inflight?: Promise<unknown>;
+}
+
+export function newScaleSyncState(): ScaleSyncState {
+  return { synced: [] };
 }
 
 export interface ScaleSyncResult {
@@ -100,15 +123,29 @@ export async function syncScale(
   ctx: ToolContext,
   s: StoreSession,
   ledger: Ledger,
+  importer: Importer,
   slug: string,
   from: string,
   to: string,
+  timeoutMs?: number,
 ): Promise<ScaleSyncResult> {
   const reach = ctx.reach();
   let readings: ScaleReading[];
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    readings = await fetchReadings(reach, slug, from, to);
+    const fetching = fetchReadings(reach, slug, from, to);
+    readings = timeoutMs
+      ? await Promise.race([
+          fetching,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new ScaleError(`The scale (${slug}) did not answer in ${timeoutMs / 1000}s.`)), timeoutMs);
+          }),
+        ])
+      : await fetching;
+    // A late answer to an abandoned call is dropped, never filed.
+    fetching.catch(() => {});
   } finally {
+    if (timer) clearTimeout(timer);
     await reach.close();
   }
   const feed: Array<Record<string, unknown>> = [];
@@ -124,7 +161,7 @@ export async function syncScale(
       feed.push({ taken_at: r.taken_at, metric: "body_fat", value: r.body_fat_pct, unit: "%" });
     }
   }
-  const result = feed.length ? await importReadings(ctx, s, ledger, SCALE_SOURCE, feed) : null;
+  const result = feed.length ? await importer(ctx, s, ledger, SCALE_SOURCE, feed) : null;
   return {
     status: "synced",
     slug,
@@ -146,34 +183,55 @@ export function syncRange(from: string, to: string, today: string): { from: stri
 }
 
 /**
- * `get_body`'s sync: skipped when this process synced a covering range within
- * `SYNC_FRESH_MS`, and never thrown — a failure is reported, not raised.
+ * `get_body`'s sync. Never thrown — a failure is reported, not raised — and
+ * bounded three ways: a covering range synced within `SYNC_FRESH_MS` is not
+ * fetched again; a failure is reported without a retry for `SYNC_BACKOFF_MS`,
+ * so a wrong password is not a sign-in attempt on every read; and the scale is
+ * given `ON_READ_TIMEOUT_MS` before the read answers without it. A read that
+ * arrives while another's sync is running waits for it rather than starting a
+ * second.
  */
 export async function syncOnRead(
   ctx: ToolContext,
   s: StoreSession,
   ledger: Ledger,
+  importer: Importer,
   state: ScaleSyncState,
   slug: string,
   range: { from: string; to: string },
 ): Promise<ScaleSyncResult> {
+  if (state.inflight) await state.inflight.catch(() => {});
   const now = ctx.now().getTime();
   state.synced = state.synced.filter((x) => now - x.at < SYNC_FRESH_MS);
   if (state.synced.some((x) => x.from <= range.from && x.to >= range.to)) {
     return { status: "current", slug, ...range };
   }
+  if (state.failed && now - state.failed.at < SYNC_BACKOFF_MS) {
+    const minutes = Math.ceil((SYNC_BACKOFF_MS - (now - state.failed.at)) / 60_000);
+    return { status: "failed", slug, ...range, error: `${state.failed.error} Not retried on read for another ${minutes} min; sync_scale retries now.` };
+  }
+  const run = (async (): Promise<ScaleSyncResult> => {
+    try {
+      const result = await syncScale(ctx, s, ledger, importer, slug, range.from, range.to, ON_READ_TIMEOUT_MS);
+      state.synced.push({ ...range, at: now });
+      state.failed = undefined;
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const what =
+        error instanceof ReachError
+          ? `The scale could not be reached (${error.tool}): ${message}. If this says the tool is not granted, the slug's reaches: grant or the scale's reachableFrom: is missing.`
+          : error instanceof ConfigError || error instanceof ScaleError
+            ? message
+            : `The scale sync failed: ${message}`;
+      state.failed = { at: now, error: what };
+      return { status: "failed", slug, ...range, error: what };
+    }
+  })();
+  state.inflight = run;
   try {
-    const result = await syncScale(ctx, s, ledger, slug, range.from, range.to);
-    state.synced.push({ ...range, at: now });
-    return result;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const what =
-      error instanceof ReachError
-        ? `The scale could not be reached (${error.tool}): ${message}. If this says the tool is not granted, the slug's reaches: grant or the scale's reachableFrom: is missing.`
-        : error instanceof ConfigError || error instanceof ScaleError
-          ? message
-          : `The scale sync failed: ${message}`;
-    return { status: "failed", slug, ...range, error: what };
+    return await run;
+  } finally {
+    if (state.inflight === run) state.inflight = undefined;
   }
 }

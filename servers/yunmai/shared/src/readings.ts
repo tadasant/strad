@@ -51,9 +51,10 @@ function num(v: unknown): number | null {
 }
 
 function sourceOf(dataType: unknown): Source {
-  switch (String(dataType ?? "0").trim()) {
+  // An ABSENT dataType is 0: the app reads it with `optString("dataType", "0")`
+  // (`com.yunmai.scaleen.common.x#d`). Present but empty is not a value it knows.
+  switch (dataType === undefined || dataType === null ? "0" : String(dataType).trim()) {
     case "0":
-    case "":
     case "2":
       return "scale";
     case "1":

@@ -22,7 +22,7 @@ import { ReachError, HttpReachClient, type ReachFactory } from "./reach.js";
 import { SheetStore } from "./sheet.js";
 import { MemoryStore, type Store } from "./store.js";
 import { DatabaseError } from "./nutrition.js";
-import { ScaleError } from "./scale.js";
+import { newScaleSyncState, ScaleError } from "./scale.js";
 import { FatSecretWriteError, InputError, TOOLS, defaultNewId, type ToolContext } from "./tools.js";
 
 /**
@@ -75,7 +75,7 @@ export function createMCPServer(options: CreateMCPServerOptions) {
     notionSlug: () => notionSlug(env),
     journalPageId: () => journalPageId(env),
     scaleSlug: () => scaleSlug(env),
-    scaleState: { synced: [] },
+    scaleState: newScaleSyncState(),
   };
 
   const call = async (name: string, args: Record<string, unknown>) => {
@@ -123,7 +123,7 @@ export function createMCPServer(options: CreateMCPServerOptions) {
           description: t.description,
           inputSchema: t.inputSchema,
           // With a scale configured, get_body files its new weigh-ins before it reads: not read-only.
-          annotations: t.name === "get_body" && scaleSlug(env) ? { ...t.annotations, readOnlyHint: false, destructiveHint: false, idempotentHint: true } : t.annotations,
+          annotations: t.name === "get_body" && scaleSlug(env) ? { ...t.annotations, readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true } : t.annotations,
           ...(t._meta ? { _meta: t._meta } : {}),
         })),
       }));

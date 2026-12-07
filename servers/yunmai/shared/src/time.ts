@@ -51,10 +51,12 @@ export function wallToInstant(date: string, time: string, timeZone: string): num
   const [y, mo, d] = date.split("-").map(Number);
   const [h, mi, s] = time.split(":").map(Number);
   const naive = Date.UTC(y, mo - 1, d, h, mi, s || 0);
-  // The zone's offset half a day either side: one of them is the offset in force,
-  // unless the wall time falls in the hour a change skips or repeats.
-  const before = offsetMinutes(naive - 43_200_000, timeZone);
-  const after = offsetMinutes(naive + 43_200_000, timeZone);
+  // The zone's offset two days either side. Offset changes are months apart, so
+  // the two straddle at most one, and one of them is the offset in force unless
+  // the wall time falls in the hour that change skips or repeats. (Half a day is
+  // not enough: at +12 or +13 it lands past the change, as Auckland's does.)
+  const before = offsetMinutes(naive - 172_800_000, timeZone);
+  const after = offsetMinutes(naive + 172_800_000, timeZone);
   const fits = (offset: number) => {
     const at = naive - offset * 60_000;
     const p = wallParts(at, timeZone);

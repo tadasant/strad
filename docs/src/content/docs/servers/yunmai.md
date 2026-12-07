@@ -106,7 +106,8 @@ neither the sign-in nor the weight list is one.
 A token is reused until Yunmai refuses it. On `result.code` 131 or 132 (an
 invalid or expired token) the server refreshes it at `…/auth/token.d`; if the
 refresh is refused (133), it signs in again, once. Concurrent calls share one
-sign-in.
+sign-in. A refused sign-in (`107`) is remembered for five minutes: a wrong
+password is not tried again on every call.
 
 Without an account, the prelogin answered with its key, a sign-in for a
 made-up `example.com` address reached the password check (`107`, "The account

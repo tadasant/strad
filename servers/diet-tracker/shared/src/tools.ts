@@ -1022,7 +1022,10 @@ const getBody: ToolDefinition = {
     "has `null`, never an estimate. `summary` has the first and last weight, the change, the change " +
     "between the first and last weekly averages, the latest of each tape measurement, and how many weeks " +
     "have a complete photo set. Photos are links; this never returns image bytes. " +
-    `At most ${MAX_BODY_DAYS} days. Weeks start on Monday unless \`week_start\` says sunday.`,
+    `At most ${MAX_BODY_DAYS} days. Weeks start on Monday unless \`week_start\` says sunday. ` +
+    "With a smart scale configured, it first files the scale's new weigh-ins for the range (up to today) " +
+    "and reports how under `scale_sync` {status: synced | current | failed, imported, error?}; a failed " +
+    "sync still answers from the log.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1051,7 +1054,7 @@ const getBody: ToolDefinition = {
       const ledger = await s.load({ fresh });
       // On read: the scale's new weigh-ins are filed before the log is read back.
       const range = slug ? syncRange(from, to, today(ctx).date) : null;
-      const sync = slug && range ? await syncOnRead(ctx, s, ledger, ctx.scaleState, slug, range) : undefined;
+      const sync = slug && range ? await syncOnRead(ctx, s, ledger, importReadings, ctx.scaleState, slug, range) : undefined;
       return { ...bodyView(ledger, from, to, { units, weekStart }), ...(sync ? { scale_sync: sync } : {}) };
     });
   },
@@ -1091,8 +1094,9 @@ const syncScaleTool: ToolDefinition = {
     const range = syncRange(from, to, now);
     if (!range) throw new InputError(`${from} is after today (${now}); there is nothing to sync yet.`);
     return withSession(ctx, async (s) => {
-      const result = await syncScale(ctx, s, await s.load(), slug, range.from, range.to);
+      const result = await syncScale(ctx, s, await s.load(), importReadings, slug, range.from, range.to);
       ctx.scaleState.synced.push({ ...range, at: ctx.now().getTime() });
+      ctx.scaleState.failed = undefined;
       return result;
     });
   },

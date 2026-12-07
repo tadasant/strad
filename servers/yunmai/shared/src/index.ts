@@ -7,6 +7,7 @@ export {
   requestCode,
   resetSessions,
   RESULT,
+  SIGN_IN_BACKOFF_MS,
   USER_AGENT,
   YunmaiApiError,
   type YunmaiClient,

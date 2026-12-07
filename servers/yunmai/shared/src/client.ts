@@ -25,7 +25,7 @@
  * NOTHING HERE WRITES. The only POSTs are the sign-in and the token refresh.
  */
 
-import { constants, publicEncrypt } from "node:crypto";
+import { constants, createHash, createPublicKey, publicEncrypt } from "node:crypto";
 
 import type { YunmaiConfig } from "./config.js";
 
@@ -33,6 +33,9 @@ export const ACCOUNT_BASE = "https://intaccount.iyunmai.com/api/android/";
 export const DATA_BASE = "https://intdata.iyunmai.com/api/android/";
 export const USER_AGENT = "yunmai_android";
 export const REQUEST_TIMEOUT_MS = 20_000;
+
+/** How long a refused sign-in is remembered: no account is signed in to on every call with a wrong password. */
+export const SIGN_IN_BACKOFF_MS = 5 * 60_000;
 
 /** Yunmai's `result.code`s this client acts on. Anything else non-zero is an error. */
 export const RESULT = { ok: 0, wrongCredentials: 107, tokenInvalid: 131, tokenExpired: 132, refreshRejected: 133 } as const;
@@ -97,7 +100,7 @@ export interface ClientOptions {
  * reused until Yunmai refuses it, and two calls that both need a sign-in share
  * one. Keyed on the credentials, so a changed password signs in afresh.
  */
-const sessions = new Map<string, { session?: Session; pending?: Promise<Session> }>();
+const sessions = new Map<string, { session?: Session; pending?: Promise<Session>; refused?: { at: number; error: YunmaiApiError } }>();
 
 /** For tests: forget every session. */
 export function resetSessions(): void {
@@ -108,7 +111,8 @@ export function createClient(config: YunmaiConfig, options: ClientOptions = {}):
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
   const now = options.now ?? Date.now;
-  const key = `${config.loginType}:${config.username}:${config.password}`;
+  // A digest, so the process does not hold the password a second time as a map key.
+  const key = createHash("sha256").update(`${config.loginType}\0${config.username}\0${config.password}`).digest("hex");
   const slot = sessions.get(key) ?? {};
   sessions.set(key, slot);
 
@@ -148,8 +152,8 @@ export function createClient(config: YunmaiConfig, options: ClientOptions = {}):
     }
     let password: string;
     try {
-      const pem = `-----BEGIN PUBLIC KEY-----\n${pubKey}\n-----END PUBLIC KEY-----\n`;
-      password = publicEncrypt({ key: pem, padding: constants.RSA_PKCS1_PADDING }, Buffer.from(config.password)).toString("base64");
+      const key = createPublicKey({ key: Buffer.from(pubKey, "base64"), format: "der", type: "spki" });
+      password = publicEncrypt({ key, padding: constants.RSA_PKCS1_PADDING }, Buffer.from(config.password)).toString("base64");
     } catch (err) {
       throw new YunmaiApiError(null, `Yunmai's sign-in key could not be used: ${err instanceof Error ? err.message : String(err)}.`);
     }
@@ -171,7 +175,9 @@ export function createClient(config: YunmaiConfig, options: ClientOptions = {}):
         codeOf(res) === RESULT.wrongCredentials
           ? " Check YUNMAI_USERNAME and YUNMAI_PASSWORD against what the app signs in with; an account made through Google, Apple or Facebook has no password until one is set in the app."
           : "";
-      throw new YunmaiApiError(codeOf(res), `Yunmai refused the sign-in: ${messageOf(res)} (code ${codeOf(res)}).${hint}`);
+      const refused = new YunmaiApiError(codeOf(res), `Yunmai refused the sign-in: ${messageOf(res)} (code ${codeOf(res)}).${hint}`);
+      if (codeOf(res) === RESULT.wrongCredentials) slot.refused = { at: now(), error: refused };
+      throw refused;
     }
     const user = dataObject(dataObject(res.data).userinfo);
     const session = { userId: str(user.userId), accessToken: str(user.accessToken), refreshToken: str(user.refreshToken) };
@@ -184,6 +190,10 @@ export function createClient(config: YunmaiConfig, options: ClientOptions = {}):
   /** The session, signing in only when there is none and none is on its way. */
   function current(): Promise<Session> {
     if (slot.session) return Promise.resolve(slot.session);
+    if (slot.refused && now() - slot.refused.at < SIGN_IN_BACKOFF_MS) {
+      const e = slot.refused.error;
+      return Promise.reject(new YunmaiApiError(e.code, `${e.message} Not retried for ${SIGN_IN_BACKOFF_MS / 60_000} minutes after a refusal.`));
+    }
     slot.pending ??= signIn()
       .then((s) => (slot.session = s))
       .finally(() => (slot.pending = undefined));
@@ -197,11 +207,14 @@ export function createClient(config: YunmaiConfig, options: ClientOptions = {}):
       const res = await request(`${ACCOUNT_BASE}auth/token.d`, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        // The app's TokenInterceptor#e sends exactly these three, with `code` as raw epoch ms.
         body: new URLSearchParams({ refreshToken: session.refreshToken, code: String(now()), signVersion: "3" }),
       });
-      const token = str(dataObject(res.data).accessToken);
+      const data = dataObject(res.data);
+      const token = str(data.accessToken);
       if (codeOf(res) !== RESULT.ok || !token) return null;
-      return { ...session, accessToken: token };
+      // Keep a rotated refresh token if Yunmai sends one; the app reads only the access token.
+      return { ...session, accessToken: token, refreshToken: str(data.refreshToken) || session.refreshToken };
     } catch {
       return null;
     }

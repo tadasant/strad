@@ -103,7 +103,8 @@ const listWeighIns: ToolDefinition = {
       seen.add(key);
       readings.push(r);
     }
-    readings.sort((a, b) => a.taken_at.localeCompare(b.taken_at) || (a.yunmai_id ?? 0) - (b.yunmai_id ?? 0));
+    // By instant: offsets differ across a clock change, so the strings do not sort.
+    readings.sort((a, b) => Date.parse(a.taken_at) - Date.parse(b.taken_at) || (a.yunmai_id ?? 0) - (b.yunmai_id ?? 0));
     const truncated = readings.length > MAX_READINGS;
     const shown = truncated ? readings.slice(-MAX_READINGS) : readings;
     const bySource = Object.fromEntries(SOURCES.map((s) => [s, readings.filter((r) => r.source === s).length]));

@@ -138,6 +138,34 @@ describe("signing in the way the app does", () => {
     expect(r.text).toMatch(/Yunmai refused the sign-in: The account or password {2}is incorrect\. \(code 107\)/);
     expect(r.text).toMatch(/Google, Apple or Facebook/);
     expect(r.text).not.toContain(PASS);
+    // A refusal is remembered: the next call does not sign in again.
+    const again = await call();
+    expect(again.text).toMatch(/Not retried for 5 minutes after a refusal\./);
+    expect(fake.state.logins).toBe(1);
+  });
+
+  it("a numeric password does not corrupt a result that happens to contain its digits", async () => {
+    const fake = fakeYunmai({ username: USER, password: "1754", rows: [row("2026-12-06 07:05:11")] });
+    const { call } = await connect({ ...ENV, YUNMAI_PASSWORD: "1754" }, fake.fetchImpl);
+    const r = await call();
+    expect(r.isError).toBe(false);
+    expect(r.json!.readings[0].bmr_kcal).toBe(1754);
+  });
+
+  it("a refresh whose new token is also refused falls back to one fresh sign-in", async () => {
+    const fake = fakeYunmai({ username: USER, password: PASS, rows: [row("2026-12-06 07:05:11")] });
+    const { call } = await connect(ENV, fake.fetchImpl);
+    await call();
+    fake.state.validTokens.clear();
+    // The refresh mints a token, but Yunmai forgets it at once.
+    const origAdd = fake.state.validTokens.add.bind(fake.state.validTokens);
+    let refreshing = true;
+    fake.state.validTokens.add = ((t: string) => (refreshing && t.startsWith("access-2") ? fake.state.validTokens : origAdd(t))) as never;
+    const r = await call();
+    refreshing = false;
+    expect(r.json!.count).toBe(1);
+    expect(fake.state.refreshes).toBe(1);
+    expect(fake.state.logins).toBe(2);
   });
 
   it("refreshes an expired token, and signs in again when the refresh is refused", async () => {
@@ -186,6 +214,7 @@ describe("readings", () => {
         row("2026-12-03 21:10:00", { dataType: "3", fat: "0" }),
         row("2026-12-04 07:04:00", { dataType: "2" }),
         row("2026-12-05 07:05:00", { dataType: "7" }),
+        row("2026-12-05 08:00:00", { dataType: "" }), // present but empty: not a value the app knows
         row("2026-12-06 07:06:00", { weight: "0" }), // no weight: not a weigh-in
         row("bad time"),
       ],
@@ -198,8 +227,9 @@ describe("readings", () => {
       ["2026-12-03", "21:10", "manual", 82.3, null],
       ["2026-12-04", "07:04", "scale", 82.3, 21.3],
       ["2026-12-05", "07:05", "unknown", 82.3, null],
+      ["2026-12-05", "08:00", "unknown", 82.3, null],
     ]);
-    expect(r.by_source).toEqual({ scale: 2, scale_no_impedance: 1, manual: 1, unknown: 1 });
+    expect(r.by_source).toEqual({ scale: 2, scale_no_impedance: 1, manual: 1, unknown: 2 });
     expect(r.from_scale).toBe(3);
     expect(r.unreadable_rows).toBe(2);
     // A reading with no impedance carries no composition at all, even a stray nonzero one.
@@ -236,6 +266,12 @@ describe("time", () => {
     expect(isoWithOffset(wallToInstant("2026-03-08", "02:30:00", tz), tz)).toBe("2026-03-08T03:30:00-07:00");
     expect(isoWithOffset(wallToInstant("2026-12-06", "07:05:11", "Asia/Shanghai"), "Asia/Shanghai")).toBe("2026-12-06T07:05:11+08:00");
     expect(readingFrom({ createTime: "2026-12-06 07:05:11", weight: 80 }, "Europe/London")?.taken_at).toBe("2026-12-06T07:05:11+00:00");
+    // Far from UTC, where half a day either side is not enough.
+    const nz = "Pacific/Auckland";
+    expect(isoWithOffset(wallToInstant("2026-09-27", "02:30:00", nz), nz)).toBe("2026-09-27T03:30:00+13:00");
+    expect(new Date(wallToInstant("2026-04-05", "02:30:00", nz)).toISOString()).toBe("2026-04-04T13:30:00.000Z");
+    expect(isoWithOffset(wallToInstant("2026-12-06", "07:05:11", nz), nz)).toBe("2026-12-06T07:05:11+13:00");
+    expect(isoWithOffset(wallToInstant("2026-12-06", "07:05:11", "Pacific/Chatham"), "Pacific/Chatham")).toBe("2026-12-06T07:05:11+13:45");
   });
 
   it("refuses a zone that is not one", async () => {
