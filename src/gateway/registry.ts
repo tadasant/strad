@@ -97,6 +97,7 @@ export interface RegistryOptions {
     variable: string,
     value: string,
     ours: (current: string) => boolean,
+    stale?: () => boolean,
   ) => Promise<void>;
   /**
    * The process's mutable server roster, for the builtin that edits it.
@@ -273,8 +274,14 @@ export class Registry {
                   slug: server.slug,
                   variable: refreshVariable,
                   persist: writeBack
-                    ? (value, ours) =>
-                        writeBack(server.slug, refreshVariable, value, ours)
+                    ? (value, ours, stale) =>
+                        writeBack(
+                          server.slug,
+                          refreshVariable,
+                          value,
+                          ours,
+                          stale,
+                        )
                     : undefined,
                 })
               : null;

@@ -1787,10 +1787,29 @@ console reads nothing.
 
 **A refusal says why.** `strad.param_write_failed` carries a `reason`:
 `env_provider`, `no_store`, `no_reader`, `store_mismatch`, `read_failed`,
-`not_ours`,
-`write_failed` or `not_held`, plus the store's HTTP `status` when one answered.
-Never the store's message, which can quote a value; stderr has the full
-sentence.
+`not_ours`, `write_failed`, `not_held` or `shutdown`, plus the store's HTTP `status` when one answered
+and the number of `attempts` it made. Never the store's message, which can
+quote a value; stderr has the full sentence.
+
+**A refusal that is only a moment is waited out.** A `read_failed` or
+`write_failed` caused by a quota `429`, a 5xx, a request that timed out or one
+that never reached the store is not the end of the write-back: the whole attempt
+— the read, the lineage check, the write — is made again, up to six times, after
+waits that sum to between about one and a half and three minutes
+(`WRITE_BACK_RETRY_BUDGET` in `src/http/params.ts`), long enough that the last
+try lands in a later Parameter Manager quota minute than the refusal. Each wait
+is recorded at Info as `strad.param_write_retry`; `strad.param_write_failed`
+fires, at Error, only once that budget is spent or on a refusal that is not
+transient. Nothing waits on it: the minter queues the write and keeps serving.
+A rollout is exactly when this matters — a new core's boot-time rotations land
+on the store while both cores hydrate, and the provider has already invalidated
+the stored token, so a write-back that gave up on the first 429 left the only
+live copy in memory (strad#606). A retry whose rotation a later one has
+superseded stops (`strad.param_write_superseded`); the later write is queued
+behind it. The waits do not hold the process open: a core told to stop
+(SIGTERM, which a rolling deploy sends the old one) fails every write-back still
+mid-wait with reason `shutdown`, at Error, because that rotation is about to
+exist nowhere.
 
 **Seed the parameter first, in one of those two places.** A refresh token that
 resolves from the environment — `envFallback` under the store provider, or

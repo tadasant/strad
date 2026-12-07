@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config/load.ts";
-import { createParameterWriteBack } from "../src/http/params.ts";
+import {
+  createParameterWriteBack,
+  WRITE_BACK_RETRY_BUDGET,
+} from "../src/http/params.ts";
 import {
   gatewayParameterPath,
   oauthParameterPath,
   parameterId,
   parameterPath,
   ParameterStoreError,
+  UnreadablePayloadError,
   type ParameterResolver,
   type ParameterStore,
 } from "../src/secrets/parameters/index.ts";
@@ -82,7 +86,12 @@ function harness(
   const fake = createFakeGcp();
   const store = wrap(clients.admin ? clients.admin(fake) : fake.store);
   let invalidations = 0;
+  // Every backoff, recorded instead of slept: the budget is minutes long.
+  const slept: number[] = [];
   const writeBack = createParameterWriteBack({
+    sleep: async (ms) => {
+      slept.push(ms);
+    },
     config: configWith(provider),
     env: {},
     secrets: {},
@@ -106,6 +115,7 @@ function harness(
     fake,
     writeBack,
     invalidations: () => invalidations,
+    slept: () => [...slept],
     warnings: () => warn.mock.calls.map((c) => String(c[0])),
     events: (evt: string) =>
       lines
@@ -189,6 +199,8 @@ describe("createParameterWriteBack", () => {
     // than no write at all.
     expect(await h.fake.store.reveal(GATEWAY_PATH)).toBe("rt-g");
     expect(h.invalidations()).toBe(0);
+    // A 403 is the store's settled answer: no wait, no second attempt.
+    expect(h.slept()).toEqual([]);
     expect(h.warnings()).toHaveLength(1);
     expect(h.warnings()[0]).toContain("could not persist the rotated");
     expect(h.warnings()[0]).not.toContain("rt-1-never-shown");
@@ -324,6 +336,8 @@ describe("createParameterWriteBack: prod's IAM split (strad#398)", () => {
         variable: VARIABLE,
         reason: "read_failed",
         status: 403,
+        // A 403 is the store's settled answer: one attempt, no retry.
+        attempts: 1,
       },
     ]);
     expect(h.warnings()[0]).toContain("403");
@@ -518,5 +532,291 @@ describe("renderPath: one parameter, read the way the gateway reads it", () => {
     await expect(viewer.renderPath!(OAUTH_PATH)).rejects.toMatchObject({
       status: 403,
     });
+  });
+});
+
+describe("createParameterWriteBack: a transient refusal is waited out (strad#606)", () => {
+  const OAUTH_PATH = oauthParameterPath("test", "granola", VARIABLE);
+  const quota = () =>
+    new ParameterStoreError(
+      "GET parameters failed: 429 Too Many Requests",
+      429,
+    );
+
+  /** A reader whose first `refusals` renders are a per-minute quota 429. */
+  const throttledReader =
+    (refusals: number) =>
+    (fake: FakeGcp): ParameterResolver => {
+      const reader = fake.storeAs(RESOLVER_PERMISSIONS);
+      let left = refusals;
+      return {
+        ...reader,
+        renderPath: async (path: string) => {
+          if (left > 0) {
+            left -= 1;
+            throw quota();
+          }
+          return reader.renderPath!(path);
+        },
+      };
+    };
+
+  it("a 429 on the read before the write, then an answer, persists the rotation", async () => {
+    const h = harness("gcp-parameter-store", undefined, {
+      reader: throttledReader(2),
+    });
+    await h.fake.store.create({
+      path: OAUTH_PATH,
+      secret: true,
+      value: "rt-0",
+    });
+
+    await h.writeBack("granola", VARIABLE, "rt-1", (c) => c === "rt-0");
+
+    expect(await h.fake.store.reveal(OAUTH_PATH)).toBe("rt-1");
+    expect(h.events("strad.param_written")).toEqual([
+      { evt: "strad.param_written", slug: "granola", variable: VARIABLE },
+    ]);
+    // Nothing paged: the refusals were absorbed, each one recorded at Info.
+    expect(h.events("strad.param_write_failed")).toEqual([]);
+    expect(h.events("strad.param_write_retry")).toMatchObject([
+      { slug: "granola", reason: "read_failed", status: 429, attempt: 1 },
+      { slug: "granola", reason: "read_failed", status: 429, attempt: 2 },
+    ]);
+    expect(h.warnings()).toEqual([]);
+    // Waits sized for a per-minute quota, not the request path's 400ms.
+    const [first, second] = h.slept();
+    expect(first).toBeGreaterThanOrEqual(
+      WRITE_BACK_RETRY_BUDGET.baseDelayMs / 2,
+    );
+    expect(second).toBeGreaterThanOrEqual(WRITE_BACK_RETRY_BUDGET.baseDelayMs);
+  });
+
+  it("a 429 from rotate() is retried too, and the retry re-asks whose value the store holds", async () => {
+    let refusals = 1;
+    const h = harness("gcp-parameter-store", (store) => ({
+      ...store,
+      rotate: async (path, value) => {
+        if (refusals > 0) {
+          refusals -= 1;
+          throw quota();
+        }
+        return store.rotate(path, value);
+      },
+    }));
+    await h.fake.store.create({
+      path: OAUTH_PATH,
+      secret: true,
+      value: "rt-0",
+    });
+    const asked: string[] = [];
+
+    await h.writeBack("granola", VARIABLE, "rt-1", (c) => {
+      asked.push(c);
+      return c === "rt-0";
+    });
+
+    expect(asked).toEqual(["rt-0", "rt-0"]);
+    expect(await h.fake.store.reveal(OAUTH_PATH)).toBe("rt-1");
+    expect(h.events("strad.param_write_retry")).toMatchObject([
+      { reason: "write_failed", status: 429, attempt: 1 },
+    ]);
+    expect(h.events("strad.param_write_failed")).toEqual([]);
+  });
+
+  it("a store that keeps refusing past the budget still fails at Error, with the attempts it spent", async () => {
+    const h = harness("gcp-parameter-store", undefined, {
+      reader: throttledReader(Infinity),
+    });
+    await h.fake.store.create({
+      path: OAUTH_PATH,
+      secret: true,
+      value: "rt-0",
+    });
+
+    await h.writeBack("granola", VARIABLE, "rt-1-never-shown", () => true);
+
+    expect(await h.fake.store.reveal(OAUTH_PATH)).toBe("rt-0");
+    expect(h.events("strad.param_written")).toEqual([]);
+    expect(h.events("strad.param_write_retry")).toHaveLength(
+      WRITE_BACK_RETRY_BUDGET.attempts - 1,
+    );
+    expect(h.events("strad.param_write_failed")).toEqual([
+      {
+        evt: "strad.param_write_failed",
+        slug: "granola",
+        variable: VARIABLE,
+        reason: "read_failed",
+        status: 429,
+        attempts: WRITE_BACK_RETRY_BUDGET.attempts,
+      },
+    ]);
+    // On stderr, which is what `event()` writes a fault to, and so ships at
+    // Error: the persist really failed, and that must still page.
+    const stderr = vi.mocked(console.error).mock.calls.map((c) => String(c[0]));
+    expect(stderr.some((l) => l.includes('"strad.param_write_failed"'))).toBe(
+      true,
+    );
+    expect(stderr.some((l) => l.includes('"strad.param_write_retry"'))).toBe(
+      false,
+    );
+    expect(h.warnings()).toEqual([
+      expect.stringContaining(
+        `gave up after ${WRITE_BACK_RETRY_BUDGET.attempts} attempts`,
+      ),
+    ]);
+    expect(h.warnings()[0]).not.toContain("rt-1-never-shown");
+    const total = h.slept().reduce((a, b) => a + b, 0);
+    expect(total).toBeLessThanOrEqual(WRITE_BACK_RETRY_BUDGET.totalDelayMs);
+  });
+
+  it("stops retrying, without a fault, once a later rotation has superseded the value", async () => {
+    const h = harness("gcp-parameter-store", undefined, {
+      reader: throttledReader(Infinity),
+    });
+    await h.fake.store.create({
+      path: OAUTH_PATH,
+      secret: true,
+      value: "rt-0",
+    });
+
+    await h.writeBack(
+      "granola",
+      VARIABLE,
+      "rt-1",
+      () => true,
+      () => true,
+    );
+
+    expect(h.events("strad.param_write_retry")).toHaveLength(1);
+    expect(h.events("strad.param_write_superseded")).toEqual([
+      {
+        evt: "strad.param_write_superseded",
+        slug: "granola",
+        variable: VARIABLE,
+      },
+    ]);
+    expect(h.events("strad.param_write_failed")).toEqual([]);
+  });
+
+  /** A reader whose renders throw `next()` until it returns undefined. */
+  const failingReader =
+    (next: () => unknown) =>
+    (fake: FakeGcp): ParameterResolver => {
+      const reader = fake.storeAs(RESOLVER_PERMISSIONS);
+      return {
+        ...reader,
+        renderPath: async (path: string) => {
+          const err = next();
+          if (err !== undefined) throw err;
+          return reader.renderPath!(path);
+        },
+      };
+    };
+
+  it("a payload the store answered but strad cannot read is not retried, though it is a 502", async () => {
+    const h = harness("gcp-parameter-store", undefined, {
+      reader: failingReader(() => new UnreadablePayloadError("parameters/x")),
+    });
+    await h.fake.store.create({
+      path: OAUTH_PATH,
+      secret: true,
+      value: "rt-0",
+    });
+
+    await h.writeBack("granola", VARIABLE, "rt-1", () => true);
+
+    expect(h.slept()).toEqual([]);
+    expect(h.events("strad.param_write_retry")).toEqual([]);
+    expect(h.events("strad.param_write_failed")).toMatchObject([
+      { reason: "read_failed", status: 502, attempts: 1 },
+    ]);
+  });
+
+  it("a request that never reached the store is retried", async () => {
+    let left = 1;
+    const h = harness("gcp-parameter-store", undefined, {
+      reader: failingReader(() =>
+        left-- > 0 ? new TypeError("fetch failed") : undefined,
+      ),
+    });
+    await h.fake.store.create({
+      path: OAUTH_PATH,
+      secret: true,
+      value: "rt-0",
+    });
+
+    await h.writeBack("granola", VARIABLE, "rt-1", (c) => c === "rt-0");
+
+    expect(await h.fake.store.reveal(OAUTH_PATH)).toBe("rt-1");
+    expect(h.events("strad.param_write_retry")).toMatchObject([
+      { reason: "read_failed", attempt: 1 },
+    ]);
+  });
+
+  it("a value superseded by the time the budget runs out does not page", async () => {
+    const h = harness("gcp-parameter-store", undefined, {
+      reader: throttledReader(Infinity),
+    });
+    await h.fake.store.create({
+      path: OAUTH_PATH,
+      secret: true,
+      value: "rt-0",
+    });
+    let retries = 0;
+
+    await h.writeBack(
+      "granola",
+      VARIABLE,
+      "rt-1",
+      () => true,
+      // Fresh after every wait, superseded during the last attempt.
+      () => (retries += 1) >= WRITE_BACK_RETRY_BUDGET.attempts,
+    );
+
+    expect(h.events("strad.param_write_failed")).toEqual([]);
+    expect(h.events("strad.param_write_superseded")).toHaveLength(1);
+  });
+
+  it("a stop during a wait records the rotation as lost, at Error, with reason shutdown", async () => {
+    const fake = createFakeGcp();
+    await fake.store.create({ path: OAUTH_PATH, secret: true, value: "rt-0" });
+    let slept!: () => void;
+    const sleeping = new Promise<void>((r) => (slept = r));
+    const writeBack = createParameterWriteBack({
+      config: configWith("gcp-parameter-store"),
+      env: {},
+      secrets: {},
+      parametersStore: () => fake.store,
+      reader: throttledReader(Infinity)(fake),
+      // A wait that never ends on its own: only the stop ends it.
+      sleep: () => {
+        slept();
+        return new Promise(() => {});
+      },
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const run = writeBack("granola", VARIABLE, "rt-1-never-shown", () => true);
+    await sleeping;
+    await writeBack.shutdown();
+
+    const failed = stderr.mock.calls
+      .map((c) => JSON.parse(String(c[0])) as Record<string, unknown>)
+      .filter((e) => e.evt === "strad.param_write_failed");
+    expect(failed).toEqual([
+      {
+        evt: "strad.param_write_failed",
+        slug: "granola",
+        variable: VARIABLE,
+        reason: "shutdown",
+        status: 429,
+        attempts: 1,
+      },
+    ]);
+    await run;
+    expect(await fake.store.reveal(OAUTH_PATH)).toBe("rt-0");
   });
 });

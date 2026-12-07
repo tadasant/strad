@@ -33,7 +33,9 @@
  * whole minute: something is waiting on most reads, and for them a fast failure
  * beats a minute of sleep. A deploy step is the exception, and opts into
  * `DEPLOY_READ_RETRY_BUDGET` in `src/secrets/parameters/resolver.ts`, which
- * does wait it out — within a ceiling of its own.
+ * does wait it out — within a ceiling of its own. So does the in-core OAuth
+ * write-back, with `WRITE_BACK_RETRY_BUDGET` in `src/http/params.ts`: nothing
+ * waits on it, and giving up costs a credential.
  *
  * `DEFAULT_RETRY_BUDGET` is sized for ONE call. A caller that makes the same
  * call fifty times in a row multiplies it, and should say what it chose and

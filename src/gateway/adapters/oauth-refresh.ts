@@ -274,6 +274,12 @@ export interface MinterOptions {
   persist?: (
     refreshToken: string,
     ours: (current: string) => boolean,
+    /**
+     * Whether a later rotation or a new lineage has superseded this value
+     * since its write was queued. A persister that retries asks it before
+     * each retry, and stops: the newer value's write is queued behind it.
+     */
+    stale: () => boolean,
   ) => Promise<void>;
   now?: () => number;
   fetchImpl?: typeof fetch;
@@ -475,13 +481,15 @@ export class AccessTokenMinter {
     // was queued: a later rotation is still ours.
     const ours = (current: string): boolean =>
       generation === this.generation && this.own.includes(digest([current]));
+    const stale = (): boolean =>
+      generation !== this.generation ||
+      this.grant?.refreshToken !== refreshToken;
     this.writes = this.writes.then(async () => {
-      if (generation !== this.generation) return;
-      if (this.grant?.refreshToken !== refreshToken) return;
+      if (stale()) return;
       // `Promise.resolve().then` so a persister that throws synchronously
       // rejects THIS step rather than poisoning the queue for every later one.
       await Promise.resolve()
-        .then(() => persist(refreshToken, ours))
+        .then(() => persist(refreshToken, ours, stale))
         .catch(() => {});
     });
   }

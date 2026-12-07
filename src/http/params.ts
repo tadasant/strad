@@ -21,7 +21,10 @@ import {
   type ParameterResolver,
   type ParameterStore,
   type ServerParamKind,
+  UnreadablePayloadError,
 } from "../secrets/parameters/index.ts";
+import { ServiceAccountAuthError } from "../secrets/parameters/service-account.ts";
+import { isRetryableStatus, retryDelayMs, type RetryBudget } from "./retry.ts";
 import { connectorVariables } from "../deploy/server-namespaces.ts";
 import {
   forgetConsoleStores,
@@ -650,7 +653,109 @@ export type WriteBackRefusal =
   /** The read said go, and `rotate()` failed. */
   | "write_failed"
   /** No path holds the name; it resolves from the environment. */
-  | "not_held";
+  | "not_held"
+  /** The process began to stop while a transient refusal was being waited out. */
+  | "shutdown";
+
+/**
+ * How hard the in-core write-back tries again when the store refuses for a
+ * moment, measured across WHOLE write-back attempts (the read before the write
+ * and the `rotate()`), on top of whatever each store call already retried.
+ *
+ * The store client's own `DEFAULT_RETRY_BUDGET` is sized for a call something
+ * is waiting on, and against Parameter Manager's per-project, per-MINUTE quota
+ * it is four refusals in a row. That is the right answer for a request and the
+ * wrong one here: the provider invalidated the stored refresh token when it
+ * issued the new one, so a write-back that gives up leaves the only live copy
+ * in memory, and the next restart reads a dead one (strad#606 — two rotations
+ * lost that way, 6s into a rollout, while the old and new core both hydrated).
+ *
+ * Nothing waits on this. The minter queues the write and does not await it
+ * (`AccessTokenMinter.rotate` in src/gateway/adapters/oauth-refresh.ts), so a
+ * long sleep holds back only a LATER rotation's write of the same slug, which
+ * lands after it in order — and an attempt whose rotation has been superseded
+ * stops retrying (`stale`).
+ *
+ * Equal jitter puts each sleep in [term/2, term]. The terms are 10, 20, 40, 60
+ * and 60 seconds, so the five sleeps before the sixth attempt sum to between 95
+ * and 190 seconds: the last attempt lands in a later quota minute than the
+ * refusal, whatever second of the window that came in. Still a BOUND — a store
+ * refusing for three minutes straight is not a blip, and the write-back then
+ * fails, at Error.
+ *
+ * Each attempt is several store calls, and each call spends the store
+ * client's own `DEFAULT_RETRY_BUDGET` first, so one attempt can be a dozen
+ * requests against a quota that is already spent. That multiplication is
+ * accepted: it is one slug's write-back, a boot rotates a handful at most, and
+ * the long outer waits are what get the attempts into a later minute.
+ */
+export const WRITE_BACK_RETRY_BUDGET: RetryBudget = {
+  attempts: 6,
+  baseDelayMs: 10_000,
+  maxDelayMs: 60_000,
+  totalDelayMs: 240_000,
+};
+
+/**
+ * Is this write-back failure a moment rather than the store's settled answer?
+ *
+ * The status partition is `isRetryableStatus`'s (429 and the 5xx family), and
+ * it is applied as idempotent on purpose: one write-back attempt re-reads the
+ * parameter, re-asks `ours`, and writes the SAME value, so repeating one whose
+ * `rotate()` did land adds a version holding what is already there. An
+ * attempt that ran out its own deadline is a moment too — a store call's
+ * `TimeoutError`, or the token mint's `408` — and so is a request that never
+ * reached the store (`fetch failed`: a reset, a DNS blip). A payload the store
+ * answered but strad cannot read is a 502 by construction and is NOT — it says
+ * the same thing every time it is asked.
+ */
+function isTransientWriteFailure(err: unknown): boolean {
+  if (err instanceof UnreadablePayloadError) return false;
+  if (err instanceof ServiceAccountAuthError && err.status === 408) return true;
+  if (
+    err instanceof ParameterStoreError ||
+    err instanceof ServiceAccountAuthError
+  )
+    return isRetryableStatus(err.status, true);
+  if (err instanceof TypeError) return err.message === "fetch failed";
+  return err instanceof Error && err.name === "TimeoutError";
+}
+
+/**
+ * The in-core write-back: persist one rotated credential. `shutdown()` ends
+ * every write-back still waiting out a refusal, as a fault — see the function.
+ */
+export interface ParameterWriteBack {
+  (
+    slug: string,
+    variable: string,
+    value: string,
+    ours: (current: string) => boolean,
+    /**
+     * Has a later rotation, or a new lineage, made THIS value not worth
+     * writing? Asked before every retry and before giving up, never before the
+     * first attempt: the minter's queue already skips a write that is stale
+     * before it starts.
+     */
+    stale?: () => boolean,
+  ): Promise<void>;
+  shutdown(): Promise<void>;
+}
+
+/** A sleep that does not hold the process open on its own. */
+function unrefSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms).unref());
+}
+
+/** One write-back attempt's outcome. */
+type WriteBackOutcome =
+  | { ok: true }
+  | {
+      ok: false;
+      reason: WriteBackRefusal;
+      detail: string;
+      err?: unknown;
+    };
 
 /**
  * The same write-back, for a credential that rotated INSIDE core.
@@ -703,6 +808,23 @@ export type WriteBackRefusal =
  * would refuse every rotation of a token Connect stored (strad#398). And the
  * minter's own value came through the resolver, so `ours` is asked about a
  * value read the same way.
+ *
+ * ## A refusal that is only a moment is waited out
+ *
+ * A `read_failed` or `write_failed` whose cause is transient — a quota `429`,
+ * a 5xx, an attempt that ran out its deadline — is not the end: the WHOLE
+ * attempt (read, `ours`, `rotate()`) is made again within
+ * `WRITE_BACK_RETRY_BUDGET`, a few minutes, each wait recorded at Info as
+ * `strad.param_write_retry`. `strad.param_write_failed` fires, at Error, only
+ * once that budget is spent or on the first answer that is not transient. A
+ * retry whose rotation a later one has superseded stops quietly; the later
+ * write is queued behind it.
+ *
+ * The waits do not hold the process open, and a stopping process does not
+ * wait for them. So `shutdown()` — called on SIGTERM, which a rolling deploy
+ * sends the old core — fails every write-back still mid-wait with reason
+ * `shutdown`, at Error: that rotation is about to exist nowhere, and that is
+ * the page this event exists for.
  */
 export function createParameterWriteBack(
   opts: Omit<ParamsHandlerOptions, "now"> & {
@@ -711,49 +833,41 @@ export function createParameterWriteBack(
      * Null under the `env` provider, where there is none. See the header.
      */
     reader: ParameterResolver | null;
+    /** Test seam: the budget transient failures are retried within. */
+    retry?: Partial<RetryBudget>;
+    /** Test seam: how a backoff is waited out. */
+    sleep?: (ms: number) => Promise<void>;
   },
-): (
-  slug: string,
-  variable: string,
-  value: string,
-  ours: (current: string) => boolean,
-) => Promise<void> {
-  return async (slug, variable, value, ours) => {
+): ParameterWriteBack {
+  const budget: RetryBudget = { ...WRITE_BACK_RETRY_BUDGET, ...opts.retry };
+  const sleep = opts.sleep ?? unrefSleep;
+
+  const attemptOnce = async (
+    slug: string,
+    variable: string,
+    value: string,
+    ours: (current: string) => boolean,
+  ): Promise<WriteBackOutcome> => {
     const refuse = (
       reason: WriteBackRefusal,
       detail: string,
       err?: unknown,
-    ): void => {
-      console.warn(
-        `[strad] could not persist the rotated \${${variable}} for "${slug}": ` +
-          `${detail}. It is held in memory; a restart reads the stored one, ` +
-          `which the provider has invalidated.`,
-      );
-      event({
-        evt: "strad.param_write_failed",
-        slug,
-        variable,
-        reason,
-        ...(err instanceof ParameterStoreError ? { status: err.status } : {}),
-      });
-    };
+    ): WriteBackOutcome => ({ ok: false, reason, detail, err });
 
     if (opts.config.gateway.secrets.provider !== "gcp-parameter-store") {
-      refuse(
+      return refuse(
         "env_provider",
         "gateway.secrets.provider is env, so the value lives in the " +
           "deployment's environment and there is no store to write to",
       );
-      return;
     }
     const read = opts.reader?.renderPath?.bind(opts.reader);
     if (!read) {
-      refuse(
+      return refuse(
         "no_reader",
         "this process has no resolver that can read one parameter, so it " +
           "cannot check the stored value is still this one's before writing",
       );
-      return;
     }
 
     const env = opts.config.gateway.env;
@@ -763,55 +877,192 @@ export function createParameterWriteBack(
       gatewayParameterPath(env, variable),
     ]) {
       const resolved = storeForPath(opts.config, opts.secrets, path, opts);
-      if (!resolved.store) {
-        refuse("no_store", resolved.reason);
-        return;
-      }
+      if (!resolved.store) return refuse("no_store", resolved.reason);
       // The read vouches for the write only if both mean the same store. A
       // `consoleStores:` / `mcpStores:` path owned by another project would
       // pass the check on the resolver's copy and rotate a copy nothing reads.
       const reads = opts.reader?.projectId;
       const writes = resolved.store.projectId;
       if (reads !== undefined && writes !== undefined && reads !== writes) {
-        refuse(
+        return refuse(
           "store_mismatch",
           `the gateway reads it from project ${reads}, but the store that ` +
             `owns ${path} is project ${writes}`,
         );
-        return;
       }
       let current: string;
       try {
         current = await read(path);
       } catch (err) {
         if (err instanceof ParameterStoreError && err.status === 404) continue;
-        refuse("read_failed", errorSummary(err), err);
-        return;
+        return refuse("read_failed", errorSummary(err), err);
       }
       if (!ours(current)) {
-        refuse(
+        return refuse(
           "not_ours",
           "the stored value is not one this process minted — it was re-seeded " +
             "since the exchange, so the rotation is left unwritten and the " +
             "seeded value stands",
         );
-        return;
       }
       try {
         await resolved.store.rotate(path, value);
       } catch (err) {
-        refuse("write_failed", errorSummary(err), err);
-        return;
+        return refuse("write_failed", errorSummary(err), err);
       }
-      opts.secretProvider?.invalidate();
-      forgetDeploymentDiagnosis({ env: opts.env, store: opts.diagnosticStore });
-      event({ evt: "strad.param_written", slug, variable });
-      return;
+      return { ok: true };
     }
-    refuse(
+    return refuse(
       "not_held",
       "neither this server's namespace nor the gateway's holds it, so it " +
         "resolves from the environment",
     );
   };
+
+  const fail = (
+    slug: string,
+    variable: string,
+    reason: WriteBackRefusal,
+    detail: string,
+    attempts: number,
+    status?: number,
+  ): void => {
+    console.warn(
+      `[strad] could not persist the rotated \${${variable}} for "${slug}": ` +
+        `${detail}. It is held in memory; a restart reads the stored one, ` +
+        `which the provider has invalidated.`,
+    );
+    event({
+      evt: "strad.param_write_failed",
+      slug,
+      variable,
+      reason,
+      ...(status !== undefined ? { status } : {}),
+      attempts,
+    });
+  };
+
+  /** Write-backs currently waiting out a refusal, and how to end each. */
+  const waiting = new Set<() => void>();
+  let stopping = false;
+
+  const writeBack = async (
+    slug: string,
+    variable: string,
+    value: string,
+    ours: (current: string) => boolean,
+    stale?: () => boolean,
+  ): Promise<void> => {
+    let spentMs = 0;
+    for (let n = 0; ; n++) {
+      const outcome = await attemptOnce(slug, variable, value, ours);
+      if (outcome.ok) {
+        opts.secretProvider?.invalidate();
+        forgetDeploymentDiagnosis({
+          env: opts.env,
+          store: opts.diagnosticStore,
+        });
+        event({ evt: "strad.param_written", slug, variable });
+        return;
+      }
+
+      const { reason, detail, err } = outcome;
+      const status =
+        err instanceof ParameterStoreError ||
+        err instanceof ServiceAccountAuthError
+          ? err.status
+          : undefined;
+      const transient =
+        (reason === "read_failed" || reason === "write_failed") &&
+        isTransientWriteFailure(err);
+      const delay = transient
+        ? retryDelayMs({
+            attempt: n,
+            spentMs,
+            retryAfterMs:
+              err instanceof ParameterStoreError ? err.retryAfterMs : undefined,
+            budget,
+          })
+        : undefined;
+
+      if (delay === undefined || stopping) {
+        // A later rotation's write is queued behind this one: a value it has
+        // replaced is not worth a page, however this one ended.
+        if (transient && n > 0 && stale?.()) {
+          event({ evt: "strad.param_write_superseded", slug, variable });
+          return;
+        }
+        const spent =
+          n > 0
+            ? ` (gave up after ${n + 1} attempts and ` +
+              `${Math.round(spentMs / 1_000)}s of backoff)`
+            : "";
+        fail(
+          slug,
+          variable,
+          stopping && delay !== undefined ? "shutdown" : reason,
+          detail + spent,
+          n + 1,
+          status,
+        );
+        return;
+      }
+
+      // Not a fault yet: the budget has room, and a refusal it absorbs is not
+      // news. Info, so the record says how often a write-back is rescued, and
+      // the `_failed` that pages still means the budget was spent.
+      event({
+        evt: "strad.param_write_retry",
+        slug,
+        variable,
+        reason,
+        ...(status !== undefined ? { status } : {}),
+        attempt: n + 1,
+        delay_ms: delay,
+      });
+      const ended = await new Promise<boolean>((resolve) => {
+        const end = (): void => {
+          waiting.delete(end);
+          resolve(true);
+        };
+        waiting.add(end);
+        void sleep(delay).then(() => {
+          if (!waiting.has(end)) return;
+          waiting.delete(end);
+          resolve(false);
+        });
+      });
+      if (!ended) spentMs += delay;
+      if (stale?.()) {
+        event({ evt: "strad.param_write_superseded", slug, variable });
+        return;
+      }
+      if (ended) {
+        fail(
+          slug,
+          variable,
+          "shutdown",
+          `the process is stopping while it waited out a refusal ` +
+            `(${detail}; ${n + 1} attempts and ` +
+            `${Math.round(spentMs / 1_000)}s of backoff)`,
+          n + 1,
+          status,
+        );
+        return;
+      }
+    }
+  };
+
+  return Object.assign(writeBack, {
+    shutdown: async (): Promise<void> => {
+      stopping = true;
+      const ending = [...waiting];
+      for (const end of ending) end();
+      // Each wait just ended records its fault with no further I/O, so one
+      // turn of the event loop is enough for every record to be written. An
+      // attempt still inside a store call is not waited for: the stop is not
+      // this function's to delay.
+      if (ending.length > 0) await new Promise((r) => setImmediate(r));
+    },
+  });
 }
