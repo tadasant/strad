@@ -1,6 +1,6 @@
 ---
 title: Operations & CI
-description: The GitHub Actions workflows that build, test, release, deploy, tear down, and seed secrets for strad — ci, release-image, deploy-staging, teardown-staging, and secrets-sync.
+description: The GitHub Actions workflows that build, test, release, deploy, tear down, and seed secrets for strad — ci, release-image, deploy-staging, teardown-staging, secrets-sync, and secret-versions.
 sidebar:
   order: 2
 ---
@@ -1319,6 +1319,44 @@ gh workflow run secrets-sync.yml \
   -f admin_bootstrap_token='<token>' \
   [-f internal_token='<token>']
 ```
+
+### `secret-versions.yml` — the census and the backlog pass
+
+The sync prunes what it writes, and tadasant-internal's `strad-secrets-sync.yml`
+does the same for `strad-prod-*`. What neither reaches is a version that piled up
+some other way: a hand-run `gcloud secrets versions add`, or a secret no sync
+writes. `secret-versions.yml` covers that. It is `workflow_dispatch` only, runs
+in the same `staging` environment under the same `GCP_SA_KEY`, against the
+project `GCP_PROJECT_ID` names (`strad-e252e4`), and does two things:
+
+- **A census.** One line per `strad-*` secret: its billed
+  versions (every one not `DESTROYED`), its enabled ones, and when its newest
+  version was written. A project with no backlog has one billed version per
+  secret. The last-written date is the evidence for retiring a secret nothing
+  writes. Names and metadata only, never a value. The project's other secrets are counted, not named, because this repo's Actions logs are public.
+- **`scripts/prune-secret-versions.sh --include-unlabelled --prefix strad-`.**
+  It keeps each `strad-*` secret's newest `ENABLED` version and destroys every
+  non-`DESTROYED` version numbered below it. It is a dry run unless dispatched
+  with `apply: true`. `--include-unlabelled` is needed because the sync
+  workflows create secrets with plain `gcloud secrets create`, so nothing in
+  this project carries `managed-by=strad`. That is safe for `strad-*`, because
+  every reader of those reads `versions/latest`. `--prefix strad-` keeps the
+  pass off the other systems' secrets the project also holds, whose readers
+  are not strad's.
+
+```bash
+gh workflow run secret-versions.yml                 # census + dry run
+gh workflow run secret-versions.yml -f apply=true   # destroy the backlog
+```
+
+`apply` is refused on any ref but `main`. The `staging` environment has no
+branch policy, so a dispatch from a branch would otherwise run that branch's
+copy of the script with the destroy permission. The workflow has its own
+concurrency group rather than `secrets-sync.yml`'s, because GitHub keeps one
+pending run per group and a dispatch here would cancel a queued sync and its
+one-off inputs. A sync, or the prod sync in tadasant-internal, that lands
+mid-pass is safe anyway: the script never touches a version above the keeper
+it read.
 
 ## The image workflows
 

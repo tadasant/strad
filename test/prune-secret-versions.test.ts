@@ -140,7 +140,7 @@ describe("prune-secret-versions.sh", () => {
     expect(r.stdout).toContain("disabled-top: keep 2, would destroy 1: 1");
     expect(r.stdout).toContain("dark: no ENABLED version; skipped");
     expect(r.stdout).toContain(
-      "DRY RUN — test-project: 5 secrets, 5 superseded versions (~$0.01/day)",
+      "DRY RUN — test-project: 5 secrets, 12 billed versions, 5 superseded versions (~$0.01/day)",
     );
   });
 
@@ -161,7 +161,7 @@ describe("prune-secret-versions.sh", () => {
       ["2", "DISABLED"],
     ]);
     expect(r.stdout).toContain(
-      "test-project: 5 secrets, 5 of 5 superseded versions destroyed, 0 failures.",
+      "test-project: 5 secrets, 5 of 5 superseded versions destroyed, 0 failures. Billed versions: 12 before, 7 after.",
     );
   });
 
@@ -216,5 +216,26 @@ describe("prune-secret-versions.sh", () => {
       { STUB_UNLABELLED: "rt" },
     );
     expect(wide.destroyed).toContain("rt 1");
+  });
+
+  it("with --prefix touches only secrets whose name starts with it", () => {
+    const r = run(
+      STATE,
+      [
+        "--project",
+        "test-project",
+        "--apply",
+        "--include-unlabelled",
+        "--prefix",
+        "part",
+      ],
+      { STUB_UNLABELLED: "rt partial" },
+    );
+    expect(r.status).toBe(0);
+    expect(r.destroyed).toEqual(["partial 2"]);
+    expect(r.stdout).toContain("4 secrets not named part*; skipped");
+    expect(r.stdout).toContain(
+      "test-project: 1 secrets, 1 of 1 superseded versions destroyed, 0 failures. Billed versions: 2 before, 1 after.",
+    );
   });
 });

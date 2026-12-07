@@ -438,7 +438,12 @@ scripts/prune-secret-versions.sh --project strad-secrets-prod --apply   # then d
 ```
 
 Run it as a human holding `secretmanager.versions.list` and
-`secretmanager.versions.destroy` on the project. No strad process runs it.
+`secretmanager.versions.destroy` on the project. No strad process runs it. The
+deploy-time project `strad-e252e4` is covered by the `secret-versions.yml`
+workflow instead, under CI's own `GCP_SA_KEY`
+(`strad-ci@strad-e252e4`, which holds `roles/secretmanager.admin` there). It is a
+census and a dry run unless dispatched with `apply: true`. See
+[operations](/operate/operations/#secret-versionsyml--the-census-and-the-backlog-pass).
 
 ## The custody deposit route needs no grant of its own
 
