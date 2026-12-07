@@ -193,14 +193,20 @@ export function envRefsBySlug(config: StradConfig): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   for (const server of config.servers) {
     if (!server.enabled) continue;
-    if (server.kind !== "supplementary-image") continue;
-    const refs = new Set<string>();
-    for (const raw of Object.values(server.env)) {
-      for (const name of refsIn(raw)) refs.add(name);
-    }
+    const refs = envRefsOf(server);
     if (refs.size > 0) out.set(server.slug, refs);
   }
   return out;
+}
+
+/** The `${NAME}`s ONE server's `env:` map references; empty unless supplementary. */
+export function envRefsOf(server: ServerConfig): Set<string> {
+  const refs = new Set<string>();
+  if (server.kind !== "supplementary-image") return refs;
+  for (const raw of Object.values(server.env)) {
+    for (const name of refsIn(raw)) refs.add(name);
+  }
+  return refs;
 }
 
 /**
@@ -231,23 +237,29 @@ export function runtimeRefsBySlug(
   const out = new Map<string, Set<string>>();
   for (const server of config.servers) {
     if (!server.enabled) continue;
-    const refs = new Set<string>();
-    const add = (raw: string): void => {
-      for (const name of refsIn(raw)) refs.add(name);
-    };
-    if (isUnhosted(server)) {
-      for (const value of unhostedRefFields(server)) add(value);
-    } else if (server.kind === "builtin") {
-      for (const value of Object.values(server.options)) {
-        if (typeof value === "string") add(value);
-      }
-    } else {
-      for (const value of Object.values(server.headers)) add(value);
-      for (const value of Object.values(server.confirmationHeaders)) add(value);
-    }
+    const refs = runtimeRefsOf(server);
     if (refs.size > 0) out.set(server.slug, refs);
   }
   return out;
+}
+
+/** The `${NAME}`s ONE server's runtime fields reference — see `runtimeRefsBySlug`. */
+export function runtimeRefsOf(server: ServerConfig): Set<string> {
+  const refs = new Set<string>();
+  const add = (raw: string): void => {
+    for (const name of refsIn(raw)) refs.add(name);
+  };
+  if (isUnhosted(server)) {
+    for (const value of unhostedRefFields(server)) add(value);
+  } else if (server.kind === "builtin") {
+    for (const value of Object.values(server.options)) {
+      if (typeof value === "string") add(value);
+    }
+  } else {
+    for (const value of Object.values(server.headers)) add(value);
+    for (const value of Object.values(server.confirmationHeaders)) add(value);
+  }
+  return refs;
 }
 
 /**
@@ -329,6 +341,31 @@ export function ownNamespaceNamesBySlug(
     out.set(slug, held);
   }
   return out;
+}
+
+/**
+ * Every variable ONE server's own config DECLARES it reads from its own
+ * namespace: its `env:` and runtime `${NAME}` refs, its `oauth:` connector's
+ * three variables, and the names it lists under `paramsWritable:` and
+ * `paramsRefresh:`. Enabled or not — a server is often seeded before it is
+ * switched on.
+ *
+ * The deposit route's default grant on a `params: true` slug
+ * (src/http/deposit.ts): a name in this set is one the config already expects
+ * in that container's environment, so creating it adds nothing the config did
+ * not ask for.
+ */
+export function declaredVariables(server: ServerConfig): Set<string> {
+  const names = new Set<string>([
+    ...envRefsOf(server),
+    ...runtimeRefsOf(server),
+    ...connectorVariables(server),
+  ]);
+  if ("paramsWritable" in server)
+    for (const name of server.paramsWritable) names.add(name);
+  if ("paramsRefresh" in server)
+    for (const name of server.paramsRefresh) names.add(name);
+  return names;
 }
 
 /** A seeded parameter that no server on this render will read. */

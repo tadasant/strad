@@ -174,6 +174,39 @@ servers:
     path: /paramsy
     entitlements: [admin]
     params: true
+  - slug: paramsy-declared
+    kind: supplementary-image
+    image: ghcr.io/tadasant/strad-bundle:latest
+    bundle: bundle-secrets
+    path: /paramsy-declared
+    entitlements: [admin]
+    params: true
+    paramsWritable: [DECLARED_REFRESH_TOKEN]
+    paramsRefresh: [DECLARED_ROTATING, DECLARED_TWICE, DECLARED_CONSENTED]
+    headers:
+      X-Declared: "\${DECLARED_HEADER_TOKEN}"
+    env:
+      DECLARED_ENDPOINT_TOKEN: "\${DECLARED_ENV_TOKEN}"
+    oauth:
+      provider: generic
+      label: Declared
+      authorizeUrl: https://declared.example.com/oauth2/authorize
+      tokenUrl: https://declared.example.com/oauth2/token
+      clientAuth: basic
+      scopes: [read]
+      clientIdVariable: DECLARED_CLIENT_ID
+      clientSecretVariable: DECLARED_CLIENT_SECRET
+      refreshTokenVariable: DECLARED_REFRESH_TOKEN
+  - slug: paramsy-off
+    kind: supplementary-image
+    enabled: false
+    image: ghcr.io/tadasant/strad-bundle:latest
+    bundle: bundle-secrets
+    path: /paramsy-off
+    entitlements: [admin]
+    params: true
+    env:
+      OFF_TOKEN: "\${OFF_TOKEN}"
   - slug: paramsy-other
     kind: supplementary-image
     image: ghcr.io/tadasant/strad-bundle:latest
@@ -463,6 +496,150 @@ describe("what it never shadows or injects", () => {
     expect(
       (await deposit("paramsy", "PARAMSY_KEY", { bearer: CUSTODY })).status,
     ).toBe(403);
+  });
+});
+
+describe("a params: true slug's declared variables", () => {
+  // `custody-test-mbp` is `deposit: {}`: no into:, no paramsVariables:.
+  it("takes every name the slug's own config declares, from a caller with deposit: {}", async () => {
+    for (const variable of [
+      "DECLARED_CLIENT_ID", // oauth.clientIdVariable
+      "DECLARED_CLIENT_SECRET", // oauth.clientSecretVariable
+      "DECLARED_REFRESH_TOKEN", // oauth.refreshTokenVariable, paramsWritable
+      "DECLARED_ENV_TOKEN", // an env: ${NAME}
+      "DECLARED_HEADER_TOKEN", // a headers: ${NAME}
+      "DECLARED_ROTATING", // paramsRefresh
+    ]) {
+      const res = await deposit("paramsy-declared", variable, {
+        bearer: CUSTODY,
+      });
+      expect(res.status, variable).toBe(201);
+      const body = (await res.json()) as { path: string };
+      expect(body.path).toBe(
+        serverParameterPath("test", "paramsy-declared", "static", variable),
+      );
+      expect(await fake.store.isSecret!(body.path)).toBe(true);
+      expect(await fake.store.reveal(body.path)).toBe(VALUE);
+    }
+  });
+
+  it("takes a declared name on a params: true slug that is not enabled yet", async () => {
+    expect(
+      (await deposit("paramsy-off", "OFF_TOKEN", { bearer: CUSTODY })).status,
+    ).toBe(201);
+  });
+
+  it("still refuses a name the slug does not declare", async () => {
+    const res = await deposit("paramsy-declared", "UNDECLARED_KEY", {
+      bearer: CUSTODY,
+    });
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { message: string };
+    expect(body.message).toMatch(/does not declare UNDECLARED_KEY/);
+    // The env: KEY is the container's name; the ${NAME} is what is read.
+    expect(
+      (
+        await deposit("paramsy-declared", "DECLARED_ENDPOINT_TOKEN", {
+          bearer: CUSTODY,
+        })
+      ).status,
+    ).toBe(403);
+  });
+
+  it("does not let a declared name cross to another params: true slug", async () => {
+    expect(
+      (
+        await deposit("paramsy-other", "DECLARED_CLIENT_SECRET", {
+          bearer: CUSTODY,
+        })
+      ).status,
+    ).toBe(403);
+  });
+
+  it("is still create-only: a declared name deposited twice is a 409", async () => {
+    const twice = async () =>
+      (await deposit("paramsy-declared", "DECLARED_TWICE", { bearer: CUSTODY }))
+        .status;
+    expect(await twice()).toBe(201);
+    expect(await twice()).toBe(409);
+  });
+
+  it("still refuses a declared name that already resolves for the slug from oauth/", async () => {
+    await fake.store.create({
+      path: serverParameterPath(
+        "test",
+        "paramsy-declared",
+        "oauth",
+        "DECLARED_CONSENTED",
+      ),
+      secret: true,
+      value: "consented",
+    });
+    expect(
+      (
+        await deposit("paramsy-declared", "DECLARED_CONSENTED", {
+          bearer: CUSTODY,
+        })
+      ).status,
+    ).toBe(409);
+  });
+
+  it("reads what a slug declares from the checked-in config, never the overlay", () => {
+    // The running config gives paramsy a header ref a roster edit added; the
+    // checked-in document (CONFIG) does not.
+    const running = parseConfig(
+      YAML.replace(
+        "    path: /paramsy\n",
+        '    path: /paramsy\n    headers:\n      X-Added: "${OVERLAY_ADDED}"\n',
+      ),
+    );
+    const caller = running.servers.find((s) => s.slug === "custody-test-mbp")!;
+    const asCaller = caller as Parameters<typeof refusalForTarget>[1];
+    expect(
+      refusalForTarget(running, asCaller, "paramsy", "OVERLAY_ADDED", CONFIG),
+    ).toMatch(/does not declare OVERLAY_ADDED/);
+    // Same documents, no overlay: the ref is declared.
+    expect(
+      refusalForTarget(running, asCaller, "paramsy", "OVERLAY_ADDED", running),
+    ).toBeUndefined();
+    // A base that will not parse declares nothing.
+    expect(
+      refusalForTarget(
+        running,
+        asCaller,
+        "paramsy-declared",
+        "DECLARED_CLIENT_ID",
+        null,
+      ),
+    ).toMatch(/does not declare/);
+  });
+
+  it("is still narrowed by into:, which does not name the slug", async () => {
+    expect(
+      (
+        await deposit("paramsy-declared", "DECLARED_CLIENT_ID", {
+          bearer: depositToken(NARROW_KEY),
+        })
+      ).status,
+    ).toBe(403);
+  });
+
+  it("still refuses a process-control name even if a slug declared it", () => {
+    const cfg = parseConfig(
+      YAML.replace(
+        "paramsWritable: [DECLARED_REFRESH_TOKEN]",
+        "paramsWritable: [DECLARED_REFRESH_TOKEN, NODE_OPTIONS]",
+      ),
+    );
+    const caller = cfg.servers.find((s) => s.slug === "custody-test-mbp")!;
+    expect(
+      refusalForTarget(
+        cfg,
+        caller as Parameters<typeof refusalForTarget>[1],
+        "paramsy-declared",
+        "NODE_OPTIONS",
+      ),
+    ).toMatch(/configuration, not a credential/);
   });
 });
 

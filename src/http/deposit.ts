@@ -34,6 +34,7 @@ import {
 } from "../secrets/parameters/index.ts";
 import type { ServerSecretProviders } from "../secrets/provider/index.ts";
 import { refsIn } from "../secrets/provider/resolve.ts";
+import { declaredVariables } from "../deploy/server-namespaces.ts";
 import {
   createSecretManagerDepositor,
   type SecretManagerDepositor,
@@ -88,8 +89,10 @@ import { asyncRoute, jsonFailure } from "./async-route.ts";
  * trusts — a runtime roster write cannot add one). Its bearer is derived from
  * that entry's own key (`depositToken`), so the caller is identified by which
  * key matched, never by anything it claims, and `deposit.into:` narrows which
- * slugs it may name. A `params: true` slug takes one more grant: `into:`
- * naming it, or `deposit.paramsVariables:` naming the exact (slug, VARIABLE).
+ * slugs it may name. On a `params: true` slug, a variable its own config
+ * declares (`declaredVariables`) needs nothing more; any OTHER name takes one
+ * more grant: `into:` naming the slug, or `deposit.paramsVariables:` naming the
+ * exact (slug, VARIABLE).
  *
  * ## The one gateway door
  *
@@ -171,12 +174,19 @@ async function callerFor(
 /**
  * Why `variable` may not be deposited for `slug`, from the config that RUNS
  * (overlay included — it is what will read the value), or undefined.
+ *
+ * `authority` is the CHECKED-IN document (`grantAuthority`), and it alone
+ * decides which names a `params: true` slug declares: a runtime roster write
+ * may add a header ref or an `oauth:` block to an instance, and must not be
+ * able to widen what a deposit caller may inject by doing so. `null` — a base
+ * that will not parse — declares nothing.
  */
 export function refusalForTarget(
   config: StradConfig,
   caller: Caller,
   slug: string,
   variable: string,
+  authority: StradConfig | null = config,
 ): string | undefined {
   if (DEPOSIT_PROCESS_CONTROL.test(variable))
     return `${variable} is a name a process reads as configuration, not a credential; it cannot be deposited`;
@@ -194,17 +204,33 @@ export function refusalForTarget(
   )
     return `${variable} is part of ${slug}'s url, which decides where its traffic goes; it cannot be deposited`;
   // A `params: true` server takes its whole namespace into its environment,
-  // so a deposit there is a new environment variable on a container. Only a
-  // caller that names the slug in `into:`, or this exact pair in
-  // `paramsVariables:`, may do that.
+  // so a deposit there under a name its config does NOT declare is a new
+  // environment variable on a container. A name it declares — an `env:` or
+  // header ref, an `oauth:` connector variable, a `paramsWritable:` or
+  // `paramsRefresh:` entry — is one the config already expects there, and any
+  // deposit caller may create it. An undeclared name takes `into:` naming the
+  // slug, or this exact pair in `paramsVariables:`.
   if (
     "params" in target &&
     target.params === true &&
+    !declaredBy(authority, slug).has(variable) &&
     !caller.deposit?.into?.includes(slug) &&
     !pairGranted(config, caller, slug, variable)
   )
-    return `${slug} loads its whole namespace into its environment; only a caller that lists it in deposit.into, or lists ${slug}: [${variable}] in deposit.paramsVariables, may deposit there`;
+    return `${slug} loads its whole namespace into its environment, and its config does not declare ${variable}; only a caller that lists it in deposit.into, or lists ${slug}: [${variable}] in deposit.paramsVariables, may deposit there`;
   return undefined;
+}
+
+/**
+ * The names `slug` declares in the checked-in document, when it is
+ * `params: true` there too. Disabled slugs count on purpose: a credential is
+ * seeded before its server is switched on.
+ */
+function declaredBy(authority: StradConfig | null, slug: string): Set<string> {
+  const target = authority?.servers.find((s) => s.slug === slug);
+  if (!target || !("params" in target) || target.params !== true)
+    return new Set();
+  return declaredVariables(target);
 }
 
 /**
@@ -790,7 +816,13 @@ export function createDepositHandler(
       );
       return;
     }
-    const targetRefusal = refusalForTarget(opts.config, caller, slug, variable);
+    const targetRefusal = refusalForTarget(
+      opts.config,
+      caller,
+      slug,
+      variable,
+      grantAuthority(opts),
+    );
     if (targetRefusal) {
       refuse(res, 403, "not_permitted", targetRefusal);
       return;
