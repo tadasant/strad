@@ -9592,7 +9592,7 @@ from gzipped protobuf by strad's own decoder.
 **Undo.** Drop the first two bullets once the first live reads have confirmed
 (or corrected) the names, as #183's did for Photos.
 
-## 189. The Yunmai server signs in the way the app does, and has met Yunmai only without an account
+## 189. The Yunmai server signs in the way the app does, and has met one real account and one scale
 
 **What.** `servers/yunmai` reads one Yunmai account's weigh-ins through the
 YUNMAI app's own cloud API, which Yunmai does not publish. Every endpoint,
@@ -9602,20 +9602,22 @@ parameter and field was read out of the app (YUNMAI 3.10 for Android,
 the weight list (`scale/list.json`), the `code` timestamp, and the row fields
 and `dataType` values the app parses.
 
-- **No real sign-in has run.** Without an account, the live hosts answered the
-  prelogin with its key, a sign-in for a made-up `example.com` address with
-  `107` (wrong account or password, so the request shape passed every check
-  before that), and the weight list with a made-up token with `131`. The suites
-  drive a fake that holds a real RSA key and decrypts the password it is sent.
-  The first real sign-in and the first real list are the proof.
+- **It has met one account and one scale.** A real sign-in and a real list have
+  run in production, against a Wi-Fi scale (`YUNMAI-SIGNAL-H1WS`) whose first
+  reading carried a weight and a BMI and no body composition. A Bluetooth
+  scale, a reading with body composition, and a token expiring and refreshing
+  have met only the suites' fake, which holds a real RSA key and decrypts the
+  password it is sent.
 - **`dataType` is the server's, not the app's.** The first real weigh-in, from
   a Wi-Fi scale (`YUNMAI-SIGNAL-H1WS`), came back with `dataType` 3, which the
   app's own enum calls "manually added", and was dropped as typed-in. The app
   never sends `dataType` (no upload body carries it), and it stamps a hand
   entry with a placeholder device (`YUNMAI-UNKOWN`, MAC `00:00:00:00:00:10`),
   so the device decides who produced a reading and `dataType` only whether its
-  body composition is used. Other values the server may send for other scales
-  are unseen.
+  body composition is used: for a real device whose `dataType` is not 0, 1 or
+  2, the row's own body-fat reading decides. A placeholder name in either
+  spelling, its MAC however punctuated, or its device number marks a hand
+  entry. Other values the server may send for other scales are unseen.
 - **The units are the app's display units.** `weight` in kg, body fat and the
   other compositions in percent, bone in kg: what the app shows them as, not
   something a real row has confirmed.
@@ -9641,8 +9643,8 @@ on the bundle container. A broken sign-in stops new weigh-ins arriving; every
 `get_body` says so under `scale_sync`.
 
 **Undo.** If Yunmai publishes an API, move `client.ts` onto it. Drop the first
-two bullets once a real sign-in and list have confirmed (or corrected) the
-names and units.
+bullet once a token refresh and a reading with body composition have run for
+real, and the units bullet once a real row confirms them.
 
 ## 190. iCloud Notes writes Apple's CRDT body format from observation, and has not met Apple yet
 

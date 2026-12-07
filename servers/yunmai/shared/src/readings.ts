@@ -26,11 +26,14 @@
  * not, and whether the composition can be trusted:
  *
  *   device is real          dataType 0 or 2 (or absent)  → scale
- *                           any other dataType           → scale_no_impedance
- *   device is the placeholder                           → manual
+ *                           dataType 1                   → scale_no_impedance
+ *                           any other, with a body fat   → scale
+ *                           any other, without one       → scale_no_impedance
+ *   device is the placeholder (any of its three marks,  → manual
+ *   the name in either spelling, the MAC however written)
  *   no device at all        dataType 0 or 2 (or absent)  → scale
  *                           dataType 1                   → scale_no_impedance
- *                           dataType 3                   → manual
+ *                           dataType 3                   → manual (no scale is named)
  *                           anything else                → unknown
  *
  * `source_basis` on every reading says which line applied. A `manual` or
@@ -80,31 +83,64 @@ function text(v: unknown): string {
   return v === undefined || v === null ? "" : String(v).trim();
 }
 
-function sourceOf(row: Record<string, unknown>): { source: Source; basis: string } {
+const PLACEHOLDER_NAME_RE = /^YUNMAI-UNK(?:N)?OWN$/i;
+/** What a missing device name looks like after a trip through Java's string formatting. */
+const NO_DEVICE = new Set(["", "null", "undefined", "unknown", "none"]);
+
+function hexOnly(v: unknown): string {
+  return text(v).toLowerCase().replace(/[^0-9a-f]/g, "");
+}
+
+interface Origin {
+  source: Source;
+  basis: string;
+  /** Whether the row's body composition is used. */
+  composition: boolean;
+}
+
+function sourceOf(row: Record<string, unknown>): Origin {
   // An ABSENT dataType is 0: the app reads it with `optString("dataType", "0")`
   // (`com.yunmai.scaleen.common.x#d`). Present but empty is not a value it knows.
   const dataType = row.dataType === undefined || row.dataType === null ? "0" : text(row.dataType);
-  const device = text(row.deviceName);
+  const rawDevice = text(row.deviceName);
+  const device = NO_DEVICE.has(rawDevice.toLowerCase()) ? "" : rawDevice;
   const placeholder =
-    device.toUpperCase() === PLACEHOLDER_DEVICE.name ||
-    text(row.macNo) === PLACEHOLDER_DEVICE.mac ||
+    PLACEHOLDER_NAME_RE.test(device) ||
+    hexOnly(row.macNo) === hexOnly(PLACEHOLDER_DEVICE.mac) ||
     text(row.deviceNo) === PLACEHOLDER_DEVICE.deviceNo;
-  if (placeholder) return { source: "manual", basis: "typed into the app: the placeholder device the app stamps on a hand entry" };
+  if (placeholder) {
+    return { source: "manual", basis: "typed into the app: the placeholder device the app stamps on a hand entry", composition: false };
+  }
   if (device) {
-    return dataType === "0" || dataType === "2"
-      ? { source: "scale", basis: `taken on ${device}` }
-      : { source: "scale_no_impedance", basis: `taken on ${device}; dataType ${dataType || "empty"}, so the body composition is not used` };
+    if (dataType === "0" || dataType === "2") return { source: "scale", basis: `taken on ${device}`, composition: true };
+    if (dataType === "1") {
+      return { source: "scale_no_impedance", basis: `taken on ${device}; dataType 1, no impedance reading`, composition: false };
+    }
+    // Yunmai's server sends 3 (and may send others) for a scale's weigh-in, so
+    // the row itself says whether the scale measured a body composition.
+    if (num(row.fat) !== null) {
+      return { source: "scale", basis: `taken on ${device}; dataType ${dataType || "empty"}, with a body-fat reading`, composition: true };
+    }
+    return {
+      source: "scale_no_impedance",
+      basis: `taken on ${device}; dataType ${dataType || "empty"}, no body-fat reading, so weight only`,
+      composition: false,
+    };
   }
   switch (dataType) {
     case "0":
     case "2":
-      return { source: "scale", basis: `no device named; dataType ${dataType}` };
+      return { source: "scale", basis: `no device named; dataType ${dataType}`, composition: true };
     case "1":
-      return { source: "scale_no_impedance", basis: "no device named; dataType 1, no impedance reading" };
+      return { source: "scale_no_impedance", basis: "no device named; dataType 1, no impedance reading", composition: false };
     case "3":
-      return { source: "manual", basis: "no device named; dataType 3, manually added" };
+      return {
+        source: "manual",
+        basis: "no device named; dataType 3 (Yunmai also sends 3 for a Wi-Fi scale's weigh-in, but this row names no scale)",
+        composition: false,
+      };
     default:
-      return { source: "unknown", basis: `no device named; dataType ${dataType || "empty"} is not one the app knows` };
+      return { source: "unknown", basis: `no device named; dataType ${dataType || "empty"} is not one the app knows`, composition: false };
   }
 }
 
@@ -116,9 +152,7 @@ export function readingFrom(row: Record<string, unknown>, timeZone: string): Rea
   if (weight === null) return null;
   const [, date, clock] = m;
   const instant = wallToInstant(date, clock, timeZone);
-  const { source, basis } = sourceOf(row);
-  // With no impedance there is no body composition, whatever the row says.
-  const composition = source === "scale";
+  const { source, basis, composition } = sourceOf(row);
   const c = (v: unknown) => (composition ? num(v) : null);
   const visceral = num(row.visFat) ?? num(row.visceraFat);
   const id = Number(row.objRow);
@@ -140,7 +174,7 @@ export function readingFrom(row: Record<string, unknown>, timeZone: string): Rea
     visceral_fat: composition ? visceral : null,
     bmr_kcal: c(row.bmr),
     body_age: c(row.somaAge),
-    device: String(row.deviceName ?? "").trim() || null,
+    device: NO_DEVICE.has(text(row.deviceName).toLowerCase()) ? null : text(row.deviceName),
   };
 }
 

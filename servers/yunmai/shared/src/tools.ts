@@ -55,15 +55,16 @@ const listWeighIns: ToolDefinition = {
     "time, source, source_basis, weight_kg, body_fat_pct, bmi, muscle_pct, skeletal_muscle_pct, water_pct, protein_pct, " +
     "bone_mass_kg, visceral_fat (a level, 1–59), bmr_kcal, body_age, device}. A metric the scale did not " +
     "measure is null, never 0 or an estimate. `source` says who produced the reading: \"scale\" (a weigh-in " +
-    "on the scale), \"scale_no_impedance\" (on the scale without a body-composition reading — shoes on, " +
-    "say: the weight is real and every composition metric is null), \"manual\" (typed into the app by " +
-    "hand) or \"unknown\". The device decides first: a reading naming a real scale is the scale's, and the " +
+    "on the scale, with its body composition), \"scale_no_impedance\" (on the scale with no " +
+    "body-composition reading — shoes on, say, or a Wi-Fi scale's weight-only reading: the weight is real and " +
+    "every composition metric is null), \"manual\" (typed into the app by hand) or \"unknown\" (names no " +
+    "scale and carries a data type the app does not know). The device decides first: a reading naming a real scale is the scale's, and the " +
     "app stamps a hand entry with a placeholder device; `source_basis` says which applied. Dates are on the account's clock (the server's YUNMAI_TZ). `from` and `to` " +
     "are inclusive, YYYY-MM-DD; the default is the last 14 days, at most 366 per call. " +
     "`include_manual: false` leaves out readings typed into the app. Example result: {from: " +
     "\"2026-11-30\", to: \"2026-12-06\", time_zone: \"America/Los_Angeles\", count: 1, readings: " +
     "[{yunmai_id: 81234, taken_at: \"2026-12-06T07:05:11-08:00\", date: \"2026-12-06\", time: \"07:05\", " +
-    "source: \"scale\", weight_kg: 82.3, body_fat_pct: 21.3, …}]}. Use it to read weight trends and body " +
+    "source: \"scale\", source_basis: \"taken on YUNMAI-ISM2\", weight_kg: 82.3, body_fat_pct: 21.3, …}]}. Use it to read weight trends and body " +
     "composition; the diet-tracker body log imports the scale's weigh-ins from here on its own.",
   inputSchema: {
     type: "object",

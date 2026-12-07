@@ -42,15 +42,18 @@ number `100000000000000` (`MainDataUtil#a` in the app) — and a weigh-in on a
 scale carries that scale's name. Yunmai's `dataType` only decides what the
 device does not: the app never sends it, the server sets it, and the server
 marks a Wi-Fi scale's weigh-in `3` ("manually added") as well as a typed one.
-So a reading naming a real scale is the scale's whatever its `dataType`; its
-body composition is used only when `dataType` is `0` or `2`.
+So a reading naming a real scale is the scale's whatever its `dataType`. Its
+body composition is used when `dataType` is `0` or `2`, never when it is `1`
+(the app's own "no impedance"), and otherwise only if the row carries a body-fat
+reading. The placeholder counts in either spelling of its name, with its MAC
+written any way, or by its device number alone.
 
 | `source`             | Means                                                                                         |
 | -------------------- | --------------------------------------------------------------------------------------------- |
-| `scale`              | a weigh-in on the scale                                                                       |
-| `scale_no_impedance` | on the scale with no body-composition reading (shoes on, say): the weight is real, every composition metric is `null` |
+| `scale`              | a weigh-in on the scale, with its body composition                                            |
+| `scale_no_impedance` | on the scale with no body-composition reading — shoes on, say, or a Wi-Fi scale's weight-only reading: the weight is real, every composition metric is `null` |
 | `manual`             | typed into the app by hand                                                                    |
-| `unknown`            | a data type this server does not know; never treated as the scale's                           |
+| `unknown`            | names no scale and carries a data type the app does not know; never treated as the scale's    |
 
 `include_manual: false` leaves the typed-in ones out. The diet tracker's sync
 asks for all of them and reports, by reason, the ones it does not file.
@@ -116,8 +119,6 @@ refresh is refused (133), it signs in again, once. Concurrent calls share one
 sign-in. A refused sign-in (`107`) is remembered for five minutes: a wrong
 password is not tried again on every call.
 
-Without an account, the prelogin answered with its key, a sign-in for a
-made-up `example.com` address reached the password check (`107`, "The account
-or password is incorrect"), and the weight list with a made-up token answered
-`131`. The first real sign-in and the first real weigh-in list are still
-unproven.
+A real sign-in and a real weigh-in list have run in production, against a Wi-Fi
+scale. A token refresh and a reading with body composition have met only the
+tests' fake.

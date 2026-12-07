@@ -76,7 +76,6 @@ describe("get_body syncs the scale on read", () => {
     const scale = fakeScale();
     const { call } = await connect({ scale: "yunmai", reach: scale.factory });
     const body = await call("get_body", { from: "2026-11-23", to: "2026-12-06" });
-    // The read asked for the range, ending today, and never for typed-in readings.
     // Every reading is asked for, so the ones left out are counted here, with why.
     expect(scale.calls).toEqual([{ name: "yunmai__list_weigh_ins", args: { from: "2026-11-23", to: "2026-11-30", include_manual: true } }]);
     expect(body.scale_sync).toEqual({
@@ -259,14 +258,14 @@ describe("a Wi-Fi scale's weigh-in, as production first saw it", () => {
   // dataType 3 (anonymised): the scale's, weight only, no Yunmai record id.
   const WIFI = {
     yunmai_id: null,
-    taken_at: "2026-11-30T05:53:12-08:00",
+    taken_at: "2026-11-30T06:41:07-08:00",
     date: "2026-11-30",
-    time: "05:53",
+    time: "06:41",
     source: "scale_no_impedance",
-    source_basis: "taken on YUNMAI-SIGNAL-H1WS; dataType 3, so the body composition is not used",
-    weight_kg: 88.8,
+    source_basis: "taken on YUNMAI-SIGNAL-H1WS; dataType 3, no body-fat reading, so weight only",
+    weight_kg: 82.3,
     body_fat_pct: null,
-    bmi: 25.1,
+    bmi: 24.6,
     device: "YUNMAI-SIGNAL-H1WS",
   };
 
@@ -277,7 +276,7 @@ describe("a Wi-Fi scale's weigh-in, as production first saw it", () => {
     const body = await call("get_body", { from: "2026-11-30", to: "2026-11-30" });
     expect(body.scale_sync).toMatchObject({ status: "synced", imported: 1, readings: 1, not_from_scale: 0 });
     expect(body.days[0].records.map((r: any) => [r.id, r.metric, r.value, r.unit, r.time, r.source])).toEqual([
-      ["yunmai:weight:20261130T135312Z", "weight", 88.8, "kg", "05:53", "yunmai"],
+      ["yunmai:weight:20261130T144107Z", "weight", 82.3, "kg", "06:41", "yunmai"],
     ]);
     // A later sync and an explicit one file nothing twice.
     t += 6 * 60_000;
@@ -293,7 +292,17 @@ describe("a Wi-Fi scale's weigh-in, as production first saw it", () => {
     const r = await call("sync_scale", { from: "2026-11-30", to: "2026-11-30" });
     expect(r).toMatchObject({ imported: 0, readings: 1, not_from_scale: 1 });
     expect(r.skipped).toEqual([
-      { taken_at: "2026-11-30T05:53:12-08:00", source: "manual", reason: "typed into the scale's app, not taken on the scale (typed into the app: the placeholder device the app stamps on a hand entry)" },
+      { taken_at: "2026-11-30T06:41:07-08:00", source: "manual", reason: "typed into the app: the placeholder device the app stamps on a hand entry" },
     ]);
   });
 });
+
+describe("a truncated answer from the scale", () => {
+  it("reports how many readings the scale has and how many it did not see", async () => {
+    const scale = fakeScale(() => ({ text: JSON.stringify({ count: 1500, truncated: "Showing the newest 1000 of 1500", readings: WEEK }) }));
+    const { call } = await connect({ scale: "yunmai", reach: scale.factory });
+    const r = await call("sync_scale", { from: "2026-11-23", to: "2026-11-30" });
+    expect(r).toMatchObject({ readings: 1500, not_seen: 1495, not_from_scale: 2 });
+  });
+});
+

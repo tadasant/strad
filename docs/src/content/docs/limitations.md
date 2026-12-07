@@ -5708,16 +5708,15 @@ See `HACKS.md` #188.
 
 ---
 
-### 189. The Yunmai server signs in the way the app does, and has met Yunmai only without an account
+### 189. The Yunmai server signs in the way the app does, and has met one real account and one scale
 
 [Yunmai](/servers/yunmai/) reads one account's weigh-ins through the YUNMAI
 app's own cloud API, which Yunmai does not publish. The names were read out of
 the app.
 
-- **No real sign-in has run.** The live hosts were reached without an account:
-  the sign-in got as far as "wrong account or password" for a made-up address,
-  and the weight list as far as "invalid token". The first real sign-in is the
-  proof.
+- **It has met one account and one scale.** A real sign-in and list have run
+  against a Wi-Fi scale whose reading had no body composition. A token refresh
+  and a reading with body composition have met only the tests' fake.
 - **Who produced a reading is read from the device it names.** Yunmai's own
   `dataType` called the first real Wi-Fi weigh-in "manually added", so it is
   used only to decide whether a scale reading's body composition counts.

@@ -293,7 +293,7 @@ past that, `get_body` answers without it. Two reads at once share one sync.
 `sync_scale {from?, to?}` does the same on request, the last 14 days by default.
 
 **Only what the scale produced.** The sync asks for every reading and decides
-here: a `manual` reading (typed into the YUNMAI app) or an `unknown` one is never
+itself: a `manual` reading (typed into the YUNMAI app) or an `unknown` one is never
 filed, and each is counted under `not_from_scale` and listed under `skipped`
 with why. Which is which is the [Yunmai server's](/servers/yunmai/) call, made
 on the device a reading names. Weight comes from every reading taken on the scale; body
@@ -737,7 +737,7 @@ See [limitations](/limitations/) #177:
 - the app has met only the dev harness, not the console;
 - the body log is health data on the same sheet, under the same grant; a photo
   is a link the server never opens, so a broken one still counts;
-- the Yunmai sync signs in to an API Yunmai does not publish, and has met
-  Yunmai only without an account (see [limitations](/limitations/) #189);
+- the Yunmai sync signs in to an API Yunmai does not publish, and has met one
+  real account and one scale (see [limitations](/limitations/) #189);
 - the device-feed path has no feed: nothing sends it Apple Health samples
   ([limitations](/limitations/) #186).
