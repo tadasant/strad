@@ -1323,11 +1323,11 @@ writes. `secret-versions.yml` covers that. It is `workflow_dispatch` only, runs
 in the same `staging` environment under the same `GCP_SA_KEY`, against the
 project `GCP_PROJECT_ID` names (`strad-e252e4`), and does two things:
 
-- **A census.** One line per secret in the project, strad's or not: its billed
+- **A census.** One line per `strad-*` secret: its billed
   versions (every one not `DESTROYED`), its enabled ones, and when its newest
   version was written. A project with no backlog has one billed version per
   secret. The last-written date is the evidence for retiring a secret nothing
-  writes. Names and metadata only, never a value.
+  writes. Names and metadata only, never a value. The project's other secrets are counted, not named, because this repo's Actions logs are public.
 - **`scripts/prune-secret-versions.sh --include-unlabelled --prefix strad-`.**
   It keeps each `strad-*` secret's newest `ENABLED` version and destroys every
   non-`DESTROYED` version numbered below it. It is a dry run unless dispatched
