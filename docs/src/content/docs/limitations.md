@@ -1339,8 +1339,9 @@ else**.
 **✅ The grant is no longer a human step.** Creating either client value from the
 console makes the binding as part of the create, and a connector seeded before
 that offers **Grant read on this client** on its own page, beside the refusal
-that diagnosed it. Which paths qualify is derived from the config's `oauth:`
-blocks — no field on any form can ask for it — and the `oauth/` kind is never
+that diagnosed it. Which paths qualify is derived from the checked-in config's
+`oauth:` blocks and `remote-http` `oauthRefresh:` blocks (`clientId` and
+`clientSecret`, each one `${NAME}`) — no field on any form can ask for it — and the `oauth/` kind is never
 granted, so the credential strad mints and stores there stays unreadable to the
 console.
 

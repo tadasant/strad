@@ -575,7 +575,12 @@ async function handleServerView(
         runtimeConfig: opts.runtimeConfig,
       },
       upstream,
-      { signedInAs, flash: upstreamFlash(req.query, upstream) },
+      {
+        signedInAs,
+        flash: upstreamFlash(req.query, upstream),
+        // The callback's `client_unreadable` has the same one-button repair.
+        repair: offersClientRepair(req.query),
+      },
     );
     return;
   }

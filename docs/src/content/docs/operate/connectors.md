@@ -479,9 +479,18 @@ as `client_unreadable` rather than as a failed write.
 page can repair. The console's credential can create a secret and not read one
 back — the posture
 [Secrets IAM §1](/operate/secrets-iam/#1-prod-console-write-but-never-read)
-prescribes — and an `oauth:` connector is the one thing that needs the exception,
-because the consent flow reads this slug's own client id before it redirects and
-both halves at the callback.
+prescribes — and a connector is the one thing that needs the exception, because
+the consent flow reads this slug's own client id before it redirects and its
+client secret at the callback.
+
+**Which connectors it covers.** Both kinds: an `oauth:` connector's
+`clientIdVariable` and `clientSecretVariable`, and a
+[`remote-http` server with `oauthRefresh:`](#remote-http-with-oauthrefresh-connect-an-upstream-mcp-server)
+whose `clientId` and `clientSecret` are each one `${NAME}` a human seeded under
+`static/` — BigQuery's shape. A literal client id is in no store and needs no
+grant. The console never grants itself read on `oauth/`, so a client Connect
+registered itself (written there) is refused by the button; a client the
+console must read has to be seeded under `static/`.
 
 So the refusal carries a **Grant read on this client** button. Pressing it binds
 `roles/secretmanager.secretAccessor` for the console's own service account on
@@ -630,7 +639,9 @@ payload on stderr and is not exported.
   `strad.connector_client_grant_failed` (slug, reason, variable, failure,
   status): the console binding its own credential read access to one of this
   slug's client values. `result` is `granted` (the IAM policy was written) or
-  `already`. On the failure, `reason` is `not_ready`, `no_store`, `unsupported`,
+  `already`. On the failure, `reason` is the page's not-ready state
+  (`incomplete`, `no_store`, `store_error`, `no_redirect_uri`, and on an
+  `oauthRefresh:` page `not_connectable` or `env_provider`), or `unsupported`,
   `not_eligible`, `write_refused` or `denied` — and `denied` is the one worth
   alerting on, because it means the binding landed and the value still could not
   be read, which is what a deny policy looks like. It ends `_failed`, so it ships
@@ -1010,6 +1021,14 @@ session, deployment), then refuses a transaction whose upstream URL or
 `oauthRefresh:` block changed mid-flow, and maps an exchange failure to
 `?error=exchange_failed`, `exchange_timed_out`, `no_refresh_token`,
 `client_unreadable` or `store_failed`.
+
+A seeded client the console cannot read — `client_unreadable` at the connect
+POST, or back from the callback — gets the same **Grant read on this client**
+button the `oauth:` page has, behind the same `POST /ui/<slug>/grant-client`,
+binding and reading back `oauthRefresh.clientId` and `clientSecret` only. See
+[When the console cannot read the client](#when-the-console-cannot-read-the-client).
+Creating either from the console's secrets page makes the binding as part of
+the create.
 
 ### What it does not do
 

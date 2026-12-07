@@ -1,4 +1,5 @@
 import type { Server } from "node:http";
+import { parameterId } from "../src/secrets/parameters/wire.ts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { tokenStoreFromConfig } from "../src/auth/index.ts";
 import { parseConfig } from "../src/config/load.ts";
@@ -149,6 +150,17 @@ servers:
     entitlements: [admin]
     headers:
       X-Tailnet: "\${TAILNET_SHARED}"
+  - slug: bq-upstream
+    kind: remote-http
+    url: https://bigquery.googleapis.com/mcp
+    entitlements: [admin]
+    oauthRefresh:
+      tokenUrl: https://oauth2.googleapis.com/token
+      clientId: "\${BQ_UPSTREAM_CLIENT_ID}"
+      clientSecret: "\${BQ_UPSTREAM_CLIENT_SECRET}"
+      refreshToken: "\${BQ_UPSTREAM_REFRESH_TOKEN}"
+    mayBeUnseeded:
+      [BQ_UPSTREAM_CLIENT_ID, BQ_UPSTREAM_CLIENT_SECRET, BQ_UPSTREAM_REFRESH_TOKEN]
   - slug: tracker
     kind: remote-http
     url: "https://\${TRACKER_HOST}/mcp"
@@ -291,6 +303,32 @@ describe("a deposit by a declared caller", () => {
     expect(meta?.note).toBe("deposited by custody-test-mbp");
     // And core dropped its reading, so a `${NAME}` sees it now.
     expect(invalidations).toBeGreaterThan(before);
+  });
+
+  it("grants the console read on an oauthRefresh: server's client, and on nothing else", async () => {
+    // The console's rule for a connector's OAuth client, from the checked-in
+    // config: `oauthRefresh.clientId` / `clientSecret` under the slug's own
+    // static/ namespace, and no other variable of it.
+    const consoleBound = (path: string) =>
+      (fake.secretPolicies.get(parameterId(path)) ?? []).some(
+        (b) =>
+          b.role === "roles/secretmanager.secretAccessor" &&
+          b.members.includes(fake.callerMember),
+      );
+    for (const [variable, expected] of [
+      ["BQ_UPSTREAM_CLIENT_SECRET", true],
+      ["BQ_UPSTREAM_PROJECT", false],
+    ] as const) {
+      const res = await deposit("bq-upstream", variable, { bearer: CUSTODY });
+      expect(res.status).toBe(201);
+      const path = serverParameterPath(
+        "test",
+        "bq-upstream",
+        "static",
+        variable,
+      );
+      expect(consoleBound(path)).toBe(expected);
+    }
   });
 
   it("keeps a multi-line JSON credential byte for byte", async () => {
