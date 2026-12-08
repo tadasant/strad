@@ -4,8 +4,9 @@ import { bearerToken, secretEquals } from "../auth/credential.ts";
 import {
   depositKeyRef,
   isStradOwnedTarget,
+  steeringRefs,
+  gatewayDepositConflict,
   gatewayDepositRefusal,
-  gatewayDepositSharedBy,
   type StradConfig,
 } from "../config/schema.ts";
 import { grantAuthority, isConnectorClientPath } from "../connectors/index.ts";
@@ -23,7 +24,11 @@ import {
   type DepositReceipt,
   type DepositRefusal,
 } from "../secrets/deposit-wire.ts";
-import { DEPOSIT_PROCESS_CONTROL } from "../secrets/deposit-names.ts";
+import {
+  DEPOSIT_PROCESS_CONTROL,
+  depositNameRefusal,
+} from "../secrets/deposit-names.ts";
+import { SLUG_ENV_SEPARATOR } from "../secrets/env-prefix.ts";
 import type { SecretBag } from "../secrets/index.ts";
 import {
   gatewayParameterPath,
@@ -33,8 +38,6 @@ import {
   type ParameterStore,
 } from "../secrets/parameters/index.ts";
 import type { ServerSecretProviders } from "../secrets/provider/index.ts";
-import { refsIn } from "../secrets/provider/resolve.ts";
-import { declaredVariables } from "../deploy/server-namespaces.ts";
 import {
   createSecretManagerDepositor,
   type SecretManagerDepositor,
@@ -78,8 +81,7 @@ import { asyncRoute, jsonFailure } from "./async-route.ts";
  *   - **No other namespace.** The path is composed here from the `static`
  *     kind and the two URL segments after a shape check, so `oauth/` is not
  *     addressable by any spelling. The gateway namespace is reachable only
- *     through the reserved `_gateway` target, below, and only for one kind
- *     of name.
+ *     through the reserved `_gateway` target, below.
  *   - **No plain parameter.** `secret: true`, always.
  *
  * ## Who may call it
@@ -88,23 +90,49 @@ import { asyncRoute, jsonFailure } from "./async-route.ts";
  * CHECKED-IN config (`grantAuthority`, the same document the connector grant
  * trusts — a runtime roster write cannot add one). Its bearer is derived from
  * that entry's own key (`depositToken`), so the caller is identified by which
- * key matched, never by anything it claims, and `deposit.into:` narrows which
- * slugs it may name. On a `params: true` slug, a variable its own config
- * declares (`declaredVariables`) needs nothing more; any OTHER name takes one
- * more grant: `into:` naming the slug, or `deposit.paramsVariables:` naming the
- * exact (slug, VARIABLE).
+ * key matched, never by anything it claims. The block being present is the
+ * whole consent: its lists only narrow. `deposit.into:` narrows which slugs it
+ * may name, `deposit.paramsVariables:` lets exact (slug, VARIABLE) pairs on
+ * `params: true` slugs past `into:`, `deposit.gatewayVariables:` narrows the
+ * gateway door and `deposit.stores:` the named stores. With none of them, a
+ * caller reaches every slug, every gateway name and every declared store that
+ * the refusals below do not rule out. A caller `into:` narrows reaches the
+ * gateway and the named stores only through their lists, and a REPLACE into
+ * a store always needs the store in the caller's own `deposit.stores:`.
  *
- * ## The one gateway door
+ * ## What is still refused, whoever asks
+ *
+ * The refusals that protect strad itself, not a list a config can widen —
+ * each a name that would steer a process, widen a server, mint a caller or
+ * replace configuration, rather than supply a credential:
+ *
+ *   - on a slug: a process-control name (`DEPOSIT_PROCESS_CONTROL` —
+ *     `NODE_OPTIONS`, `PATH`, `*_PROXY`, `STRAD_*`, ...) or a capability
+ *     switch (`*_ALLOW_*`, `*_ENABLED_TOOLS`, ...), because a `params: true`
+ *     server loads its whole namespace into its environment; a `SLUG__NAME`,
+ *     which a bundle reads as another slug's own variable; any `local-tunnel`
+ *     slug, whose keys mint callers; a steering `${NAME}` of the target
+ *     (`steeringRefs`: a URL-shaped field, an `env:` value under a
+ *     process-control or switch key); and on a `params: true` slug, a name
+ *     some server on its bundle already sets in `env:`.
+ *   - in the gateway namespace: a boot key core or a bundle hydrates for
+ *     itself (`STRAD_TOKENS`, `CONSOLE_SESSION_SECRET`, ...), a non-`STRAD_*`
+ *     process-control name or a switch (`gatewayDepositRefusal`), and a name a
+ *     `local-tunnel` entry reads, any server steers with, or the gateway's own
+ *     config reads (`gatewayDepositConflict`).
+ *   - in a named store: one of strad's own parameters or secrets, a target
+ *     outside the store's prefixes, a process-control name in a parameter
+ *     store (`refusalForStoreTarget`).
+ *
+ * And everywhere, a name that already exists or resolves is a 409.
+ *
+ * ## The gateway door
  *
  * `POST /_strad/deposit/_gateway/{VARIABLE}` creates
- * `/strad/{env}/gateway/static/{VARIABLE}` — where the renderer reads a
- * bundle's `tailnet.authKey`, which has no per-slug fallback, and where the
- * state store's three `STRAD_STATE_GCS_*` names live for core's grant store
- * and every stateful server. Only for a name the caller lists in
- * `deposit.gatewayVariables:` AND that `gatewayDepositRefusal` and
- * `gatewayDepositSharedBy` pass in the config that runs: a state-store name,
- * or the `${NAME}` of some bundle's tailnet key read by nothing else; never a
- * boot key. It is
+ * `/strad/{env}/gateway/static/{VARIABLE}` — the namespace every slug's
+ * `${NAME}` falls back to, where the renderer reads a bundle's
+ * `tailnet.authKey` and where the state store's three `STRAD_STATE_GCS_*`
+ * names live for core's grant store and every stateful server. It is
  * create-only like the rest: a name already in that namespace, or one that
  * resolves from any layer (the store or core's environment), is a 409.
  */
@@ -175,72 +203,58 @@ async function callerFor(
 
 /**
  * Why `variable` may not be deposited for `slug`, from the config that RUNS
- * (overlay included — it is what will read the value), or undefined.
- *
- * `authority` is the CHECKED-IN document (`grantAuthority`), and it alone
- * decides which names a `params: true` slug declares: a runtime roster write
- * may add a header ref or an `oauth:` block to an instance, and must not be
- * able to widen what a deposit caller may inject by doing so. `null` — a base
- * that will not parse — declares nothing.
+ * (overlay included — it is what will read the value), or undefined. These
+ * hold for every caller: `deposit:`'s lists narrow, and cannot lift them.
  */
 export function refusalForTarget(
   config: StradConfig,
-  caller: Caller,
   slug: string,
   variable: string,
-  authority: StradConfig | null = config,
 ): string | undefined {
-  if (DEPOSIT_PROCESS_CONTROL.test(variable))
-    return `${variable} is a name a process reads as configuration, not a credential; it cannot be deposited`;
+  // A `params: true` server takes its whole namespace into its environment,
+  // so a process-control name there is an instruction to the process and a
+  // capability switch widens what it may do. Refused on every slug, since
+  // `params:` can be switched on.
+  const byName = depositNameRefusal(variable, false);
+  if (byName) return `${variable}: ${byName}; it cannot be deposited`;
+  // `SLUG__NAME` is how the bundle host names ANOTHER slug's variable
+  // (src/secrets/env-prefix.ts); on a shared bundle it would land as theirs.
+  if (variable.includes(SLUG_ENV_SEPARATOR))
+    return `${variable} has the ${SLUG_ENV_SEPARATOR} form a bundle uses for one slug's own variable; it cannot be deposited`;
   const target = config.servers.find((s) => s.slug === slug);
   if (!target) return undefined;
   // A machine's own keys — this caller's, or another custody host's — are
   // placed by a human. A deposit that could seed one could mint a caller.
   if (target.kind === "local-tunnel")
     return `${slug} is a local-tunnel machine; its keys are placed by a human, not deposited`;
-  // A value in a URL decides WHERE a slug's traffic and headers go.
-  if (
-    "url" in target &&
-    typeof target.url === "string" &&
-    refsIn(target.url).includes(variable)
-  )
-    return `${variable} is part of ${slug}'s url, which decides where its traffic goes; it cannot be deposited`;
-  // A `params: true` server takes its whole namespace into its environment,
-  // so a deposit there under a name its config does NOT declare is a new
-  // environment variable on a container. A name it declares — an `env:` or
-  // header ref, an `oauth:` connector variable, a `paramsWritable:` or
-  // `paramsRefresh:` entry — is one the config already expects there, and any
-  // deposit caller may create it. An undeclared name takes `into:` naming the
-  // slug, or this exact pair in `paramsVariables:`.
-  if (
-    "params" in target &&
-    target.params === true &&
-    !declaredBy(authority, slug).has(variable) &&
-    !caller.deposit?.into?.includes(slug) &&
-    !pairGranted(config, caller, slug, variable)
-  )
-    return `${slug} loads its whole namespace into its environment, and its config does not declare ${variable}; only a caller that lists it in deposit.into, or lists ${slug}: [${variable}] in deposit.paramsVariables, may deposit there`;
+  // A URL decides WHERE a slug's traffic, headers and refresh token go; an
+  // `env:` value under a process-control or switch key is configuration.
+  const steering = steeringRefs(target).get(variable);
+  if (steering) return `${variable}: ${steering}; it cannot be deposited`;
+  // A `params: true` server's namespace lands on its bundle's ONE environment
+  // last, so a name some server there already sets in `env:` would replace
+  // that value — a literal, or another credential's — or fail the render as a
+  // collision. The one exception is the target's own `KEY: "${KEY}"`, which
+  // a deposit of KEY merely supplies.
+  if ("params" in target && target.params === true && "bundle" in target) {
+    for (const s of config.servers) {
+      if (!("bundle" in s) || s.bundle !== target.bundle || !("env" in s))
+        continue;
+      const value = (s.env as Record<string, string> | undefined)?.[variable];
+      if (value === undefined) continue;
+      if (s.slug === slug && value === `\${${variable}}`) continue;
+      return `${variable} is set in server "${s.slug}"'s env: on bundle ${target.bundle}, and ${slug} loads its namespace onto that environment; a deposit would replace it`;
+    }
+  }
   return undefined;
 }
 
 /**
- * The names `slug` declares in the checked-in document, when it is
- * `params: true` there too. Disabled slugs count on purpose: a credential is
- * seeded before its server is switched on.
- */
-function declaredBy(authority: StradConfig | null, slug: string): Set<string> {
-  const target = authority?.servers.find((s) => s.slug === slug);
-  if (!target || !("params" in target) || target.params !== true)
-    return new Set();
-  return declaredVariables(target);
-}
-
-/**
- * Whether the caller's `deposit.paramsVariables:` grants exactly this
+ * Whether the caller's `deposit.paramsVariables:` names exactly this
  * (slug, VARIABLE) pair: listed there, case-sensitively like the variable a
- * process reads, AND a `params: true` slug in the config that runs. A pair
- * whose slug is not `params: true` grants nothing, so it can never carry a
- * deposit past `into:` to an ordinary slug.
+ * process reads, AND a `params: true` slug in the config that runs. Such a
+ * pair passes `into:`; a pair whose slug is not `params: true` passes
+ * nothing.
  */
 function pairGranted(
   config: StradConfig,
@@ -327,9 +341,9 @@ function failed(
 
 /**
  * `POST /_strad/deposit/_gateway/{VARIABLE}`: create one name in the GATEWAY
- * namespace, for a caller that lists it in `deposit.gatewayVariables:`, when
- * the config that runs still makes it a state-store name, or a bundle's
- * tailnet key and nothing else.
+ * namespace — any name `gatewayDepositRefusal` and `gatewayDepositConflict`
+ * pass in the config that runs, narrowed to the caller's
+ * `deposit.gatewayVariables:` when it lists any.
  */
 async function depositIntoGateway(
   req: Request,
@@ -347,29 +361,34 @@ async function depositIntoGateway(
     );
     return;
   }
-  // Exact and case-sensitive, like the name the renderer resolves.
-  if (!caller.deposit?.gatewayVariables?.includes(variable)) {
+  // A caller narrowed by `into:` reaches the gateway namespace — every slug's
+  // fallback, so every slug — only through names it lists.
+  const listed = caller.deposit?.gatewayVariables;
+  if (!listed && caller.deposit?.into) {
     refuse(
       res,
       403,
       "not_permitted",
-      `${caller.slug} may deposit into the gateway namespace only a name it lists in deposit.gatewayVariables` +
-        (caller.deposit?.gatewayVariables
-          ? ` (${caller.deposit.gatewayVariables.join(", ")})`
-          : ", and it lists none"),
+      `${caller.slug} is narrowed by deposit.into, so it may deposit into the gateway namespace only names it lists in deposit.gatewayVariables, and it lists none`,
     );
     return;
   }
-  // The schema already refused a list entry that fails this, but the config
-  // that RUNS is the one that decides: re-ask it here.
+  // Exact and case-sensitive, like the name a `${NAME}` resolves.
+  if (listed && !listed.includes(variable)) {
+    refuse(
+      res,
+      403,
+      "not_permitted",
+      `${caller.slug} may deposit into the gateway namespace only a name it lists in deposit.gatewayVariables (${listed.join(", ")})`,
+    );
+    return;
+  }
   const why =
-    gatewayDepositRefusal(opts.config, variable) ??
-    (gatewayDepositSharedBy(
+    gatewayDepositRefusal(variable) ??
+    gatewayDepositConflict(
       opts.config as unknown as Record<string, unknown>,
       variable,
-    )
-      ? "something outside bundles: also reads it, so a deposit would seed more than a tailnet key"
-      : undefined);
+    );
   if (why) {
     refuse(res, 403, "not_permitted", `${variable}: ${why}`);
     return;
@@ -506,8 +525,8 @@ function stored(
 
 /**
  * `POST /_strad/deposit/_store/{store}/{target}`: write one value into a
- * store the checked-in config names in `depositStores:` and the caller names
- * in `deposit.stores:`. See `DepositStore` in src/config/schema.ts.
+ * store the config names in `depositStores:` — and, when the caller lists
+ * any, that its `deposit.stores:` names. See `DepositStore` in src/config/schema.ts.
  *
  * Create-only unless the body says `replace: true` AND the store's entry says
  * `replace: true`; then a target that exists gets a NEW version (the old ones
@@ -532,15 +551,24 @@ async function depositIntoStore(
     );
     return;
   }
-  if (!caller.deposit?.stores?.includes(name)) {
+  // `deposit.stores:` narrows; omitted, every declared store is open — to a
+  // caller `into:` does not narrow.
+  const stores = caller.deposit?.stores;
+  if (stores && !stores.includes(name)) {
     refuse(
       res,
       403,
       "not_permitted",
-      `${caller.slug} may deposit only into the stores its deposit.stores lists` +
-        (caller.deposit?.stores
-          ? ` (${caller.deposit.stores.join(", ")})`
-          : ", and it lists none"),
+      `${caller.slug} may deposit only into the stores its deposit.stores lists (${stores.join(", ")})`,
+    );
+    return;
+  }
+  if (!stores && caller.deposit?.into) {
+    refuse(
+      res,
+      403,
+      "not_permitted",
+      `${caller.slug} is narrowed by deposit.into, so it may deposit into a named store only one it lists in deposit.stores, and it lists none`,
     );
     return;
   }
@@ -570,6 +598,17 @@ async function depositIntoStore(
   const replace = parseDepositReplace(req.body);
   if (!replace.ok) {
     refuse(res, replace.status, replace.error, replace.message);
+    return;
+  }
+  // An overwrite takes consent on BOTH sides: the store's entry, and the
+  // caller naming the store itself rather than inheriting it from `deposit: {}`.
+  if (replace.value && !stores?.includes(name)) {
+    refuse(
+      res,
+      403,
+      "not_permitted",
+      `a replace into deposit store ${name} needs ${caller.slug} to name it in deposit.stores`,
+    );
     return;
   }
   if (replace.value && !store.replace) {
@@ -804,8 +843,8 @@ export function createDepositHandler(
       return;
     }
     // `into:` narrows the slugs; an exact `paramsVariables:` pair on a
-    // `params: true` slug is a grant of its own and is not narrowed by it. The
-    // pair still meets every other refusal in refusalForTarget.
+    // `params: true` slug passes it. The pair still meets every refusal in
+    // refusalForTarget.
     if (
       caller.deposit?.into &&
       !caller.deposit.into.includes(slug) &&
@@ -819,13 +858,7 @@ export function createDepositHandler(
       );
       return;
     }
-    const targetRefusal = refusalForTarget(
-      opts.config,
-      caller,
-      slug,
-      variable,
-      grantAuthority(opts),
-    );
+    const targetRefusal = refusalForTarget(opts.config, slug, variable);
     if (targetRefusal) {
       refuse(res, 403, "not_permitted", targetRefusal);
       return;

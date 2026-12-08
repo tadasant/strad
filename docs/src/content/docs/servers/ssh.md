@@ -122,10 +122,10 @@ compare fingerprints. `ssh_connection_info` shows the fingerprint of every pin.
 better than reusing a person's key: it can be removed without locking anyone out.
 strad-hostd's custody server can make that key without anyone seeing the
 private half: `generate_keypair` holds it and returns the public line, and
-`deposit` writes it as `SSH_PRIVATE_KEY`. An SSH slug is `params: true` and
-its config does not declare `SSH_PRIVATE_KEY` by name, so the custody slug's
-`deposit.paramsVariables:` has to list that exact pair
-([custody and deposit](/servers/hostd-custody/)).
+`deposit` writes it as `SSH_PRIVATE_KEY` into the slug's own namespace
+([custody and deposit](/servers/hostd-custody/)). A custody slug whose
+`deposit.into:` leaves the SSH slug out needs that exact pair in
+`deposit.paramsVariables:`.
 
 ## Strict host-key checking
 

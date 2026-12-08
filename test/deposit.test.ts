@@ -149,6 +149,12 @@ servers:
     entitlements: [admin]
     headers:
       Authorization: "Bearer \${HOSTD_SHELL_KEY}"
+  - slug: unseeded-tunnel-mbp
+    kind: local-tunnel
+    url: https://hostd.example.com/shell/mcp
+    entitlements: [admin]
+    headers:
+      Authorization: "Bearer \${HOSTD_UNSEEDED_KEY}"
   - slug: shared-reader
     kind: remote-http
     url: https://shared-reader.example.com/mcp
@@ -166,6 +172,17 @@ servers:
       refreshToken: "\${BQ_UPSTREAM_REFRESH_TOKEN}"
     mayBeUnseeded:
       [BQ_UPSTREAM_CLIENT_ID, BQ_UPSTREAM_CLIENT_SECRET, BQ_UPSTREAM_REFRESH_TOKEN]
+  - slug: refresher
+    kind: remote-http
+    url: https://refresher.example.com/mcp
+    entitlements: [admin]
+    oauthRefresh:
+      tokenUrl: "https://\${REFRESH_HOST}/token"
+      clientId: "\${REFRESHER_CLIENT_ID}"
+      clientSecret: "\${REFRESHER_CLIENT_SECRET}"
+      refreshToken: "\${REFRESHER_REFRESH_TOKEN}"
+    mayBeUnseeded:
+      [REFRESH_HOST, REFRESHER_CLIENT_ID, REFRESHER_CLIENT_SECRET, REFRESHER_REFRESH_TOKEN]
   - slug: tracker
     kind: remote-http
     url: "https://\${TRACKER_HOST}/mcp"
@@ -507,10 +524,10 @@ describe("what it never shadows or injects", () => {
     }
   });
 
-  it("refuses a params: true slug unless the caller names it in into:", async () => {
+  it("takes any name on a params: true slug from a caller with no into:", async () => {
     expect(
       (await deposit("paramsy", "PARAMSY_KEY", { bearer: CUSTODY })).status,
-    ).toBe(403);
+    ).toBe(201);
   });
 });
 
@@ -544,31 +561,21 @@ describe("a params: true slug's declared variables", () => {
     ).toBe(201);
   });
 
-  it("still refuses a name the slug does not declare", async () => {
-    const res = await deposit("paramsy-declared", "UNDECLARED_KEY", {
-      bearer: CUSTODY,
-    });
-    expect(res.status).toBe(403);
-    const body = (await res.json()) as { message: string };
-    expect(body.message).toMatch(/does not declare UNDECLARED_KEY/);
-    // The env: KEY is the container's name; the ${NAME} is what is read.
+  it("takes a name the slug does not declare too: deposit: is the consent", async () => {
     expect(
       (
-        await deposit("paramsy-declared", "DECLARED_ENDPOINT_TOKEN", {
+        await deposit("paramsy-declared", "UNDECLARED_KEY", {
           bearer: CUSTODY,
         })
       ).status,
-    ).toBe(403);
-  });
-
-  it("does not let a declared name cross to another params: true slug", async () => {
+    ).toBe(201);
     expect(
       (
         await deposit("paramsy-other", "DECLARED_CLIENT_SECRET", {
           bearer: CUSTODY,
         })
       ).status,
-    ).toBe(403);
+    ).toBe(201);
   });
 
   it("is still create-only: a declared name deposited twice is a 409", async () => {
@@ -599,36 +606,6 @@ describe("a params: true slug's declared variables", () => {
     ).toBe(409);
   });
 
-  it("reads what a slug declares from the checked-in config, never the overlay", () => {
-    // The running config gives paramsy a header ref a roster edit added; the
-    // checked-in document (CONFIG) does not.
-    const running = parseConfig(
-      YAML.replace(
-        "    path: /paramsy\n",
-        '    path: /paramsy\n    headers:\n      X-Added: "${OVERLAY_ADDED}"\n',
-      ),
-    );
-    const caller = running.servers.find((s) => s.slug === "custody-test-mbp")!;
-    const asCaller = caller as Parameters<typeof refusalForTarget>[1];
-    expect(
-      refusalForTarget(running, asCaller, "paramsy", "OVERLAY_ADDED", CONFIG),
-    ).toMatch(/does not declare OVERLAY_ADDED/);
-    // Same documents, no overlay: the ref is declared.
-    expect(
-      refusalForTarget(running, asCaller, "paramsy", "OVERLAY_ADDED", running),
-    ).toBeUndefined();
-    // A base that will not parse declares nothing.
-    expect(
-      refusalForTarget(
-        running,
-        asCaller,
-        "paramsy-declared",
-        "DECLARED_CLIENT_ID",
-        null,
-      ),
-    ).toMatch(/does not declare/);
-  });
-
   it("is still narrowed by into:, which does not name the slug", async () => {
     expect(
       (
@@ -646,15 +623,59 @@ describe("a params: true slug's declared variables", () => {
         "paramsWritable: [DECLARED_REFRESH_TOKEN, NODE_OPTIONS]",
       ),
     );
-    const caller = cfg.servers.find((s) => s.slug === "custody-test-mbp")!;
+    expect(refusalForTarget(cfg, "paramsy-declared", "NODE_OPTIONS")).toMatch(
+      /configuration, not a credential/,
+    );
+  });
+});
+
+describe("names that would configure rather than authenticate", () => {
+  it("refuses a capability switch and a SLUG__NAME on any slug", async () => {
+    for (const [slug, variable] of [
+      ["paramsy", "GLITCHTIP_ALLOW_WRITE"],
+      ["paramsy", "STRAD_FETCH_ALLOW_PRIVATE_HOSTS"],
+      ["paramsy", "GCS_ENABLED_TOOLS"],
+      ["linear", "GRAFANA_ALLOW_WRITE"],
+      ["paramsy", "GRAFANA_REGISTRY__GRAFANA_ALLOW_WRITE"],
+      ["paramsy", "PARAMSY_OTHER__API_KEY"],
+    ] as const) {
+      const res = await deposit(slug, variable, { bearer: CUSTODY });
+      expect(res.status, `${slug}/${variable}`).toBe(403);
+    }
+  });
+
+  it("refuses, on a params: true slug, a name any server on its bundle sets in env:", async () => {
+    // `secrets` sets SECRETS_PROJECT_ID literally on bundle-secrets, and
+    // `paramsy-declared` sets DECLARED_ENDPOINT_TOKEN from another name.
+    for (const [slug, variable] of [
+      ["paramsy", "SECRETS_PROJECT_ID"],
+      ["paramsy", "DECLARED_ENDPOINT_TOKEN"],
+      ["paramsy-declared", "DECLARED_ENDPOINT_TOKEN"],
+    ] as const) {
+      const res = await deposit(slug, variable, { bearer: CUSTODY });
+      expect(res.status, `${slug}/${variable}`).toBe(403);
+      expect(((await res.json()) as { message: string }).message).toMatch(
+        /a deposit would replace it/,
+      );
+    }
+    // A slug's own `KEY: "${KEY}"` is supplied, not replaced.
     expect(
-      refusalForTarget(
-        cfg,
-        caller as Parameters<typeof refusalForTarget>[1],
-        "paramsy-declared",
-        "NODE_OPTIONS",
-      ),
-    ).toMatch(/configuration, not a credential/);
+      refusalForTarget(CONFIG, "paramsy-off", "OFF_TOKEN"),
+    ).toBeUndefined();
+  });
+
+  it("refuses a name a slug steers with: an oauthRefresh token URL", async () => {
+    expect(
+      (await deposit("refresher", "REFRESH_HOST", { bearer: CUSTODY })).status,
+    ).toBe(403);
+    // The credentials beside it are what a deposit is for.
+    expect(
+      (
+        await deposit("refresher", "REFRESHER_CLIENT_SECRET", {
+          bearer: CUSTODY,
+        })
+      ).status,
+    ).toBe(201);
   });
 });
 
@@ -727,7 +748,7 @@ describe("a deposit-only caller on another strad", () => {
   }, 30_000);
 });
 
-describe("deposit.paramsVariables: exact pairs on a params: true slug", () => {
+describe("deposit.paramsVariables: exact pairs past into:", () => {
   const pairs = depositToken(PAIRS_KEY);
   const narrowPairs = depositToken(NARROW_PAIRS_KEY);
 
@@ -743,27 +764,21 @@ describe("deposit.paramsVariables: exact pairs on a params: true slug", () => {
     expect(await fake.store.isSecret!(path)).toBe(true);
   });
 
-  it("refuses a name the pair list does not carry for that slug", async () => {
-    const res = await deposit("paramsy", "UNLISTED_KEY", { bearer: pairs });
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { error: string }).error).toBe(
-      "not_permitted",
-    );
-    // Case-sensitive: the variable a process reads is the exact name.
+  it("narrows nothing for a caller with no into:, which reaches every name on every slug", async () => {
+    for (const [slug, variable] of [
+      ["paramsy", "UNLISTED_KEY"],
+      ["paramsy-other", "PAIRED_KEY"],
+      ["linear", "PAIRS_ELSEWHERE"],
+    ] as const)
+      expect(
+        (await deposit(slug, variable, { bearer: pairs })).status,
+        `${slug}/${variable}`,
+      ).toBe(201);
+    // The route's own refusals still hold.
     expect(
-      (await deposit("paramsy", "paired_key", { bearer: pairs })).status,
+      (await deposit("shell-test-mbp", "PAIRS_KEY_2", { bearer: pairs }))
+        .status,
     ).toBe(403);
-  });
-
-  it("refuses a listed name on a params: true slug it is not listed for", async () => {
-    expect(
-      (await deposit("paramsy-other", "PAIRED_KEY", { bearer: pairs })).status,
-    ).toBe(403);
-    expect(
-      await fake.store.isSecret!(
-        serverParameterPath("test", "paramsy-other", "static", "PAIRED_KEY"),
-      ),
-    ).toBe(undefined);
   });
 
   it("is still create-only: a listed pair that exists is a 409", async () => {
@@ -775,16 +790,6 @@ describe("deposit.paramsVariables: exact pairs on a params: true slug", () => {
     expect(((await again.json()) as { error: string }).error).toBe("exists");
   });
 
-  it("narrows nothing: a caller with no into: still reaches every other slug as before", async () => {
-    expect(
-      (await deposit("linear", "PAIRS_ELSEWHERE", { bearer: pairs })).status,
-    ).toBe(201);
-    expect(
-      (await deposit("shell-test-mbp", "PAIRS_KEY_2", { bearer: pairs }))
-        .status,
-    ).toBe(403);
-  });
-
   it("is a grant of its own beside into:, which keeps fencing every other slug", async () => {
     expect(
       (
@@ -794,7 +799,12 @@ describe("deposit.paramsVariables: exact pairs on a params: true slug", () => {
       ).status,
     ).toBe(201);
     expect(
-      (await deposit("paramsy", "UNLISTED_KEY", { bearer: narrowPairs }))
+      (await deposit("paramsy", "NARROW_UNLISTED_KEY", { bearer: narrowPairs }))
+        .status,
+    ).toBe(403);
+    // Case-sensitive: the variable a process reads is the exact name.
+    expect(
+      (await deposit("paramsy", "narrow_paired_key", { bearer: narrowPairs }))
         .status,
     ).toBe(403);
     expect(
@@ -807,24 +817,7 @@ describe("deposit.paramsVariables: exact pairs on a params: true slug", () => {
     ).toBe(201);
   });
 
-  it("does not open the pair to a caller that does not list it", async () => {
-    expect(
-      (await deposit("paramsy", "NARROW_PAIRED_KEY_2", { bearer: CUSTODY }))
-        .status,
-    ).toBe(403);
-  });
-
-  it("keeps every refusal at the route, even for a name a hand-built caller lists", () => {
-    const caller = {
-      ...CONFIG.servers.find((s) => s.slug === "custody-pairs-mbp")!,
-      deposit: {
-        paramsVariables: {
-          paramsy: ["NODE_OPTIONS", "STRAD_TAILNET_OAUTH_CLIENT_SECRET"],
-          "shell-test-mbp": ["ANOTHER_KEY"],
-          tracker: ["TRACKER_HOST"],
-        },
-      },
-    } as Parameters<typeof refusalForTarget>[1];
+  it("keeps every refusal at the route, whatever a caller lists", () => {
     for (const [slug, variable] of [
       ["paramsy", "NODE_OPTIONS"],
       ["paramsy", "STRAD_TAILNET_OAUTH_CLIENT_SECRET"],
@@ -832,13 +825,13 @@ describe("deposit.paramsVariables: exact pairs on a params: true slug", () => {
       ["tracker", "TRACKER_HOST"],
     ] as const)
       expect(
-        refusalForTarget(CONFIG, caller, slug, variable),
+        refusalForTarget(CONFIG, slug, variable),
         `${slug}/${variable}`,
       ).toBeDefined();
   });
 });
 
-describe("deposit.gatewayVariables: a bundle's tailnet key, into the gateway namespace", () => {
+describe("the gateway namespace: any name strad does not refuse for itself", () => {
   const gateway = depositToken(GATEWAY_KEY);
   const depositGateway = (variable: string, bearer: string) =>
     fetch(`${baseUrl}${gatewayDepositRoutePath(variable)}`, {
@@ -849,6 +842,12 @@ describe("deposit.gatewayVariables: a bundle's tailnet key, into the gateway nam
       },
       body: JSON.stringify({ value: "tskey-client-FAKE0123456789" }),
     });
+  const refusal = async (res: Response) => {
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { error: string; message: string };
+    expect(body.error).toBe("not_permitted");
+    return body.message;
+  };
 
   it("spells a target no slug can be", () => {
     expect(isDepositSlug(DEPOSIT_GATEWAY_TARGET)).toBe(false);
@@ -894,15 +893,83 @@ describe("deposit.gatewayVariables: a bundle's tailnet key, into the gateway nam
     ).toBe(undefined);
   });
 
-  it("refuses a listed tailnet key that something outside bundles: also reads", async () => {
+  it("creates a name a server's header also reads: the namespace is every slug's fallback", async () => {
     const res = await depositGateway("TAILNET_SHARED", gateway);
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { message: string }).message).toMatch(
-      /something outside bundles: also reads it/,
-    );
+    expect(res.status).toBe(201);
     expect(
       await fake.store.isSecret!(
         gatewayParameterPath("test", "TAILNET_SHARED"),
+      ),
+    ).toBe(true);
+  });
+
+  it("takes any other name from a caller with deposit: {} — STRAD_* included", async () => {
+    for (const variable of [
+      "SOME_SHARED_API_KEY",
+      "STRAD_TAILNET_OTHER_SECRET",
+      "STRAD_STATE_GCS_EXTRA",
+    ]) {
+      const res = await depositGateway(variable, CUSTODY);
+      expect(res.status, variable).toBe(201);
+      expect(
+        await fake.store.isSecret!(gatewayParameterPath("test", variable)),
+      ).toBe(true);
+    }
+  });
+
+  it("refuses, whoever asks, a boot key and a process-control name", async () => {
+    for (const variable of [
+      "STRAD_TOKENS",
+      "STRAD_INTERNAL_TOKEN",
+      "CONSOLE_SESSION_SECRET",
+      "STRAD_OAUTH_KEY",
+      "GOOGLE_CLIENT_SECRET",
+      "STRAD_PARAMS_RESOLVER_SERVICE_ACCOUNT_KEY_JSON",
+    ])
+      expect(
+        await refusal(await depositGateway(variable, CUSTODY)),
+        variable,
+      ).toMatch(/reads for itself at boot/);
+    for (const variable of [
+      "NODE_OPTIONS",
+      "PATH",
+      "HTTPS_PROXY",
+      "LD_PRELOAD",
+    ])
+      expect(
+        await refusal(await depositGateway(variable, CUSTODY)),
+        variable,
+      ).toMatch(/configuration, not a credential/);
+    for (const variable of ["STRAD_TOKENS", "NODE_OPTIONS"])
+      expect(
+        await fake.store.isSecret!(gatewayParameterPath("test", variable)),
+      ).toBe(undefined);
+  });
+
+  it("refuses a name a local-tunnel machine reads, and a name any server steers with", async () => {
+    expect(
+      await refusal(await depositGateway("HOSTD_UNSEEDED_KEY", CUSTODY)),
+    ).toMatch(/local-tunnel machine/);
+    expect(
+      await refusal(await depositGateway("TRACKER_HOST", CUSTODY)),
+    ).toMatch(/url/);
+    expect(
+      await refusal(await depositGateway("REFRESH_HOST", CUSTODY)),
+    ).toMatch(/tokenUrl/);
+    expect(
+      await refusal(await depositGateway("GLITCHTIP_ALLOW_WRITE", CUSTODY)),
+    ).toMatch(/switch/);
+  });
+
+  it("closes the gateway to a caller into: narrows and that lists no names", async () => {
+    expect(
+      await refusal(
+        await depositGateway("NARROW_GATEWAY_KEY", depositToken(NARROW_KEY)),
+      ),
+    ).toMatch(/narrowed by deposit.into/);
+    expect(
+      await fake.store.isSecret!(
+        gatewayParameterPath("test", "NARROW_GATEWAY_KEY"),
       ),
     ).toBe(undefined);
   });
@@ -923,25 +990,20 @@ describe("deposit.gatewayVariables: a bundle's tailnet key, into the gateway nam
     expect((await post("%5Fgateway")).status).toBe(403);
   });
 
-  it("refuses an unlisted name, and a caller that lists none", async () => {
-    for (const [variable, bearer] of [
-      ["STRAD_TOKENS", gateway],
-      ["GOOGLE_CLIENT_SECRET", gateway],
-      ["strad_tailnet_oauth_client_secret", gateway],
-      ["STRAD_TAILNET_OAUTH_CLIENT_SECRET", CUSTODY],
-    ] as const) {
-      const res = await depositGateway(variable, bearer);
-      expect(res.status, variable).toBe(403);
-      expect(((await res.json()) as { error: string }).error).toBe(
-        "not_permitted",
-      );
-    }
-    // Nothing the refusals named was created. (The tailnet key itself was,
-    // by the listing caller, above; the lowercase spelling folds onto it.)
-    for (const variable of ["STRAD_TOKENS", "GOOGLE_CLIENT_SECRET"])
+  it("holds a caller that lists gatewayVariables to exactly that list", async () => {
+    for (const variable of [
+      "SOME_UNLISTED_KEY",
+      "strad_tailnet_oauth_client_secret",
+    ])
       expect(
-        await fake.store.isSecret!(gatewayParameterPath("test", variable)),
-      ).toBe(undefined);
+        await refusal(await depositGateway(variable, gateway)),
+        variable,
+      ).toMatch(/only a name it lists in deposit.gatewayVariables/);
+    expect(
+      await fake.store.isSecret!(
+        gatewayParameterPath("test", "SOME_UNLISTED_KEY"),
+      ),
+    ).toBe(undefined);
     expect((await depositGateway("STRAD_TOKENS", "not-a-key")).status).toBe(
       401,
     );
@@ -955,8 +1017,7 @@ describe("deposit.gatewayVariables: a bundle's tailnet key, into the gateway nam
       STRAD_STATE_GCS_CLIENT_EMAIL: "state@example.iam.gserviceaccount.com",
       STRAD_STATE_GCS_PRIVATE_KEY: PEM,
     };
-    // `stateful` names all three in its env:, and the route does not hold
-    // that against them the way it does a tailnet key.
+    // `stateful` names all three in its env:, which is what they are for.
     expect(
       gatewayVariableConflicts(CONFIG).some((m) => m.includes("STRAD_STATE")),
     ).toBe(false);
@@ -996,14 +1057,6 @@ describe("deposit.gatewayVariables: a bundle's tailnet key, into the gateway nam
       () => {},
     );
     await expect(blobs()).resolves.toBeDefined();
-  });
-
-  it("refuses a state-store name to a caller that does not list it", async () => {
-    const res = await depositGateway("STRAD_STATE_GCS_BUCKET", CUSTODY);
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { error: string }).error).toBe(
-      "not_permitted",
-    );
   });
 
   it("leaves slug deposits as they were: STRAD_* refused, into: still fencing", async () => {
@@ -1065,15 +1118,7 @@ ${extra}`;
 
   it("leaves a pair whose slug is absent inert rather than invalid, so a roster removal does not drop the overlay", () => {
     const cfg = parseConfig(withPairs("{ ghost: [GHOST_KEY] }"));
-    const caller = cfg.servers.find((s) => s.slug === "custody-x")!;
-    expect(
-      refusalForTarget(
-        cfg,
-        caller as Parameters<typeof refusalForTarget>[1],
-        "ghost",
-        "GHOST_KEY",
-      ),
-    ).toBeUndefined(); // no target: the route's other gates decide, as for any unknown slug
+    expect(refusalForTarget(cfg, "ghost", "GHOST_KEY")).toBeUndefined(); // no target: the route's other gates decide, as for any unknown slug
   });
 
   it("refuses a paramsVariables name the route would refuse", () => {
@@ -1123,57 +1168,53 @@ servers:
     headers: { Authorization: "Bearer \${SHARED_TAILNET}" }
 ${extra}`;
 
-  it("accepts a gatewayVariables name that is a bundle's tailnet key, enabled or not", () => {
-    expect(() =>
-      parseConfig(withGateway("[STRAD_TAILNET_OAUTH_CLIENT_SECRET]")),
-    ).not.toThrow();
-  });
-
-  it("accepts exactly the state store's three names, and no other STRAD_STATE_* name", () => {
+  it("accepts any gatewayVariables name the route would take, STRAD_* included", () => {
     expect(() =>
       parseConfig(
         withGateway(
-          "[STRAD_STATE_GCS_BUCKET, STRAD_STATE_GCS_CLIENT_EMAIL, STRAD_STATE_GCS_PRIVATE_KEY]",
+          "[STRAD_TAILNET_OAUTH_CLIENT_SECRET, STRAD_STATE_GCS_BUCKET, STRAD_STATE_GCS_PRIVATE_KEY, SOME_OTHER_KEY, WHATSAPP_GCS_PRIVATE_KEY]",
         ),
       ),
     ).not.toThrow();
-    for (const name of [
-      "STRAD_STATE_GCS_PRIVATE_KEY_2",
-      "STRAD_STATE_GCS",
-      "WHATSAPP_STATE_ENCRYPTION_KEY",
-      "WHATSAPP_GCS_PRIVATE_KEY",
-    ])
-      expect(() => parseConfig(withGateway(`[${name}]`)), name).toThrow(
-        /gatewayVariables/,
-      );
   });
 
-  it("refuses a gatewayVariables name that is not any bundle's tailnet key", () => {
-    for (const name of ["SOME_OTHER_KEY", "STRAD_INTERNAL_TOKEN", "K"])
+  it("refuses a gatewayVariables name the route refuses on every config", () => {
+    for (const name of ["STRAD_TOKENS", "STRAD_INTERNAL_TOKEN"])
       expect(() => parseConfig(withGateway(`[${name}]`)), name).toThrow(
-        /gatewayVariables/,
+        /reads for itself at boot/,
       );
-    expect(() => parseConfig(withGateway("[SOME_OTHER_KEY]"))).toThrow(
-      /neither one of the state store's three names nor the \$\{NAME\} of any bundle's tailnet.authKey/,
+    for (const name of ["NODE_OPTIONS", "HTTPS_PROXY"])
+      expect(() => parseConfig(withGateway(`[${name}]`)), name).toThrow(
+        /configuration, not a credential/,
+      );
+    expect(() => parseConfig(withGateway('["1BAD-NAME"]'))).toThrow(
+      /not an environment-variable name/,
     );
+    expect(() => parseConfig(withGateway("[]"))).toThrow();
   });
 
-  it("refuses a tailnet key that is a boot key or read by anything else", () => {
-    expect(() => parseConfig(withGateway("[STRAD_TOKENS]"))).toThrow(
-      /reads for itself at boot/,
-    );
-    // Not a schema error — the merged roster is judged by the same parse —
-    // but config:check's finding, and the route's refusal.
-    const shared = parseConfig(withGateway("[SHARED_TAILNET]"));
-    expect(gatewayVariableConflicts(shared)).toEqual([
-      expect.stringMatching(/SHARED_TAILNET.*something outside bundles:/),
+  it("reports, in config:check, a listed name this config's local-tunnel or url reads", () => {
+    // Not a schema error — the merged roster is judged by the same parse.
+    expect(gatewayVariableConflicts(parseConfig(withGateway("[K]")))).toEqual([
+      expect.stringMatching(/K.*local-tunnel machine/),
     ]);
     expect(
       gatewayVariableConflicts(
-        parseConfig(withGateway("[STRAD_TAILNET_OAUTH_CLIENT_SECRET]")),
+        parseConfig(
+          withGateway(
+            "[PLAIN_HOST]",
+            `  - slug: hosted
+    kind: remote-http
+    url: "https://\${PLAIN_HOST}/mcp"
+`,
+          ),
+        ),
       ),
+    ).toEqual([expect.stringMatching(/PLAIN_HOST.*url/)]);
+    // A server's header reading it is what the namespace is for.
+    expect(
+      gatewayVariableConflicts(parseConfig(withGateway("[SHARED_TAILNET]"))),
     ).toEqual([]);
-    expect(() => parseConfig(withGateway("[]"))).toThrow();
   });
 
   it("refuses deposit: on an entry whose key strad cannot name", () => {

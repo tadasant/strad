@@ -411,45 +411,58 @@ server's own docs for the URL it tells clients to connect to, and use that.
     url: https://hostd.example.com/custody/mcp
     headers:
       Authorization: "Bearer ${HOSTD_CUSTODY_KEY}"
-    deposit:
-      into: [linear, granola] # optional; omitted, any slug
-      paramsVariables: # optional; undeclared names on params: true slugs
-        ssh-example-staging: [SSH_PRIVATE_KEY]
-      gatewayVariables: # optional; a tailnet.authKey or STRAD_STATE_GCS_* name
-        [STRAD_TAILNET_OAUTH_CLIENT_SECRET, STRAD_STATE_GCS_PRIVATE_KEY]
-      stores: [zimmer-production] # optional; depositStores: names, see below
+    deposit: {} # present is the consent; every list is optional narrowing
 ```
 
-This lets the machine call `POST /_strad/deposit/{slug}/{VARIABLE}`, which
-creates one **secret** parameter at `/strad/{env}/mcp/{slug}/static/{VARIABLE}`
-and never reads, overwrites, shadows a value the slug already resolves, or
-reaches another namespace. It also refuses a name in the target's `url:`, a
-process-control name such as `NODE_OPTIONS`, a `local-tunnel` target, and a
-name the target's config does not declare on a `params: true` target that
-`into:` does not name, unless `paramsVariables:` names that exact slug and
-variable. A name a `params: true` slug's own config declares — an `env:` or
-header `${NAME}`, its `oauth:` variables, a `paramsWritable:` or
-`paramsRefresh:` entry — needs no grant beyond `deposit:`. It exists for
-strad-hostd's custody server; see
+```yaml
+    deposit:
+      into: [linear, granola] # omitted, any slug
+      paramsVariables: # exact pairs on params: true slugs that pass into:
+        ssh-example-staging: [SSH_PRIVATE_KEY]
+      gatewayVariables: # omitted, any gateway name the route does not refuse
+        [STRAD_TAILNET_OAUTH_CLIENT_SECRET, STRAD_STATE_GCS_PRIVATE_KEY]
+      stores: [zimmer-production] # omitted, every depositStores: entry, see below
+```
+
+This lets the machine create secrets in strad's store, write-only. It exists
+for strad-hostd's custody server; see
 [custody and deposit](/servers/hostd-custody/). The caller's bearer is an HMAC
 of this entry's own key, so the `Authorization` header must be exactly
-`Bearer ${NAME}`, and the schema refuses `deposit:` otherwise. `into:` only
-narrows the slugs. `paramsVariables:` only widens, one (slug, VARIABLE) pair at
-a time: a listed pair is allowed even when `into:` leaves its slug out, and no
-other slug's rule changes. The schema refuses a listed slug that is not
-`params: true` and a listed name the route would refuse (`STRAD_*`,
-`NODE_OPTIONS` and the rest). `gatewayVariables:` is the one route into the
-gateway namespace: `POST /_strad/deposit/_gateway/{VARIABLE}` creates
-`/strad/{env}/gateway/static/{VARIABLE}`, create-only, for a listed name only.
-The schema refuses a listed name unless it is one of the state store's three
-`STRAD_STATE_GCS_*` names, or the `${NAME}` of some bundle's `tailnet.authKey`
-(enabled or not) that is not a name core or a bundle reads for itself at boot.
-`config:check` and the route also refuse a tailnet name that something outside
-`bundles:` reads; the state-store names are shared by design. `stores:` names stores outside strad's own
-namespaces, each a `depositStores:` entry on a secrets server (below), through
-`POST /_strad/deposit/_store/{store}/{target}`. `into:` does not narrow it, and
-`config:check` refuses a name no entry declares. The block is read from the
-checked-in config only, and a runtime roster write cannot add or change it.
+`Bearer ${NAME}`, and the schema refuses `deposit:` otherwise. The block being
+present is the whole consent. Every list in it only narrows, and an omitted
+list narrows nothing.
+
+- `POST /_strad/deposit/{slug}/{VARIABLE}` creates one **secret** parameter
+  at `/strad/{env}/mcp/{slug}/static/{VARIABLE}`, on any slug, `params: true`
+  ones included. It never reads, overwrites, shadows a value the slug already
+  resolves, or reaches another namespace. It refuses a name in a URL-shaped
+  field of the target (`url:`, `oauthRefresh.tokenUrl`, ...), a
+  process-control name (`NODE_OPTIONS`, `*_PROXY`, `STRAD_*` and the rest), a
+  capability switch (`*_ALLOW_*`, `*_ENABLED_TOOLS`), a `SLUG__NAME`, a
+  `local-tunnel` target, and on a `params: true` target a name any server on
+  its bundle already sets in `env:`. `into:` narrows the slugs.
+  `paramsVariables:` names exact (slug, VARIABLE) pairs on `params: true`
+  slugs that pass `into:` even when it leaves the slug out; the schema
+  refuses a listed slug that is not `params: true` and a listed name the
+  route would refuse.
+- `POST /_strad/deposit/_gateway/{VARIABLE}` creates
+  `/strad/{env}/gateway/static/{VARIABLE}`, create-only: any name, `STRAD_*`
+  included, except a boot key core or a bundle reads for itself
+  (`STRAD_TOKENS`, `CONSOLE_SESSION_SECRET`, ...), a non-`STRAD_*`
+  process-control name or switch, and a name a `local-tunnel` entry reads, any
+  server steers with (a URL-shaped field, an `env:` switch) or the gateway's
+  own config reads. `gatewayVariables:` narrows it to the names
+  listed; the schema refuses a listed name the route refuses on every config,
+  and `config:check` one this config's tunnels, urls or gateway settings read.
+- `POST /_strad/deposit/_store/{store}/{target}` writes into a store outside
+  strad's own namespaces that a secrets server declares in `depositStores:`
+  (below). `stores:` narrows it to the stores listed, and `config:check`
+  refuses a listed name no entry declares.
+
+A caller with `into:` is narrowed everywhere: it reaches the gateway only
+through `gatewayVariables:` and the stores only through `stores:`. A replace
+into a store needs the store in the caller's own `stores:`. The block is read from the checked-in
+config only, and a runtime roster write cannot add or change it.
 
 #### `depositStores:` — stores a custody deposit may write into
 

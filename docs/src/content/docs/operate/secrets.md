@@ -265,11 +265,12 @@ custody server can capture it in your browser and deposit it, and the agent
 never sees it. The deposit goes to `POST /_strad/deposit/{slug}/{VARIABLE}`
 on core, which creates a **secret** parameter at
 `/strad/{env}/mcp/{slug}/static/{VARIABLE}` with the console's own write path.
-It is create-only, never reads, and never touches an `oauth/` name. The
-gateway names it can create are a bundle's `tailnet.authKey` and the
-[state store](/operate/state-store/)'s three `STRAD_STATE_GCS_*` names,
-through `POST /_strad/deposit/_gateway/{VARIABLE}`, and only when the custody
-slug lists them in `deposit.gatewayVariables:`.
+It is create-only, never reads, and never touches an `oauth/` name. Through
+`POST /_strad/deposit/_gateway/{VARIABLE}` it can also create a gateway name
+— a bundle's `tailnet.authKey`, the [state store](/operate/state-store/)'s
+three `STRAD_STATE_GCS_*` names, or any other shared name — but never a boot
+key such as `STRAD_TOKENS`. The custody slug's `deposit.gatewayVariables:`,
+when it lists any, narrows that to the names listed.
 The caller authenticates with a bearer derived from its custody slug's key, and
 only a `local-tunnel` entry with `deposit:` in the checked-in config can call
 it. See [custody and deposit](/servers/hostd-custody/).
@@ -277,8 +278,8 @@ it. See [custody and deposit](/servers/hostd-custody/).
 A secret another system reads from its OWN store, such as Zimmer's
 `zimmer-secrets-prod` or a deploy workflow's Secret Manager project, goes
 through `POST /_strad/deposit/_store/{store}/{target}`. The store must be a
-`depositStores:` entry on the secrets server, and the custody slug must list it
-in `deposit.stores:`. A `format: parameter` store is written exactly as the
+`depositStores:` entry on the secrets server; a custody slug that lists
+`deposit.stores:` reaches only the stores it lists. A `format: parameter` store is written exactly as the
 console writes it. A `format: secret-manager` store gets plain bytes, written
 with that entry's own deposit-only key. Both are create-only unless the entry
 says `replace: true` and the request asks. See
