@@ -319,6 +319,7 @@ describe("deposit, through the daemon, to named destinations", () => {
       "gateway",
       "grant_id",
       "handle",
+      "json_field",
       "replace",
       "slug",
       "store",
