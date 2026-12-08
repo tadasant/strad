@@ -98,11 +98,13 @@ import { asyncRoute, jsonFailure } from "./async-route.ts";
  *
  * `POST /_strad/deposit/_gateway/{VARIABLE}` creates
  * `/strad/{env}/gateway/static/{VARIABLE}` — where the renderer reads a
- * bundle's `tailnet.authKey`, which has no per-slug fallback. Only for a name
- * the caller lists in `deposit.gatewayVariables:` AND that
- * `gatewayDepositRefusal` and `gatewayDepositSharedBy` pass in the config that
- * runs: the `${NAME}` of some bundle's tailnet key, read by nothing else, not
- * a boot key. It is
+ * bundle's `tailnet.authKey`, which has no per-slug fallback, and where the
+ * state store's three `STRAD_STATE_GCS_*` names live for core's grant store
+ * and every stateful server. Only for a name the caller lists in
+ * `deposit.gatewayVariables:` AND that `gatewayDepositRefusal` and
+ * `gatewayDepositSharedBy` pass in the config that runs: a state-store name,
+ * or the `${NAME}` of some bundle's tailnet key read by nothing else; never a
+ * boot key. It is
  * create-only like the rest: a name already in that namespace, or one that
  * resolves from any layer (the store or core's environment), is a 409.
  */
@@ -326,7 +328,8 @@ function failed(
 /**
  * `POST /_strad/deposit/_gateway/{VARIABLE}`: create one name in the GATEWAY
  * namespace, for a caller that lists it in `deposit.gatewayVariables:`, when
- * the config that runs still makes it a bundle's tailnet key and nothing else.
+ * the config that runs still makes it a state-store name, or a bundle's
+ * tailnet key and nothing else.
  */
 async function depositIntoGateway(
   req: Request,

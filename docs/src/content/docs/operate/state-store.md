@@ -60,6 +60,13 @@ The gateway namespace is the fallback layer for a server's `${NAME}` (see
 so one seeded value reaches every consumer that names it. It lands only on the
 components of the slugs that name it, not on every container.
 
+From a Mac running strad-hostd's custody server, an agent can seed them
+without seeing them: list the names in the custody slug's
+`deposit.gatewayVariables:`, capture the service account's downloaded JSON key
+into one handle, and deposit its `private_key` and `client_email` fields with
+`json_field` (see [custody](/servers/hostd-custody/#one-field-of-a-json-credential-json_field)).
+Create-only: a deposit never replaces a store that is already there.
+
 Each consumer's **key** belongs in that consumer's own namespace,
 `/strad/{env}/mcp/{slug}/static/`. Never seed a key in the gateway namespace.
 

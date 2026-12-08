@@ -48,7 +48,7 @@ strad.
 | `generate_keypair`  | Generates an ed25519 SSH keypair. Holds the private key as a handle; returns the public key and its fingerprint.  |
 | `list_handles`      | This grant's handles: held, deposited (with path and version), discarded, burned or expired.                       |
 | `discard_handle`    | Drops a handle and zeroes its bytes.                                                                               |
-| `deposit`           | Posts a handle's value to a strad, named by `destination` (default: this machine's own), as `/strad/<env>/mcp/<slug>/static/<VARIABLE>`. Returns the destination, the path and the version. |
+| `deposit`           | Posts a handle's value to a strad, named by `destination` (default: this machine's own), as `/strad/<env>/mcp/<slug>/static/<VARIABLE>`. With `json_field`, posts one field of a JSON handle instead. Returns the destination, the path and the version. |
 
 A shape is the value's length, its kind (`token`, `json`, `pem`, `text`), the
 longest well-known non-secret prefix it starts with (`sk-or-v1-` rather than
@@ -62,6 +62,30 @@ key names. Two flags say the value is probably not the key:
   prefix is issued at. It is held, because a provider can change its format,
   but it is most likely a partial or display copy: discard it and capture the
   full value.
+
+### One field of a JSON credential: `json_field`
+
+A downloaded service-account key is a JSON document, and a reader often wants
+one field of it: the state store's `STRAD_STATE_GCS_PRIVATE_KEY` is the
+`private_key` alone. `deposit` takes `json_field` for that:
+
+```text
+deposit {handle, gateway: true, variable: "STRAD_STATE_GCS_PRIVATE_KEY", json_field: "private_key"}
+deposit {handle, gateway: true, variable: "STRAD_STATE_GCS_CLIENT_EMAIL", json_field: "client_email"}
+discard_handle {handle}
+```
+
+The field is read in the daemon, from the held bytes. strad receives that
+field's string and nothing else, and no result carries it. custody refuses,
+and sends nothing, when the handle is not a JSON object or has no non-empty
+string under that top-level name. The refusal names the document's top-level
+keys, which the handle's shape already shows, and never a value.
+
+A `json_field` deposit leaves the handle **held**, and its result says
+`"handle_held": true`. One key file usually feeds two names, and ending the
+handle on the first would mean minting a second key for the other. So the
+hold on the shell and browser reads lasts until you `discard_handle` it, or
+the handle expires. A whole-handle deposit ends the handle, as before.
 
 `click_and_capture` finds the value in one of two ways. With
 `capture_selector`, it reads that element: an input's value, a copy button's
@@ -235,31 +259,45 @@ name, before the shape scrubber runs. A deposit is recorded as
   `__REF__`, with the per-parameter `secretAccessor` grant, like any secret
   created in the console.
 
-### The gateway form: a bundle's tailnet key
+### The gateway form: a bundle's tailnet key, or the state store
 
 `POST /_strad/deposit/_gateway/{VARIABLE}` creates
-`/strad/<env>/gateway/static/<VARIABLE>`. It exists because a bundle's
-`tailnet.authKey` (see [tailnet egress](/operate/tailnet/)) is read by the
-renderer from the gateway namespace and nowhere else: it has no per-slug
-fallback, so the slug form cannot seed it. `_gateway` has an underscore, which
-no slug can, so the two forms cannot collide.
+`/strad/<env>/gateway/static/<VARIABLE>`. It exists for two kinds of name
+that live in the gateway namespace and nowhere else, so the slug form cannot
+seed them:
+
+- a bundle's `tailnet.authKey` (see [tailnet egress](/operate/tailnet/)),
+  which the renderer reads from the gateway namespace alone: it has no
+  per-slug fallback;
+- the [state store](/operate/state-store/)'s three names,
+  `STRAD_STATE_GCS_BUCKET`, `STRAD_STATE_GCS_CLIENT_EMAIL` and
+  `STRAD_STATE_GCS_PRIVATE_KEY`. They are deployment-wide by design: core's
+  OAuth grant store reads them through the gateway's own provider, and every
+  stateful server names them in its `env:` and resolves them from the gateway
+  layer.
+
+`_gateway` has an underscore, which no slug can, so the two forms cannot
+collide.
 
 Core creates it only when all of these hold:
 
 - The caller lists the exact name in `deposit.gatewayVariables:`. Otherwise
   the answer is 403.
-- In the config that runs, the name is the `${NAME}` of some bundle's
-  `tailnet.authKey`, with that tailnet enabled or not, and it is not a name
-  core or a bundle hydrates for itself (`STRAD_TOKENS`, `GOOGLE_CLIENT_SECRET`, the resolver's own
-  variables and the rest). The schema refuses a list entry that fails any of
-  these, so the list can never name an arbitrary gateway or process-config
-  name. The route asks the same question again on every call, so it does not
-  depend on the schema having run.
-- Nothing outside `bundles:` reads it, in the config that runs. A server
-  whose header or `env:` also names it would be seeded too, so the route
-  refuses that with a 403, and `config:check` reports it for the checked-in
-  file. This rule is not in the schema, because the schema also judges the
-  merged runtime roster, and a console-added entry must not invalidate it.
+- In the config that runs, the name is one of the state store's three names,
+  or the `${NAME}` of some bundle's `tailnet.authKey` (that tailnet enabled or
+  not), and it is not a name core or a bundle hydrates for itself
+  (`STRAD_TOKENS`, `GOOGLE_CLIENT_SECRET`, the resolver's own variables and
+  the rest). The schema refuses a list entry that fails any of these, so the
+  list can never name an arbitrary gateway or process-config name. The route
+  asks the same question again on every call, so it does not depend on the
+  schema having run.
+- For a tailnet key: nothing outside `bundles:` reads it, in the config that
+  runs. A server whose header or `env:` also names it would be seeded too, so
+  the route refuses that with a 403, and `config:check` reports it for the
+  checked-in file. This rule is not in the schema, because the schema also
+  judges the merged runtime roster, and a console-added entry must not
+  invalidate it. It does not apply to a state-store name, which every
+  consumer is meant to share.
 - Create-only. The answer is 409 if the name exists in the gateway namespace,
   or resolves from any layer: the store, or core's environment.
 
@@ -279,8 +317,15 @@ deposit {handle, gateway: true, variable: "STRAD_TAILNET_OAUTH_CLIENT_SECRET"}
 
 It refuses a call that passes both or neither, and sends nothing.
 
-What this costs: it widens what any holder of the custody slug key can write
-by one name, which must be a bundle's tailnet key. That key decides which
+A deposited state-store name reaches core's grant store on its next read: the
+route invalidates the gateway provider's cache after the write. A stateful
+server in a bundle gets it on the next deploy, which resolves its `env:`
+`${STRAD_STATE_GCS_*}` from the gateway layer. All three must exist before a
+consumer works; a deposit of one or two is not an error, and the missing ones
+are named by the consumer, as for a console write.
+
+What this costs, for a tailnet key: it widens what any holder of the custody
+slug key can write by one name, which must be a bundle's tailnet key. That key decides which
 tailnet the bundle joins. Say a misbehaving caller creates it first with a key
 for a different tailnet. The bundle then joins that tailnet as an ephemeral
 node with `--shields-up`, so nothing can connect in. Only the `ssh` tree dials
@@ -288,6 +333,17 @@ through it, and only to tailnet addresses. Host keys are pinned strictly, so a
 fake host is refused at key exchange, before the private key signs anything.
 The worst case is a denial of service plus connection-attempt metadata, not
 access. Rotating the key stays a human act in the console.
+
+What it costs, for the state store: a holder of the custody slug key whose
+entry lists these names can create the store's location and credential while
+the deployment has none. Seeded first with a bucket and service account the
+holder controls, every stateful server and core's grant store would keep
+their state there. Every object is AES-256-GCM sealed under a per-consumer key
+the deposit cannot touch (core's is derived from its OAuth key), so the holder
+could not open what lands there, but could withhold, delete or replay it:
+WhatsApp, Messenger and iCloud logins that will not persist, and OAuth grant
+records a revocation might not stick to. It cannot replace a store that
+already exists; changing one stays a human act in the console.
 
 Core performs the write through `store.create()` with the console's own admin
 credential, so the encoding, the version and the grant come from the same
@@ -331,8 +387,8 @@ Turn it on in the checked-in config:
     into: [linear, granola] # optional; omitted, any slug
     paramsVariables: # optional; undeclared names on params: true slugs
       ssh-example-staging: [SSH_PRIVATE_KEY]
-    gatewayVariables: # optional; a bundle's tailnet.authKey name, gateway namespace
-      [STRAD_TAILNET_OAUTH_CLIENT_SECRET]
+    gatewayVariables: # optional; a bundle's tailnet.authKey name or a state-store name
+      [STRAD_TAILNET_OAUTH_CLIENT_SECRET, STRAD_STATE_GCS_PRIVATE_KEY]
 ```
 
 - The `Authorization` header must be exactly `Bearer ${NAME}`. The schema
@@ -345,9 +401,10 @@ Turn it on in the checked-in config:
   slug. The schema refuses a listed slug that is not `params: true`, and a
   listed name the route would refuse anyway. A listed slug that does not exist grants nothing.
 - `gatewayVariables:` opens the gateway form for exactly the names it lists.
-  Each one must be a bundle's `tailnet.authKey` `${NAME}` and not a boot
-  key, or the schema refuses the config. `config:check` also fails a name
-  that something outside `bundles:` reads.
+  Each one must be one of the state store's three `STRAD_STATE_GCS_*` names,
+  or a bundle's `tailnet.authKey` `${NAME}` that is not a boot key, or the
+  schema refuses the config. `config:check` also fails a tailnet name that
+  something outside `bundles:` reads.
 - `deposit:` is honoured from the **checked-in** config only. A runtime
   roster write that adds or changes it is refused.
 - **To revoke it,** remove the `deposit:` block (a deploy), or rotate the

@@ -176,7 +176,7 @@ secret. So:
   human seeds it in the console. Or strad-hostd's custody server deposits it
   through `POST /_strad/deposit/_gateway/{VARIABLE}`, when the custody slug
   lists the name in `deposit.gatewayVariables:` (create-only; see
-  [custody and deposit](/servers/hostd-custody/#the-gateway-form-a-bundles-tailnet-key)).
+  [custody and deposit](/servers/hostd-custody/#the-gateway-form-a-bundles-tailnet-key-or-the-state-store)).
   `render-spec` reads it like a supplementary server's `env:`
   and bakes it onto **that one component** as a SECRET. It is never in the
   broadcast, and core does not hold it. `store:check` counts it.

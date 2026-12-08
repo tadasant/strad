@@ -4575,16 +4575,25 @@ What that leaves:
   declares, unless `deposit.into:` names the slug or `deposit.paramsVariables:`
   names that exact slug and variable. Only a `url:` name is recognised as
   steering: an unseeded declared name that a server reads as an endpoint (an
-  `env:` `${API_BASE}`, say) can be created like any token. One gateway
-  name is reachable too, when the custody slug lists it in
-  `deposit.gatewayVariables:`: a bundle's `tailnet.authKey`, create-only. A
+  `env:` `${API_BASE}`, say) can be created like any token. Gateway names
+  are reachable too, when the custody slug lists them in
+  `deposit.gatewayVariables:`: a bundle's `tailnet.authKey`, or the state
+  store's three `STRAD_STATE_GCS_*` names, create-only. A
   store the slug lists in `deposit.stores:` is reachable under that store's
   prefixes, and replaceable where its entry says `replace: true` (#172). A
   caller that seeds it first with another tailnet's key can make the bundle
   join that tailnet. The node runs `--shields-up`, only the `ssh` tree dials
   through it, and pinned host keys refuse a fake host before anything is
   signed, so the worst case is a denial of service plus connection-attempt
-  metadata, not access.
+  metadata, not access. A caller that seeds the state store first, with a
+  bucket it controls, gets every stateful server's sealed state and core's
+  grant records written there: not readable (each is sealed under a key the
+  deposit cannot reach), but deletable and replayable. It cannot replace a
+  store that already exists.
+- **A `json_field` deposit keeps the handle held.** One service-account key
+  usually feeds two names, so depositing one field leaves the rest of the
+  document in the vault, and the shell and browser reads stay refused until
+  `discard_handle` or the handle expires.
 - **A generated SSH key is held like a captured token.** `generate_keypair`
   mints an ed25519 key in the daemon and keeps the private half behind a
   handle. Its bytes pass through JavaScript strings that cannot be zeroed, as a
