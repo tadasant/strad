@@ -559,8 +559,10 @@ servers:
   # STRAD_*, ...). `gatewayVariables:` is the one exception to "never a gateway
   # name": POST /_strad/deposit/_gateway/{VARIABLE} creates
   # /strad/{env}/gateway/static/{VARIABLE}, create-only, for a listed name that
-  # is some bundle's `tailnet.authKey` ${NAME} (enabled or not), read by nothing
-  # outside `bundles:`, and not a boot key. The schema refuses any other name.
+  # is one of the state store's three STRAD_STATE_GCS_* names (shared by every
+  # stateful server by design), or some bundle's `tailnet.authKey` ${NAME}
+  # (enabled or not) read by nothing outside `bundles:` — never a boot key.
+  # The schema refuses any other name.
   # `stores:` names stores OUTSIDE strad's namespaces — each a `depositStores:`
   # entry on a secrets server (see the `secrets` example below) — through
   # POST /_strad/deposit/_store/{store}/{target}. Create-only unless that entry
@@ -577,7 +579,8 @@ servers:
   #     into: [linear, granola]
   #     paramsVariables:
   #       ssh-example-staging: [SSH_PRIVATE_KEY]
-  #     gatewayVariables: [STRAD_TAILNET_OAUTH_CLIENT_SECRET]
+  #     gatewayVariables:
+  #       [STRAD_TAILNET_OAUTH_CLIENT_SECRET, STRAD_STATE_GCS_PRIVATE_KEY]
   #     stores: [zimmer-production]
 
   # --- kind: supplementary-image --------------------------------------------

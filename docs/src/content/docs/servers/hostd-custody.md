@@ -342,8 +342,13 @@ their state there. Every object is AES-256-GCM sealed under a per-consumer key
 the deposit cannot touch (core's is derived from its OAuth key), so the holder
 could not open what lands there, but could withhold, delete or replay it:
 WhatsApp, Messenger and iCloud logins that will not persist, and OAuth grant
-records a revocation might not stick to. It cannot replace a store that
-already exists; changing one stays a human act in the console.
+records a revocation might not stick to. Create-only is checked per name, in
+the gateway namespace and core's environment. So it cannot replace a name
+already there. But it can fill in a name a half-seeded store lacks, and it
+can shadow a store some consumer still reads only under its own older names
+(the WhatsApp bridge's `WHATSAPP_GCS_*`) or from a slug's own namespace. That
+consumer then refuses a mismatched pair at boot: a denial of service, not a
+read. Changing a store stays a human act in the console.
 
 Core performs the write through `store.create()` with the console's own admin
 credential, so the encoding, the version and the grant come from the same

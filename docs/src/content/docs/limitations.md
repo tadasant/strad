@@ -4588,8 +4588,10 @@ What that leaves:
   metadata, not access. A caller that seeds the state store first, with a
   bucket it controls, gets every stateful server's sealed state and core's
   grant records written there: not readable (each is sealed under a key the
-  deposit cannot reach), but deletable and replayable. It cannot replace a
-  store that already exists.
+  deposit cannot reach), but deletable and replayable. Create-only is per name
+  and per gateway layer, so it can also complete a half-seeded store or
+  shadow one a consumer reads under older or slug-scoped names: a denial of
+  service at that consumer's boot.
 - **A `json_field` deposit keeps the handle held.** One service-account key
   usually feeds two names, so depositing one field leaves the rest of the
   document in the vault, and the shell and browser reads stay refused until

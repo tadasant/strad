@@ -765,7 +765,7 @@ Where it can go is fixed by this machine's own config, by NAME — there is no U
 ${destinationList}
 Name the strad the approved list names. Omit destination for the default.
 
-Create-only: if that name already exists for the slug — in its static/ or oauth/ namespace, or resolved from the gateway — strad refuses with "exists" and the handle stays held; a human rotates existing credentials in strad's console. strad also refuses (not_permitted) a name in the slug's url, a process-control name such as NODE_OPTIONS or HTTPS_PROXY, a local-tunnel machine's slug, and, on a params: true slug, a name that slug's own config does not declare unless this machine is configured for it. It only ever writes the slug's static/ namespace (or, with gateway: true, that one gateway name) and never reads anything back.
+Create-only: if that name already exists for the slug — in its static/ or oauth/ namespace, or resolved from the gateway — strad refuses with "exists" and the handle stays held; a human rotates existing credentials in strad's console. strad also refuses (not_permitted) a name in the slug's url, a process-control name such as NODE_OPTIONS or HTTPS_PROXY, a local-tunnel machine's slug, and, on a params: true slug, a name that slug's own config does not declare unless this machine is configured for it. It only ever writes the slug's static/ namespace (or, with gateway: true, the named gateway name) and never reads anything back.
 
 **Returns:** {"deposited":true,"destination":"${config.custody.stradName}","path":"/strad/prod/mcp/linear/static/LINEAR_API_KEY","version":"v1"}
 A store deposit also returns "store", and on a replace "replaced":true and, for a parameter store, "value_version" — the parameter keeps its version and timestamp, and value_version is the new version of its value. The handle ends on success. Confirm a create by the returned path and version, or a metadata listing (list_parameters shows the parameter and its timestamp); confirm a replace by replaced and value_version. Never by reading the value.
@@ -786,7 +786,10 @@ A store deposit also returns "store", and on a replace "replaced":true and, for 
       store: z.string().min(1).optional(),
       target: z.string().min(1).optional(),
       replace: z.boolean().optional(),
-      json_field: z.string().min(1).optional(),
+      json_field: z
+        .string()
+        .regex(/^[A-Za-z0-9_.-]{1,64}$/, "json_field must be a JSON key name")
+        .optional(),
       destination: z.string().min(1).optional(),
     }),
     inputSchema: {
@@ -944,6 +947,7 @@ A store deposit also returns "store", and on a replace "replaced":true and, for 
           path: receipt.path,
           version: receipt.version,
         });
+      else vault.watchPart(a.handle, grant.id, value);
       return json({
         deposited: true,
         destination: dest.name,

@@ -75,6 +75,23 @@ describe("what a handle tells a caller", () => {
 });
 
 describe("the vault", () => {
+  it("filters for a json_field part whose key name does not look secret, until the grant ends", () => {
+    const vault = new Vault({ handleTtlMs: 60_000 });
+    const dsn = "postgres://user:hunter2hunter2@db.example.com/app";
+    const { handle } = vault.hold("g1", JSON.stringify({ dsn, n: 1 }), {
+      source: "test",
+    });
+    expect(vault.scan([`x ${dsn} y`])).toEqual([]);
+    vault.watchPart(handle, "g2", dsn); // another grant's call changes nothing
+    expect(vault.scan([`x ${dsn} y`])).toEqual([]);
+    vault.watchPart(handle, "g1", dsn);
+    expect(vault.scan([`x ${dsn} y`])).toEqual([handle]);
+    vault.end(handle, "discarded");
+    expect(vault.scan([`x ${dsn} y`])).toEqual([handle]);
+    vault.endGrant("g1");
+    expect(vault.scan([`x ${dsn} y`])).toEqual([]);
+  });
+
   it("zeroes, expires, and is live while anything is held or tainted", () => {
     let now = 1_000;
     const vault = new Vault({ handleTtlMs: 60_000, now: () => now });
@@ -932,6 +949,9 @@ describe.skipIf(!chrome)(
         handles: { handle: string; state: string }[];
       }>(await call(custody, "custody", "list_handles"));
       expect(handles.find((h) => h.handle === handle)?.state).toBe("held");
+      // Still held means still refused, and a deposited field is filtered on
+      // its own even when its key name does not look secret (client_email).
+      expect(await shellWorks()).toBe(false);
       await call(custody, "custody", "discard_handle", { handle });
     });
 

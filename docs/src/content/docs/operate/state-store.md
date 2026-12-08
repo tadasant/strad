@@ -65,7 +65,8 @@ without seeing them: list the names in the custody slug's
 `deposit.gatewayVariables:`, capture the service account's downloaded JSON key
 into one handle, and deposit its `private_key` and `client_email` fields with
 `json_field` (see [custody](/servers/hostd-custody/#one-field-of-a-json-credential-json_field)).
-Create-only: a deposit never replaces a store that is already there.
+Create-only per name: a deposit never replaces a name the gateway already
+resolves.
 
 Each consumer's **key** belongs in that consumer's own namespace,
 `/strad/{env}/mcp/{slug}/static/`. Never seed a key in the gateway namespace.
