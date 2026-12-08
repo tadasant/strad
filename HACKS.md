@@ -7524,29 +7524,32 @@ a tool that never returns the value. Design: Zimmer session 27977.
   hostd key, which a shell grant can read when custody holds nothing. What such
   a caller can do is bounded by the route: create a secret parameter that does
   not exist and does not resolve in any layer for that slug, not in a `url:`,
-  not a process-control name, not on a `local-tunnel`, and on a `params: true`
-  slug only a name that slug's checked-in config declares (only a `url:` name
-  is recognised as steering, so an unseeded declared endpoint name is
-  creatable like a token), unless `into:` names it or
-  `paramsVariables:` names the exact slug and variable. A listed pair is a new
-  environment variable on that container,
-  which is why it is one name at a time and never a process-control name.
+  not a process-control name, not on a `local-tunnel`. On a `params: true`
+  slug that is any other name, declared by its config or not — a new
+  environment variable on that container, which is why a process-control name
+  is refused on every slug. Only a `url:` name is recognised as steering, so
+  an unseeded endpoint name is creatable like a token. The caller's `deposit:`
+  block is the one consent: `into:`, `gatewayVariables:` and `stores:` only
+  narrow it, and the owner's own custody caller lists none of them.
   Keeping the key where the shell server cannot read it (a Keychain item behind
   the helper) is the follow-up that closes it.
-- **A bundle's tailnet key is depositable.** `deposit.gatewayVariables:` lets a
-  custody caller create one gateway name through
-  `POST /_strad/deposit/_gateway/{VARIABLE}`: a bundle's `tailnet.authKey`
-  `${NAME}`, read by nothing else and not a boot key, create-only. Seeded
-  first with a different tailnet's key, it makes the bundle join that tailnet
+- **Any gateway name is depositable, but a boot key.** A custody caller
+  creates gateway names through `POST /_strad/deposit/_gateway/{VARIABLE}`,
+  create-only: any name, `STRAD_*` included, except a boot key core or a
+  bundle hydrates (`STRAD_TOKENS`, `CONSOLE_SESSION_SECRET`,
+  `STRAD_OAUTH_KEY`, ...), a non-`STRAD_*` process-control name, and a name a
+  `local-tunnel` entry, a `url:` or the gateway's own config reads. A gateway
+  name is every slug's `${NAME}` fallback, so an unseeded name some slug reads
+  becomes that slug's value once created. A bundle's `tailnet.authKey`, seeded
+  first with a different tailnet's key, makes the bundle join that tailnet
   (`--shields-up`, ssh-only, pinned host keys): a denial of service plus
   connection metadata, not access. It needs the console store's
   `SECRETS_NAMESPACES` to cover `/strad/{env}/gateway/static/`, or the route
   answers 503.
-- **The state store's three names are depositable too.** The same list may
-  name `STRAD_STATE_GCS_BUCKET`, `STRAD_STATE_GCS_CLIENT_EMAIL` and
-  `STRAD_STATE_GCS_PRIVATE_KEY` — exactly those, shared by every stateful
-  server by design, so the read-by-nothing-else rule does not apply.
-  Create-only. Seeded first with a bucket the caller controls, every stateful
+- **The state store's three names are depositable too.**
+  `STRAD_STATE_GCS_BUCKET`, `STRAD_STATE_GCS_CLIENT_EMAIL` and
+  `STRAD_STATE_GCS_PRIVATE_KEY` are shared by every stateful server by
+  design. Seeded first with a bucket the caller controls, every stateful
   server and core's grant store keep their state there: sealed under keys the
   deposit cannot reach, so not readable, but deletable and replayable — lost
   logins, and grant records a revocation might not stick to. Create-only is
@@ -8890,8 +8893,8 @@ whose IAM grants the viewer domain.
 ## 172. A custody deposit can reach another system's store, and replace in one
 
 **What.** `depositStores:` on a secrets server names stores outside strad's
-own slug namespaces, and `deposit.stores:` on the custody slug lets it write
-into them through `POST /_strad/deposit/_store/{store}/{target}`. Two formats:
+own slug namespaces, and any `deposit:` caller may write into them (narrowed
+by its own `deposit.stores:` when it lists any) through `POST /_strad/deposit/_store/{store}/{target}`. Two formats:
 `parameter` (strad's envelope, through the `consoleStores:` entry's admin
 client, for a reader like Zimmer's resolver) and `secret-manager` (plain bytes
 with the entry's own deposit-only key, for a reader that calls Secret Manager
@@ -8926,8 +8929,9 @@ Mac or pasted by hand. That is the route custody exists to replace.
   Manager (1Password, a GitHub Actions secret) is still the local form-POST
   hand-off.
 
-**Undo.** Delete the `depositStores:` entry or the caller's `deposit.stores:`
-name. Either one closes the store at the next deploy.
+**Undo.** Delete the `depositStores:` entry, or give the caller a
+`deposit.stores:` list that leaves the store out. Either one closes the store
+at the next deploy.
 
 ---
 

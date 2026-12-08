@@ -29,8 +29,8 @@
  * that is not this strad's own slug namespace: another system's parameter
  * store (Zimmer's), or a plain Secret Manager project (a deploy workflow's).
  * The store is addressed by a NAME the checked-in config gives it
- * (`depositStores:` on the secrets server) and the caller must list that name
- * in `deposit.stores:`. `target` is ONE segment, percent-encoded: a whole
+ * (`depositStores:` on the secrets server); a caller that lists
+ * `deposit.stores:` is held to the names it lists. `target` is ONE segment, percent-encoded: a whole
  * parameter path for a parameter store, a secret id for Secret Manager. Both
  * ends check its shape; core also checks it against the store's prefixes.
  * That is the one deposit that may REPLACE a value, and only when the body
@@ -55,9 +55,9 @@ export const DEPOSIT_ROUTE_PREFIX = "/_strad/deposit";
  * `{prefix}/_gateway/{VARIABLE}` creates `/strad/{env}/gateway/static/{VARIABLE}`
  * instead of a slug's `static/`. An underscore is outside the slug alphabet,
  * so no slug can be spelled this way and no slug can be mistaken for it.
- * Core accepts it only for a name the caller lists in
- * `deposit.gatewayVariables:` that is some bundle's `tailnet.authKey` or one
- * of the state store's three `STRAD_STATE_GCS_*` names.
+ * Core accepts any name it does not refuse for its own sake (a boot key, a
+ * process-control name, a name a local-tunnel entry or a url reads), narrowed
+ * to the caller's `deposit.gatewayVariables:` when it lists any.
  */
 export const DEPOSIT_GATEWAY_TARGET = "_gateway";
 
@@ -192,13 +192,12 @@ export interface DepositReceipt {
  *
  * - `unauthorized` — no deposit caller's bearer matched (401).
  * - `bad_target` — the slug or variable has an impossible shape (400).
- * - `not_permitted` — the caller's `deposit.into:` list does not name the slug,
- *   or the target refuses the name (a `url:` name, a process-control name, a
- *   `local-tunnel` slug, a name a `params: true` slug does not declare without
- *   an `into:` or `paramsVariables:` grant), or, for `_gateway`, its `deposit.gatewayVariables:` does not name the
- *   variable, or, for `_store`, its `deposit.stores:` does not name the store,
- *   no prefix of that store covers the target, or `replace` was asked of a
- *   store that does not allow it (403).
+ * - `not_permitted` — a list the caller declares (`deposit.into:`,
+ *   `deposit.gatewayVariables:`, `deposit.stores:`) does not name the target,
+ *   or core refuses the name for its own sake (a `url:` name, a
+ *   process-control name, a `local-tunnel` slug, a boot key), or, for
+ *   `_store`, no prefix of that store covers the target, or `replace` was
+ *   asked of a store that does not allow it (403).
  * - `bad_body` — no value, a non-string value, or an over-long one (400 / 413).
  * - `exists` — a parameter already exists under that name, in `static/` or
  *   `oauth/`, or the named-store target exists and `replace` was not asked

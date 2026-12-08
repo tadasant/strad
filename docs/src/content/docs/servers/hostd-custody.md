@@ -235,36 +235,26 @@ name, before the shape scrubber runs. A deposit is recorded as
     `NODE_*`, `LD_*`, `DYLD_*`, `STRAD_*`, `OTEL_*`, the `*_PROXY` names, `PATH`
     and similar.
   - A slug that is itself a `local-tunnel` machine, whose keys a human places.
-  - A name a `params: true` slug's config does not declare, unless the caller
-    names the slug in `deposit.into:` or names that exact slug and variable in
-    `deposit.paramsVariables:`. Such a slug loads its whole namespace into its
-    container's environment, so an undeclared name there is a new environment
-    variable on a container. A name the slug's own config declares — an `env:`
-    or header `${NAME}`, the three variables of its `oauth:` block, a
-    `paramsWritable:` or `paramsRefresh:` entry — is one the config already
-    expects in that environment, and any `deposit:` caller may create it: an
-    `oauth:` slug's client id and secret go in with `deposit: {}`. What a
-    slug declares is read from the checked-in config, so a runtime roster
-    edit cannot widen it. A declared name is not checked for what it does:
-    an unseeded `env:` name that carries an endpoint can be deposited like a
-    token, exactly as on a slug without `params: true`. A
-    `paramsVariables:` pair grants exactly one name. Either way the name
-    still meets every other refusal on this list, so it can never be a
-    `STRAD_*`, `NODE_*` or proxy name.
+
+  A `params: true` slug takes any other name, declared by its config or not,
+  from any `deposit:` caller. Such a slug loads its whole namespace into its
+  container's environment, which is why the process-control list above is
+  refused on every slug rather than relaxed for declared ones.
+
 - **One namespace per form.** The slug form's path is always
   `/strad/<env>/mcp/<slug>/static/<VAR>`, built from the literal `static` kind
   and two shape-checked segments. No spelling reaches `oauth/`. The gateway
-  namespace has its own reserved form, below, for one kind of name.
+  namespace has its own reserved form, below.
 - **Secret parameters only.** The value is stored in Secret Manager behind a
   `__REF__`, with the per-parameter `secretAccessor` grant, like any secret
   created in the console.
 
-### The gateway form: a bundle's tailnet key, or the state store
+### The gateway form: any shared name
 
 `POST /_strad/deposit/_gateway/{VARIABLE}` creates
-`/strad/<env>/gateway/static/<VARIABLE>`. It exists for two kinds of name
-that live in the gateway namespace and nowhere else, so the slug form cannot
-seed them:
+`/strad/<env>/gateway/static/<VARIABLE>`: the namespace every slug's
+`${NAME}` falls back to when its own namespace does not have the name. Two
+kinds of name live there and nowhere else, so the slug form cannot seed them:
 
 - a bundle's `tailnet.authKey` (see [tailnet egress](/operate/tailnet/)),
   which the renderer reads from the gateway namespace alone: it has no
@@ -276,36 +266,47 @@ seed them:
   stateful server names them in its `env:` and resolves them from the gateway
   layer.
 
-`_gateway` has an underscore, which no slug can, so the two forms cannot
-collide.
+Any other name is accepted too: a credential several slugs share, under one
+name, belongs here. `_gateway` has an underscore, which no slug can, so the
+two forms cannot collide.
 
-Core creates it only when all of these hold:
+Core creates it unless one of these holds, and answers 403 if one does:
 
-- The caller lists the exact name in `deposit.gatewayVariables:`. Otherwise
-  the answer is 403.
-- In the config that runs, the name is one of the state store's three names,
-  or the `${NAME}` of some bundle's `tailnet.authKey` (that tailnet enabled or
-  not), and it is not a name core or a bundle hydrates for itself
-  (`STRAD_TOKENS`, `GOOGLE_CLIENT_SECRET`, the resolver's own variables and
-  the rest). The schema refuses a list entry that fails any of these, so the
-  list can never name an arbitrary gateway or process-config name. The route
-  asks the same question again on every call, so it does not depend on the
-  schema having run.
-- For a tailnet key: nothing outside `bundles:` reads it, in the config that
-  runs. A server whose header or `env:` also names it would be seeded too, so
-  the route refuses that with a 403, and `config:check` reports it for the
-  checked-in file. This rule is not in the schema, because the schema also
-  judges the merged runtime roster, and a console-added entry must not
-  invalidate it. It does not apply to a state-store name, which every
-  consumer is meant to share.
-- Create-only. The answer is 409 if the name exists in the gateway namespace,
-  or resolves from any layer: the store, or core's environment.
+- **A boot key.** A name core or a bundle hydrates for itself: `STRAD_TOKENS`,
+  `STRAD_INTERNAL_TOKEN`, `ADMIN_BOOTSTRAP_TOKEN`, `CONSOLE_SESSION_SECRET`,
+  `STRAD_OAUTH_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+  `OTEL_EXPORTER_OTLP_HEADERS`, `SENTRY_DSN`, and the resolver's own
+  `STRAD_PARAMS_*`. Create-only does not protect an UNSET one: a depositor
+  who created `STRAD_TOKENS`, `CONSOLE_SESSION_SECRET` or `STRAD_OAUTH_KEY`
+  would be minting a gateway token, a console session or an OAuth grant.
+- **A process-control name**, the slug route's list without its `STRAD_*`
+  entry: `NODE_*`, `LD_*`, the `*_PROXY` names, `PATH` and the rest. `STRAD_*`
+  is allowed here, because nothing loads the gateway namespace wholesale: a
+  `STRAD_*` parameter there is read only where some `${NAME}` names it, and
+  the strad names that steer a process are the boot keys above.
+- **A name a `local-tunnel` entry reads.** A machine's key resolves through
+  this namespace like any slug's, so creating an unset one would mint a
+  deposit caller or a way onto the machine. The slug route refuses a
+  `local-tunnel` target for the same reason.
+- **A name in any server's `url:`.** It decides where that slug's traffic and
+  headers go.
+- **A name the gateway's own config reads**, anything outside `servers:` and
+  `bundles:`.
+- **A name the caller's `deposit.gatewayVariables:` leaves out**, when the
+  caller lists any. The list is optional narrowing; with none, every name the
+  rules above pass is open.
+
+The first two are asked by the schema of a `gatewayVariables:` entry too; the
+rest depend on the config that runs, so the route asks them on every call and
+`config:check` reports a listed name that fails one. And it is create-only:
+the answer is 409 if the name exists in the gateway namespace, or resolves
+from any layer: the store, or core's environment.
 
 The console store's `consoleEnv.SECRETS_NAMESPACES` must cover
 `/strad/<env>/gateway/static/`, the same as for a console write there.
 Otherwise the answer is 503 `store_unavailable`.
 
-`into:` does not narrow this form, and listing a name widens nothing else:
+`into:` does not narrow this form, and nothing here widens the slug form:
 `STRAD_*` stays refused on every slug.
 
 On the Mac, the custody `deposit` tool takes `gateway: true` in place of
@@ -324,31 +325,38 @@ server in a bundle gets it on the next deploy, which resolves its `env:`
 consumer works; a deposit of one or two is not an error, and the missing ones
 are named by the consumer, as for a console write.
 
-What this costs, for a tailnet key: it widens what any holder of the custody
-slug key can write by one name, which must be a bundle's tailnet key. That key decides which
-tailnet the bundle joins. Say a misbehaving caller creates it first with a key
-for a different tailnet. The bundle then joins that tailnet as an ephemeral
+What this costs: any holder of a `deposit:` caller's key can create any
+gateway name that the deployment does not already resolve, apart from the
+refusals above. A gateway name is a fallback for every slug, so a name some
+slug reads and nobody has seeded becomes, once created, the value that slug
+uses. Two cases are worth spelling out.
+
+A tailnet key decides which tailnet a bundle joins. Say a misbehaving caller
+creates it first with a key for a different tailnet. The bundle then joins
+that tailnet as an ephemeral
 node with `--shields-up`, so nothing can connect in. Only the `ssh` tree dials
 through it, and only to tailnet addresses. Host keys are pinned strictly, so a
 fake host is refused at key exchange, before the private key signs anything.
 The worst case is a denial of service plus connection-attempt metadata, not
 access. Rotating the key stays a human act in the console.
 
-What it costs, for the state store: a holder of the custody slug key whose
-entry lists these names can create the store's location and credential while
-the deployment has none. Seeded first with a bucket and service account the
-holder controls, every stateful server and core's grant store would keep
-their state there. Every object is AES-256-GCM sealed under a per-consumer key
-the deposit cannot touch (core's is derived from its OAuth key), so the holder
-could not open what lands there, but could withhold, delete or replay it:
-WhatsApp, Messenger and iCloud logins that will not persist, and OAuth grant
-records a revocation might not stick to. Create-only is checked per name, in
-the gateway namespace and core's environment. So it cannot replace a name
-already there. But it can fill in a name a half-seeded store lacks, and it
-can shadow a store some consumer still reads only under its own older names
-(the WhatsApp bridge's `WHATSAPP_GCS_*`) or from a slug's own namespace. That
-consumer then refuses a mismatched pair at boot: a denial of service, not a
-read. Changing a store stays a human act in the console.
+For the state store: a holder of the key can create the store's location and
+credential while the deployment has none. Seeded first with a bucket and
+service account the holder controls, every stateful server and core's grant
+store would keep their state there. Every object is AES-256-GCM sealed under
+a per-consumer key the deposit cannot touch (core's is derived from its OAuth
+key), so the holder could not open what lands there, but could withhold,
+delete or replay it: WhatsApp, Messenger and iCloud logins that will not
+persist, and OAuth grant records a revocation might not stick to. Create-only
+is checked per name, in the gateway namespace and core's environment. So it
+cannot replace a name already there. But it can fill in a name a half-seeded
+store lacks, and it can shadow a store some consumer still reads only under
+its own older names (the WhatsApp bridge's `WHATSAPP_GCS_*`) or from a slug's
+own namespace. That consumer then refuses a mismatched pair at boot: a denial
+of service, not a read. Changing a store stays a human act in the console.
+
+The consent behind all of it is one line of checked-in config: the caller's
+`deposit:` block. A deployment that wants less lists `gatewayVariables:`.
 
 Core performs the write through `store.create()` with the console's own admin
 credential, so the encoding, the version and the grant come from the same
@@ -388,28 +396,35 @@ Turn it on in the checked-in config:
     CF-Access-Client-Id: "${HOSTD_CF_ACCESS_CLIENT_ID}"
     CF-Access-Client-Secret: "${HOSTD_CF_ACCESS_CLIENT_SECRET}"
     Authorization: "Bearer ${HOSTD_CUSTODY_KEY}"
-  deposit:
-    into: [linear, granola] # optional; omitted, any slug
-    paramsVariables: # optional; undeclared names on params: true slugs
-      ssh-example-staging: [SSH_PRIVATE_KEY]
-    gatewayVariables: # optional; a bundle's tailnet.authKey name or a state-store name
-      [STRAD_TAILNET_OAUTH_CLIENT_SECRET, STRAD_STATE_GCS_PRIVATE_KEY]
+  deposit: {} # present is the consent; every list below is optional
+```
+
+Each list only narrows what that consent covers:
+
+```yaml
+deposit:
+  into: [linear, granola] # omitted, any slug
+  paramsVariables: # exact pairs on params: true slugs that pass into:
+    ssh-example-staging: [SSH_PRIVATE_KEY]
+  gatewayVariables: # omitted, any gateway name the route does not refuse
+    [STRAD_TAILNET_OAUTH_CLIENT_SECRET, STRAD_STATE_GCS_PRIVATE_KEY]
+  stores: [zimmer-production] # omitted, every declared deposit store
 ```
 
 - The `Authorization` header must be exactly `Bearer ${NAME}`. The schema
   refuses `deposit:` otherwise.
-- `into:` narrows the slugs the machine may deposit into. A `params: true`
-  slug takes the names its own config declares with no further grant.
-  `paramsVariables:` only widens: each entry lets one `params: true` slug take
-  one more named variable,
-  even if `into:` leaves the slug out, and it changes nothing for any other
-  slug. The schema refuses a listed slug that is not `params: true`, and a
-  listed name the route would refuse anyway. A listed slug that does not exist grants nothing.
-- `gatewayVariables:` opens the gateway form for exactly the names it lists.
-  Each one must be one of the state store's three `STRAD_STATE_GCS_*` names,
-  or a bundle's `tailnet.authKey` `${NAME}` that is not a boot key, or the
-  schema refuses the config. `config:check` also fails a tailnet name that
-  something outside `bundles:` reads.
+- `into:` narrows the slugs the machine may deposit into.
+  `paramsVariables:` names exact (slug, variable) pairs on `params: true`
+  slugs that pass `into:` even when it leaves the slug out. For a caller with
+  no `into:` it changes nothing, since every slug is already open. The schema
+  refuses a listed slug that is not `params: true`, and a listed name the
+  route would refuse anyway. A listed slug that does not exist grants nothing.
+- `gatewayVariables:` narrows the gateway form to exactly the names it lists.
+  The schema refuses an entry the route refuses on every config (a boot key,
+  a process-control name), and `config:check` fails one a `local-tunnel`
+  entry, a `url:` or the gateway's own config reads.
+- `stores:` narrows the [deposit stores](#another-store-deposit-stores) the
+  machine may write to. Each name must be a declared store.
 - `deposit:` is honoured from the **checked-in** config only. A runtime
   roster write that adds or changes it is refused.
 - **To revoke it,** remove the `deposit:` block (a deploy), or rotate the
@@ -552,14 +567,15 @@ it is the `store` and `target` arguments:
   "target": "/zimmer/production/secrets/static/TRANSCRIPT_STORAGE_BUCKET" }
 ```
 
-A store is reachable only when BOTH sides of the checked-in config say so,
-like `reaches:` and `reachableFrom:`:
+A store is reachable when a secrets server in the checked-in config declares
+it in `depositStores:`, by any `deposit:` caller. A caller that lists
+`deposit.stores:` reaches only the stores it lists:
 
 ```yaml
 - slug: custody-my-mbp
   kind: local-tunnel
   deposit:
-    stores: [zimmer-production]
+    stores: [zimmer-production] # optional; omitted, every declared store
 - slug: secrets
   kind: supplementary-image
   consoleEnv:
@@ -616,8 +632,9 @@ strad-owned id. Every prefix must end in `-` or `_`.
 - **Anything under `/strad/`.** strad's own namespaces go through the slug
   route and its refusals, on the deployment that owns them. The schema refuses
   such a prefix, and the route refuses such a target.
-- **A store not on both lists.** A caller whose `deposit.stores:` does not name
-  the store, or a name no enabled secrets server declares, is a 403. A store
+- **A store nobody declared, or one the caller's list leaves out.** A name no
+  enabled secrets server declares is a 403, and so is a store the caller's
+  `deposit.stores:` does not name, when the caller lists any. A store
   with no `depositStores:` entry, like the CI store, cannot be reached by any
   spelling.
 - **An existing value, unless replace is asked AND allowed.** The default is

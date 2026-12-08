@@ -18,7 +18,6 @@ import {
 } from "../gateway/elicitation.ts";
 import { DEPOSIT_PROCESS_CONTROL } from "../secrets/deposit-names.ts";
 import { isDepositVariable } from "../secrets/deposit-wire.ts";
-import { STATE_STORE_ENV } from "../state/store.ts";
 import { bearerToken } from "../secrets/presence.ts";
 import {
   BUNDLE_BOOT_ENV_KEYS,
@@ -1019,65 +1018,48 @@ const LocalTunnelServer = ServerBase.extend({
    * src/secrets/deposit-wire.ts — which is why the header must be exactly that
    * shape.
    *
+   *   deposit: {}               # present is the consent; every list is optional
+   *
    *   deposit:
    *     into: [granola, linear]   # optional; omitted, any slug
-   *     paramsVariables:          # optional; undeclared names on params: true slugs
+   *     paramsVariables:          # optional; exact pairs past into:
    *       ssh-example-staging: [SSH_PRIVATE_KEY]
+   *     gatewayVariables: [STRAD_STATE_GCS_BUCKET]  # optional; omitted, any gateway name
+   *     stores: [zimmer-production]                 # optional; omitted, any deposit store
    *
-   * What a deposit can do is fixed by the route, not by this block: create a
-   * SECRET parameter at `/strad/{env}/mcp/{slug}/static/{VARIABLE}` that does
-   * not already exist under `static/` or `oauth/`. Never a gateway name, never
-   * `oauth/`, never a plain parameter, never an overwrite, never a read.
-   * `into:` only narrows which slugs.
+   * The block being PRESENT is the consent: it is what makes this machine a
+   * deposit caller at all. Each list below only NARROWS what that caller may
+   * name, and an omitted list narrows nothing. What a deposit can do is fixed
+   * by the route (src/http/deposit.ts), not by this block: CREATE a secret
+   * that does not already resolve, never overwrite one, never read one.
    *
-   * A `params: true` slug loads its whole namespace into its environment, so a
-   * deposit there of a name its own config does NOT declare (an `env:` or
-   * header `${NAME}`, its `oauth:` variables, `paramsWritable:`,
-   * `paramsRefresh:` — `declaredVariables` in src/deploy/server-namespaces.ts)
-   * is refused unless `into:` names the slug — or
-   * `paramsVariables:` names the exact (slug, VARIABLE) pair. The second form
-   * widens by one name and narrows nothing: a listed pair is allowed even when
-   * `into:` does not name its slug, and every other slug keeps the rule it
-   * had. Each listed slug must be `params: true` and each name one the route
-   * would accept; the route's other refusals all still apply to a listed pair.
+   * The slug route creates a SECRET parameter at
+   * `/strad/{env}/mcp/{slug}/static/{VARIABLE}` that does not already exist
+   * under `static/` or `oauth/` and does not already resolve for the slug.
+   * Never `oauth/`, never a plain parameter, never an overwrite, never a
+   * read. `into:` narrows which slugs; `paramsVariables:` names exact
+   * (slug, VARIABLE) pairs on `params: true` slugs that pass `into:` even
+   * when it does not name their slug. It widens nothing for a caller with no
+   * `into:`, which already reaches every slug. Each listed slug must be
+   * `params: true` and each name one the route would accept.
    *
-   * `gatewayVariables:` is the one door into the GATEWAY namespace,
-   * `/strad/{env}/gateway/static/{VARIABLE}`, through the reserved route form
-   * `POST /_strad/deposit/_gateway/{VARIABLE}`:
+   * The gateway route, `POST /_strad/deposit/_gateway/{VARIABLE}`, creates
+   * `/strad/{env}/gateway/static/{VARIABLE}`: the namespace every server's
+   * `${NAME}` falls back to, where a bundle's `tailnet.authKey` and the state
+   * store's `STRAD_STATE_GCS_*` names live. Any name the route does not
+   * refuse (`gatewayDepositRefusal`, `gatewayDepositConflict`) — `STRAD_*`
+   * names included, boot keys excluded. `gatewayVariables:`, present, narrows
+   * it to exactly the names listed.
    *
-   *   deposit:
-   *     gatewayVariables: [STRAD_TAILNET_OAUTH_CLIENT_SECRET]
+   * The store route, `POST /_strad/deposit/_store/{store}/{target}`, writes
+   * into a store OUTSIDE this strad's slug namespaces — another system's
+   * parameter store, or a Secret Manager project — that some secrets server
+   * declares in `depositStores:`, which says what may be written there and
+   * with which credential. `stores:`, present, narrows it to the stores
+   * listed, and each must be declared. It is the one deposit that can
+   * replace a value, and only where the store's entry says `replace: true`.
    *
-   * It exists for two kinds of name, both of which live in the gateway
-   * namespace and nowhere else:
-   *
-   *   - a bundle's tailnet key, which the renderer reads from there alone.
-   *     The name must be the `${NAME}` of some bundle's `tailnet.authKey`
-   *     (enabled or not). A name something outside `bundles:` also reads is
-   *     refused by the route and reported by `config:check`
-   *     (`gatewayDepositSharedBy`), not by this parse.
-   *   - the STATE STORE's three names (`STATE_STORE_ENV` in
-   *     src/state/store.ts): `STRAD_STATE_GCS_BUCKET`,
-   *     `STRAD_STATE_GCS_CLIENT_EMAIL`, `STRAD_STATE_GCS_PRIVATE_KEY`. They
-   *     are deployment-wide by design — core's grant store reads them through
-   *     the gateway provider and every stateful server names them in `env:` —
-   *     so the shared-by rule does not apply to them.
-   *
-   * No other name: not one core or a bundle hydrates for itself
-   * (`gatewayDepositRefusal`), not `STRAD_TOKENS`. Create-only, like every
-   * deposit; `into:` does not narrow it, and it widens nothing else.
-   *
-   * `stores:` names stores OUTSIDE this strad's slug namespaces — another
-   * system's parameter store, or a Secret Manager project — through
-   * `POST /_strad/deposit/_store/{store}/{target}`:
-   *
-   *   deposit:
-   *     stores: [zimmer-production]
-   *
-   * Each name must be a `depositStores:` entry on a secrets server, which
-   * says what the store is, what may be written there and with which
-   * credential. `into:` does not narrow it. It is the one deposit that can
-   * replace a value, and only where that entry says `replace: true`.
+   * `into:` narrows the slug route alone.
    *
    * Honoured from the CHECKED-IN config only: a runtime roster write may not
    * declare or change it (src/config/overlay.ts), and the route reads its
@@ -1099,7 +1081,10 @@ const LocalTunnelServer = ServerBase.extend({
 /**
  * Names a process reads at boot as its own configuration or credentials: what
  * core and a bundle hydrate from the gateway namespace, and the resolver's own
- * bootstrap variables. A gateway deposit can never create one.
+ * bootstrap variables. A gateway deposit can never create one: an unset
+ * `STRAD_TOKENS`, `CONSOLE_SESSION_SECRET` or `STRAD_OAUTH_KEY` created by a
+ * depositor is a token, a console session or an OAuth grant of the
+ * depositor's own minting.
  */
 const GATEWAY_DEPOSIT_NEVER: ReadonlySet<string> = new Set<string>([
   ...CORE_BOOT_ENV_KEYS,
@@ -1108,101 +1093,95 @@ const GATEWAY_DEPOSIT_NEVER: ReadonlySet<string> = new Set<string>([
 ]);
 
 /**
- * The state store's three deployment-wide names: the only gateway names a
- * deposit may create besides a bundle's tailnet key.
+ * Why `name` may never be deposited into the GATEWAY namespace, on any config,
+ * or undefined when only `gatewayDepositConflict` can still refuse it.
+ *
+ * Shared by the schema, which refuses a `deposit.gatewayVariables:` entry that
+ * fails it, and the route (src/http/deposit.ts), which asks it on every call.
+ *
+ *   - not an environment-variable name;
+ *   - a boot key (`GATEWAY_DEPOSIT_NEVER`);
+ *   - a process-control name (`DEPOSIT_PROCESS_CONTROL`) other than a
+ *     `STRAD_*` one. `STRAD_*` is the one family the gateway namespace is
+ *     FOR — the state store's three names, a bundle's tailnet key — and
+ *     nothing loads this namespace wholesale, so a `STRAD_*` parameter here is
+ *     read only where some `${NAME}` names it. The strad names that DO steer
+ *     a process are the boot keys above.
  */
-export const GATEWAY_DEPOSIT_STATE_STORE: ReadonlySet<string> = new Set<string>(
-  Object.values(STATE_STORE_ENV),
-);
-
-/**
- * Why `name` may not be deposited into the GATEWAY namespace under this
- * config, or undefined when it may (given a caller that lists it in
- * `deposit.gatewayVariables:`).
- *
- * Shared by the schema, which refuses a list entry that fails it, and the
- * route (src/http/deposit.ts), which re-asks it of the config that runs.
- * The name must be one of the state store's three names
- * (`GATEWAY_DEPOSIT_STATE_STORE`) or the `${NAME}` of some bundle's
- * `tailnet.authKey`, enabled or not, and may not be a name core or a bundle
- * hydrates for itself. Those together mean the list can never name an
- * arbitrary gateway or process-configuration name.
- *
- * `DEPOSIT_PROCESS_CONTROL` is deliberately not asked: every canonical name
- * here is `STRAD_*`. A tailnet key never lands in an environment under its own
- * name — the renderer bakes it as `STRAD_TAILNET_AUTHKEY` on one component —
- * and a state-store name configures nothing but where the state store is.
- *
- * The third rule, that nothing outside `bundles:` reads the name, is
- * `gatewayDepositSharedBy` below. It is NOT part of this function because the
- * schema also judges the runtime-merged roster, and a console-added entry that
- * happens to reference the name must not invalidate the whole overlay. The
- * route asks it on every call, and `config:check` asks it of the file.
- */
-export function gatewayDepositRefusal(
-  cfg: { bundles: readonly { tailnet?: { authKey: string } }[] },
-  name: string,
-): string | undefined {
+export function gatewayDepositRefusal(name: string): string | undefined {
   if (!isDepositVariable(name) || validateVariableName(name) !== null)
     return "it is not an environment-variable name";
   if (GATEWAY_DEPOSIT_NEVER.has(name))
     return "it is a name core or a bundle reads for itself at boot";
-  if (GATEWAY_DEPOSIT_STATE_STORE.has(name)) return undefined;
-  const tailnet = cfg.bundles.some(
-    (b) => b.tailnet && secretRefsIn(b.tailnet.authKey).includes(name),
-  );
-  if (!tailnet)
-    return "it is neither one of the state store's three names nor the ${NAME} of any bundle's tailnet.authKey";
+  if (!/^STRAD_/i.test(name) && DEPOSIT_PROCESS_CONTROL.test(name))
+    return "it is a name a process reads as configuration, not a credential";
   return undefined;
 }
 
 /**
- * Whether anything outside `bundles:` references `${name}` — a server's
- * header, url or env, the gateway's own config. A gateway deposit of such a
- * name would seed more than a tailnet key, so the route refuses it and
- * `config:check` reports a `gatewayVariables:` entry that names one. Never
- * true of a state-store name, which every consumer shares by design.
+ * Why `name` may not be deposited into the GATEWAY namespace under THIS
+ * config, or undefined. The gateway namespace is every slug's `${NAME}`
+ * fallback, so a new name there is read wherever the config names it:
+ *
+ *   - by a `local-tunnel` entry — a machine's key, which a deposit could use
+ *     to mint a caller (or reach the machine), exactly as the slug route
+ *     refuses a local-tunnel target;
+ *   - in any server's `url` — it decides where that slug's traffic and
+ *     headers go;
+ *   - by the gateway's own config, anything outside `servers:` and
+ *     `bundles:`.
+ *
+ * Not part of `gatewayDepositRefusal` because the schema also judges the
+ * runtime-merged roster, and a console-added entry that happens to reference
+ * the name must not invalidate the whole overlay. The route asks it of the
+ * config that runs, and `config:check` asks it of the file.
  */
-export function gatewayDepositSharedBy(
+export function gatewayDepositConflict(
   cfg: Record<string, unknown>,
   name: string,
-): boolean {
-  // Shared on purpose: every stateful server names them, and core reads them.
-  if (GATEWAY_DEPOSIT_STATE_STORE.has(name)) return false;
-  let found = false;
-  const walk = (node: unknown): void => {
-    if (found) return;
-    if (typeof node === "string") {
-      if (secretRefsIn(node).includes(name)) found = true;
-    } else if (Array.isArray(node)) {
-      node.forEach(walk);
-    } else if (node && typeof node === "object") {
-      Object.values(node).forEach(walk);
-    }
+): string | undefined {
+  const references = (node: unknown): boolean => {
+    if (typeof node === "string") return secretRefsIn(node).includes(name);
+    if (Array.isArray(node)) return node.some(references);
+    if (node && typeof node === "object")
+      return Object.values(node).some(references);
+    return false;
   };
+  const servers = Array.isArray(cfg.servers)
+    ? (cfg.servers as Record<string, unknown>[])
+    : [];
+  for (const s of servers) {
+    if (s?.kind === "local-tunnel" && references(s))
+      return `server "${String(s.slug)}" is a local-tunnel machine that reads it; its keys are placed by a human, not deposited`;
+    if (typeof s?.url === "string" && references(s.url))
+      return `it is part of server "${String(s.slug)}"'s url, which decides where its traffic goes`;
+  }
   for (const [key, value] of Object.entries(cfg))
-    if (key !== "bundles") walk(value);
-  return found;
+    if (key !== "servers" && key !== "bundles" && references(value))
+      return `the gateway's own ${key}: reads it`;
+  return undefined;
 }
 
 /**
- * `config:check`'s findings for every `deposit.gatewayVariables:` entry that
- * something outside `bundles:` also reads. A problem there, not a schema
- * error, for the reason on `gatewayDepositRefusal`.
+ * `config:check`'s findings for every `deposit.gatewayVariables:` entry the
+ * route would refuse under this config. A problem there, not a schema error,
+ * for the reason on `gatewayDepositConflict`.
  */
 export function gatewayVariableConflicts(cfg: StradConfig): string[] {
   const out: string[] = [];
   for (const s of cfg.servers) {
     if (s.kind !== "local-tunnel" || !s.deposit?.gatewayVariables) continue;
-    for (const name of s.deposit.gatewayVariables)
-      if (
-        gatewayDepositSharedBy(cfg as unknown as Record<string, unknown>, name)
-      )
+    for (const name of s.deposit.gatewayVariables) {
+      const why = gatewayDepositConflict(
+        cfg as unknown as Record<string, unknown>,
+        name,
+      );
+      if (why)
         out.push(
           `server "${s.slug}" lists ${name} in deposit.gatewayVariables, but ` +
-            "something outside bundles: also reads it, so a deposit would seed " +
-            "more than a tailnet key. The route refuses it.",
+            `the route refuses it: ${why}.`,
         );
+    }
   }
   return out;
 }
@@ -2597,14 +2576,13 @@ export const StradConfig = z
         path: ["servers"],
       });
 
-    // A `deposit.gatewayVariables:` NAME IS A BUNDLE'S TAILNET KEY OR ONE OF
-    // THE STATE STORE'S THREE NAMES, AND NOTHING ELSE. It is the only door into the gateway namespace, so a list
-    // that could name `STRAD_TOKENS` or a connector's client secret would be a
-    // credential-creation primitive for the whole deployment.
+    // A `deposit.gatewayVariables:` NAME IS ONE THE ROUTE WOULD ACCEPT. The
+    // list only narrows, so an entry the route refuses on every config is a
+    // config that claims a grant it does not have.
     for (const s of cfg.servers) {
       if (s.kind !== "local-tunnel" || !s.deposit?.gatewayVariables) continue;
       for (const name of s.deposit.gatewayVariables) {
-        const why = gatewayDepositRefusal(cfg, name);
+        const why = gatewayDepositRefusal(name);
         if (why)
           ctx.addIssue({
             code: z.ZodIssueCode.custom,

@@ -543,30 +543,29 @@ servers:
   # nothing else: strad-hostd's custody server captures a credential in the
   # owner's browser and posts it to POST /_strad/deposit/{slug}/{VARIABLE},
   # which writes /strad/{env}/mcp/{slug}/static/{VARIABLE} — secret, create-only,
-  # never a read, never a gateway or oauth/ name. The caller's bearer is an HMAC
-  # of the key in this entry's own `Authorization: "Bearer ${NAME}"`, which must
-  # be exactly that shape. `into:` narrows the slugs; omitted, any. On a
-  # `params: true` slug, a VARIABLE that slug's own config declares (an `env:`
-  # or header ${NAME}, its `oauth:` variables, `paramsWritable:`,
-  # `paramsRefresh:`) needs nothing more; any other name takes an `into:` that
-  # names the slug, or a `paramsVariables:` entry that names the exact slug and
-  # VARIABLE. That one widens by single names and narrows nothing: a listed
-  # pair is allowed even when `into:` leaves its slug out, and every other slug
-  # keeps its rule. The
-  # schema refuses a listed slug that is not `params: true` and a listed name
-  # the route would refuse. It never shadows a name the slug already resolves,
-  # nor writes a `url:` name or a process-control name (NODE_OPTIONS, *_PROXY,
-  # STRAD_*, ...). `gatewayVariables:` is the one exception to "never a gateway
-  # name": POST /_strad/deposit/_gateway/{VARIABLE} creates
-  # /strad/{env}/gateway/static/{VARIABLE}, create-only, for a listed name that
-  # is one of the state store's three STRAD_STATE_GCS_* names (shared by every
-  # stateful server by design), or some bundle's `tailnet.authKey` ${NAME}
-  # (enabled or not) read by nothing outside `bundles:` — never a boot key.
-  # The schema refuses any other name.
-  # `stores:` names stores OUTSIDE strad's namespaces — each a `depositStores:`
-  # entry on a secrets server (see the `secrets` example below) — through
-  # POST /_strad/deposit/_store/{store}/{target}. Create-only unless that entry
-  # says `replace: true` and the request asks.
+  # never a read, never an oauth/ name. The caller's bearer is an HMAC of the key
+  # in this entry's own `Authorization: "Bearer ${NAME}"`, which must be exactly
+  # that shape. The block being PRESENT is the consent: `deposit: {}` reaches
+  # every slug (params: true ones included), every gateway name and every
+  # declared deposit store, and each list below only narrows that.
+  # The route never shadows a name the slug already resolves, nor writes a
+  # `url:` name, a process-control name (NODE_OPTIONS, *_PROXY, STRAD_*, ...)
+  # or a local-tunnel slug, whatever the lists say.
+  # `into:` narrows the slugs; omitted, any. `paramsVariables:` names exact
+  # (slug, VARIABLE) pairs on params: true slugs that pass `into:` even when it
+  # leaves the slug out; the schema refuses a listed slug that is not
+  # `params: true` and a listed name the route would refuse.
+  # POST /_strad/deposit/_gateway/{VARIABLE} creates
+  # /strad/{env}/gateway/static/{VARIABLE}, create-only: any name, STRAD_*
+  # included (a bundle's tailnet.authKey, the state store's STRAD_STATE_GCS_*),
+  # never a boot key (STRAD_TOKENS, CONSOLE_SESSION_SECRET, ...), a non-STRAD_*
+  # process-control name, or a name a local-tunnel entry, a server url or the
+  # gateway's own config reads. `gatewayVariables:` narrows it to the names
+  # listed.
+  # POST /_strad/deposit/_store/{store}/{target} writes into a store OUTSIDE
+  # strad's namespaces — a `depositStores:` entry on a secrets server (see the
+  # `secrets` example below). `stores:` narrows it to the names listed.
+  # Create-only unless that entry says `replace: true` and the request asks.
   # Checked-in config only: a runtime roster write cannot add or change it.
   #
   # - slug: custody-my-mbp
@@ -575,13 +574,14 @@ servers:
   #   entitlements: [admin]
   #   headers:
   #     Authorization: "Bearer ${HOSTD_CUSTODY_KEY}"
-  #   deposit:
-  #     into: [linear, granola]
-  #     paramsVariables:
-  #       ssh-example-staging: [SSH_PRIVATE_KEY]
-  #     gatewayVariables:
-  #       [STRAD_TAILNET_OAUTH_CLIENT_SECRET, STRAD_STATE_GCS_PRIVATE_KEY]
-  #     stores: [zimmer-production]
+  #   deposit: {}            # or, narrowed:
+  #   # deposit:
+  #   #   into: [linear, granola]
+  #   #   paramsVariables:
+  #   #     ssh-example-staging: [SSH_PRIVATE_KEY]
+  #   #   gatewayVariables:
+  #   #     [STRAD_TAILNET_OAUTH_CLIENT_SECRET, STRAD_STATE_GCS_PRIVATE_KEY]
+  #   #   stores: [zimmer-production]
 
   # --- kind: supplementary-image --------------------------------------------
   # A server published as its own container image. strad deploys it as an
@@ -1369,8 +1369,8 @@ servers:
     #     viewerKeyVar: ZIMMER_SECRETS_VIEWER_SERVICE_ACCOUNT_KEY_JSON
     #
     # `depositStores:` — stores a custody deposit may write into that are NOT
-    # strad's own slug namespaces, by NAME. A caller reaches one only when its
-    # own `deposit.stores:` lists the name too. `format: parameter` writes
+    # strad's own slug namespaces, by NAME. Any `deposit:` caller reaches one,
+    # unless its own `deposit.stores:` lists others. `format: parameter` writes
     # strad's envelope through the consoleStores: entry for the same project
     # (its adminKeyVar); every prefix must sit inside that entry's namespaces,
     # end in "/", and not be under /strad/. `format: secret-manager` writes a

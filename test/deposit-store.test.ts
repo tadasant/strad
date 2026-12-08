@@ -35,8 +35,8 @@ import {
  *
  * What it has to hold — the custody properties, store by store:
  *
- *   1. Only a caller that lists the store in `deposit.stores:` reaches it,
- *      and only a store the checked-in config declares exists at all.
+ *   1. Only a store the checked-in config declares exists at all, and a
+ *      caller that lists `deposit.stores:` reaches only the stores it lists.
  *   2. Only a target under one of the store's prefixes, one segment deep.
  *   3. Create-only, unless BOTH the request says `replace: true` and the
  *      store's entry says `replace: true`.
@@ -45,6 +45,7 @@ import {
 
 const CUSTODY_KEY = "custody-slug-key-0123456789abcdef0123456789";
 const OTHER_KEY = "other-slug-key-0123456789abcdef0123456789ab";
+const NARROW_KEY = "narrow-slug-key-0123456789abcdef0123456789ab";
 
 const params = createFakeGcp();
 const sm = createFakeGcp();
@@ -73,6 +74,14 @@ servers:
     headers:
       Authorization: "Bearer \${HOSTD_OTHER_KEY}"
     deposit: {}
+  - slug: custody-narrow-mbp
+    kind: local-tunnel
+    url: https://hostd.example.com/custody/mcp
+    entitlements: [admin]
+    headers:
+      Authorization: "Bearer \${HOSTD_NARROW_KEY}"
+    deposit:
+      stores: [zimmer-production]
   - slug: secrets
     kind: supplementary-image
     image: ghcr.io/tadasant/strad-bundle:latest
@@ -121,6 +130,7 @@ const CONFIG = parseConfig(YAML);
 const VALUE = "tok_FAKEVALUEnotARealToken0123456789abcdef";
 const CUSTODY = depositToken(CUSTODY_KEY);
 const OTHER = depositToken(OTHER_KEY);
+const NARROW = depositToken(NARROW_KEY);
 
 let server: Server;
 let baseUrl: string;
@@ -129,6 +139,7 @@ beforeAll(async () => {
   const keys = new EnvSecretProvider({
     HOSTD_CUSTODY_KEY: CUSTODY_KEY,
     HOSTD_OTHER_KEY: OTHER_KEY,
+    HOSTD_NARROW_KEY: NARROW_KEY,
   });
   const providers = sharedSecretProviders({
     name: keys.name,
@@ -389,15 +400,23 @@ describe("a Secret Manager store (a deploy workflow's)", () => {
 });
 
 describe("who may name a store", () => {
-  it("refuses a caller whose deposit.stores does not list it", async () => {
+  it("opens every declared store to a caller with deposit: {}", async () => {
     const res = await into("deploy-workflow", "app-other-caller", {
       bearer: OTHER,
+    });
+    expect(res.status).toBe(201);
+    expect(sm.secrets.get("app-other-caller")).toEqual([VALUE]);
+  });
+
+  it("holds a caller that lists deposit.stores to that list", async () => {
+    const res = await into("deploy-workflow", "app-narrow-caller", {
+      bearer: NARROW,
     });
     expect(await refusal(res)).toMatchObject({
       status: 403,
       error: "not_permitted",
     });
-    expect(sm.secrets.has("app-other-caller")).toBe(false);
+    expect(sm.secrets.has("app-narrow-caller")).toBe(false);
   });
 
   it("refuses an unauthenticated caller before anything else", async () => {

@@ -48,13 +48,13 @@ const P = {
   variable:
     'The environment-variable name the server reads it as, e.g. "LINEAR_API_KEY".',
   store:
-    'A deposit store strad lists for this machine in deposit.stores, by name, e.g. "zimmer-production" — another system\'s parameter store or a Secret Manager project, reached through that strad. Pass target with it, and neither slug, variable nor gateway.',
+    'A deposit store that strad declares, by name, e.g. "zimmer-production" — another system\'s parameter store or a Secret Manager project, reached through that strad. Pass target with it, and neither slug, variable nor gateway.',
   target:
     'Where in that store, exactly as the approved list names it: a full parameter path for a parameter store, e.g. "/zimmer/production/secrets/static/TRANSCRIPT_STORAGE_BUCKET", or a secret id for Secret Manager, e.g. "app-otel-ingest-token".',
   replace:
     "true ONLY when the owner's approved list explicitly says to REPLACE (add a new version to) an existing value at this exact store and target. Store deposits only, and only where strad's entry for the store allows it. Omit it otherwise: without it an existing value is refused (exists) and left alone.",
   gateway:
-    "true to deposit into strad's GATEWAY namespace instead of a slug's — for a bundle's tailnet key (e.g. STRAD_TAILNET_OAUTH_CLIENT_SECRET) or the state store's STRAD_STATE_GCS_BUCKET, STRAD_STATE_GCS_CLIENT_EMAIL and STRAD_STATE_GCS_PRIVATE_KEY. Only names strad lists for this machine in deposit.gatewayVariables. Omit slug when true.",
+    "true to deposit into strad's GATEWAY namespace instead of a slug's — for a bundle's tailnet key (e.g. STRAD_TAILNET_OAUTH_CLIENT_SECRET) or the state store's STRAD_STATE_GCS_BUCKET, STRAD_STATE_GCS_CLIENT_EMAIL and STRAD_STATE_GCS_PRIVATE_KEY. Any name strad does not refuse for its own sake (its boot keys, process-control names), narrowed to deposit.gatewayVariables when strad lists any for this machine. Omit slug when true.",
   json_field:
     'For a handle of kind "json" only: deposit ONE top-level string field of it instead of the whole document, e.g. "private_key" of a service-account key. The field is read here; its value is never returned. The handle stays held afterwards, so another field can be deposited from it — discard it when done.',
 } as const;
@@ -755,11 +755,11 @@ public_key is one authorized_keys line. The private key is OpenSSH format, unenc
     name: "deposit",
     description: `Send a held secret to a strad deployment, which stores it as a NEW secret parameter at /strad/<env>/mcp/<slug>/static/<VARIABLE>. The value goes from this machine to that strad directly; you get back where it went.
 
-With gateway: true and no slug, it goes to /strad/<env>/gateway/static/<VARIABLE> instead. That form exists for TWO kinds of name: a bundle's tailnet key (e.g. STRAD_TAILNET_OAUTH_CLIENT_SECRET) and the state store's three (STRAD_STATE_GCS_BUCKET, STRAD_STATE_GCS_CLIENT_EMAIL, STRAD_STATE_GCS_PRIVATE_KEY), and only a name that strad lists for this machine in deposit.gatewayVariables. Every other gateway name is refused (not_permitted).
+With gateway: true and no slug, it goes to /strad/<env>/gateway/static/<VARIABLE> instead. That is the namespace every slug's \${NAME} falls back to: a bundle's tailnet key (e.g. STRAD_TAILNET_OAUTH_CLIENT_SECRET), the state store's three (STRAD_STATE_GCS_BUCKET, STRAD_STATE_GCS_CLIENT_EMAIL, STRAD_STATE_GCS_PRIVATE_KEY), or any other shared name. strad refuses (not_permitted) its own boot keys (STRAD_TOKENS and the like), process-control names (NODE_OPTIONS, PATH, *_PROXY) and a name a local-tunnel machine or a server url reads — and, when it lists deposit.gatewayVariables for this machine, any name not on that list.
 
 With json_field, a handle of kind "json" (e.g. a downloaded service-account key) deposits only that top-level string field — json_field "private_key" with variable STRAD_STATE_GCS_PRIVATE_KEY, json_field "client_email" with STRAD_STATE_GCS_CLIENT_EMAIL. The field is pulled out here, on this machine; strad receives only it, and nothing returns it. A handle that is not a JSON object, or has no non-empty string under that name, is refused and nothing is sent. Unlike a whole-handle deposit, the handle stays HELD after a json_field deposit (the result says "handle_held": true), so a second field can go from the same capture; discard_handle it when you are done.
 
-With store and target (and no slug, variable or gateway), it goes into a store OUTSIDE strad's own namespaces that this strad writes for its owner — another system's parameter store (e.g. Zimmer's) or a Secret Manager project (e.g. a deploy workflow's), written the way that store's reader reads it. Only stores strad lists for this machine in deposit.stores, and only under the prefixes strad's entry for the store allows; anything else is not_permitted. These are create-only too, unless you pass replace: true — which you may do only when the approved list explicitly says to replace that exact target — and strad's entry for the store allows it.
+With store and target (and no slug, variable or gateway), it goes into a store OUTSIDE strad's own namespaces that this strad writes for its owner — another system's parameter store (e.g. Zimmer's) or a Secret Manager project (e.g. a deploy workflow's), written the way that store's reader reads it. Only stores strad declares (and, when strad lists deposit.stores for this machine, only those), and only under the prefixes strad's entry for the store allows; anything else is not_permitted. These are create-only too, unless you pass replace: true — which you may do only when the approved list explicitly says to replace that exact target — and strad's entry for the store allows it.
 
 Where it can go is fixed by this machine's own config, by NAME — there is no URL argument:
 ${destinationList}

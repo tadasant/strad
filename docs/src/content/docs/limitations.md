@@ -4570,17 +4570,19 @@ What that leaves:
   grant on the Mac while custody holds nothing, because the key is in hostd's
   config file. The route bounds what they can write: only a new secret, never
   one that already resolves for the slug, never a `url:` name, never a
-  process-control name such as `NODE_OPTIONS`, never on a `local-tunnel`, and
-  on a `params: true` slug only a variable that slug's checked-in config
-  declares, unless `deposit.into:` names the slug or `deposit.paramsVariables:`
-  names that exact slug and variable. Only a `url:` name is recognised as
-  steering: an unseeded declared name that a server reads as an endpoint (an
-  `env:` `${API_BASE}`, say) can be created like any token. Gateway names
-  are reachable too, when the custody slug lists them in
-  `deposit.gatewayVariables:`: a bundle's `tailnet.authKey`, or the state
-  store's three `STRAD_STATE_GCS_*` names, create-only. A
-  store the slug lists in `deposit.stores:` is reachable under that store's
-  prefixes, and replaceable where its entry says `replace: true` (#172). A
+  process-control name such as `NODE_OPTIONS`, never on a `local-tunnel`. A
+  `params: true` slug takes any other name, declared by its config or not.
+  Only a `url:` name is recognised as steering: an unseeded name that a server
+  reads as an endpoint (an `env:` `${API_BASE}`, say) can be created like any
+  token. Every gateway name is reachable too, `STRAD_*` included, create-only,
+  except a boot key (`STRAD_TOKENS`, `CONSOLE_SESSION_SECRET`, ...), a
+  non-`STRAD_*` process-control name, and a name a `local-tunnel` entry, a
+  `url:` or the gateway's own config reads. A gateway name is every slug's
+  fallback, so an unseeded name some slug reads becomes that slug's value once
+  created. Every declared deposit store is reachable under its prefixes, and
+  replaceable where its entry says `replace: true` (#172). The caller's
+  `deposit:` block is the one consent; `into:`, `gatewayVariables:` and
+  `stores:` only narrow it, and a deployment that wants less lists them. A
   caller that seeds it first with another tailnet's key can make the bundle
   join that tailnet. The node runs `--shields-up`, only the `ssh` tree dials
   through it, and pinned host keys refuse a fake host before anything is
