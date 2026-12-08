@@ -435,9 +435,12 @@ list narrows nothing.
 - `POST /_strad/deposit/{slug}/{VARIABLE}` creates one **secret** parameter
   at `/strad/{env}/mcp/{slug}/static/{VARIABLE}`, on any slug, `params: true`
   ones included. It never reads, overwrites, shadows a value the slug already
-  resolves, or reaches another namespace. It refuses a name in the target's
-  `url:`, a process-control name (`NODE_OPTIONS`, `*_PROXY`, `STRAD_*` and
-  the rest) and a `local-tunnel` target. `into:` narrows the slugs.
+  resolves, or reaches another namespace. It refuses a name in a URL-shaped
+  field of the target (`url:`, `oauthRefresh.tokenUrl`, ...), a
+  process-control name (`NODE_OPTIONS`, `*_PROXY`, `STRAD_*` and the rest), a
+  capability switch (`*_ALLOW_*`, `*_ENABLED_TOOLS`), a `SLUG__NAME`, a
+  `local-tunnel` target, and on a `params: true` target a name any server on
+  its bundle already sets in `env:`. `into:` narrows the slugs.
   `paramsVariables:` names exact (slug, VARIABLE) pairs on `params: true`
   slugs that pass `into:` even when it leaves the slug out; the schema
   refuses a listed slug that is not `params: true` and a listed name the
@@ -446,8 +449,9 @@ list narrows nothing.
   `/strad/{env}/gateway/static/{VARIABLE}`, create-only: any name, `STRAD_*`
   included, except a boot key core or a bundle reads for itself
   (`STRAD_TOKENS`, `CONSOLE_SESSION_SECRET`, ...), a non-`STRAD_*`
-  process-control name, and a name a `local-tunnel` entry, a server `url:` or
-  the gateway's own config reads. `gatewayVariables:` narrows it to the names
+  process-control name or switch, and a name a `local-tunnel` entry reads, any
+  server steers with (a URL-shaped field, an `env:` switch) or the gateway's
+  own config reads. `gatewayVariables:` narrows it to the names
   listed; the schema refuses a listed name the route refuses on every config,
   and `config:check` one this config's tunnels, urls or gateway settings read.
 - `POST /_strad/deposit/_store/{store}/{target}` writes into a store outside
@@ -455,7 +459,9 @@ list narrows nothing.
   (below). `stores:` narrows it to the stores listed, and `config:check`
   refuses a listed name no entry declares.
 
-`into:` narrows the slug route alone. The block is read from the checked-in
+A caller with `into:` is narrowed everywhere: it reaches the gateway only
+through `gatewayVariables:` and the stores only through `stores:`. A replace
+into a store needs the store in the caller's own `stores:`. The block is read from the checked-in
 config only, and a runtime roster write cannot add or change it.
 
 #### `depositStores:` — stores a custody deposit may write into

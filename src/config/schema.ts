@@ -16,7 +16,7 @@ import {
   confirmationHeaderProblem,
   elicitationPrefixProblem,
 } from "../gateway/elicitation.ts";
-import { DEPOSIT_PROCESS_CONTROL } from "../secrets/deposit-names.ts";
+import { depositNameRefusal } from "../secrets/deposit-names.ts";
 import { isDepositVariable } from "../secrets/deposit-wire.ts";
 import { bearerToken } from "../secrets/presence.ts";
 import {
@@ -578,10 +578,12 @@ const McpStore = z.object({
  *       labels: { app: my-app }
  *       replace: true
  *
- * The caller must ALSO list the name in its own `deposit.stores:`, so a store
- * is reachable only when both the store's entry and the caller's grant say so
- * — the same two-sided consent as `reaches:` / `reachableFrom:`. A store with
- * no entry here (the CI store, say) is not depositable by any spelling.
+ * Any `deposit:` caller may create in a declared store, unless its own
+ * `deposit.stores:` lists others or its `deposit.into:` narrows it (a
+ * narrowed caller reaches stores only by listing them). A REPLACE needs the
+ * store named in the caller's `deposit.stores:` as well as `replace: true`
+ * here: an overwrite takes consent on both sides. A store with no entry here
+ * (the CI store, say) is not depositable by any spelling.
  *
  * TWO FORMATS, chosen by how the store's READER reads it, not by taste:
  *
@@ -1048,7 +1050,8 @@ const LocalTunnelServer = ServerBase.extend({
    * `${NAME}` falls back to, where a bundle's `tailnet.authKey` and the state
    * store's `STRAD_STATE_GCS_*` names live. Any name the route does not
    * refuse (`gatewayDepositRefusal`, `gatewayDepositConflict`) — `STRAD_*`
-   * names included, boot keys excluded. `gatewayVariables:`, present, narrows
+   * names included; boot keys, capability switches and steering values
+   * excluded. `gatewayVariables:`, present, narrows
    * it to exactly the names listed.
    *
    * The store route, `POST /_strad/deposit/_store/{store}/{target}`, writes
@@ -1059,7 +1062,10 @@ const LocalTunnelServer = ServerBase.extend({
    * listed, and each must be declared. It is the one deposit that can
    * replace a value, and only where the store's entry says `replace: true`.
    *
-   * `into:` narrows the slug route alone.
+   * A caller `into:` narrows is a narrowed caller everywhere: it reaches the
+   * gateway route only through `gatewayVariables:` and the store route only
+   * through `stores:`. A REPLACE into a store needs the store named in
+   * `stores:` whoever the caller is.
    *
    * Honoured from the CHECKED-IN config only: a runtime roster write may not
    * declare or change it (src/config/overlay.ts), and the route reads its
@@ -1101,21 +1107,72 @@ const GATEWAY_DEPOSIT_NEVER: ReadonlySet<string> = new Set<string>([
  *
  *   - not an environment-variable name;
  *   - a boot key (`GATEWAY_DEPOSIT_NEVER`);
- *   - a process-control name (`DEPOSIT_PROCESS_CONTROL`) other than a
- *     `STRAD_*` one. `STRAD_*` is the one family the gateway namespace is
- *     FOR — the state store's three names, a bundle's tailnet key — and
- *     nothing loads this namespace wholesale, so a `STRAD_*` parameter here is
- *     read only where some `${NAME}` names it. The strad names that DO steer
- *     a process are the boot keys above.
+ *   - a process-control name other than a `STRAD_*` one, or a capability
+ *     switch (`depositNameRefusal`). `STRAD_*` is the family the gateway
+ *     namespace is FOR — the state store's three names, a bundle's tailnet
+ *     key — and nothing loads this namespace wholesale: a `STRAD_*` parameter
+ *     here is read where some `${NAME}` names it, or by name by the one reader
+ *     that is meant to (core's grant store reads the state store's three).
+ *     The strad names that steer a process are the boot keys above.
  */
 export function gatewayDepositRefusal(name: string): string | undefined {
   if (!isDepositVariable(name) || validateVariableName(name) !== null)
     return "it is not an environment-variable name";
   if (GATEWAY_DEPOSIT_NEVER.has(name))
     return "it is a name core or a bundle reads for itself at boot";
-  if (!/^STRAD_/i.test(name) && DEPOSIT_PROCESS_CONTROL.test(name))
-    return "it is a name a process reads as configuration, not a credential";
-  return undefined;
+  return depositNameRefusal(name, true);
+}
+
+/** A config key whose value decides WHERE something is sent. */
+const STEERING_KEY = /(url|uri|endpoint)$|^resource$|^discoveryProxy$/i;
+
+/**
+ * Every `${NAME}` in one server entry whose value would steer rather than
+ * authenticate, with why: a URL-shaped field anywhere in the entry (`url:`,
+ * `oauthRefresh.tokenUrl`, `resource`, `discoveryProxy`, a builtin's
+ * `options:` URLs), and an `env:` value whose KEY is a non-`STRAD_*`
+ * process-control name or a capability switch. A deposit supplies a credential; one of these would
+ * decide where a slug's traffic, refresh token or client secret goes, or what
+ * the server may do. Shared by the slug route (for its target) and the
+ * gateway route (for every server, since the gateway is every slug's
+ * fallback). An `env:` value whose key merely LOOKS like an endpoint is not
+ * recognised (limitations.md).
+ */
+export function steeringRefs(server: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  const entry = (server ?? {}) as Record<string, unknown>;
+  const slug = String(entry.slug);
+  const walk = (node: unknown, key: string): void => {
+    if (typeof node === "string") {
+      if (STEERING_KEY.test(key))
+        for (const name of secretRefsIn(node))
+          if (!out.has(name))
+            out.set(
+              name,
+              `it is part of server "${slug}"'s ${key}, which decides where its traffic goes`,
+            );
+    } else if (Array.isArray(node)) {
+      node.forEach((n) => walk(n, key));
+    } else if (node && typeof node === "object") {
+      for (const [k, v] of Object.entries(node)) walk(v, k);
+    }
+  };
+  walk(entry, "");
+  const env = entry.env;
+  if (env && typeof env === "object")
+    for (const [k, v] of Object.entries(env as Record<string, unknown>)) {
+      // `STRAD_*` keys pass: a stateful server's `STRAD_STATE_GCS_*` are the
+      // state store's credentials, and the names the gateway exists to hold.
+      if (typeof v !== "string" || depositNameRefusal(k, true) === undefined)
+        continue;
+      for (const name of secretRefsIn(v))
+        if (!out.has(name))
+          out.set(
+            name,
+            `it sets ${k} on server "${slug}", which is configuration, not a credential`,
+          );
+    }
+  return out;
 }
 
 /**
@@ -1126,8 +1183,8 @@ export function gatewayDepositRefusal(name: string): string | undefined {
  *   - by a `local-tunnel` entry — a machine's key, which a deposit could use
  *     to mint a caller (or reach the machine), exactly as the slug route
  *     refuses a local-tunnel target;
- *   - in any server's `url` — it decides where that slug's traffic and
- *     headers go;
+ *   - as a steering value of any server (`steeringRefs`) — a URL, or an
+ *     `env:` key that is configuration or a capability switch;
  *   - by the gateway's own config, anything outside `servers:` and
  *     `bundles:`.
  *
@@ -1153,8 +1210,8 @@ export function gatewayDepositConflict(
   for (const s of servers) {
     if (s?.kind === "local-tunnel" && references(s))
       return `server "${String(s.slug)}" is a local-tunnel machine that reads it; its keys are placed by a human, not deposited`;
-    if (typeof s?.url === "string" && references(s.url))
-      return `it is part of server "${String(s.slug)}"'s url, which decides where its traffic goes`;
+    const steering = steeringRefs(s).get(name);
+    if (steering) return steering;
   }
   for (const [key, value] of Object.entries(cfg))
     if (key !== "servers" && key !== "bundles" && references(value))
@@ -2552,15 +2609,15 @@ export const StradConfig = z
         for (const name of names) {
           const shaped =
             isDepositVariable(name) && validateVariableName(name) === null;
-          if (!shaped || DEPOSIT_PROCESS_CONTROL.test(name))
+          const why = !shaped
+            ? "it is not an environment-variable name"
+            : depositNameRefusal(name, false);
+          if (why)
             ctx.addIssue({
               code: z.ZodIssueCode.custom,
               message:
                 `server "${s.slug}" lists ${target}/${name} in deposit.paramsVariables, ` +
-                "which the deposit route refuses: " +
-                (shaped
-                  ? "it is a name a process reads as configuration, not a credential."
-                  : "it is not an environment-variable name."),
+                `which the deposit route refuses: ${why}.`,
               path: ["servers"],
             });
         }

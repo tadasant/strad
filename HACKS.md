@@ -7523,12 +7523,15 @@ a tool that never returns the value. Design: Zimmer session 27977.
   from it, and the key sits in `~/.strad-hostd/config.json` beside every other
   hostd key, which a shell grant can read when custody holds nothing. What such
   a caller can do is bounded by the route: create a secret parameter that does
-  not exist and does not resolve in any layer for that slug, not in a `url:`,
-  not a process-control name, not on a `local-tunnel`. On a `params: true`
-  slug that is any other name, declared by its config or not — a new
-  environment variable on that container, which is why a process-control name
-  is refused on every slug. Only a `url:` name is recognised as steering, so
-  an unseeded endpoint name is creatable like a token. The caller's `deposit:`
+  not exist and does not resolve in any layer for that slug, not in a
+  URL-shaped field (`url:`, `oauthRefresh.tokenUrl`, ...), not a
+  process-control name or a capability switch (`*_ALLOW_*`,
+  `*_ENABLED_TOOLS`), not a `SLUG__NAME`, not on a `local-tunnel`, and on a
+  `params: true` slug not a name its bundle already sets in `env:`. On a
+  `params: true` slug that is any other name, declared by its config or not —
+  a new environment variable on that container, which is why those name rules
+  hold on every slug. Steering is recognised by field and name pattern only,
+  so an unseeded endpoint name read through `env:` is creatable like a token. The caller's `deposit:`
   block is the one consent: `into:`, `gatewayVariables:` and `stores:` only
   narrow it, and the owner's own custody caller lists none of them.
   Keeping the key where the shell server cannot read it (a Keychain item behind
@@ -7537,8 +7540,10 @@ a tool that never returns the value. Design: Zimmer session 27977.
   creates gateway names through `POST /_strad/deposit/_gateway/{VARIABLE}`,
   create-only: any name, `STRAD_*` included, except a boot key core or a
   bundle hydrates (`STRAD_TOKENS`, `CONSOLE_SESSION_SECRET`,
-  `STRAD_OAUTH_KEY`, ...), a non-`STRAD_*` process-control name, and a name a
-  `local-tunnel` entry, a `url:` or the gateway's own config reads. A gateway
+  `STRAD_OAUTH_KEY`, ...), a non-`STRAD_*` process-control name or switch,
+  and a name a `local-tunnel` entry reads, any server steers with, or the
+  gateway's own config reads. A caller `into:` narrows reaches it only through
+  `gatewayVariables:`. A gateway
   name is every slug's `${NAME}` fallback, so an unseeded name some slug reads
   becomes that slug's value once created. A bundle's `tailnet.authKey`, seeded
   first with a different tailnet's key, makes the bundle join that tailnet

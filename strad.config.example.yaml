@@ -549,8 +549,11 @@ servers:
   # every slug (params: true ones included), every gateway name and every
   # declared deposit store, and each list below only narrows that.
   # The route never shadows a name the slug already resolves, nor writes a
-  # `url:` name, a process-control name (NODE_OPTIONS, *_PROXY, STRAD_*, ...)
-  # or a local-tunnel slug, whatever the lists say.
+  # name in a URL-shaped field (url:, oauthRefresh.tokenUrl, ...), a
+  # process-control name (NODE_OPTIONS, *_PROXY, STRAD_*, ...), a switch
+  # (*_ALLOW_*, *_ENABLED_TOOLS), a SLUG__NAME, a local-tunnel slug, or on a
+  # params: true slug a name its bundle already sets in env:, whatever the
+  # lists say.
   # `into:` narrows the slugs; omitted, any. `paramsVariables:` names exact
   # (slug, VARIABLE) pairs on params: true slugs that pass `into:` even when it
   # leaves the slug out; the schema refuses a listed slug that is not
@@ -559,13 +562,16 @@ servers:
   # /strad/{env}/gateway/static/{VARIABLE}, create-only: any name, STRAD_*
   # included (a bundle's tailnet.authKey, the state store's STRAD_STATE_GCS_*),
   # never a boot key (STRAD_TOKENS, CONSOLE_SESSION_SECRET, ...), a non-STRAD_*
-  # process-control name, or a name a local-tunnel entry, a server url or the
-  # gateway's own config reads. `gatewayVariables:` narrows it to the names
-  # listed.
+  # process-control name or switch, or a name a local-tunnel entry reads, a
+  # server steers with or the gateway's own config reads. `gatewayVariables:`
+  # narrows it to the names listed; a caller with `into:` reaches it only
+  # through that list.
   # POST /_strad/deposit/_store/{store}/{target} writes into a store OUTSIDE
   # strad's namespaces — a `depositStores:` entry on a secrets server (see the
-  # `secrets` example below). `stores:` narrows it to the names listed.
-  # Create-only unless that entry says `replace: true` and the request asks.
+  # `secrets` example below). `stores:` narrows it to the names listed; a
+  # caller with `into:` reaches stores only through that list. Create-only
+  # unless that entry says `replace: true`, the request asks, and the caller's
+  # own `stores:` names the store.
   # Checked-in config only: a runtime roster write cannot add or change it.
   #
   # - slug: custody-my-mbp

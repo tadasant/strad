@@ -229,17 +229,31 @@ name, before the shape scrubber runs. A deposit is recorded as
   agent's traffic at an attacker's account, so that is ruled out entirely. To
   rotate a credential, use the console.
 - **Not a name that steers.** The answer is 403 for any of these:
-  - A name that is part of the target slug's `url:`, because that value decides
-    where its traffic goes.
+  - A name the target slug steers with: a `${NAME}` in any URL-shaped field of
+    its entry (`url:`, `oauthRefresh.tokenUrl`, `resource`, `discoveryProxy`,
+    a builtin's URL options), because that value decides where its traffic,
+    refresh token or client secret goes; or one its `env:` puts under a
+    process-control or switch key.
   - A name a process reads as configuration rather than as a credential:
     `NODE_*`, `LD_*`, `DYLD_*`, `STRAD_*`, `OTEL_*`, the `*_PROXY` names, `PATH`
     and similar.
+  - A capability switch: `*_ALLOW_*` (`GLITCHTIP_ALLOW_WRITE`,
+    `STRAD_FETCH_ALLOW_PRIVATE_HOSTS`), `*_ENABLED_TOOLS`, `*_DISABLED_TOOLS`,
+    `READ_ONLY`. A deposit supplies a secret; it never widens what a server may
+    do.
+  - A `SLUG__NAME`. That is how a bundle names one slug's own variable, so on
+    a shared bundle it would land as another slug's.
   - A slug that is itself a `local-tunnel` machine, whose keys a human places.
+  - On a `params: true` slug, a name any server on the same bundle already
+    sets in `env:`. The slug's namespace lands on the bundle's one
+    environment last, so it would replace that value, a literal or another
+    credential's. The slug's own `KEY: "${KEY}"` is the exception: a deposit
+    of `KEY` supplies it.
 
   A `params: true` slug takes any other name, declared by its config or not,
   from any `deposit:` caller. Such a slug loads its whole namespace into its
-  container's environment, which is why the process-control list above is
-  refused on every slug rather than relaxed for declared ones.
+  container's environment, which is why the lists above are refused on every
+  slug rather than relaxed for declared names.
 
 - **One namespace per form.** The slug form's path is always
   `/strad/<env>/mcp/<slug>/static/<VAR>`, built from the literal `static` kind
@@ -279,22 +293,29 @@ Core creates it unless one of these holds, and answers 403 if one does:
   `STRAD_PARAMS_*`. Create-only does not protect an UNSET one: a depositor
   who created `STRAD_TOKENS`, `CONSOLE_SESSION_SECRET` or `STRAD_OAUTH_KEY`
   would be minting a gateway token, a console session or an OAuth grant.
-- **A process-control name**, the slug route's list without its `STRAD_*`
-  entry: `NODE_*`, `LD_*`, the `*_PROXY` names, `PATH` and the rest. `STRAD_*`
-  is allowed here, because nothing loads the gateway namespace wholesale: a
-  `STRAD_*` parameter there is read only where some `${NAME}` names it, and
-  the strad names that steer a process are the boot keys above.
+- **A process-control name or a capability switch**, the slug route's lists
+  without the `STRAD_*` entry: `NODE_*`, `LD_*`, the `*_PROXY` names, `PATH`,
+  `*_ALLOW_*`, `*_ENABLED_TOOLS` and the rest. `STRAD_*` is allowed here,
+  because nothing loads the gateway namespace wholesale: a `STRAD_*` parameter
+  there is read where some `${NAME}` names it, or by the one reader meant to
+  read it by name (core's grant store reads the state store's three). The
+  strad names that steer a process are the boot keys above.
 - **A name a `local-tunnel` entry reads.** A machine's key resolves through
   this namespace like any slug's, so creating an unset one would mint a
   deposit caller or a way onto the machine. The slug route refuses a
   `local-tunnel` target for the same reason.
-- **A name in any server's `url:`.** It decides where that slug's traffic and
-  headers go.
+- **A name any server steers with**: a `${NAME}` in a URL-shaped field of any
+  server (`url:`, `oauthRefresh.tokenUrl`, ...), or one an `env:` puts under a
+  process-control or switch key. A URL decides where that slug's traffic,
+  refresh token or client secret goes.
 - **A name the gateway's own config reads**, anything outside `servers:` and
   `bundles:`.
 - **A name the caller's `deposit.gatewayVariables:` leaves out**, when the
   caller lists any. The list is optional narrowing; with none, every name the
-  rules above pass is open.
+  rules above pass is open — unless the caller lists `deposit.into:`. A
+  caller `into:` narrows reaches the gateway only through names it lists,
+  because a gateway name is every slug's fallback, the slugs `into:` leaves
+  out included.
 
 The first two are asked by the schema of a `gatewayVariables:` entry too; the
 rest depend on the config that runs, so the route asks them on every call and
@@ -424,7 +445,11 @@ deposit:
   a process-control name), and `config:check` fails one a `local-tunnel`
   entry, a `url:` or the gateway's own config reads.
 - `stores:` narrows the [deposit stores](#another-store-deposit-stores) the
-  machine may write to. Each name must be a declared store.
+  machine may write to. Each name must be a declared store. A replace needs
+  the store named here, whatever else the caller lists.
+- A caller with `into:` is narrowed everywhere: it reaches the gateway form
+  only through `gatewayVariables:` and the deposit stores only through
+  `stores:`.
 - `deposit:` is honoured from the **checked-in** config only. A runtime
   roster write that adds or changes it is refused.
 - **To revoke it,** remove the `deposit:` block (a deploy), or rotate the
@@ -569,7 +594,9 @@ it is the `store` and `target` arguments:
 
 A store is reachable when a secrets server in the checked-in config declares
 it in `depositStores:`, by any `deposit:` caller. A caller that lists
-`deposit.stores:` reaches only the stores it lists:
+`deposit.stores:` reaches only the stores it lists, a caller narrowed by
+`deposit.into:` reaches only stores it lists, and a replace always needs the
+store in the caller's own list:
 
 ```yaml
 - slug: custody-my-mbp
@@ -641,7 +668,9 @@ strad-owned id. Every prefix must end in `-` or `_`.
   create-only, and an existing target is a 409. `replace: true` in the body
   writes a new version, and only where the store's entry says `replace: true`.
   Otherwise it is a 403. The old versions stay. A plain (non-secret) parameter
-  is never replaced with a secret. `replace` on the slug or gateway route is a
+  is never replaced with a secret. A replace also needs the store named in the
+  caller's own `deposit.stores:`: an overwrite takes consent on both sides,
+  never inherited from `deposit: {}`. `replace` on the slug or gateway route is a
   400, because strad's own namespaces stay create-only.
 - **A read.** Existence is checked from metadata: a parameter listing, or a
   secret's resource. No answer carries a value.

@@ -46,6 +46,7 @@ import {
 const CUSTODY_KEY = "custody-slug-key-0123456789abcdef0123456789";
 const OTHER_KEY = "other-slug-key-0123456789abcdef0123456789ab";
 const NARROW_KEY = "narrow-slug-key-0123456789abcdef0123456789ab";
+const INTO_KEY = "into-only-key-0123456789abcdef0123456789abcd";
 
 const params = createFakeGcp();
 const sm = createFakeGcp();
@@ -82,6 +83,14 @@ servers:
       Authorization: "Bearer \${HOSTD_NARROW_KEY}"
     deposit:
       stores: [zimmer-production]
+  - slug: custody-into-mbp
+    kind: local-tunnel
+    url: https://hostd.example.com/custody/mcp
+    entitlements: [admin]
+    headers:
+      Authorization: "Bearer \${HOSTD_INTO_KEY}"
+    deposit:
+      into: [linear]
   - slug: secrets
     kind: supplementary-image
     image: ghcr.io/tadasant/strad-bundle:latest
@@ -131,6 +140,7 @@ const VALUE = "tok_FAKEVALUEnotARealToken0123456789abcdef";
 const CUSTODY = depositToken(CUSTODY_KEY);
 const OTHER = depositToken(OTHER_KEY);
 const NARROW = depositToken(NARROW_KEY);
+const INTO = depositToken(INTO_KEY);
 
 let server: Server;
 let baseUrl: string;
@@ -140,6 +150,7 @@ beforeAll(async () => {
     HOSTD_CUSTODY_KEY: CUSTODY_KEY,
     HOSTD_OTHER_KEY: OTHER_KEY,
     HOSTD_NARROW_KEY: NARROW_KEY,
+    HOSTD_INTO_KEY: INTO_KEY,
   });
   const providers = sharedSecretProviders({
     name: keys.name,
@@ -406,6 +417,33 @@ describe("who may name a store", () => {
     });
     expect(res.status).toBe(201);
     expect(sm.secrets.get("app-other-caller")).toEqual([VALUE]);
+  });
+
+  it("closes every store to a caller into: narrows and that lists no stores", async () => {
+    const res = await into("deploy-workflow", "app-into-caller", {
+      bearer: INTO,
+    });
+    expect(await refusal(res)).toMatchObject({
+      status: 403,
+      error: "not_permitted",
+    });
+    expect(sm.secrets.has("app-into-caller")).toBe(false);
+  });
+
+  it("lets a caller replace only in a store it names itself in deposit.stores", async () => {
+    const target = "/zimmer/test/secrets/rotatable/OTHER_CALLER_REPLACE";
+    expect(
+      (await into("zimmer-rotatable", target, { bearer: OTHER })).status,
+    ).toBe(201);
+    const res = await into("zimmer-rotatable", target, {
+      bearer: OTHER,
+      body: { value: "second-value-0123456789", replace: true },
+    });
+    expect(await refusal(res)).toMatchObject({
+      status: 403,
+      error: "not_permitted",
+    });
+    expect(await params.store.reveal(target)).toBe(VALUE);
   });
 
   it("holds a caller that lists deposit.stores to that list", async () => {

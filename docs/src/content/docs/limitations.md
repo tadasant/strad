@@ -4569,20 +4569,26 @@ What that leaves:
 - **Whoever holds the custody slug key can deposit.** That includes a shell
   grant on the Mac while custody holds nothing, because the key is in hostd's
   config file. The route bounds what they can write: only a new secret, never
-  one that already resolves for the slug, never a `url:` name, never a
-  process-control name such as `NODE_OPTIONS`, never on a `local-tunnel`. A
+  one that already resolves for the slug, never a name in a URL-shaped field
+  (`url:`, `oauthRefresh.tokenUrl`, ...), never a process-control name such
+  as `NODE_OPTIONS`, never a capability switch (`*_ALLOW_*`,
+  `*_ENABLED_TOOLS`), never a `SLUG__NAME`, never on a `local-tunnel`, and
+  on a `params: true` slug never a name its bundle already sets in `env:`. A
   `params: true` slug takes any other name, declared by its config or not.
-  Only a `url:` name is recognised as steering: an unseeded name that a server
-  reads as an endpoint (an `env:` `${API_BASE}`, say) can be created like any
-  token. Every gateway name is reachable too, `STRAD_*` included, create-only,
-  except a boot key (`STRAD_TOKENS`, `CONSOLE_SESSION_SECRET`, ...), a
-  non-`STRAD_*` process-control name, and a name a `local-tunnel` entry, a
-  `url:` or the gateway's own config reads. A gateway name is every slug's
+  Steering is recognised by field and by those name patterns only: an
+  unseeded name that a server reads as an endpoint through `env:`
+  (`${API_BASE}`, say) can be created like any token. Every gateway name is
+  reachable too, `STRAD_*` included, create-only, except a boot key
+  (`STRAD_TOKENS`, `CONSOLE_SESSION_SECRET`, ...), a non-`STRAD_*`
+  process-control name or switch, and a name a `local-tunnel` entry reads,
+  any server steers with, or the gateway's own config reads. A gateway name is every slug's
   fallback, so an unseeded name some slug reads becomes that slug's value once
   created. Every declared deposit store is reachable under its prefixes, and
   replaceable where its entry says `replace: true` (#172). The caller's
   `deposit:` block is the one consent; `into:`, `gatewayVariables:` and
   `stores:` only narrow it, and a deployment that wants less lists them. A
+  caller `into:` narrows reaches the gateway and stores only through their
+  lists, and a replace always needs the store in the caller's `stores:`. A
   caller that seeds it first with another tailnet's key can make the bundle
   join that tailnet. The node runs `--shields-up`, only the `ssh` tree dials
   through it, and pinned host keys refuse a fake host before anything is

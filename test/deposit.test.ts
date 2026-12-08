@@ -172,6 +172,17 @@ servers:
       refreshToken: "\${BQ_UPSTREAM_REFRESH_TOKEN}"
     mayBeUnseeded:
       [BQ_UPSTREAM_CLIENT_ID, BQ_UPSTREAM_CLIENT_SECRET, BQ_UPSTREAM_REFRESH_TOKEN]
+  - slug: refresher
+    kind: remote-http
+    url: https://refresher.example.com/mcp
+    entitlements: [admin]
+    oauthRefresh:
+      tokenUrl: "https://\${REFRESH_HOST}/token"
+      clientId: "\${REFRESHER_CLIENT_ID}"
+      clientSecret: "\${REFRESHER_CLIENT_SECRET}"
+      refreshToken: "\${REFRESHER_REFRESH_TOKEN}"
+    mayBeUnseeded:
+      [REFRESH_HOST, REFRESHER_CLIENT_ID, REFRESHER_CLIENT_SECRET, REFRESHER_REFRESH_TOKEN]
   - slug: tracker
     kind: remote-http
     url: "https://\${TRACKER_HOST}/mcp"
@@ -618,6 +629,56 @@ describe("a params: true slug's declared variables", () => {
   });
 });
 
+describe("names that would configure rather than authenticate", () => {
+  it("refuses a capability switch and a SLUG__NAME on any slug", async () => {
+    for (const [slug, variable] of [
+      ["paramsy", "GLITCHTIP_ALLOW_WRITE"],
+      ["paramsy", "STRAD_FETCH_ALLOW_PRIVATE_HOSTS"],
+      ["paramsy", "GCS_ENABLED_TOOLS"],
+      ["linear", "GRAFANA_ALLOW_WRITE"],
+      ["paramsy", "GRAFANA_REGISTRY__GRAFANA_ALLOW_WRITE"],
+      ["paramsy", "PARAMSY_OTHER__API_KEY"],
+    ] as const) {
+      const res = await deposit(slug, variable, { bearer: CUSTODY });
+      expect(res.status, `${slug}/${variable}`).toBe(403);
+    }
+  });
+
+  it("refuses, on a params: true slug, a name any server on its bundle sets in env:", async () => {
+    // `secrets` sets SECRETS_PROJECT_ID literally on bundle-secrets, and
+    // `paramsy-declared` sets DECLARED_ENDPOINT_TOKEN from another name.
+    for (const [slug, variable] of [
+      ["paramsy", "SECRETS_PROJECT_ID"],
+      ["paramsy", "DECLARED_ENDPOINT_TOKEN"],
+      ["paramsy-declared", "DECLARED_ENDPOINT_TOKEN"],
+    ] as const) {
+      const res = await deposit(slug, variable, { bearer: CUSTODY });
+      expect(res.status, `${slug}/${variable}`).toBe(403);
+      expect(((await res.json()) as { message: string }).message).toMatch(
+        /a deposit would replace it/,
+      );
+    }
+    // A slug's own `KEY: "${KEY}"` is supplied, not replaced.
+    expect(
+      refusalForTarget(CONFIG, "paramsy-off", "OFF_TOKEN"),
+    ).toBeUndefined();
+  });
+
+  it("refuses a name a slug steers with: an oauthRefresh token URL", async () => {
+    expect(
+      (await deposit("refresher", "REFRESH_HOST", { bearer: CUSTODY })).status,
+    ).toBe(403);
+    // The credentials beside it are what a deposit is for.
+    expect(
+      (
+        await deposit("refresher", "REFRESHER_CLIENT_SECRET", {
+          bearer: CUSTODY,
+        })
+      ).status,
+    ).toBe(201);
+  });
+});
+
 describe("who may deposit", () => {
   it("refuses no bearer, the slug key itself, and a local-tunnel without deposit:", async () => {
     for (const bearer of [
@@ -885,13 +946,32 @@ describe("the gateway namespace: any name strad does not refuse for itself", () 
       ).toBe(undefined);
   });
 
-  it("refuses a name a local-tunnel machine reads, and a name in a server's url", async () => {
+  it("refuses a name a local-tunnel machine reads, and a name any server steers with", async () => {
     expect(
       await refusal(await depositGateway("HOSTD_UNSEEDED_KEY", CUSTODY)),
     ).toMatch(/local-tunnel machine/);
     expect(
       await refusal(await depositGateway("TRACKER_HOST", CUSTODY)),
     ).toMatch(/url/);
+    expect(
+      await refusal(await depositGateway("REFRESH_HOST", CUSTODY)),
+    ).toMatch(/tokenUrl/);
+    expect(
+      await refusal(await depositGateway("GLITCHTIP_ALLOW_WRITE", CUSTODY)),
+    ).toMatch(/switch/);
+  });
+
+  it("closes the gateway to a caller into: narrows and that lists no names", async () => {
+    expect(
+      await refusal(
+        await depositGateway("NARROW_GATEWAY_KEY", depositToken(NARROW_KEY)),
+      ),
+    ).toMatch(/narrowed by deposit.into/);
+    expect(
+      await fake.store.isSecret!(
+        gatewayParameterPath("test", "NARROW_GATEWAY_KEY"),
+      ),
+    ).toBe(undefined);
   });
 
   it("takes only the exact reserved segment", async () => {
