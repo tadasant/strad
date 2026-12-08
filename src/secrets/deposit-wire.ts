@@ -56,7 +56,8 @@ export const DEPOSIT_ROUTE_PREFIX = "/_strad/deposit";
  * instead of a slug's `static/`. An underscore is outside the slug alphabet,
  * so no slug can be spelled this way and no slug can be mistaken for it.
  * Core accepts it only for a name the caller lists in
- * `deposit.gatewayVariables:` that is some bundle's `tailnet.authKey`.
+ * `deposit.gatewayVariables:` that is some bundle's `tailnet.authKey` or one
+ * of the state store's three `STRAD_STATE_GCS_*` names.
  */
 export const DEPOSIT_GATEWAY_TARGET = "_gateway";
 

@@ -54,7 +54,9 @@ const P = {
   replace:
     "true ONLY when the owner's approved list explicitly says to REPLACE (add a new version to) an existing value at this exact store and target. Store deposits only, and only where strad's entry for the store allows it. Omit it otherwise: without it an existing value is refused (exists) and left alone.",
   gateway:
-    "true to deposit into strad's GATEWAY namespace instead of a slug's — for a bundle's tailnet key, e.g. variable STRAD_TAILNET_OAUTH_CLIENT_SECRET. Only names strad lists for this machine in deposit.gatewayVariables. Omit slug when true.",
+    "true to deposit into strad's GATEWAY namespace instead of a slug's — for a bundle's tailnet key (e.g. STRAD_TAILNET_OAUTH_CLIENT_SECRET) or the state store's STRAD_STATE_GCS_BUCKET, STRAD_STATE_GCS_CLIENT_EMAIL and STRAD_STATE_GCS_PRIVATE_KEY. Only names strad lists for this machine in deposit.gatewayVariables. Omit slug when true.",
+  json_field:
+    'For a handle of kind "json" only: deposit ONE top-level string field of it instead of the whole document, e.g. "private_key" of a service-account key. The field is read here; its value is never returned. The handle stays held afterwards, so another field can be deposited from it — discard it when done.',
 } as const;
 
 const POLL_MS = 250;
@@ -101,6 +103,39 @@ function settledFiles(dir: string): Map<string, number> {
     }
   }
   return out;
+}
+
+/**
+ * One top-level string field of a held JSON document, for `deposit`'s
+ * `json_field`. The refusal never quotes the value or any part of it — only
+ * the field's name and the document's top-level keys, which the handle's
+ * shape already shows.
+ */
+export function jsonField(
+  held: string,
+  field: string,
+): { ok: true; value: string } | { ok: false; message: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(held.trim());
+  } catch {
+    parsed = undefined;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    return {
+      ok: false,
+      message: `json_field is for a handle of kind "json", and this handle is not a JSON object.`,
+    };
+  const doc = parsed as Record<string, unknown>;
+  const value = Object.prototype.hasOwnProperty.call(doc, field)
+    ? doc[field]
+    : undefined;
+  if (typeof value !== "string" || value.trim() === "")
+    return {
+      ok: false,
+      message: `The JSON handle has no non-empty string field ${JSON.stringify(field)} (its top-level keys: ${Object.keys(doc).join(", ") || "none"}).`,
+    };
+  return { ok: true, value };
 }
 
 /**
@@ -720,7 +755,9 @@ public_key is one authorized_keys line. The private key is OpenSSH format, unenc
     name: "deposit",
     description: `Send a held secret to a strad deployment, which stores it as a NEW secret parameter at /strad/<env>/mcp/<slug>/static/<VARIABLE>. The value goes from this machine to that strad directly; you get back where it went.
 
-With gateway: true and no slug, it goes to /strad/<env>/gateway/static/<VARIABLE> instead. That form exists for ONE kind of name: a bundle's tailnet key (e.g. STRAD_TAILNET_OAUTH_CLIENT_SECRET), and only a name that strad lists for this machine in deposit.gatewayVariables. Every other gateway name is refused (not_permitted).
+With gateway: true and no slug, it goes to /strad/<env>/gateway/static/<VARIABLE> instead. That form exists for TWO kinds of name: a bundle's tailnet key (e.g. STRAD_TAILNET_OAUTH_CLIENT_SECRET) and the state store's three (STRAD_STATE_GCS_BUCKET, STRAD_STATE_GCS_CLIENT_EMAIL, STRAD_STATE_GCS_PRIVATE_KEY), and only a name that strad lists for this machine in deposit.gatewayVariables. Every other gateway name is refused (not_permitted).
+
+With json_field, a handle of kind "json" (e.g. a downloaded service-account key) deposits only that top-level string field — json_field "private_key" with variable STRAD_STATE_GCS_PRIVATE_KEY, json_field "client_email" with STRAD_STATE_GCS_CLIENT_EMAIL. The field is pulled out here, on this machine; strad receives only it, and nothing returns it. A handle that is not a JSON object, or has no non-empty string under that name, is refused and nothing is sent. Unlike a whole-handle deposit, the handle stays HELD after a json_field deposit (the result says "handle_held": true), so a second field can go from the same capture; discard_handle it when you are done.
 
 With store and target (and no slug, variable or gateway), it goes into a store OUTSIDE strad's own namespaces that this strad writes for its owner — another system's parameter store (e.g. Zimmer's) or a Secret Manager project (e.g. a deploy workflow's), written the way that store's reader reads it. Only stores strad lists for this machine in deposit.stores, and only under the prefixes strad's entry for the store allows; anything else is not_permitted. These are create-only too, unless you pass replace: true — which you may do only when the approved list explicitly says to replace that exact target — and strad's entry for the store allows it.
 
@@ -728,7 +765,7 @@ Where it can go is fixed by this machine's own config, by NAME — there is no U
 ${destinationList}
 Name the strad the approved list names. Omit destination for the default.
 
-Create-only: if that name already exists for the slug — in its static/ or oauth/ namespace, or resolved from the gateway — strad refuses with "exists" and the handle stays held; a human rotates existing credentials in strad's console. strad also refuses (not_permitted) a name in the slug's url, a process-control name such as NODE_OPTIONS or HTTPS_PROXY, a local-tunnel machine's slug, and, on a params: true slug, a name that slug's own config does not declare unless this machine is configured for it. It only ever writes the slug's static/ namespace (or, with gateway: true, that one gateway name) and never reads anything back.
+Create-only: if that name already exists for the slug — in its static/ or oauth/ namespace, or resolved from the gateway — strad refuses with "exists" and the handle stays held; a human rotates existing credentials in strad's console. strad also refuses (not_permitted) a name in the slug's url, a process-control name such as NODE_OPTIONS or HTTPS_PROXY, a local-tunnel machine's slug, and, on a params: true slug, a name that slug's own config does not declare unless this machine is configured for it. It only ever writes the slug's static/ namespace (or, with gateway: true, the named gateway name) and never reads anything back.
 
 **Returns:** {"deposited":true,"destination":"${config.custody.stradName}","path":"/strad/prod/mcp/linear/static/LINEAR_API_KEY","version":"v1"}
 A store deposit also returns "store", and on a replace "replaced":true and, for a parameter store, "value_version" — the parameter keeps its version and timestamp, and value_version is the new version of its value. The handle ends on success. Confirm a create by the returned path and version, or a metadata listing (list_parameters shows the parameter and its timestamp); confirm a replace by replaced and value_version. Never by reading the value.
@@ -739,6 +776,7 @@ A store deposit also returns "store", and on a replace "replaced":true and, for 
 - The last step for each secret the owner approved: capture, check the shape, deposit
 - The same, into another organisation's strad the approved list names
 - A bundle's tailnet OAuth client secret, with gateway: true
+- A strad's state store from one downloaded service-account key: private_key and client_email, each with json_field and gateway: true
 - A secret another system reads from its own store (Zimmer's, a deploy workflow's), with store and target`,
     schema: z.object({
       handle: z.string().min(1),
@@ -748,6 +786,10 @@ A store deposit also returns "store", and on a replace "replaced":true and, for 
       store: z.string().min(1).optional(),
       target: z.string().min(1).optional(),
       replace: z.boolean().optional(),
+      json_field: z
+        .string()
+        .regex(/^[A-Za-z0-9_.-]{1,64}$/, "json_field must be a JSON key name")
+        .optional(),
       destination: z.string().min(1).optional(),
     }),
     inputSchema: {
@@ -760,6 +802,7 @@ A store deposit also returns "store", and on a replace "replaced":true and, for 
         store: { type: "string", description: P.store },
         target: { type: "string", description: P.target },
         replace: { type: "boolean", description: P.replace },
+        json_field: { type: "string", description: P.json_field },
         destination: {
           type: "string",
           enum: names,
@@ -776,8 +819,8 @@ A store deposit also returns "store", and on a replace "replaced":true and, for 
     },
     summarize: (a) =>
       a.store !== undefined
-        ? `deposit: ${a.handle} → ${a.destination ?? config.custody.stradName}:store ${a.store} ${a.target}${a.replace ? " (replace)" : ""}`
-        : `deposit: ${a.handle} → ${a.destination ?? config.custody.stradName}:${a.gateway ? "gateway" : a.slug}/${a.variable}`,
+        ? `deposit: ${a.handle}${a.json_field ? `.${a.json_field}` : ""} → ${a.destination ?? config.custody.stradName}:store ${a.store} ${a.target}${a.replace ? " (replace)" : ""}`
+        : `deposit: ${a.handle}${a.json_field ? `.${a.json_field}` : ""} → ${a.destination ?? config.custody.stradName}:${a.gateway ? "gateway" : a.slug}/${a.variable}`,
     handler: async (a, { grant }) => {
       let route: string;
       if (a.store !== undefined || a.target !== undefined) {
@@ -845,12 +888,22 @@ A store deposit also returns "store", and on a replace "replaced":true and, for 
           true,
         );
       const dest = found.destination;
-      const value = vault.reveal(a.handle, grant.id);
-      if (value === undefined)
+      const held = vault.reveal(a.handle, grant.id);
+      if (held === undefined)
         return text(
           `No held handle ${JSON.stringify(a.handle)} on this grant. It expired, ended, or was captured under another grant; list_handles shows which.`,
           true,
         );
+      let value = held;
+      if (a.json_field !== undefined) {
+        const field = jsonField(held, a.json_field);
+        if (!field.ok)
+          return text(
+            `${field.message} Nothing was sent; the handle is still held.`,
+            true,
+          );
+        value = field.value;
+      }
       let res: Response;
       try {
         res = await fetch(new URL(route, dest.url), {
@@ -885,14 +938,22 @@ A store deposit also returns "store", and on a replace "replaced":true and, for 
           true,
         );
       }
-      vault.end(a.handle, "deposited", {
-        destination: dest.name,
-        path: receipt.path,
-        version: receipt.version,
-      });
+      // A field leaves the rest of the document held: a service-account key
+      // is usually two deposits (private_key, client_email), and ending the
+      // handle on the first would mean minting a second key for the other.
+      if (a.json_field === undefined)
+        vault.end(a.handle, "deposited", {
+          destination: dest.name,
+          path: receipt.path,
+          version: receipt.version,
+        });
+      else vault.watchPart(a.handle, grant.id, value);
       return json({
         deposited: true,
         destination: dest.name,
+        ...(a.json_field !== undefined
+          ? { json_field: a.json_field, handle_held: true }
+          : {}),
         ...(a.store !== undefined ? { store: a.store } : {}),
         path: receipt.path,
         version: receipt.version,

@@ -388,6 +388,19 @@ export class Vault {
       if (w.grantId === grantId) this.watched.delete(id);
   }
 
+  /**
+   * Filter for `part` too, wherever this handle is filtered for — a field a
+   * `json_field` deposit sent out on its own. The capture's needles only
+   * cover a JSON field whose NAME looks secret; a deposited one is a secret
+   * whatever it is called.
+   */
+  watchPart(handle: string, grantId: string, part: string): void {
+    const h = this.held.get(handle);
+    if (!h || h.grantId !== grantId) return;
+    for (const n of needlesFor(part))
+      if (!h.needles.includes(n)) h.needles.push(n);
+  }
+
   /** Owned by this grant and still held — without copying the value out. */
   owns(handle: string, grantId: string): boolean {
     this.sweep();

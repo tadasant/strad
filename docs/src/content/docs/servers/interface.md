@@ -415,8 +415,8 @@ server's own docs for the URL it tells clients to connect to, and use that.
       into: [linear, granola] # optional; omitted, any slug
       paramsVariables: # optional; undeclared names on params: true slugs
         ssh-example-staging: [SSH_PRIVATE_KEY]
-      gatewayVariables: # optional; a bundle's tailnet.authKey, gateway namespace
-        [STRAD_TAILNET_OAUTH_CLIENT_SECRET]
+      gatewayVariables: # optional; a tailnet.authKey or STRAD_STATE_GCS_* name
+        [STRAD_TAILNET_OAUTH_CLIENT_SECRET, STRAD_STATE_GCS_PRIVATE_KEY]
       stores: [zimmer-production] # optional; depositStores: names, see below
 ```
 
@@ -441,10 +441,11 @@ other slug's rule changes. The schema refuses a listed slug that is not
 `NODE_OPTIONS` and the rest). `gatewayVariables:` is the one route into the
 gateway namespace: `POST /_strad/deposit/_gateway/{VARIABLE}` creates
 `/strad/{env}/gateway/static/{VARIABLE}`, create-only, for a listed name only.
-The schema refuses a listed name unless it is the `${NAME}` of some bundle's
-`tailnet.authKey` (enabled or not) and not a name core or a bundle reads for
-itself at boot. `config:check` and the route also refuse one that something
-outside `bundles:` reads. `stores:` names stores outside strad's own
+The schema refuses a listed name unless it is one of the state store's three
+`STRAD_STATE_GCS_*` names, or the `${NAME}` of some bundle's `tailnet.authKey`
+(enabled or not) that is not a name core or a bundle reads for itself at boot.
+`config:check` and the route also refuse a tailnet name that something outside
+`bundles:` reads; the state-store names are shared by design. `stores:` names stores outside strad's own
 namespaces, each a `depositStores:` entry on a secrets server (below), through
 `POST /_strad/deposit/_store/{store}/{target}`. `into:` does not narrow it, and
 `config:check` refuses a name no entry declares. The block is read from the

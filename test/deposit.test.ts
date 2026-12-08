@@ -30,6 +30,8 @@ import {
   EnvSecretProvider,
   sharedSecretProviders,
 } from "../src/secrets/provider/index.ts";
+import { StoreSecretProvider } from "../src/secrets/provider/store.ts";
+import { grantBlobsFor } from "../src/auth/mcp-oauth/grant-store.ts";
 
 /**
  * `POST /_strad/deposit/{slug}/{VARIABLE}`, over a real socket, against the
@@ -96,6 +98,9 @@ servers:
           TAILNET_TWICE,
           TAILNET_IN_ENV,
           TAILNET_SHARED,
+          STRAD_STATE_GCS_BUCKET,
+          STRAD_STATE_GCS_CLIENT_EMAIL,
+          STRAD_STATE_GCS_PRIVATE_KEY,
         ]
   - slug: custody-test-mbp
     kind: local-tunnel
@@ -214,6 +219,16 @@ servers:
     path: /paramsy-other
     entitlements: [admin]
     params: true
+  - slug: stateful
+    kind: supplementary-image
+    image: ghcr.io/tadasant/strad-bundle:latest
+    bundle: bundle-secrets
+    path: /stateful
+    entitlements: [admin]
+    env:
+      STRAD_STATE_GCS_BUCKET: "\${STRAD_STATE_GCS_BUCKET}"
+      STRAD_STATE_GCS_CLIENT_EMAIL: "\${STRAD_STATE_GCS_CLIENT_EMAIL}"
+      STRAD_STATE_GCS_PRIVATE_KEY: "\${STRAD_STATE_GCS_PRIVATE_KEY}"
   - slug: secrets
     kind: supplementary-image
     image: ghcr.io/tadasant/strad-bundle:latest
@@ -932,6 +947,65 @@ describe("deposit.gatewayVariables: a bundle's tailnet key, into the gateway nam
     );
   });
 
+  it("creates the state store's three names, which every stateful server shares, and core's grant store reads them", async () => {
+    const PEM =
+      "-----BEGIN PRIVATE KEY-----\nFAKEFAKEFAKEFAKEFAKEFAKEFAKE0123\n-----END PRIVATE KEY-----\n";
+    const values: Record<string, string> = {
+      STRAD_STATE_GCS_BUCKET: "strad-state-test",
+      STRAD_STATE_GCS_CLIENT_EMAIL: "state@example.iam.gserviceaccount.com",
+      STRAD_STATE_GCS_PRIVATE_KEY: PEM,
+    };
+    // `stateful` names all three in its env:, and the route does not hold
+    // that against them the way it does a tailnet key.
+    expect(
+      gatewayVariableConflicts(CONFIG).some((m) => m.includes("STRAD_STATE")),
+    ).toBe(false);
+    for (const [variable, value] of Object.entries(values)) {
+      const res = await fetch(
+        `${baseUrl}${gatewayDepositRoutePath(variable)}`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${gateway}`,
+          },
+          body: JSON.stringify({ value }),
+        },
+      );
+      expect(res.status, variable).toBe(201);
+      expect(await res.text()).not.toContain(value);
+      expect(
+        await fake.store.isSecret!(gatewayParameterPath("test", variable)),
+      ).toBe(true);
+    }
+    // Create-only, like every gateway name.
+    const again = await depositGateway("STRAD_STATE_GCS_PRIVATE_KEY", gateway);
+    expect(again.status).toBe(409);
+
+    // The gateway namespace is where core's grant store reads them from, and
+    // the fallback layer for every stateful server's `\${NAME}`.
+    const gatewayNs = new StoreSecretProvider(
+      fake.store,
+      "/strad/test/gateway/static/",
+    );
+    for (const [variable, value] of Object.entries(values))
+      expect(await gatewayNs.get(variable), variable).toBe(value);
+    const blobs = grantBlobsFor(
+      "gcs",
+      async (name) => (await gatewayNs.get(name)) ?? undefined,
+      () => {},
+    );
+    await expect(blobs()).resolves.toBeDefined();
+  });
+
+  it("refuses a state-store name to a caller that does not list it", async () => {
+    const res = await depositGateway("STRAD_STATE_GCS_BUCKET", CUSTODY);
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toBe(
+      "not_permitted",
+    );
+  });
+
   it("leaves slug deposits as they were: STRAD_* refused, into: still fencing", async () => {
     const strad = await deposit(
       "granola",
@@ -1055,13 +1129,32 @@ ${extra}`;
     ).not.toThrow();
   });
 
+  it("accepts exactly the state store's three names, and no other STRAD_STATE_* name", () => {
+    expect(() =>
+      parseConfig(
+        withGateway(
+          "[STRAD_STATE_GCS_BUCKET, STRAD_STATE_GCS_CLIENT_EMAIL, STRAD_STATE_GCS_PRIVATE_KEY]",
+        ),
+      ),
+    ).not.toThrow();
+    for (const name of [
+      "STRAD_STATE_GCS_PRIVATE_KEY_2",
+      "STRAD_STATE_GCS",
+      "WHATSAPP_STATE_ENCRYPTION_KEY",
+      "WHATSAPP_GCS_PRIVATE_KEY",
+    ])
+      expect(() => parseConfig(withGateway(`[${name}]`)), name).toThrow(
+        /gatewayVariables/,
+      );
+  });
+
   it("refuses a gatewayVariables name that is not any bundle's tailnet key", () => {
     for (const name of ["SOME_OTHER_KEY", "STRAD_INTERNAL_TOKEN", "K"])
       expect(() => parseConfig(withGateway(`[${name}]`)), name).toThrow(
         /gatewayVariables/,
       );
     expect(() => parseConfig(withGateway("[SOME_OTHER_KEY]"))).toThrow(
-      /not the \$\{NAME\} of any bundle's tailnet.authKey/,
+      /neither one of the state store's three names nor the \$\{NAME\} of any bundle's tailnet.authKey/,
     );
   });
 

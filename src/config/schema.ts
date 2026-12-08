@@ -18,6 +18,7 @@ import {
 } from "../gateway/elicitation.ts";
 import { DEPOSIT_PROCESS_CONTROL } from "../secrets/deposit-names.ts";
 import { isDepositVariable } from "../secrets/deposit-wire.ts";
+import { STATE_STORE_ENV } from "../state/store.ts";
 import { bearerToken } from "../secrets/presence.ts";
 import {
   BUNDLE_BOOT_ENV_KEYS,
@@ -1047,13 +1048,23 @@ const LocalTunnelServer = ServerBase.extend({
    *   deposit:
    *     gatewayVariables: [STRAD_TAILNET_OAUTH_CLIENT_SECRET]
    *
-   * It exists for a bundle's tailnet key, which the renderer reads from the
-   * gateway namespace and nowhere else. So every listed name must be the
-   * `${NAME}` of some bundle's `tailnet.authKey` (enabled or not) and must
-   * not be a name core hydrates for itself (`gatewayDepositRefusal`). A name
-   * something outside `bundles:` also reads is refused by the route and
-   * reported by `config:check` (`gatewayDepositSharedBy`), not by this parse. Any other gateway name,
-   * `STRAD_TOKENS` included, stays out of reach. Create-only, like every
+   * It exists for two kinds of name, both of which live in the gateway
+   * namespace and nowhere else:
+   *
+   *   - a bundle's tailnet key, which the renderer reads from there alone.
+   *     The name must be the `${NAME}` of some bundle's `tailnet.authKey`
+   *     (enabled or not). A name something outside `bundles:` also reads is
+   *     refused by the route and reported by `config:check`
+   *     (`gatewayDepositSharedBy`), not by this parse.
+   *   - the STATE STORE's three names (`STATE_STORE_ENV` in
+   *     src/state/store.ts): `STRAD_STATE_GCS_BUCKET`,
+   *     `STRAD_STATE_GCS_CLIENT_EMAIL`, `STRAD_STATE_GCS_PRIVATE_KEY`. They
+   *     are deployment-wide by design — core's grant store reads them through
+   *     the gateway provider and every stateful server names them in `env:` —
+   *     so the shared-by rule does not apply to them.
+   *
+   * No other name: not one core or a bundle hydrates for itself
+   * (`gatewayDepositRefusal`), not `STRAD_TOKENS`. Create-only, like every
    * deposit; `into:` does not narrow it, and it widens nothing else.
    *
    * `stores:` names stores OUTSIDE this strad's slug namespaces — another
@@ -1097,20 +1108,30 @@ const GATEWAY_DEPOSIT_NEVER: ReadonlySet<string> = new Set<string>([
 ]);
 
 /**
+ * The state store's three deployment-wide names: the only gateway names a
+ * deposit may create besides a bundle's tailnet key.
+ */
+export const GATEWAY_DEPOSIT_STATE_STORE: ReadonlySet<string> = new Set<string>(
+  Object.values(STATE_STORE_ENV),
+);
+
+/**
  * Why `name` may not be deposited into the GATEWAY namespace under this
  * config, or undefined when it may (given a caller that lists it in
  * `deposit.gatewayVariables:`).
  *
  * Shared by the schema, which refuses a list entry that fails it, and the
  * route (src/http/deposit.ts), which re-asks it of the config that runs.
- * The name must be the `${NAME}` of some bundle's `tailnet.authKey`, enabled
- * or not, and may not be a name core or a bundle hydrates for itself. Those
- * two together mean the list can never name an arbitrary gateway or
- * process-configuration name.
+ * The name must be one of the state store's three names
+ * (`GATEWAY_DEPOSIT_STATE_STORE`) or the `${NAME}` of some bundle's
+ * `tailnet.authKey`, enabled or not, and may not be a name core or a bundle
+ * hydrates for itself. Those together mean the list can never name an
+ * arbitrary gateway or process-configuration name.
  *
- * `DEPOSIT_PROCESS_CONTROL` is deliberately not asked: the canonical name is
- * `STRAD_*`, and a tailnet key never lands in an environment under its own
- * name — the renderer bakes it as `STRAD_TAILNET_AUTHKEY` on one component.
+ * `DEPOSIT_PROCESS_CONTROL` is deliberately not asked: every canonical name
+ * here is `STRAD_*`. A tailnet key never lands in an environment under its own
+ * name — the renderer bakes it as `STRAD_TAILNET_AUTHKEY` on one component —
+ * and a state-store name configures nothing but where the state store is.
  *
  * The third rule, that nothing outside `bundles:` reads the name, is
  * `gatewayDepositSharedBy` below. It is NOT part of this function because the
@@ -1126,10 +1147,12 @@ export function gatewayDepositRefusal(
     return "it is not an environment-variable name";
   if (GATEWAY_DEPOSIT_NEVER.has(name))
     return "it is a name core or a bundle reads for itself at boot";
+  if (GATEWAY_DEPOSIT_STATE_STORE.has(name)) return undefined;
   const tailnet = cfg.bundles.some(
     (b) => b.tailnet && secretRefsIn(b.tailnet.authKey).includes(name),
   );
-  if (!tailnet) return "it is not the ${NAME} of any bundle's tailnet.authKey";
+  if (!tailnet)
+    return "it is neither one of the state store's three names nor the ${NAME} of any bundle's tailnet.authKey";
   return undefined;
 }
 
@@ -1137,12 +1160,15 @@ export function gatewayDepositRefusal(
  * Whether anything outside `bundles:` references `${name}` — a server's
  * header, url or env, the gateway's own config. A gateway deposit of such a
  * name would seed more than a tailnet key, so the route refuses it and
- * `config:check` reports a `gatewayVariables:` entry that names one.
+ * `config:check` reports a `gatewayVariables:` entry that names one. Never
+ * true of a state-store name, which every consumer shares by design.
  */
 export function gatewayDepositSharedBy(
   cfg: Record<string, unknown>,
   name: string,
 ): boolean {
+  // Shared on purpose: every stateful server names them, and core reads them.
+  if (GATEWAY_DEPOSIT_STATE_STORE.has(name)) return false;
   let found = false;
   const walk = (node: unknown): void => {
     if (found) return;
@@ -2571,8 +2597,8 @@ export const StradConfig = z
         path: ["servers"],
       });
 
-    // A `deposit.gatewayVariables:` NAME IS A BUNDLE'S TAILNET KEY AND
-    // NOTHING ELSE. It is the only door into the gateway namespace, so a list
+    // A `deposit.gatewayVariables:` NAME IS A BUNDLE'S TAILNET KEY OR ONE OF
+    // THE STATE STORE'S THREE NAMES, AND NOTHING ELSE. It is the only door into the gateway namespace, so a list
     // that could name `STRAD_TOKENS` or a connector's client secret would be a
     // credential-creation primitive for the whole deployment.
     for (const s of cfg.servers) {

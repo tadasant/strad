@@ -26,7 +26,9 @@ shows or downloads into a handle, never returning the value, and deposits it
 into strad: this machine's own by default, or another strad the config names
 under `custody.destinations` (`strad-hostd destination add`), or, through
 that strad, a deposit store it names for this machine (`store` + `target`:
-Zimmer's parameter store, a deploy workflow's Secret Manager). While it holds one, the shell and computer-use servers refuse every
+Zimmer's parameter store, a deploy workflow's Secret Manager). `json_field`
+deposits one top-level field of a held JSON document (a service account's
+`private_key`) and keeps the handle held for the next. While it holds one, the shell and computer-use servers refuse every
 call and the browser server refuses its reads. That is enforced here, in
 `src/custody/enforce.ts`, and every result from every server is checked for a
 held value before it leaves. See

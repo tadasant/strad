@@ -460,8 +460,9 @@ The write-only property is enforced by the route, not by IAM. The Mac holds no
 GCP credential at all, only a bearer derived from its custody slug's key, and
 the route will only create a secret parameter under
 `/strad/<env>/mcp/<slug>/static/`. It never reads, never overwrites, and never
-touches an `oauth/` name. The one gateway name it can create is a bundle's
-`tailnet.authKey` that the custody slug lists in `deposit.gatewayVariables:`,
+touches an `oauth/` name. The gateway names it can create are a bundle's
+`tailnet.authKey` and the state store's three `STRAD_STATE_GCS_*` names, each
+only when the custody slug lists it in `deposit.gatewayVariables:`,
 create-only, under `/strad/<env>/gateway/static/`. It writes through the
 same console store, so it needs no new grant either, but that store's
 `consoleEnv.SECRETS_NAMESPACES` has to cover `/strad/<env>/gateway/static/`.

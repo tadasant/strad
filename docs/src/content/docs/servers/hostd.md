@@ -579,8 +579,9 @@ made only of ids (a deposit, a tab or handle id) skips so that a long variable
 name stays readable. Text typed or set into a field is recorded as its length
 only. A password passed as a bare word in a shell command is still recorded as
 written. A deposit is recorded as
-`deposit: h_… → destination:slug/VARIABLE`, so the record still shows which
-secret went where, and when.
+`deposit: h_… → destination:slug/VARIABLE` (`deposit: h_….field → …` for a
+`json_field` deposit), so the record still shows which secret went where, and
+when.
 
 The first time a daemon with this redaction starts, it rewrites what an older
 daemon left on disk, once: `audit.jsonl`, where every free-text tool summary

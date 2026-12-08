@@ -13,6 +13,7 @@ import {
   withheldResult,
 } from "../src/custody/enforce.js";
 import { depositToken } from "../src/custody/deposit-wire.js";
+import { jsonField } from "../src/custody/tools.js";
 import {
   looksMasked,
   needlesFor,
@@ -74,6 +75,23 @@ describe("what a handle tells a caller", () => {
 });
 
 describe("the vault", () => {
+  it("filters for a json_field part whose key name does not look secret, until the grant ends", () => {
+    const vault = new Vault({ handleTtlMs: 60_000 });
+    const dsn = "postgres://user:hunter2hunter2@db.example.com/app";
+    const { handle } = vault.hold("g1", JSON.stringify({ dsn, n: 1 }), {
+      source: "test",
+    });
+    expect(vault.scan([`x ${dsn} y`])).toEqual([]);
+    vault.watchPart(handle, "g2", dsn); // another grant's call changes nothing
+    expect(vault.scan([`x ${dsn} y`])).toEqual([]);
+    vault.watchPart(handle, "g1", dsn);
+    expect(vault.scan([`x ${dsn} y`])).toEqual([handle]);
+    vault.end(handle, "discarded");
+    expect(vault.scan([`x ${dsn} y`])).toEqual([handle]);
+    vault.endGrant("g1");
+    expect(vault.scan([`x ${dsn} y`])).toEqual([]);
+  });
+
   it("zeroes, expires, and is live while anything is held or tainted", () => {
     let now = 1_000;
     const vault = new Vault({ handleTtlMs: 60_000, now: () => now });
@@ -870,6 +888,73 @@ describe.skipIf(!chrome)(
       });
     });
 
+    it("deposits one field of a JSON handle with json_field, and keeps the handle held", async () => {
+      const capture = await call(custody, "custody", "capture_download", {
+        tab_id: tab,
+        click_selector: "#dl",
+      });
+      const { handle } = resultJson<{ handle: string }>(capture);
+      const doc = JSON.parse(SA) as Record<string, string>;
+      const before = deposits.length;
+
+      // A missing or non-string field is refused here; nothing is sent.
+      for (const json_field of ["bucket", "type_", "nope"]) {
+        const refused = await call(custody, "custody", "deposit", {
+          handle,
+          gateway: true,
+          variable: "STRAD_STATE_GCS_BUCKET",
+          json_field,
+        });
+        expect(refused.isError).toBe(true);
+        expect(resultText(refused)).toMatch(/no non-empty string field/);
+        expect(resultText(refused)).toMatch(/Nothing was sent/);
+        expect(JSON.stringify(refused)).not.toContain(doc.private_key!);
+      }
+      expect(deposits.length).toBe(before);
+
+      const key = await call(custody, "custody", "deposit", {
+        handle,
+        gateway: true,
+        variable: "STRAD_STATE_GCS_PRIVATE_KEY",
+        json_field: "private_key",
+      });
+      expect(resultJson(key)).toEqual({
+        deposited: true,
+        destination: "default",
+        json_field: "private_key",
+        handle_held: true,
+        path: "/strad/test/gateway/static/STRAD_STATE_GCS_PRIVATE_KEY",
+        version: "v1",
+      });
+      expect(JSON.stringify(key)).not.toContain("FAKEFAKE");
+      expect(deposits.at(-1)).toEqual({
+        url: "/_strad/deposit/_gateway/STRAD_STATE_GCS_PRIVATE_KEY",
+        authorization: `Bearer ${depositToken(CUSTODY_KEY)}`,
+        value: doc.private_key,
+      });
+
+      // Still held: the second field comes from the same capture.
+      const email = await call(custody, "custody", "deposit", {
+        handle,
+        gateway: true,
+        variable: "STRAD_STATE_GCS_CLIENT_EMAIL",
+        json_field: "client_email",
+      });
+      expect(email.isError).toBeFalsy();
+      expect(deposits.at(-1)).toMatchObject({
+        url: "/_strad/deposit/_gateway/STRAD_STATE_GCS_CLIENT_EMAIL",
+        value: doc.client_email,
+      });
+      const { handles } = resultJson<{
+        handles: { handle: string; state: string }[];
+      }>(await call(custody, "custody", "list_handles"));
+      expect(handles.find((h) => h.handle === handle)?.state).toBe("held");
+      // Still held means still refused, and a deposited field is filtered on
+      // its own even when its key name does not look secret (client_email).
+      expect(await shellWorks()).toBe(false);
+      await call(custody, "custody", "discard_handle", { handle });
+    });
+
     it("deletes a download it cannot keep rather than leaving it for the shell", async () => {
       const res = await call(custody, "custody", "capture_download", {
         tab_id: tab,
@@ -896,3 +981,48 @@ describe.skipIf(!chrome)(
     });
   },
 );
+
+describe("json_field", () => {
+  const SA = JSON.stringify({
+    type: "service_account",
+    client_email: "robot@example.iam.gserviceaccount.com",
+    private_key:
+      "-----BEGIN PRIVATE KEY-----\nFAKE\n-----END PRIVATE KEY-----\n",
+    n: 1,
+    empty: "",
+  });
+
+  it("pulls one top-level string field out of a JSON object", () => {
+    expect(jsonField(SA, "private_key")).toEqual({
+      ok: true,
+      value: "-----BEGIN PRIVATE KEY-----\nFAKE\n-----END PRIVATE KEY-----\n",
+    });
+    expect(jsonField(`  ${SA}\n`, "client_email")).toEqual({
+      ok: true,
+      value: "robot@example.iam.gserviceaccount.com",
+    });
+  });
+
+  it("refuses a handle that is not a JSON object, without quoting it", () => {
+    for (const held of ["lin_api_notjson0123456789", "[1,2]", "null", "{"]) {
+      const out = jsonField(held, "private_key");
+      expect(out.ok, held).toBe(false);
+      if (!out.ok) {
+        expect(out.message).toMatch(/not a JSON object/);
+        expect(out.message).not.toContain(held);
+      }
+    }
+  });
+
+  it("refuses a missing, non-string, empty or inherited field, naming only keys", () => {
+    for (const field of ["bucket", "n", "empty", "toString", "__proto__"]) {
+      const out = jsonField(SA, field);
+      expect(out.ok, field).toBe(false);
+      if (!out.ok) {
+        expect(out.message).toMatch(/no non-empty string field/);
+        expect(out.message).not.toContain("FAKE");
+        expect(out.message).not.toContain("robot@");
+      }
+    }
+  });
+});
