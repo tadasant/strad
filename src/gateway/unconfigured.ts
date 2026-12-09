@@ -70,9 +70,10 @@ export class ServerUnconfiguredError
    *                 its upstream refused.
    *   awaiting_redeploy — a `bundle:` `oauth:` slug that HAS been connected
    *                 (the store holds its refresh token) on a bundle deployed
-   *                 before it was, so the running container holds no
-   *                 per-slug refresh-token variable and mounted nothing.
-   *                 The token is baked at render: the next deploy activates it.
+   *                 before its connector was seeded, so the running container
+   *                 holds no per-slug OAuth app pair — what the bundle host
+   *                 mounts the slug by — and mounted nothing. Connector
+   *                 variables are baked at render: the next deploy activates it.
    */
   readonly reason: UnconfiguredReason;
 
@@ -91,9 +92,10 @@ export class ServerUnconfiguredError
             `nothing to restart.`
         : reason === "awaiting_redeploy"
           ? `server "${slug}" is connected; redeploy to activate it. The ` +
-            `store holds ${list.join(", ")} for its oauth: connector, but the ` +
-            `bundle holding this slug was deployed before Connect, so it does ` +
-            `not hold the token and mounted nothing here. The token is baked ` +
+            `store holds its oauth: connector's refresh token, but the bundle ` +
+            `holding this slug was deployed before the connector was seeded: ` +
+            `it does not hold ${list.join(", ")}, which it mounts this slug ` +
+            `by, so it mounted nothing here. Connector variables are baked ` +
             `onto the bundle at render, so the next deploy activates it. ` +
             `Nothing is broken.`
           : reason === "unmounted"
@@ -208,16 +210,16 @@ export function awaitingConsent(
       );
     }
     if (!redeploy || !redeploy.when(err)) return err;
-    let missing: boolean;
+    let missing: string[];
     try {
       missing = await redeploy.absentOnBundle();
     } catch {
       return err;
     }
-    if (!missing) return err;
+    if (missing.length === 0) return err;
     return new ServerUnconfiguredError(
       adapter.slug,
-      [variable],
+      missing,
       "awaiting_redeploy",
     );
   });
@@ -227,23 +229,27 @@ export function awaitingConsent(
  * The third answer `awaitingConsent` can give, for a `bundle:` slug only
  * (tadasant/strad#613): CONNECTED, NOT YET DEPLOYED.
  *
- * A connector's refresh token reaches a bundle the only way any of its
- * variables does — baked at render, under the slug's per-slug name
- * (`connectorEnv` in src/deploy/appspec.ts). So between Connect and the next
- * deploy the store holds the token and the running bundle does not, mounts
- * nothing at the slug's path, and answers 404. That is the documented
- * "Connect, then redeploy" window, and it is not a fault.
+ * A bundle host mounts a per-slug `oauth:` instance when its environment
+ * carries that slug's OAuth APP PAIR — the client id and secret, not the
+ * refresh token, so an unconnected slug is still mounted and can be connected.
+ * Every connector variable reaches the bundle baked at render, under the
+ * slug's per-slug name (`connectorEnv` in src/deploy/appspec.ts). So a slug
+ * whose connector was seeded and connected after the bundle's last deploy runs
+ * on a bundle that holds no pair, mounted nothing at the slug's path, and
+ * answers 404. That is the documented "seed, then redeploy" window, and it is
+ * not a fault.
  *
  * Asked only AFTER the store has answered "held", and only on the failure
  * shape the window produces (`when`, a 404). `absentOnBundle` is the bundle's
- * own report over `/_strad/presence` for that one variable, and it is true
- * ONLY when the bundle answered and said `absent`. A bundle that holds the
- * token, says anything else, cannot be reached, predates the route or refuses
- * core's token keeps the original error — and so it still pages.
+ * own report over `/_strad/presence` for the pair, and names a variable ONLY
+ * when the bundle answered and said `absent`. A bundle that holds the pair has
+ * mounted the slug, so its 404 is a real fault; and a bundle that says
+ * anything else, cannot be reached, predates the route or refuses core's token
+ * keeps the original error too. Each of those still pages.
  */
 export interface AwaitingRedeploy {
   when: (err: unknown) => boolean;
-  absentOnBundle: () => Promise<boolean>;
+  absentOnBundle: () => Promise<string[]>;
 }
 
 /**

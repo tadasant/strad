@@ -610,29 +610,11 @@ per-slug namespace to ask, and nothing is translated.
 
 ### Connected, not yet deployed, is `unconfigured` too
 
-The store is not the container. A `bundle:` slug's refresh token reaches its
-bundle the way every connector variable does: baked at render, under the slug's
-per-slug name (`<SLUG>__<refreshTokenVariable>`). So between a Connect and the
-deploy that carries the token onto the box (step 4 above), the store holds a
-token the running bundle does not, the bundle mounts nothing at the slug's path,
-and the slug answers 404 ([tadasant/strad#613](https://github.com/tadasant/strad/issues/613)).
+The store is not the container. Every connector variable reaches a `bundle:` slug's bundle baked at render, under the slug's per-slug name (`<SLUG>__<NAME>`), and the bundle host mounts a per-slug instance by its OAuth **app pair** (`clientIdVariable` and `clientSecretVariable`), not by its refresh token. That is why the documented order, seed the pair, deploy, then Connect, works: the slug is mounted and degraded until a deploy carries the token onto the box (step 4 above). A slug whose pair was seeded and connected **after** its bundle's last deploy is different: the bundle holds no pair, mounts nothing at the slug's path, and the slug answers 404 ([tadasant/strad#613](https://github.com/tadasant/strad/issues/613)).
 
-strad tells that window apart from a fault the same way, at the failure. When an
-operation on a `supplementary-image` `oauth:` slug fails with a **404** and the
-store says the token **is** held, core asks the bundle, over
-[`/_strad/presence`](/operate/secrets/#what-the-slug-looks-like-while-it-waits),
-whether it holds that one per-slug variable. Reported `absent`: the slug is
-`unconfigured`, its error says it is connected and to redeploy to activate it,
-and the log record is `mcp.server_unconfigured` at Info. The next deploy clears
-it with no other step.
+strad tells that window apart from a fault the same way, at the failure. When an operation on a `supplementary-image` `oauth:` slug fails with a **404** and the store says the token **is** held, core asks the bundle, over [`/_strad/presence`](/operate/secrets/#what-the-slug-looks-like-while-it-waits), whether it holds the slug's per-slug client id and secret. If either is reported `absent`, the slug is `unconfigured`, its error says it is connected and to redeploy to activate it, and the log record is `mcp.server_unconfigured` at Info. The next deploy clears it with no other step.
 
-Everything else in that window still pages: a bundle that holds the token and
-still 404s, any status other than 404, a bundle that cannot answer the presence
-route (down, refusing core's token, or an image that predates it), and a store
-that cannot be read. A store-served instance (`/_instance/{tree}/{slug}`) is
-never asked, because its credentials are never on the container. The window
-itself has no deadline: a slug connected and never redeployed stays
-`unconfigured`, which is `HACKS.md` #70's gap.
+Everything else in that window still pages: a bundle that holds the pair (it has mounted the slug, so its 404 is real) whether or not it holds the token, any status other than 404, a bundle that cannot answer the presence route (down, refusing core's token, or an image that predates it), and a store that cannot be read. A store-served instance (`/_instance/{tree}/{slug}`) is never asked, because its credentials are never on the container. The window itself has no deadline: a slug connected and never redeployed stays `unconfigured`, which is `HACKS.md` #70's gap.
 
 ## Telemetry
 

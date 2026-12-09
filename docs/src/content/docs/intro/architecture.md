@@ -477,10 +477,12 @@ kind's normal state, stays out of the `degraded` list and pages nobody — or
 [declared `mayBeUnseeded:`](/operate/secrets/#maybeunseeded--deploying-a-server-ahead-of-its-credential)
 for a credential nobody has seeded yet, an
 [`oauth:` slug](/operate/connectors/#a-slug-nobody-has-connected-is-unconfigured-not-down)
-nobody has connected, or one connected after its bundle was last deployed. The last is out of `degraded` for the
-opposite reason to `offline`: nothing is down and nothing is misrouted, the
-deploy shipped ahead of a token on purpose, and counting it as degraded would red
-the deploy the feature exists to let through. It is named on its own in the
+nobody has connected, or one
+[connected after its bundle was last deployed](/operate/connectors/#connected-not-yet-deployed-is-unconfigured-too).
+`unconfigured` is out of `degraded` for the opposite reason to `offline`:
+nothing is down and nothing is misrouted, the slug is waiting on a credential or
+a deploy a human has yet to supply, and counting it as degraded would red the
+deploy that ships it. It is named on its own in the
 snapshot's `unconfigured` list instead. It is
 tagged with the server
 `kind` so a third-party remote — or a laptop that is simply switched off — is

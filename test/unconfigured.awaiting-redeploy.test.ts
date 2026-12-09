@@ -40,20 +40,27 @@ import {
 
 /**
  * tadasant/strad#613: `google-drive-tadas-tadasant-rw` was CONNECTED after the
- * last prod deploy. The store held its refresh token; the running bundle, baked
- * before Connect, held no per-slug refresh-token variable, mounted nothing at
- * the slug's path, and answered 404 — and core paged `strad_log_faults` with
- * `mcp.list_tools_failed` and `mcp.list_resources_failed` at ERROR.
+ * last prod deploy, which ran before its connector was seeded. The store held
+ * its refresh token; the running bundle held none of its per-slug connector
+ * variables, mounted nothing at the slug's path, and answered 404 — and core
+ * paged `strad_log_faults` with `mcp.list_tools_failed` and
+ * `mcp.list_resources_failed` at ERROR.
+ *
+ * The bundle host mounts a per-slug Google instance by its OAuth APP PAIR (the
+ * client id and secret), so the 404 means the bundle holds no pair. A bundle
+ * holding the pair has mounted the slug — degraded without its token, but
+ * there — and a 404 from it is a real fault.
  *
  * Both halves are the claim, and the second is the one that must never regress:
  *
  *   1. CONNECTED, NOT YET DEPLOYED — the store holds the token, the bundle
- *      reports the per-slug variable `absent`, and the slug 404s — is
+ *      reports the per-slug app pair `absent`, and the slug 404s — is
  *      `mcp.server_unconfigured` at Info, `unconfigured` on `/healthz`, and an
  *      MCP error that says to redeploy.
- *   2. Everything else — the bundle HOLDS the token and still 404s, a 500, a
- *      bundle that cannot answer presence, a store that cannot be read — is
- *      still `mcp.list_tools_failed` at ERROR, and still pages.
+ *   2. Everything else — the bundle HOLDS the token and still 404s, holds the
+ *      pair without the token and 404s, a 500, a bundle that cannot answer
+ *      presence, a store that cannot be read — is still `mcp.list_tools_failed`
+ *      at ERROR, and still pages.
  *
  * The bundle is a real HTTP server answering the real presence route from
  * `buildPresenceReport` over its own environment, and `status` to every MCP
@@ -62,10 +69,18 @@ import {
 
 const ENV = "test";
 const SLUG = "google-drive-tadas-tadasant-rw";
-const REFRESH = "GOOGLE_SHEETS_OAUTH_REFRESH_TOKEN";
-/** What the renderer bakes the token under on the bundle: per-slug, never bare. */
-const TOKEN_KEY = "GOOGLE_DRIVE_TADAS_TADASANT_RW__" + REFRESH;
+const CLIENT_ID = "GOOGLE_DRIVE_OAUTH_CLIENT_ID";
+const CLIENT_SECRET = "GOOGLE_DRIVE_OAUTH_CLIENT_SECRET";
+const REFRESH = "GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN";
+/** What the renderer bakes connector variables under: per-slug, never bare. */
+const PREFIX = "GOOGLE_DRIVE_TADAS_TADASANT_RW__";
+const TOKEN_KEY = PREFIX + REFRESH;
 const TOKEN = "1//refresh-token";
+/** The per-slug app pair, as a bundle deployed after the connector was seeded holds it. */
+const PAIR = {
+  [PREFIX + CLIENT_ID]: "1234.apps.googleusercontent.com",
+  [PREFIX + CLIENT_SECRET]: "GOCSPX-real-looking-secret",
+};
 
 const cleanup: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -148,8 +163,11 @@ servers:
 ${path.startsWith("/_instance/") ? "    params: true\n" : ""}    entitlements: [admin]
     oauth:
       provider: google
-      account: tadas@example.com
+      account: drive@example.com
       scopes: [https://www.googleapis.com/auth/drive]
+      clientIdVariable: ${CLIENT_ID}
+      clientSecretVariable: ${CLIENT_SECRET}
+      refreshTokenVariable: ${REFRESH}
 `);
 }
 
@@ -275,7 +293,7 @@ describe("connected, not yet deployed — the window that paged", () => {
     expect(recordFor(records, "mcp.list_resources_failed")).toBeUndefined();
     const pending = recordFor(records, "mcp.server_unconfigured");
     expect(pending?.severityNumber).toBe(SeverityNumber.INFO);
-    expect(pending?.attributes["names"]).toEqual([REFRESH]);
+    expect(pending?.attributes["names"]).toEqual([CLIENT_ID, CLIENT_SECRET]);
   });
 
   it("is `unconfigured` on /healthz, not degraded", async () => {
@@ -283,7 +301,7 @@ describe("connected, not yet deployed — the window that paged", () => {
     const { snapshot, unconfigured } = await probeToolSurfaces({ registry });
     expect(snapshot.degraded).toEqual([]);
     expect(snapshot.unconfigured).toEqual([SLUG]);
-    expect(unconfigured.get(SLUG)).toEqual([REFRESH]);
+    expect(unconfigured.get(SLUG)).toEqual([CLIENT_ID, CLIENT_SECRET]);
   });
 
   it("tells a named caller it is connected and to redeploy, in strad's words", async () => {
@@ -307,12 +325,12 @@ describe("connected, not yet deployed — the window that paged", () => {
     expect((thrown as McpError).message).not.toContain("</html>");
   });
 
-  it("asks the bundle about the per-slug variable only, never the bare name", async () => {
-    // A bundle holding only the BARE name (a sibling's, or a hand-written
-    // `env:`) does not hold THIS slug's token, which is never baked bare.
+  it("asks the bundle about the per-slug pair only, never the bare names", async () => {
+    // A bundle holding only the BARE names (a sibling's, or a hand-written
+    // `env:`) does not hold THIS slug's pair, which the host mounts it by.
     const { registry, config } = await storeRegistry({
       connected: true,
-      held: { [REFRESH]: TOKEN },
+      held: { [CLIENT_ID]: "x", [CLIENT_SECRET]: "y", [REFRESH]: TOKEN },
     });
     const records = await implicitListing(registry, config);
     expect(errors(records)).toEqual([]);
@@ -321,10 +339,28 @@ describe("connected, not yet deployed — the window that paged", () => {
 });
 
 describe("connected and failing — the alert must still page", () => {
-  it("a bundle that HOLDS the token and still answers 404 pages", async () => {
+  it("a bundle that HOLDS the pair and the token and still answers 404 pages", async () => {
     const { registry, config } = await storeRegistry({
       connected: true,
-      held: { [TOKEN_KEY]: TOKEN },
+      held: { ...PAIR, [TOKEN_KEY]: TOKEN },
+    });
+    pages(await implicitListing(registry, config), 404);
+  });
+
+  it("a bundle that holds the pair but NOT the token has mounted the slug, so its 404 pages", async () => {
+    // Seed the pair, deploy, Connect: the documented order. The slug is
+    // mounted and degraded until the next deploy, never a 404.
+    const { registry, config } = await storeRegistry({
+      connected: true,
+      held: PAIR,
+    });
+    pages(await implicitListing(registry, config), 404);
+  });
+
+  it("a pair the bundle reports as empty, not absent, keeps the fault", async () => {
+    const { registry, config } = await storeRegistry({
+      connected: true,
+      held: { [PREFIX + CLIENT_ID]: "", [PREFIX + CLIENT_SECRET]: "" },
     });
     pages(await implicitListing(registry, config), 404);
   });
@@ -332,7 +368,7 @@ describe("connected and failing — the alert must still page", () => {
   it("is degraded on /healthz, not unconfigured", async () => {
     const { registry } = await storeRegistry({
       connected: true,
-      held: { [TOKEN_KEY]: TOKEN },
+      held: { ...PAIR, [TOKEN_KEY]: TOKEN },
     });
     const { snapshot } = await probeToolSurfaces({ registry });
     expect(snapshot.degraded).toEqual([SLUG]);
@@ -448,7 +484,7 @@ describe("awaitingConsent's redeploy answer", () => {
     callTool: () => Promise.reject(new Error("upstream down")),
     close: async () => {},
   };
-  const redeploy = (absent: () => Promise<boolean>, when = true) => ({
+  const redeploy = (absent: () => Promise<string[]>, when = true) => ({
     when: () => when,
     absentOnBundle: absent,
   });
@@ -458,12 +494,26 @@ describe("awaitingConsent's redeploy answer", () => {
       failing,
       REFRESH,
       async () => true,
-      redeploy(async () => true),
+      redeploy(async () => [CLIENT_SECRET, CLIENT_ID]),
     );
     const err = await adapter.callTool("t", {}, {}).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ServerUnconfiguredError);
     expect((err as ServerUnconfiguredError).reason).toBe("awaiting_redeploy");
+    expect((err as ServerUnconfiguredError).names).toEqual([
+      CLIENT_ID,
+      CLIENT_SECRET,
+    ]);
     expect(errorKind(err)).toBe("server_unconfigured");
+  });
+
+  it("nothing absent on the bundle leaves the original error", async () => {
+    const adapter = awaitingConsent(
+      failing,
+      REFRESH,
+      async () => true,
+      redeploy(async () => []),
+    );
+    await expect(adapter.listTools()).rejects.toThrow("upstream down");
   });
 
   it("a bundle check that throws leaves the original error", async () => {
@@ -482,7 +532,7 @@ describe("awaitingConsent's redeploy answer", () => {
       failing,
       REFRESH,
       async () => true,
-      redeploy(async () => (asked++, true), false),
+      redeploy(async () => (asked++, [CLIENT_ID]), false),
     );
     await expect(adapter.listTools()).rejects.toThrow("upstream down");
     expect(asked).toBe(0);
@@ -494,7 +544,7 @@ describe("awaitingConsent's redeploy answer", () => {
       { ...failing, listTools: async () => [] },
       REFRESH,
       async () => (asked++, true),
-      redeploy(async () => (asked++, true)),
+      redeploy(async () => (asked++, [CLIENT_ID])),
     );
     expect(await adapter.listTools()).toEqual([]);
     expect(asked).toBe(0);
