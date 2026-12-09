@@ -1097,7 +1097,7 @@ variable is optional, would have a genuine 404 read as `unconfigured`. No slug i
 configured that way today. A `remote-http` slug whose every header `${NAME}` is
 waived, and whose upstream answers 401 or 403 while one of them holds filler
 (`placeholder`, `change-me`, empty), reads as `unconfigured` too, decided at the
-refusal; a real revoked token is not filler and still pages. See `HACKS.md` #70.
+refusal; a real revoked token is not filler and still pages. And a `bundle:` `oauth:` slug [connected after the last deploy](/operate/connectors/#connected-not-yet-deployed-is-unconfigured-too) has the same baked-value gap. If its connector was seeded after that deploy, the running bundle holds none of it and mounted nothing, so its 404 reads `unconfigured` ("connected; redeploy to activate") when the bundle reports the slug's per-slug OAuth client pair absent. Nothing prompts the redeploy, so a slug connected and never redeployed waits as silently as any other `unconfigured` slug. If a connector parameter exists in the store but cannot be rendered, the deploy warns and ships without it, and the slug keeps saying "redeploy" after every deploy. `npm run store:check -- --resolve` is what finds that. See `HACKS.md` #70.
 
 ### 29. The console's secret badges prove presence, not that a credential works
 

@@ -897,7 +897,7 @@ out.
 
 An [`oauth:` slug nobody has connected yet](/operate/connectors/#a-slug-nobody-has-connected-is-unconfigured-not-down)
 is reported the same way, naming its `refreshTokenVariable` where this table
-says `${NAME}`.
+says `${NAME}`. So is a `bundle:` `oauth:` slug [connected after the last deploy](/operate/connectors/#connected-not-yet-deployed-is-unconfigured-too): the store holds its refresh token and the running bundle, deployed before its connector was seeded, reports the slug's per-slug OAuth client id or secret `absent` over `/_strad/presence`. The bundle host mounts the slug by that pair, so the 404 is `unconfigured` and its error says to redeploy to activate it. A bundle that holds the pair, a bundle that cannot answer, a store that cannot be read, or a status other than 404 is the fault it looks like, and pages.
 
 Keeping it out of `degraded` is load-bearing rather than cosmetic: `degraded` is
 what the staging deploy gate asserts on, so counting a deliberate deferral there

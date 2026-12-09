@@ -30,7 +30,12 @@ import {
 } from "./unconfigured.ts";
 import { probeBundle } from "./bundle-presence.ts";
 import { presenceOf } from "../secrets/presence.ts";
-import { slugEnvPrefix, SLUG_ENV_SEPARATOR } from "../secrets/env-prefix.ts";
+import {
+  prefixedEnvName,
+  slugEnvPrefix,
+  SLUG_ENV_SEPARATOR,
+} from "../secrets/env-prefix.ts";
+import { isInstancePath } from "../secrets/param-route.ts";
 import { presenceFrom } from "../connectors/index.ts";
 import { componentToken } from "../auth/internal-token.ts";
 
@@ -534,8 +539,7 @@ export class Registry {
 
       // Wrapped AFTER the above, so on a slug that is both, the inner verdict
       // stands: `translatingFailures` passes a `ServerUnconfiguredError`
-      // through untouched. Today no `oauth:` slug can be unmounted — its mount
-      // is discovered by the app pair, not the refresh token.
+      // through untouched.
       //
       // AN `oauth:` SLUG NOBODY HAS CONNECTED IS UNCONFIGURED, NOT BROKEN.
       //
@@ -554,6 +558,52 @@ export class Registry {
         const entry = { server, oauth: connector };
         const prefix = `/strad/${config.gateway.env}/mcp/${server.slug}/`;
         const namespaces = serverNamespaces(config.gateway.env, server.slug);
+        // CONNECTED, NOT YET DEPLOYED (tadasant/strad#613). A bundle host
+        // discovers a per-slug `oauth:` mount by its OAuth APP PAIR (the
+        // client id and secret, e.g. `GOOGLE_DRIVE_OAUTH_APP_ENV_NAMES`), and
+        // every connector variable is baked onto the bundle at render under
+        // the slug's per-slug name. So a slug whose connector was seeded and
+        // connected after the bundle's last deploy runs on a bundle that holds
+        // no app pair, mounted nothing there, and answers 404. Asked of the
+        // bundle itself, for the app pair, only once the store has said the
+        // token is held and only on a 404. A bundle that holds the pair has
+        // MOUNTED the slug — degraded without its token, but there — so its
+        // 404 is a real fault. Not for a store-served instance: its
+        // credentials are never on the container, so "absent" there is not
+        // evidence of anything.
+        const pair =
+          server.kind === "supplementary-image" && !isInstancePath(server.path)
+            ? [connector.clientIdVariable, connector.clientSecretVariable]
+                .map((name) => ({
+                  name,
+                  key: prefixedEnvName(server.slug, name),
+                }))
+                .filter(
+                  (v): v is { name: string; key: string } => v.key !== null,
+                )
+            : [];
+        const bundle =
+          server.kind === "supplementary-image" ? server.bundle : null;
+        const redeploy =
+          pair.length > 0 && bundle !== null
+            ? {
+                when: (err: unknown) => listFailureDetail(err).status === 404,
+                absentOnBundle: async () => {
+                  // The same short deadline as the unmounted probe above.
+                  const outcome = await probeBundle(
+                    bundle,
+                    pair.map((v) => v.key),
+                    { env, timeoutMs: 1000 },
+                  );
+                  if (outcome.kind !== "ok") return [];
+                  return pair
+                    .filter(
+                      (v) => outcome.report.keys[v.key]?.presence === "absent",
+                    )
+                    .map((v) => v.name);
+                },
+              }
+            : undefined;
         adapters.set(
           server.slug,
           awaitingConsent(
@@ -562,6 +612,7 @@ export class Registry {
             async () =>
               presenceFrom(entry, namespaces, await listing(prefix))
                 .refreshToken,
+            redeploy,
           ),
         );
       }
