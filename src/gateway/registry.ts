@@ -30,7 +30,12 @@ import {
 } from "./unconfigured.ts";
 import { probeBundle } from "./bundle-presence.ts";
 import { presenceOf } from "../secrets/presence.ts";
-import { slugEnvPrefix, SLUG_ENV_SEPARATOR } from "../secrets/env-prefix.ts";
+import {
+  prefixedEnvName,
+  slugEnvPrefix,
+  SLUG_ENV_SEPARATOR,
+} from "../secrets/env-prefix.ts";
+import { isInstancePath } from "../secrets/param-route.ts";
 import { presenceFrom } from "../connectors/index.ts";
 import { componentToken } from "../auth/internal-token.ts";
 
@@ -534,8 +539,7 @@ export class Registry {
 
       // Wrapped AFTER the above, so on a slug that is both, the inner verdict
       // stands: `translatingFailures` passes a `ServerUnconfiguredError`
-      // through untouched. Today no `oauth:` slug can be unmounted — its mount
-      // is discovered by the app pair, not the refresh token.
+      // through untouched.
       //
       // AN `oauth:` SLUG NOBODY HAS CONNECTED IS UNCONFIGURED, NOT BROKEN.
       //
@@ -554,6 +558,37 @@ export class Registry {
         const entry = { server, oauth: connector };
         const prefix = `/strad/${config.gateway.env}/mcp/${server.slug}/`;
         const namespaces = serverNamespaces(config.gateway.env, server.slug);
+        // CONNECTED, NOT YET DEPLOYED (tadasant/strad#613). A bundle slug's
+        // refresh token is baked onto its bundle under the per-slug name at
+        // render, so a slug connected after the last deploy runs on a bundle
+        // that holds no token and mounted nothing there: a 404. Asked of the
+        // bundle itself, for that one variable, only once the store has said
+        // the token is held and only on a 404. Not for a store-served
+        // instance: its credentials are never on the container, so "absent"
+        // there is not evidence of anything.
+        const tokenKey =
+          server.kind === "supplementary-image" && !isInstancePath(server.path)
+            ? prefixedEnvName(server.slug, connector.refreshTokenVariable)
+            : null;
+        const bundle =
+          server.kind === "supplementary-image" ? server.bundle : null;
+        const redeploy =
+          tokenKey !== null && bundle !== null
+            ? {
+                when: (err: unknown) => listFailureDetail(err).status === 404,
+                absentOnBundle: async () => {
+                  // The same short deadline as the unmounted probe above.
+                  const outcome = await probeBundle(bundle, [tokenKey], {
+                    env,
+                    timeoutMs: 1000,
+                  });
+                  return (
+                    outcome.kind === "ok" &&
+                    outcome.report.keys[tokenKey]?.presence === "absent"
+                  );
+                },
+              }
+            : undefined;
         adapters.set(
           server.slug,
           awaitingConsent(
@@ -562,6 +597,7 @@ export class Registry {
             async () =>
               presenceFrom(entry, namespaces, await listing(prefix))
                 .refreshToken,
+            redeploy,
           ),
         );
       }

@@ -3782,6 +3782,22 @@ waived per-slug variable is not one of them, would have a real 404 read as
 `unconfigured`. And a mount that exists without its variable reads as whatever
 its own server says about itself.
 
+A connector's refresh token is baked the same way, so CONNECT has the same
+asymmetry (tadasant/strad#613): a `bundle:` `oauth:` slug connected after the
+last deploy has its token in the store and not on the running bundle, which
+mounted nothing at its path and answers 404. That 404 is `unconfigured`
+(reason `awaiting_redeploy`, "connected; redeploy to activate") when the store
+says the token is held AND the bundle reports its per-slug
+`<SLUG>__<refreshTokenVariable>` `absent` over `/_strad/presence`; any other
+answer, status or failure to ask is the fault it looks like. Nothing prompts the
+redeploy and nothing hot-loads the token: the bundle reads its environment once,
+at boot, and every other baked variable has the same rule, so the console says
+"redeploy" and the next deploy activates it. A slug connected and never
+redeployed sits `unconfigured` with no escalation, which is this entry's gap. The
+residue is the same as the `env:` case's: a mount that exists without its token
+and 404s for another reason in that window is read as `unconfigured` — but that
+mount still needs the redeploy before its token can work.
+
 The same issue's other half is a WAIVED PLACEHOLDER: a `remote-http` slug whose
 every header `${NAME}` is waived, sending one that holds filler (`presence.ts`'s
 vocabulary — `placeholder`, `change-me`, empty), and refused with 401/403, is

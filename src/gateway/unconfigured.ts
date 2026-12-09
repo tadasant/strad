@@ -9,7 +9,11 @@ import type {
 
 /** Which deferral a {@link ServerUnconfiguredError} is. See its `reason`. */
 export type UnconfiguredReason =
-  "unseeded" | "unconnected" | "unmounted" | "placeholder";
+  | "unseeded"
+  | "unconnected"
+  | "unmounted"
+  | "placeholder"
+  | "awaiting_redeploy";
 
 /**
  * A slug that is waiting for a credential nobody has seeded yet.
@@ -64,6 +68,11 @@ export class ServerUnconfiguredError
    *                 Seeding it takes a REDEPLOY: the value is baked.
    *   placeholder — a waived name that holds filler, not a credential, which
    *                 its upstream refused.
+   *   awaiting_redeploy — a `bundle:` `oauth:` slug that HAS been connected
+   *                 (the store holds its refresh token) on a bundle deployed
+   *                 before it was, so the running container holds no
+   *                 per-slug refresh-token variable and mounted nothing.
+   *                 The token is baked at render: the next deploy activates it.
    */
   readonly reason: UnconfiguredReason;
 
@@ -80,20 +89,27 @@ export class ServerUnconfiguredError
             `${list.join(", ")} for its oauth: connector. Complete Connect for ` +
             `it in the console; until then it stays inactive, and there is ` +
             `nothing to restart.`
-        : reason === "unmounted"
-          ? `server "${slug}" is not configured yet: ${are} declared ` +
-            `mayBeUnseeded, and the bundle holding this slug was deployed ` +
-            `without it, so it mounted nothing here. Seed the value and ` +
-            `redeploy — it is baked onto the bundle at render. Nothing is broken.`
-          : reason === "placeholder"
+        : reason === "awaiting_redeploy"
+          ? `server "${slug}" is connected; redeploy to activate it. The ` +
+            `store holds ${list.join(", ")} for its oauth: connector, but the ` +
+            `bundle holding this slug was deployed before Connect, so it does ` +
+            `not hold the token and mounted nothing here. The token is baked ` +
+            `onto the bundle at render, so the next deploy activates it. ` +
+            `Nothing is broken.`
+          : reason === "unmounted"
             ? `server "${slug}" is not configured yet: ${are} declared ` +
-              `mayBeUnseeded and ${list.length === 1 ? "holds" : "hold"} ` +
-              `placeholder text rather than a credential, which its upstream ` +
-              `refused. Seed the real value; nothing else is broken.`
-            : `server "${slug}" is not configured yet: ${are} declared ` +
-              `mayBeUnseeded and no value has been seeded. The server deploys and ` +
-              `stays inactive until one is; nothing is broken and there is nothing ` +
-              `to restart.`,
+              `mayBeUnseeded, and the bundle holding this slug was deployed ` +
+              `without it, so it mounted nothing here. Seed the value and ` +
+              `redeploy — it is baked onto the bundle at render. Nothing is broken.`
+            : reason === "placeholder"
+              ? `server "${slug}" is not configured yet: ${are} declared ` +
+                `mayBeUnseeded and ${list.length === 1 ? "holds" : "hold"} ` +
+                `placeholder text rather than a credential, which its upstream ` +
+                `refused. Seed the real value; nothing else is broken.`
+              : `server "${slug}" is not configured yet: ${are} declared ` +
+                `mayBeUnseeded and no value has been seeded. The server deploys and ` +
+                `stays inactive until one is; nothing is broken and there is nothing ` +
+                `to restart.`,
     );
     this.name = "ServerUnconfiguredError";
     this.slug = slug;
@@ -173,6 +189,7 @@ export function awaitingConsent(
   adapter: ServerAdapter,
   variable: string,
   held: () => Promise<boolean>,
+  redeploy?: AwaitingRedeploy,
 ): ServerAdapter {
   // Asked on EVERY failure, transient ones included. A slice of the held
   // snapshot while it is fresh; one enumeration of the store when it is not.
@@ -183,9 +200,50 @@ export function awaitingConsent(
     } catch {
       return err;
     }
-    if (present) return err;
-    return new ServerUnconfiguredError(adapter.slug, [variable], "unconnected");
+    if (!present) {
+      return new ServerUnconfiguredError(
+        adapter.slug,
+        [variable],
+        "unconnected",
+      );
+    }
+    if (!redeploy || !redeploy.when(err)) return err;
+    let missing: boolean;
+    try {
+      missing = await redeploy.absentOnBundle();
+    } catch {
+      return err;
+    }
+    if (!missing) return err;
+    return new ServerUnconfiguredError(
+      adapter.slug,
+      [variable],
+      "awaiting_redeploy",
+    );
   });
+}
+
+/**
+ * The third answer `awaitingConsent` can give, for a `bundle:` slug only
+ * (tadasant/strad#613): CONNECTED, NOT YET DEPLOYED.
+ *
+ * A connector's refresh token reaches a bundle the only way any of its
+ * variables does — baked at render, under the slug's per-slug name
+ * (`connectorEnv` in src/deploy/appspec.ts). So between Connect and the next
+ * deploy the store holds the token and the running bundle does not, mounts
+ * nothing at the slug's path, and answers 404. That is the documented
+ * "Connect, then redeploy" window, and it is not a fault.
+ *
+ * Asked only AFTER the store has answered "held", and only on the failure
+ * shape the window produces (`when`, a 404). `absentOnBundle` is the bundle's
+ * own report over `/_strad/presence` for that one variable, and it is true
+ * ONLY when the bundle answered and said `absent`. A bundle that holds the
+ * token, says anything else, cannot be reached, predates the route or refuses
+ * core's token keeps the original error — and so it still pages.
+ */
+export interface AwaitingRedeploy {
+  when: (err: unknown) => boolean;
+  absentOnBundle: () => Promise<boolean>;
 }
 
 /**
