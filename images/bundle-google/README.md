@@ -131,7 +131,8 @@ injected downstream (tadasant-internal) as App Platform SECRET env vars.
 - `vendor/google-drive-shared/` — strad's own Google Drive server, written here
   in google-sheets' shape: one Google account per OAuth refresh token, read
   out of an injected env. Three tiers: three read tools on `drive.readonly`,
-  two create-only tools on `drive.file` (`readwrite`), and five that rename,
+  three create-only tools on `drive.file` (`readwrite`), one of which hands
+  the caller a one-time upload URL to `curl` a file to, and five that rename,
   move, copy, trash and restore an existing file on the full `drive` scope
   (`full`). No tool rewrites a file's content. The collapsed bundle mounts it
   as google-sheets: a conventional `/google-drive` and one mount per slug that

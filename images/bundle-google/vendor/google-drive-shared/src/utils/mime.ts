@@ -8,6 +8,9 @@ export const GOOGLE_DOC = 'application/vnd.google-apps.document';
 export const GOOGLE_SHEET = 'application/vnd.google-apps.spreadsheet';
 export const GOOGLE_SLIDES = 'application/vnd.google-apps.presentation';
 export const GOOGLE_SHORTCUT = 'application/vnd.google-apps.shortcut';
+export const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+export const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+export const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 
 /** The `type` filter `search_files` takes, and the Drive `q` term each one becomes. */
 export const FILE_TYPES = {
@@ -31,6 +34,9 @@ const FRIENDLY: Record<string, string> = {
   'application/vnd.google-apps.form': 'Google Form',
   'application/vnd.google-apps.drawing': 'Google Drawing',
   'application/pdf': 'PDF',
+  [DOCX]: 'Word document',
+  [XLSX]: 'Excel workbook',
+  [PPTX]: 'PowerPoint deck',
 };
 
 /** A short human name for a mime type, falling back to the type itself. */
@@ -77,12 +83,8 @@ export function isTextMimeType(mimeType: string): boolean {
 /** Images a model can see, returned as MCP image content. */
 export const IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
-/**
- * The upload type `create_file` infers from a name's extension when none is
- * given. An unknown extension is text for `content` and opaque bytes for
- * `content_base64`, so a binary is never stored, and later read back, as text.
- */
-export function inferMimeType(name: string, binary = false): string {
+/** The type a name's extension says, or undefined for an extension this server does not know. */
+function mimeTypeForName(name: string): string | undefined {
   const ext = /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase();
   switch (ext) {
     case 'md':
@@ -112,18 +114,53 @@ export function inferMimeType(name: string, binary = false): string {
       return 'text/tab-separated-values';
     case 'txt':
       return 'text/plain';
+    case 'docx':
+      return DOCX;
+    case 'xlsx':
+      return XLSX;
+    case 'pptx':
+      return PPTX;
     default:
-      return binary ? 'application/octet-stream' : 'text/plain';
+      return undefined;
   }
 }
 
 /**
- * The Google-native types `create_file` converts an upload into, and the
- * upload types each one is built from. Drive answers any other pairing with a
- * bare 400, so it is refused before the call. Slides are absent: Drive builds
- * a deck only from a .pptx or .odp, which no agent writes.
+ * The upload type `create_file` infers from a name's extension when none is
+ * given. An unknown extension is text for `content` and opaque bytes for
+ * `content_base64`, so a binary is never stored, and later read back, as text.
+ */
+export function inferMimeType(name: string, binary = false): string {
+  return mimeTypeForName(name) ?? (binary ? 'application/octet-stream' : 'text/plain');
+}
+
+/**
+ * The Google-native types `create_file` and `create_upload_url` convert an
+ * upload into, and the upload types each one is built from. Drive answers any
+ * other pairing with a bare 400, so it is refused before the call. The Office
+ * formats are what an agent most often has on disk: an uploaded Word, Excel or
+ * PowerPoint file becomes an editable Doc, Sheet or Slides deck.
  */
 export const CONVERT_TO = {
-  document: { mimeType: GOOGLE_DOC, from: ['text/plain', 'text/markdown', 'text/html'] },
-  spreadsheet: { mimeType: GOOGLE_SHEET, from: ['text/csv', 'text/tab-separated-values'] },
+  document: { mimeType: GOOGLE_DOC, from: ['text/plain', 'text/markdown', 'text/html', DOCX] },
+  spreadsheet: { mimeType: GOOGLE_SHEET, from: ['text/csv', 'text/tab-separated-values', XLSX] },
+  presentation: { mimeType: GOOGLE_SLIDES, from: [PPTX] },
 } as const;
+
+export type ConvertTarget = keyof typeof CONVERT_TO;
+export const CONVERT_TARGETS = Object.keys(CONVERT_TO) as ConvertTarget[];
+
+/**
+ * The Google-native type to put in the metadata, or a refusal naming the
+ * types that conversion builds from.
+ */
+export function conversionTarget(target: ConvertTarget, mimeType: string): string {
+  const entry = CONVERT_TO[target];
+  if (!(entry.from as readonly string[]).includes(mimeType)) {
+    throw new Error(
+      `convert_to="${target}" builds from ${entry.from.join(', ')}, not ${mimeType}. ` +
+        'Set mime_type, or name the file with a matching extension.'
+    );
+  }
+  return entry.mimeType;
+}

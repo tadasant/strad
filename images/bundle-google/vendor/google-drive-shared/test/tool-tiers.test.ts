@@ -40,14 +40,14 @@ test("every registered tool is in exactly one tier", () => {
 });
 
 test("readwrite only creates: everything that changes an existing file is in full", async () => {
-  assert.deepEqual([...WRITE_TOOLS], ["create_folder", "create_file"]);
+  assert.deepEqual([...WRITE_TOOLS], ["create_folder", "create_upload_url", "create_file"]);
   const readwrite = (await listed({ version: "0", env: {}, enabledToolGroups: "readwrite" })).map((t) => t.name);
   for (const name of readwrite) assert.doesNotMatch(name, /^(update|replace|delete|trash|restore|move|share|copy|rename)/);
   for (const name of ORGANISE_TOOLS) assert.ok(!readwrite.includes(name), name);
 });
 
-test("no tool name suggests a permanent delete, a share, or a content overwrite", () => {
-  for (const name of toolNames()) assert.doesNotMatch(name, /delete|share|permission|empty|replace|content|overwrite|upload/);
+test("no tool name suggests a permanent delete, a share, or a content overwrite (create_upload_url only creates)", () => {
+  for (const name of toolNames()) assert.doesNotMatch(name, /delete|share|permission|empty|replace|content|overwrite|version/);
 });
 
 test("annotations agree with the tiers", async () => {
@@ -67,7 +67,7 @@ test("each tier holds the one before it; unset lists every tool", async () => {
   assert.equal((await listed({ version: "0", env: { GOOGLE_DRIVE_ENABLED_TOOLGROUPS: "readonly" } })).length, 3);
   assert.deepEqual(await names("readwrite"), [...READ_TOOLS, ...WRITE_TOOLS]);
   assert.deepEqual(await names("full"), [...READ_TOOLS, ...WRITE_TOOLS, ...ORGANISE_TOOLS]);
-  assert.equal((await listed({ version: "0", env: {} })).length, 10);
+  assert.equal((await listed({ version: "0", env: {} })).length, 11);
 });
 
 test("an unknown tool group throws rather than widening to every tool", () => {

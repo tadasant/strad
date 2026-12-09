@@ -371,15 +371,20 @@ only per-account name a per-slug mount drops. Name the variables
 `GOOGLE_DRIVE_OAUTH_CLIENT_ID`, `GOOGLE_DRIVE_OAUTH_CLIENT_SECRET` and
 `GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN`. Its three tiers are the server's own groups:
 
-| Tier  | Scopes                         | Tools                                                                        |
-| ----- | ------------------------------ | ---------------------------------------------------------------------------- |
-| `-ro` | `drive.readonly`               | `search_files`, `get_file`, `read_file`                                      |
-| `-rw` | `drive.readonly`, `drive.file` | the three, plus `create_folder` and `create_file`                            |
-| full  | `drive`                        | all ten: also rename, move, copy, trash and restore files that already exist |
+| Tier  | Scopes                         | Tools                                                                  |
+| ----- | ------------------------------ | ---------------------------------------------------------------------- |
+| `-ro` | `drive.readonly`               | `search_files`, `get_file`, `read_file`                                |
+| `-rw` | `drive.readonly`, `drive.file` | the three, plus `create_folder`, `create_upload_url` and `create_file` |
+| full  | `drive`                        | all eleven: also rename, move, copy, trash and restore existing files  |
 
 Google enforces the first two as well as the gateway: `drive.file` writes only
-files the app created, which is all the two create tools ever touch, so a `-rw`
-token cannot change a file a person made. None of the tiers can share a file or
+files the app created, which is all the three create tools ever touch, so a
+`-rw` token cannot change a file a person made. `create_upload_url` is how a
+file gets in: it opens a Drive upload session for one new file and returns its
+URL, and the agent `curl`s the file there, straight to Google. The URL is the
+session's only key; it creates that one file and expires after a week. The
+bytes never pass through strad or the conversation. `create_file` is the inline
+mode, for a short text the model has already written. None of the tiers can share a file or
 delete one permanently.
 
 ### The credential arrives under the slug's own variable name, and only that one

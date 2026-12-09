@@ -52,6 +52,7 @@ const DRIVE_TOOLS = [
   "copy_file",
   "create_file",
   "create_folder",
+  "create_upload_url",
   "get_file",
   "move_file",
   "read_file",
@@ -303,7 +304,7 @@ describe("google-calendar standalone", () => {
 });
 
 describe("google-drive standalone", () => {
-  it("serves all ten tools over stdio with no credentials set", async () => {
+  it("serves all eleven tools over stdio with no credentials set", async () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [DRIVE],
@@ -323,7 +324,7 @@ describe("google-drive standalone", () => {
     }
   });
 
-  it("serves all ten tools over Streamable HTTP on the port it is given", async () => {
+  it("serves all eleven tools over Streamable HTTP on the port it is given", async () => {
     const { url } = await startHttp([], cleanEnv(), DRIVE);
     expect(url.hostname).toBe("127.0.0.1");
     const client = new Client({ name: "standalone-test", version: "0.0.0" });
@@ -349,12 +350,12 @@ describe("google-drive standalone", () => {
     }
   });
 
-  it("honours GOOGLE_DRIVE_ENABLED_TOOLGROUPS=readwrite: the reads and the two creates, no edits", async () => {
+  it("honours GOOGLE_DRIVE_ENABLED_TOOLGROUPS=readwrite: the reads and the three creates, no edits", async () => {
     const { url } = await startHttp([], cleanEnv({ GOOGLE_DRIVE_ENABLED_TOOLGROUPS: "readwrite" }), DRIVE);
     const client = new Client({ name: "standalone-test", version: "0.0.0" });
     await client.connect(new StreamableHTTPClientTransport(url));
     try {
-      expect(await toolNames(client)).toEqual(["create_file", "create_folder", "get_file", "read_file", "search_files"]);
+      expect(await toolNames(client)).toEqual(["create_file", "create_folder", "create_upload_url", "get_file", "read_file", "search_files"]);
     } finally {
       await client.close();
     }

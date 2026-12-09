@@ -68,11 +68,12 @@ const EXPECT = {
   // `google-sheets-*-ro` slug is this same mount with the write six and the
   // share withheld by the gateway; a `-rw` slug withholds the share alone.
   "google-sheets": 11,
-  // Three reads, two creates (`readwrite`) and five that organise files that
-  // already exist (`full`): rename, move, copy, trash, restore. No permanent
-  // delete, no share, no content rewrite. A `-ro` slug is this mount with the
-  // seven withheld by the gateway.
-  "google-drive": 10,
+  // Three reads, three creates (`readwrite`: a folder, a one-time upload URL,
+  // a file from inline content) and five that organise files that already exist
+  // (`full`): rename, move, copy, trash, restore. No permanent delete, no
+  // share, no content rewrite. A `-ro` slug is this mount with the eight
+  // withheld by the gateway.
+  "google-drive": 11,
   // Six reads and nothing else: properties, search analytics, sitemaps and URL
   // inspection. The Search Console API's writes (add a site, submit or delete a
   // sitemap) have no tool here, so a seventh tool is a write creeping in.

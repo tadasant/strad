@@ -2,11 +2,12 @@
  * Every Drive API call this server makes.
  *
  * SCOPE DISCIPLINE, by tier. Four reads (list, describe, export, download) need
- * `drive.readonly`. Two CREATES need only `drive.file`: a create always mints a
+ * `drive.readonly`. Three CREATES need only `drive.file`: a create always mints a
  * new file id, so neither can overwrite, lose or share a file that already
  * exists. The `full` tier's calls change a file that already exists but never
  * its content: a metadata PATCH (rename, describe, move, trash, restore), and
- * a copy. Nothing here uploads over an existing file. On a file someone else
+ * a copy. Nothing here uploads over an existing file: both upload paths, the
+ * one-request multipart and the resumable session, only ever POST a new file. On a file someone else
  * made they need the full `drive` scope; under `drive.file` they reach only
  * files this OAuth app created. There is no delete and no permission call: a trashed file stays
  * recoverable for 30 days, and nothing here can share a file.
@@ -248,6 +249,61 @@ export async function createFile(
     `Create Drive file "${request.name}"`
   );
   return (await response.json()) as DriveFile;
+}
+
+export interface UploadSessionRequest {
+  name: string;
+  /** The type of the bytes that will be PUT. */
+  mimeType: string;
+  parentId?: string;
+  /** A Google-native type to convert the upload into. */
+  convertTo?: string;
+}
+
+/**
+ * Opens a resumable upload session and returns its URL, without sending a byte.
+ *
+ * The URL is Drive's own, and its `upload_id` is the session's key: a PUT of the
+ * file's bytes to it needs no Authorization header, so this server can hand it
+ * to a caller that then sends the file straight to Google. The session can
+ * create exactly ONE new file (the metadata is fixed here, at open), it never
+ * reads anything, and Google expires it after a week. No file exists until the
+ * bytes arrive, so a session nobody uses leaves nothing behind.
+ *
+ * `fields` is fixed at open, so the PUT's answer is the new file's id, name
+ * and link.
+ */
+export async function openUploadSession(
+  headers: Record<string, string>,
+  request: UploadSessionRequest
+): Promise<string> {
+  const metadata: Record<string, unknown> = {
+    name: request.name,
+    mimeType: request.convertTo ?? request.mimeType,
+  };
+  if (request.parentId) metadata.parents = [request.parentId];
+  const operation = `Open a Drive upload for "${request.name}"`;
+  const query = new URLSearchParams({ uploadType: 'resumable', fields: CREATED_FIELDS, supportsAllDrives: 'true' });
+  const response = await send(
+    `${DRIVE_UPLOAD_URL}?${query.toString()}`,
+    {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json; charset=UTF-8',
+        'X-Upload-Content-Type': request.mimeType,
+      },
+      body: JSON.stringify(metadata),
+    },
+    operation
+  );
+  const session = response.headers.get('location');
+  await response.body?.cancel();
+  if (!session) throw new Error(`${operation}: Drive opened no upload session (no Location header).`);
+  if (!session.startsWith(`${DRIVE_UPLOAD_URL}?`)) {
+    throw new Error(`${operation}: Drive answered with an upload URL on an unexpected host.`);
+  }
+  return session;
 }
 
 /** The metadata a PATCH may change. Anything else stays as it is. */

@@ -6,6 +6,7 @@ import { getFileTool } from './tools/get-file.js';
 import { readFileTool } from './tools/read-file.js';
 import { createFolderTool } from './tools/create-folder.js';
 import { createFileTool } from './tools/create-file.js';
+import { createUploadUrlTool } from './tools/create-upload-url.js';
 import { updateFileMetadataTool } from './tools/update-file-metadata.js';
 import { moveFileTool } from './tools/move-file.js';
 import { copyFileTool } from './tools/copy-file.js';
@@ -51,7 +52,7 @@ type ToolFactory = (clientFactory: ClientFactory) => Tool;
  * `test/tool-tiers.test.ts` holds these lists to the registered tools.
  */
 export const READ_TOOLS = ['search_files', 'get_file', 'read_file'] as const;
-export const WRITE_TOOLS = ['create_folder', 'create_file'] as const;
+export const WRITE_TOOLS = ['create_folder', 'create_upload_url', 'create_file'] as const;
 export const ORGANISE_TOOLS = [
   'update_file_metadata',
   'move_file',
@@ -64,7 +65,7 @@ export const ORGANISE_TOOLS = [
  * Each tier holds the one before it, and each asks for one more scope:
  *
  * readonly:  the three reads                          drive.readonly
- * readwrite: the reads, and the two creates           + drive.file
+ * readwrite: the reads, and the three creates         + drive.file
  * full:      all of that, and the five organising tools  drive
  *
  * `readwrite` is deliberately create-only, so it can stay on `drive.file` and
@@ -81,6 +82,7 @@ const ALL_TOOLS: Array<{ factory: ToolFactory; groups: ToolGroup[] }> = [
   { factory: getFileTool, groups: ['readonly', 'readwrite', 'full'] },
   { factory: readFileTool, groups: ['readonly', 'readwrite', 'full'] },
   { factory: createFolderTool, groups: ['readwrite', 'full'] },
+  { factory: createUploadUrlTool, groups: ['readwrite', 'full'] },
   { factory: createFileTool, groups: ['readwrite', 'full'] },
   { factory: updateFileMetadataTool, groups: ['full'] },
   { factory: moveFileTool, groups: ['full'] },

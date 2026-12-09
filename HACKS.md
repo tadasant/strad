@@ -6575,8 +6575,8 @@ that belongs in the reader, not here.
 
 **What.** `images/bundle-google/vendor/google-drive-shared` is strad's own Google
 Drive MCP server, in three tiers. `readonly` is `search_files`, `get_file` and
-`read_file` on `drive.readonly`. `readwrite` adds `create_folder` and
-`create_file` on `drive.file`. `full` adds `update_file_metadata`,
+`read_file` on `drive.readonly`. `readwrite` adds `create_folder`,
+`create_upload_url` and `create_file` on `drive.file`. `full` adds `update_file_metadata`,
 `move_file`, `copy_file`, `trash_file` and `restore_file` on the full `drive`
 scope. The bundle host mounts it the way it mounts google-sheets: a
 conventional `/google-drive`, degraded until something gives it a credential,
@@ -6594,7 +6594,7 @@ overwriting a file's content: Drive can only replace a whole file, and a Google
 Doc rebuilt that way from Markdown loses its formatting. Editing a document in
 place is a job for a Google Docs server, not this one.
 
-Three claims the first live call settles:
+Four claims the first live call settles:
 
 1. Drive's `text/markdown` export of a Google Doc is what `read_file` returns by
    default. The format is documented, and the output has not been looked at.
@@ -6603,12 +6603,19 @@ Three claims the first live call settles:
    with a 403 `insufficientFilePermissions` or `appNotAuthorizedToFile`, or with
    a 404. The `full` tools on a `drive.file` token are assumed to be refused the
    same way on a file this client did not create.
-3. A multipart upload whose metadata names a Google type and whose media is
-   text, Markdown or HTML converts into a Doc, and CSV or TSV into a Sheet.
-   Other pairings are refused before the call. Slides are not offered, since
-   Drive builds a deck only from a .pptx or .odp.
+3. An upload whose metadata names a Google type converts: text, Markdown,
+   HTML or .docx into a Doc, CSV, TSV or .xlsx into a Sheet, .pptx into
+   Slides. Other pairings are refused before the call.
+4. A PUT to the session URL `create_upload_url` returns needs no
+   Authorization header: the `upload_id` in it is the key, as Drive's
+   resumable-upload guide shows it and as Cloud Storage documents for its own
+   sessions. The server hands that URL to the caller, so the bytes go to Google
+   without passing through strad. If Drive wanted the bearer too, every printed
+   `curl` would answer `401`, and the fix is a strad-side upload route instead.
+   The URL is a bearer key for one new file for a week; it cannot read or
+   change anything.
 
-**Undo.** The first real calls through a `google-drive-*` slug settle 1 to 3.
+**Undo.** The first real calls through a `google-drive-*` slug settle 1 to 4.
 Then this entry goes.
 
 ## 125. google-calendar has a personal OAuth mode that strad added to a vendored tree

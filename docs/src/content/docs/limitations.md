@@ -3968,17 +3968,23 @@ See `HACKS.md` #123.
 ### 124. google-drive has met only fakes
 
 `images/bundle-google/vendor/google-drive-shared` is a Google Drive MCP server
-in three tiers: three read tools on `drive.readonly`, `create_folder` and
-`create_file` on `drive.file`, and five tools that rename, move, copy, trash
+in three tiers: three read tools on `drive.readonly`, `create_folder`,
+`create_upload_url` and `create_file` on `drive.file`, and five tools that rename, move, copy, trash
 and restore existing files on the full `drive` scope. The bundle mounts one
 instance per slug with an `oauth:` connector
 ([connectors](/operate/connectors/)), and it also runs
 [on its own](/servers/standalone/), over stdio or on a localhost port.
 
-- **No request has reached Google.** Its tests fake the network. Three things
+- **No request has reached Google.** Its tests fake the network. Four things
   are still unverified: the Markdown a Doc exports as, how Drive refuses a
-  `drive.file` write into a folder made by hand, and whether an upload converts
-  into a Doc or a Sheet.
+  `drive.file` write into a folder made by hand, whether an upload converts
+  into a Doc, a Sheet or Slides, and that a PUT to the session URL
+  `create_upload_url` returns needs no Authorization header, as Drive's
+  resumable-upload guide shows it.
+- **An upload URL is a bearer key for one file.** Whoever holds the URL
+  `create_upload_url` returns can create that one file in the account's Drive,
+  without a token, for a week. It cannot read or change anything. The tool
+  result is the only place it appears; strad's telemetry never records results.
 - **Only the `full` tier changes existing files.** `readwrite` only creates, so
   it can stay on `drive.file`. Under `drive.file`, a create should work only at
   the top of My Drive or in a folder `create_folder` made.
@@ -3994,7 +4000,8 @@ instance per slug with an `oauth:` connector
   its link. A Google Sheet exports its first tab only.
 
 **How you would know.** A `read_file` on a Doc that comes back empty or as raw
-HTML, or a `create_file` into a `create_folder` folder that is refused.
+HTML, a `create_file` into a `create_folder` folder that is refused, or the
+`curl` that `create_upload_url` prints answered `401`.
 
 See `HACKS.md` #124.
 

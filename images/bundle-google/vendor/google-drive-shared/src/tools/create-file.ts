@@ -2,26 +2,32 @@ import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
 import { errorResult, type Tool } from '../tools.js';
 import { parseFileId } from '../utils/file-id.js';
-import { CONVERT_TO, describeMimeType, inferMimeType } from '../utils/mime.js';
+import { type ConvertTarget, CONVERT_TARGETS, conversionTarget, describeMimeType, inferMimeType } from '../utils/mime.js';
 import { decodeContent, MAX_UPLOAD_BYTES } from '../utils/content.js';
 import { logError } from '../logging.js';
+
+/** Shared with create_upload_url, which takes the same conversions. */
+export const CONVERT_TO_DESCRIPTION =
+  'Convert the upload into a Google-native file on the way in. document: a Google Doc, from ' +
+  'text/plain, text/markdown, text/html or .docx. spreadsheet: a Google Sheet, from text/csv, ' +
+  'text/tab-separated-values or .xlsx. presentation: Google Slides, from .pptx. ' +
+  'Default: none, the file is stored as uploaded.';
 
 const PARAM_DESCRIPTIONS = {
   name: 'The new file\'s name, with its extension, e.g. "meeting-notes.md" or "q3.csv".',
   content: 'The file\'s text, UTF-8. Pass this OR content_base64.',
   content_base64:
-    'The file\'s bytes, standard base64 (not base64url), for a binary file such as a PNG. Pass this OR content.',
+    'The file\'s bytes, standard base64 (not base64url). Pass this OR content. Base64 is the most ' +
+    'context-heavy way to move a file; for a binary, create_upload_url is almost always the better tool.',
   mime_type:
     'The type of the content, e.g. "text/markdown" or "image/png". Default: inferred from the name\'s ' +
-    'extension (.txt, .md, .csv, .tsv, .json, .html, .pdf, .png, .jpg, .gif, .webp, .svg), else ' +
+    'extension (.txt, .md, .csv, .tsv, .json, .html, .pdf, .png, .jpg, .gif, .webp, .svg, .docx, .xlsx, ' +
+    '.pptx), else ' +
     'text/plain for content and application/octet-stream for content_base64.',
   parent_folder_id:
     'The folder to create it in: an id or folder URL. Default: the top of My Drive. Under the ' +
     'least-privileged credential this has to be a folder this server created.',
-  convert_to:
-    'Convert the upload into a Google-native file on the way in. document: a Google Doc, from ' +
-    'text/plain, text/markdown or text/html. spreadsheet: a Google Sheet, from text/csv or ' +
-    'text/tab-separated-values. Default: none, the file is stored as uploaded.',
+  convert_to: CONVERT_TO_DESCRIPTION,
 } as const;
 
 export const CreateFileSchema = z
@@ -31,14 +37,22 @@ export const CreateFileSchema = z
     content_base64: z.string().optional(),
     mime_type: z.string().min(1).optional(),
     parent_folder_id: z.string().min(1).optional(),
-    convert_to: z.enum(['document', 'spreadsheet']).optional(),
+    convert_to: z.enum(CONVERT_TARGETS as [string, ...string[]]).optional(),
   })
   .refine((v) => (v.content === undefined) !== (v.content_base64 === undefined), {
     message: 'pass exactly one of content or content_base64',
     path: ['content'],
   });
 
-const TOOL_DESCRIPTION = `Create a new file in Google Drive from text or bytes.
+const TOOL_DESCRIPTION = `Create a new file in Google Drive from content passed INLINE in this call, as text or base64.
+
+**This is context-heavy.** Every byte of the content travels through the
+conversation and the tool call: a 1MB file costs about a million characters of
+context, and base64 adds a third again. For any file on disk, any binary, or
+anything longer than a short note, use create_upload_url instead: it returns a
+URL you send the file to with curl, and the bytes never enter the conversation.
+Use this tool for short text you have already written out, such as meeting
+notes or a small CSV.
 
 Always creates a NEW file with a new id. It never overwrites, edits or replaces
 an existing file, even one with the same name in the same folder — Drive allows
@@ -51,19 +65,18 @@ Created "meeting-notes.md" (Google Doc, converted from text/markdown)
 **ID:** 1Ze4...Rt
 **Link:** https://docs.google.com/document/d/1Ze4...Rt/edit
 
-**convert_to** turns the upload into a Google-native file: text, Markdown or HTML
-into a formatted Google Doc, CSV or TSV into a Google Sheet. Without it the file
-is stored exactly as given. The name is kept as given, extension included.
+**convert_to** turns the upload into a Google-native file: text, Markdown, HTML
+or .docx into a formatted Google Doc, CSV, TSV or .xlsx into a Google Sheet,
+.pptx into Google Slides. Without it the file is stored exactly as given. The
+name is kept as given, extension included.
 
 **Limits:** ${MAX_UPLOAD_BYTES / (1024 * 1024)}MB decoded. Which parent folders work: with the
 least-privileged credential (scope drive.file) only folders this server created,
 or the top of My Drive.
 
 **Use cases:**
-- Save a report or meeting notes as a Google Doc (convert_to="document")
-- Export a table as a Google Sheet (CSV content, convert_to="spreadsheet")
-- Store a generated JSON or CSV file as-is
-- Save a chart image (content_base64, mime_type="image/png")`;
+- Save meeting notes you just wrote as a Google Doc (convert_to="document")
+- Save a short table you just produced as a Google Sheet (CSV content, convert_to="spreadsheet")`;
 
 export function createFileTool(clientFactory: ClientFactory): Tool {
   return {
@@ -79,7 +92,7 @@ export function createFileTool(clientFactory: ClientFactory): Tool {
         parent_folder_id: { type: 'string', description: PARAM_DESCRIPTIONS.parent_folder_id },
         convert_to: {
           type: 'string',
-          enum: ['document', 'spreadsheet'],
+          enum: CONVERT_TARGETS,
           description: PARAM_DESCRIPTIONS.convert_to,
         },
       },
@@ -98,17 +111,9 @@ export function createFileTool(clientFactory: ClientFactory): Tool {
         const content = decodeContent(parsed.content, parsed.content_base64, 'create_file');
 
         const mimeType = parsed.mime_type ?? inferMimeType(parsed.name, parsed.content_base64 !== undefined);
-        let convertTo: string | undefined;
-        if (parsed.convert_to) {
-          const target = CONVERT_TO[parsed.convert_to];
-          if (!(target.from as readonly string[]).includes(mimeType)) {
-            throw new Error(
-              `convert_to="${parsed.convert_to}" builds from ${target.from.join(', ')}, not ${mimeType}. ` +
-                'Set mime_type, or name the file with a matching extension.'
-            );
-          }
-          convertTo = target.mimeType;
-        }
+        const convertTo = parsed.convert_to
+          ? conversionTarget(parsed.convert_to as ConvertTarget, mimeType)
+          : undefined;
         const file = await clientFactory().createFile({
           name: parsed.name,
           mimeType,

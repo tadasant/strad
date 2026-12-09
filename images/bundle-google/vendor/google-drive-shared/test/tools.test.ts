@@ -1,5 +1,5 @@
 /**
- * The ten tools against a fake Drive client: what each asks for, and what a
+ * The eleven tools against a fake Drive client: what each asks for, and what a
  * model reads back.
  */
 import { test } from "vitest";
@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 
 import { createDefaultClient, type IGoogleDriveClient } from "../src/server.js";
 import type { DriveFile } from "../src/types.js";
-import type { ListFilesParams, CreateFileRequest, CopyFileRequest, FileMetadataPatch, ParentChange } from "../src/drive-client/files.js";
+import type { ListFilesParams, CreateFileRequest, CopyFileRequest, FileMetadataPatch, ParentChange, UploadSessionRequest } from "../src/drive-client/files.js";
+import { createUploadUrlTool } from "../src/tools/create-upload-url.js";
 import { searchFilesTool } from "../src/tools/search-files.js";
 import { getFileTool } from "../src/tools/get-file.js";
 import { readFileTool, MAX_IMAGE_BYTES, MAX_TEXT_BYTES } from "../src/tools/read-file.js";
@@ -65,6 +66,11 @@ class FakeDrive implements IGoogleDriveClient {
   async createFile(req: CreateFileRequest) {
     this.creates.push(req);
     return { id: "newfile", name: req.name, mimeType: req.convertTo ?? req.mimeType, webViewLink: "https://x/newfile" };
+  }
+  sessions: UploadSessionRequest[] = [];
+  async openUploadSession(req: UploadSessionRequest) {
+    this.sessions.push(req);
+    return "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=ABC-123_x";
   }
   async updateFile(id: string, patch: FileMetadataPatch, parents?: ParentChange) {
     this.updates.push([id, patch, parents]);
@@ -253,7 +259,7 @@ test("create_file refuses a conversion Drive cannot make, before calling it", as
     assert.equal(r.isError, true, JSON.stringify(args));
   }
   const pair = await createFileTool(() => drive).handler({ name: "notes.md", content: "# Hi", convert_to: "spreadsheet" });
-  assert.match(text(pair), /builds from text\/csv, text\/tab-separated-values, not text\/markdown/);
+  assert.match(text(pair), /builds from text\/csv, text\/tab-separated-values, application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet, not text\/markdown/);
   assert.equal(drive.creates.length, 0);
 
   await createFileTool(() => drive).handler({ name: "q3.tsv", content: "a\tb", convert_to: "spreadsheet" });
@@ -262,7 +268,7 @@ test("create_file refuses a conversion Drive cannot make, before calling it", as
 
 test("a binary upload with an unknown extension is opaque bytes, never text", async () => {
   const drive = new FakeDrive();
-  await createFileTool(() => drive).handler({ name: "report.docx", content_base64: "UEsDBA==" });
+  await createFileTool(() => drive).handler({ name: "report.bin", content_base64: "UEsDBA==" });
   await createFileTool(() => drive).handler({ name: "notes", content: "hi" });
   assert.deepEqual(
     drive.creates.map((c) => c.mimeType),
@@ -388,4 +394,82 @@ test("trash_file trashes and says how to undo it; restore_file undoes it", async
   const restored = text(await restoreFileTool(() => drive).handler({ file_id: ID }));
   assert.deepEqual(drive.updates[2], [ID, { trashed: false }, undefined]);
   assert.match(restored, /Restored "old draft" from the trash/);
+});
+
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const SLIDES = "application/vnd.google-apps.presentation";
+
+test("create_file converts a .docx to a Doc and a .pptx to Slides", async () => {
+  const drive = new FakeDrive();
+  await createFileTool(() => drive).handler({ name: "brief.docx", content_base64: "UEsDBA==", convert_to: "document" });
+  await createFileTool(() => drive).handler({ name: "deck.pptx", content_base64: "UEsDBA==", convert_to: "presentation" });
+  assert.deepEqual(drive.creates.map((c) => [c.mimeType, c.convertTo]), [[DOCX, DOC], ["application/vnd.openxmlformats-officedocument.presentationml.presentation", SLIDES]]);
+});
+
+const SESSION_URL = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=ABC-123_x";
+
+test("create_upload_url opens a session and hands back a curl the caller can run as is", async () => {
+  const drive = new FakeDrive();
+  const out = text(
+    await createUploadUrlTool(() => drive).handler({ name: "q3 report.pdf", parent_folder_id: `https://drive.google.com/drive/folders/${ID}` }),
+  );
+  assert.deepEqual(drive.sessions, [{ name: "q3 report.pdf", mimeType: "application/pdf", parentId: ID, convertTo: undefined }]);
+  assert.equal(drive.creates.length, 0, "nothing is uploaded through the tool call");
+  assert.match(out, /Upload URL for "q3 report.pdf" \(PDF\), into folder 1hX9/);
+  assert.ok(
+    out.includes(`curl -sS -X PUT -H 'Content-Type: application/pdf' --upload-file <path-to-file> '${SESSION_URL}'`),
+    out,
+  );
+  assert.match(out, /secret key for this one upload/);
+  assert.match(out, /expires after a week/);
+});
+
+test("create_upload_url defaults a binary of unknown type to octet-stream, and takes mime_type over the name", async () => {
+  const drive = new FakeDrive();
+  await createUploadUrlTool(() => drive).handler({ name: "clip.mov" });
+  await createUploadUrlTool(() => drive).handler({ name: "clip.mov", mime_type: "video/quicktime" });
+  await createUploadUrlTool(() => drive).handler({ name: "notes.md" });
+  assert.deepEqual(drive.sessions.map((s) => s.mimeType), ["application/octet-stream", "video/quicktime", "text/markdown"]);
+  const out = text(await createUploadUrlTool(() => drive).handler({ name: "a.bin" }));
+  assert.match(out, /into the top of My Drive/);
+});
+
+test("create_upload_url converts a .docx to a Doc, and the curl still sends the .docx type", async () => {
+  const drive = new FakeDrive();
+  const out = text(await createUploadUrlTool(() => drive).handler({ name: "brief.docx", convert_to: "document" }));
+  assert.equal(drive.sessions[0].mimeType, DOCX);
+  assert.equal(drive.sessions[0].convertTo, DOC);
+  assert.match(out, /\(Word document, converted to a Google Doc on arrival\)/);
+  assert.ok(out.includes(`-H 'Content-Type: ${DOCX}'`));
+});
+
+test("create_upload_url quotes a mime_type for the shell, and refuses one that spans lines", async () => {
+  const drive = new FakeDrive();
+  const out = text(await createUploadUrlTool(() => drive).handler({ name: "a", mime_type: "text/x-it's" }));
+  assert.ok(out.includes(`-H 'Content-Type: text/x-it'\\''s'`), out);
+  const r = await createUploadUrlTool(() => drive).handler({ name: "a", mime_type: "text/plain\nX-Evil: 1" });
+  assert.equal(r.isError, true);
+  assert.equal(drive.sessions.length, 1);
+});
+
+test("create_upload_url refuses a bad conversion or a missing name before opening anything", async () => {
+  const drive = new FakeDrive();
+  for (const [args, message] of [
+    [{ name: "notes.md", convert_to: "spreadsheet" }, /builds from text\/csv/],
+    [{ name: "photo.png", convert_to: "presentation" }, /builds from .*presentationml/],
+    [{ name: "x", convert_to: "drawing" }, /convert_to/],
+    [{ name: "  " }, /name/],
+    [{}, /name/],
+  ] as const) {
+    const r = await createUploadUrlTool(() => drive).handler(args);
+    assert.equal(r.isError, true, JSON.stringify(args));
+    assert.match(text(r), message, JSON.stringify(args));
+  }
+  assert.equal(drive.sessions.length, 0);
+});
+
+test("create_file's description sends a model to create_upload_url for anything but short text", () => {
+  const description = createFileTool(() => new FakeDrive()).description;
+  assert.match(description, /context-heavy/);
+  assert.match(description, /use create_upload_url instead/);
 });
