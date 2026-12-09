@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import {
   copyFile,
   createFile,
+  openUploadSession,
   createFolder,
   downloadFile,
   DriveFileTooLargeError,
@@ -252,4 +253,56 @@ test("a copy POSTs to the source's copy endpoint, with only the overrides it was
   assert.equal(url.searchParams.get("supportsAllDrives"), "true");
   assert.deepEqual(JSON.parse(calls[0].body as string), { name: "Acme proposal", parents: ["p1"] });
   assert.deepEqual(JSON.parse(calls[1].body as string), {});
+});
+
+const SESSION = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=XYZ";
+
+test("an upload session is one POST of the metadata, and its Location is the URL handed out", async () => {
+  responses.push(() => new Response(null, { status: 200, headers: { location: SESSION } }));
+  const url = await openUploadSession(HEADERS, {
+    name: "b.docx",
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    convertTo: "application/vnd.google-apps.document",
+    parentId: "p1",
+  });
+  assert.equal(url, SESSION);
+  assert.equal(calls.length, 1, "no byte is sent: the caller PUTs the file itself");
+  const call = calls[0];
+  const u = new URL(call.url);
+  assert.equal(call.method, "POST");
+  assert.equal(u.origin + u.pathname, "https://www.googleapis.com/upload/drive/v3/files");
+  assert.equal(u.searchParams.get("uploadType"), "resumable");
+  assert.equal(u.searchParams.get("supportsAllDrives"), "true");
+  // The PUT's answer is the created file, so its fields are fixed here.
+  assert.match(u.searchParams.get("fields")!, /webViewLink/);
+  assert.equal(call.headers.Authorization, "Bearer test");
+  assert.equal(call.headers["Content-Type"], "application/json; charset=UTF-8");
+  // The session is told the bytes' own type; the metadata carries the conversion target.
+  assert.equal(call.headers["X-Upload-Content-Type"], "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  assert.deepEqual(JSON.parse(call.body as string), {
+    name: "b.docx",
+    mimeType: "application/vnd.google-apps.document",
+    parents: ["p1"],
+  });
+});
+
+test("an upload session with no parent sends no parents", async () => {
+  responses.push(() => new Response(null, { status: 200, headers: { location: SESSION } }));
+  await openUploadSession(HEADERS, { name: "a.pdf", mimeType: "application/pdf" });
+  assert.deepEqual(JSON.parse(calls[0].body as string), { name: "a.pdf", mimeType: "application/pdf" });
+});
+
+test("no Location, or a Location off Drive's upload endpoint, is an error rather than a URL handed out", async () => {
+  responses.push(() => new Response(null, { status: 200 }));
+  await assert.rejects(openUploadSession(HEADERS, { name: "a", mimeType: "text/plain" }), /no upload session/);
+  responses.push(() => new Response(null, { status: 200, headers: { location: "https://evil.example/upload?x=1" } }));
+  await assert.rejects(openUploadSession(HEADERS, { name: "a", mimeType: "text/plain" }), /unexpected host/);
+});
+
+test("a refused session is the Drive error, classified", async () => {
+  responses.push(json({ error: { code: 403, message: "nope", errors: [{ reason: "insufficientPermissions" }] } }, 403));
+  await assert.rejects(
+    openUploadSession(HEADERS, { name: "a", mimeType: "text/plain" }),
+    (err: unknown) => err instanceof DriveApiError && err.status === 403,
+  );
 });

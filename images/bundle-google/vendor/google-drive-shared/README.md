@@ -1,7 +1,9 @@
 # google-drive, without strad
 
 This is strad's Google Drive MCP server. It finds, describes and reads the files
-in one Google account's Drive. It can create new folders and files there, and in
+in one Google account's Drive. It can create new folders and files there, and
+hand a caller a one-time URL to upload a file of any size straight to Google,
+and in
 its `full` tier it renames, moves, copies, trashes and restores files that
 already exist. It never rewrites an existing file's content. You can run it on
 its own, with no strad gateway: over **stdio** for a local MCP client, or over
@@ -15,13 +17,13 @@ to run it without strad.
 
 ## Tools
 
-Ten, in three tiers. Each tier holds the one before it:
+Eleven, in three tiers. Each tier holds the one before it:
 
 | Group       | Tools                                                                                                              | Scope it needs                    |
 | ----------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
 | `readonly`  | `search_files`, `get_file`, `read_file`                                                                            | `drive.readonly`                  |
-| `readwrite` | the three above, plus `create_folder` and `create_file`                                                            | `drive.readonly` and `drive.file` |
-| `full`      | the five above, plus `update_file_metadata`, `move_file`, `copy_file`, `trash_file`, `restore_file`                | `drive`                           |
+| `readwrite` | the three above, plus `create_folder`, `create_upload_url` and `create_file`                                       | `drive.readonly` and `drive.file` |
+| `full`      | the six above, plus `update_file_metadata`, `move_file`, `copy_file`, `trash_file`, `restore_file`                 | `drive`                           |
 
 - `search_files` searches My Drive, "Shared with me" and shared drives, by text,
   name, kind, folder or date. With a folder id and no other filter, it lists the
@@ -32,10 +34,22 @@ Ten, in three tiers. Each tier holds the one before it:
   CSV (first tab only), and Google Slides as text. It returns a stored text file as
   is and an image as an image. Long files are paged with `start_char`. PDFs,
   Office files and other binaries are refused, with the file's link.
-- `create_folder` and `create_file` **only create**. Each call makes a new
-  file with a new id. `create_file` can convert Markdown or HTML into a Google
-  Doc, and CSV or TSV into a Google Sheet, as it uploads. Any other pairing is
-  refused before the upload.
+- `create_folder`, `create_upload_url` and `create_file` **only create**. Each
+  makes a new file with a new id.
+- `create_upload_url` is how a file gets into Drive. It opens a Drive
+  resumable upload session for one new file (name, type, folder, conversion)
+  and returns its URL with a `curl -X PUT --upload-file` command. The caller
+  sends the bytes straight to Google, so they never pass through the tool call
+  or the conversation, and Google answers the PUT with the new file's id and
+  link. The URL's `upload_id` is the only key the PUT needs: whoever holds the
+  URL can create that one file and touch no other, and Google expires it after
+  a week. Nothing exists in Drive until the bytes arrive.
+- `create_file` is the inline mode: the content travels in the tool call, as
+  text or base64, up to 5 MB. Its description says it is context-heavy and
+  points at `create_upload_url` for anything but a short text.
+- Both convert on the way in when asked: text, Markdown, HTML or .docx into a
+  Google Doc, CSV, TSV or .xlsx into a Google Sheet, .pptx into Google Slides.
+  Any other pairing is refused before Drive is called.
 - `update_file_metadata` renames a file or folder, or sets its description.
 - `move_file` moves a file or folder into another folder and says where it was,
   so the move can be undone.
@@ -60,7 +74,7 @@ Ten, in three tiers. Each tier holds the one before it:
   orphan comments. Editing a document in place needs the Docs API, which is a Google
   Docs server's job. To produce new content, `create_file` makes a new file.
 
-All ten are served unless you set `GOOGLE_DRIVE_ENABLED_TOOLGROUPS`. The
+All eleven are served unless you set `GOOGLE_DRIVE_ENABLED_TOOLGROUPS`. The
 server refuses to start on a group it does not recognise (`read-only`, say) and
 exits 2, instead of reading the typo as "every group".
 
@@ -242,9 +256,9 @@ claude mcp add --transport http google-drive http://127.0.0.1:3200/mcp
 ```
 
 **The HTTP endpoint has no authentication.** Anyone who can reach the port can
-read the account's Drive, and in the `full` tier rename, move and trash its
-files. On the default loopback host it refuses any request
-whose `Host` header is not loopback, so a web page in your browser cannot reach
+read the account's Drive, add files to it, and in the `full` tier rename, move
+and trash its files. On the default loopback host it refuses any request whose
+`Host` header is not loopback, so a web page in your browser cannot reach
 it through DNS rebinding. Any other `--host`, such as `0.0.0.0` or a LAN address,
 turns that check off and exposes the server to your network. Do that only behind
 something that authenticates. Authenticating callers is what strad adds in front
@@ -254,7 +268,15 @@ of this server.
 
 - `read_file` reads at most 10 MB of text (Google's own export ceiling) and 5 MB
   of image, and returns at most 100,000 characters per call (25,000 by default).
-- `create_file` uploads at most 5 MB.
+- `create_file` uploads at most 5 MB. Through strad, core's 4 MB `/mcp` body
+  cap is the tighter bound on base64 content.
+- `create_upload_url` sets no size limit of its own; Drive stores up to 5 TB
+  from one PUT, and with `convert_to` Google's far lower import limits for
+  Docs, Sheets and Slides apply. The printed command uploads from a file path;
+  piping into `--upload-file -` sends no length, and whether Drive completes a
+  session from that is not established. A PUT that dies part-way can be resumed against the same URL with
+  Drive's documented `Content-Range` protocol; the command the tool prints
+  sends the whole file at once.
 - A Google Sheet exports its first tab only. For the other tabs, ranges or
   formulas, use the google-sheets server.
 - A search across many shared drives can be partial. Drive says so, and so does
@@ -273,12 +295,13 @@ of this server.
 From `images/bundle-google`, `npm test` runs:
 
 - `vendor/google-drive-shared/test/` — the wire: every Drive request's URL,
-  query and body, the multipart upload, the metadata PATCHes and copy the
-  `full` tools send, the download cap, the 429 retry, and the 403 reasons. The
-  OAuth client: one token exchange per burst, the `invalid_grant` hint, and a
-  401 that refreshes. Also the search query and id parsing, each
-  tool against a fake client (including every refusal the `full` tools make
-  before they write), and the tiers and tool groups.
+  query and body, the multipart upload, the upload session's open request, the
+  metadata PATCHes and copy the `full` tools send, the download cap, the 429
+  retry, and the 403 reasons. The OAuth client: one token exchange per burst,
+  the `invalid_grant` hint, and a 401 that refreshes. Also the search query and
+  id parsing, each tool against a fake client (including every refusal the
+  `full` tools make before they write, and the command `create_upload_url`
+  prints), and the tiers and tool groups.
 - `test/standalone.test.ts` — both transports against the built entrypoint, with
   no credentials set, and the `readonly` and `readwrite` groups.
 

@@ -6,6 +6,7 @@ import type {
   CopyFileRequest,
   CreateFileRequest,
   FileMetadataPatch,
+  UploadSessionRequest,
   ListFilesParams,
   ParentChange,
 } from './drive-client/files.js';
@@ -17,8 +18,8 @@ import type {
  * The first two tiers stay off the full `drive` scope, and that is the point of
  * the split. `drive.readonly` reaches every file the account can see and cannot
  * change any of them. `drive.file` can write, but only to files this OAuth app
- * created, which is exactly what `create_folder` and `create_file` need,
- * because they only ever create. Together a `readwrite` token can read the
+ * created, which is exactly what `create_folder`, `create_file` and
+ * `create_upload_url` need, because they only ever create. Together a `readwrite` token can read the
  * whole Drive and add to it, and cannot edit, trash, move or share a single file
  * a human made.
  *
@@ -30,7 +31,7 @@ import type {
 export const GOOGLE_DRIVE_SCOPES = {
   /** Every read tool: search_files, get_file, read_file. */
   readonly: 'https://www.googleapis.com/auth/drive.readonly',
-  /** The two create tools, in addition to `readonly`. */
+  /** The three create tools, in addition to `readonly`. */
   file: 'https://www.googleapis.com/auth/drive.file',
   /** The `full` tier's organising tools, on any file the account may change. Covers the other two. */
   full: 'https://www.googleapis.com/auth/drive',
@@ -64,7 +65,7 @@ export function missingCredentials(env: EnvLike): string[] {
   return GOOGLE_DRIVE_ENV_NAMES.filter((name) => !env[name]);
 }
 
-/** Everything the tools can ask Drive for: four reads, two creates, then a metadata PATCH and a copy. */
+/** Everything the tools can ask Drive for: four reads, three creates, then a metadata PATCH and a copy. */
 export interface IGoogleDriveClient {
   listFiles(params: ListFilesParams): Promise<DriveFileList>;
   getFile(fileId: string): Promise<DriveFile>;
@@ -72,6 +73,7 @@ export interface IGoogleDriveClient {
   downloadFile(fileId: string, maxBytes: number): Promise<Uint8Array>;
   createFolder(name: string, parentId?: string): Promise<DriveFile>;
   createFile(request: CreateFileRequest): Promise<DriveFile>;
+  openUploadSession(request: UploadSessionRequest): Promise<string>;
   updateFile(fileId: string, patch: FileMetadataPatch, parents?: ParentChange): Promise<DriveFile>;
   copyFile(request: CopyFileRequest): Promise<DriveFile>;
 }
@@ -188,6 +190,11 @@ class OAuthGoogleDriveClient implements IGoogleDriveClient {
   async createFile(request: CreateFileRequest): Promise<DriveFile> {
     const { createFile } = await this.lib();
     return this.withAuth((h) => createFile(h, request));
+  }
+
+  async openUploadSession(request: UploadSessionRequest): Promise<string> {
+    const { openUploadSession } = await this.lib();
+    return this.withAuth((h) => openUploadSession(h, request));
   }
 
   async updateFile(fileId: string, patch: FileMetadataPatch, parents?: ParentChange): Promise<DriveFile> {

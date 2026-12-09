@@ -1075,12 +1075,15 @@ servers:
   # google-drive IS google-sheets' shape: OAuth only, one account per slug, its
   # own path. Name the three variables. Its tiers are its own tool groups:
   #   -ro    drive.readonly               search_files, get_file, read_file
-  #   -rw    drive.readonly + drive.file  + create_folder, create_file
+  #   -rw    drive.readonly + drive.file  + create_folder, create_upload_url,
+  #                                         create_file
   #   full   drive                        + update_file_metadata, move_file,
   #                                         copy_file, trash_file, restore_file
-  # `drive.file` writes only files this app created, which is all the two create
-  # tools touch, so Google holds `-rw` to creating as well as the gateway. No
-  # tier shares a file or deletes one permanently.
+  # `drive.file` writes only files this app created, which is all the three
+  # create tools touch, so Google holds `-rw` to creating as well as the gateway. No
+  # tier shares a file or deletes one permanently. `create_upload_url` is the
+  # way to upload: it returns a one-time Drive URL the caller `curl`s the file
+  # to, so the bytes never pass through strad or the conversation.
   - slug: google-drive-someone-ro
     kind: supplementary-image
     image: ghcr.io/tadasant/strad-bundle:latest

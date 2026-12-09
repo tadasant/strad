@@ -88,8 +88,8 @@ function recoveryHint(status: number, reason: string | undefined, detail: string
   ) {
     return (
       'The refresh token was consented for narrower scopes than this call needs. Every read ' +
-      'tool needs https://www.googleapis.com/auth/drive.readonly; create_folder and ' +
-      'create_file need https://www.googleapis.com/auth/drive.file as well; the full tier\'s ' +
+      'tool needs https://www.googleapis.com/auth/drive.readonly; create_folder, create_file and ' +
+      'create_upload_url need https://www.googleapis.com/auth/drive.file as well; the full tier\'s ' +
       'tools need https://www.googleapis.com/auth/drive. Re-consent the account to mint a ' +
       'token with the scopes its tool group needs.'
     );
