@@ -3983,7 +3983,7 @@ instance per slug with an `oauth:` connector
   resumable-upload guide shows it.
 - **An upload URL is a bearer key for one file.** Whoever holds the URL
   `create_upload_url` returns can create that one file in the account's Drive,
-  without a token, for a week. It cannot read or change anything. The tool
+  without a token, for a week. It cannot read or change any other file. The tool
   result is the only place it appears; strad's telemetry never records results.
 - **Only the `full` tier changes existing files.** `readwrite` only creates, so
   it can stay on `drive.file`. Under `drive.file`, a create should work only at

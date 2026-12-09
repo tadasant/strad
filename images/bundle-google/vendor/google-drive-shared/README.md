@@ -42,7 +42,7 @@ Eleven, in three tiers. Each tier holds the one before it:
   sends the bytes straight to Google, so they never pass through the tool call
   or the conversation, and Google answers the PUT with the new file's id and
   link. The URL's `upload_id` is the only key the PUT needs: whoever holds the
-  URL can create that one file and do nothing else, and Google expires it after
+  URL can create that one file and touch no other, and Google expires it after
   a week. Nothing exists in Drive until the bytes arrive.
 - `create_file` is the inline mode: the content travels in the tool call, as
   text or base64, up to 5 MB. Its description says it is context-heavy and
@@ -256,8 +256,9 @@ claude mcp add --transport http google-drive http://127.0.0.1:3200/mcp
 ```
 
 **The HTTP endpoint has no authentication.** Anyone who can reach the port can
-read the account's Drive, add files to it, and in the `full` tier rename, move and trash its files. On the default loopback host it refuses any request
-whose `Host` header is not loopback, so a web page in your browser cannot reach
+read the account's Drive, add files to it, and in the `full` tier rename, move
+and trash its files. On the default loopback host it refuses any request whose
+`Host` header is not loopback, so a web page in your browser cannot reach
 it through DNS rebinding. Any other `--host`, such as `0.0.0.0` or a LAN address,
 turns that check off and exposes the server to your network. Do that only behind
 something that authenticates. Authenticating callers is what strad adds in front
@@ -269,8 +270,11 @@ of this server.
   of image, and returns at most 100,000 characters per call (25,000 by default).
 - `create_file` uploads at most 5 MB. Through strad, core's 4 MB `/mcp` body
   cap is the tighter bound on base64 content.
-- `create_upload_url` sets no size limit of its own; Drive takes up to 5 TB in
-  one PUT. A PUT that dies part-way can be resumed against the same URL with
+- `create_upload_url` sets no size limit of its own; Drive stores up to 5 TB
+  from one PUT, and with `convert_to` Google's far lower import limits for
+  Docs, Sheets and Slides apply. The printed command uploads from a file path;
+  piping into `--upload-file -` sends no length, and whether Drive completes a
+  session from that is not established. A PUT that dies part-way can be resumed against the same URL with
   Drive's documented `Content-Range` protocol; the command the tool prints
   sends the whole file at once.
 - A Google Sheet exports its first tab only. For the other tabs, ranges or
@@ -291,12 +295,13 @@ of this server.
 From `images/bundle-google`, `npm test` runs:
 
 - `vendor/google-drive-shared/test/` — the wire: every Drive request's URL,
-  query and body, the multipart upload, the upload session's open request, the metadata PATCHes and copy the
-  `full` tools send, the download cap, the 429 retry, and the 403 reasons. The
-  OAuth client: one token exchange per burst, the `invalid_grant` hint, and a
-  401 that refreshes. Also the search query and id parsing, each
-  tool against a fake client (including every refusal the `full` tools make
-  before they write), and the tiers and tool groups.
+  query and body, the multipart upload, the upload session's open request, the
+  metadata PATCHes and copy the `full` tools send, the download cap, the 429
+  retry, and the 403 reasons. The OAuth client: one token exchange per burst,
+  the `invalid_grant` hint, and a 401 that refreshes. Also the search query and
+  id parsing, each tool against a fake client (including every refusal the
+  `full` tools make before they write, and the command `create_upload_url`
+  prints), and the tiers and tool groups.
 - `test/standalone.test.ts` — both transports against the built entrypoint, with
   no credentials set, and the `readonly` and `readwrite` groups.
 

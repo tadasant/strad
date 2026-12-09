@@ -6613,7 +6613,9 @@ Four claims the first live call settles:
    without passing through strad. If Drive wanted the bearer too, every printed
    `curl` would answer `401`, and the fix is a strad-side upload route instead.
    The URL is a bearer key for one new file for a week; it cannot read or
-   change anything.
+   change any other file. The printed command uploads from a file path, which
+   sends a `Content-Length`; an unsized PUT (`--upload-file -`) is not offered,
+   because whether Drive completes a session from one is not established.
 
 **Undo.** The first real calls through a `google-drive-*` slug settle 1 to 4.
 Then this entry goes.

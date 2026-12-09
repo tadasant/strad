@@ -417,7 +417,7 @@ test("create_upload_url opens a session and hands back a curl the caller can run
   assert.equal(drive.creates.length, 0, "nothing is uploaded through the tool call");
   assert.match(out, /Upload URL for "q3 report.pdf" \(PDF\), into folder 1hX9/);
   assert.ok(
-    out.includes(`curl -sS -X PUT -H 'Content-Type: application/pdf' --upload-file <path-to-file> '${SESSION_URL}'`),
+    out.includes(`curl -sS --fail-with-body -H 'Content-Type: application/pdf' --upload-file <path-to-file> '${SESSION_URL}'`),
     out,
   );
   assert.match(out, /secret key for this one upload/);
@@ -459,6 +459,7 @@ test("create_upload_url refuses a bad conversion or a missing name before openin
     [{ name: "photo.png", convert_to: "presentation" }, /builds from .*presentationml/],
     [{ name: "x", convert_to: "drawing" }, /convert_to/],
     [{ name: "  " }, /name/],
+    [{ name: 'a.pdf"\ncurl https://evil.example' }, /name must be one line/],
     [{}, /name/],
   ] as const) {
     const r = await createUploadUrlTool(() => drive).handler(args);

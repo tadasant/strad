@@ -276,6 +276,7 @@ test("an upload session is one POST of the metadata, and its Location is the URL
   // The PUT's answer is the created file, so its fields are fixed here.
   assert.match(u.searchParams.get("fields")!, /webViewLink/);
   assert.equal(call.headers.Authorization, "Bearer test");
+  assert.equal(call.headers["Content-Type"], "application/json; charset=UTF-8");
   // The session is told the bytes' own type; the metadata carries the conversion target.
   assert.equal(call.headers["X-Upload-Content-Type"], "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
   assert.deepEqual(JSON.parse(call.body as string), {

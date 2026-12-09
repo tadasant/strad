@@ -19,7 +19,12 @@ const PARAM_DESCRIPTIONS = {
 } as const;
 
 export const CreateUploadUrlSchema = z.object({
-  name: z.string().trim().min(1).max(255),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .refine((v) => !/[\r\n]/.test(v), 'name must be one line'),
   mime_type: z.string().trim().min(1).max(255).optional(),
   parent_folder_id: z.string().min(1).optional(),
   convert_to: z.enum(CONVERT_TARGETS as [string, ...string[]]).optional(),
@@ -37,15 +42,20 @@ Two steps:
 2. Run the curl command it returns, with the path to your file. Google answers
    with the new file's JSON: id, name, mimeType, webViewLink.
 
-**Returns** the URL and the command:
+**Returns** the URL inside a ready-to-run command:
 
 Upload URL for "q3-report.pdf" (PDF), into folder 1AbC...
-curl -sS -X PUT -H 'Content-Type: application/pdf' --upload-file <path-to-file> '<upload url>'
+
+Send the file with one PUT, replacing <path-to-file> with its path:
+
+curl -sS --fail-with-body -H 'Content-Type: application/pdf' --upload-file <path-to-file> '<upload url>'
+
+Google answers 200 with the new file as JSON (id, name, mimeType, webViewLink). ...
 
 The URL is the only key this upload needs: no token, no header. Treat it as a
 secret. It can create this ONE new file and nothing else: it cannot read,
-change or overwrite anything in Drive. It expires after a week, and a URL
-nobody uses leaves nothing behind.
+change or overwrite any other file in Drive. It expires after a week, and a
+URL nobody uses leaves nothing behind.
 
 Always creates a NEW file with a new id, even if a file with the same name is
 already in the folder.
@@ -54,14 +64,16 @@ already in the folder.
 Markdown or HTML into a Google Doc, an .xlsx, CSV or TSV into a Google Sheet, a
 .pptx into Google Slides. Without it the file is stored exactly as uploaded.
 
-**Limits:** none from this server; Drive takes a file of up to 5TB in one PUT.
+**Limits:** none from this server. Drive takes a stored file of up to 5TB in one
+PUT; with convert_to, Google's much lower import limits for Docs, Sheets and
+Slides apply.
 Which parent folders work: with the least-privileged credential (scope
 drive.file) only folders this server created, or the top of My Drive.
 
 **Use cases:**
 - Save a generated PDF, image, video, archive or dataset into a folder
 - Import a local .docx or .xlsx as an editable Google Doc or Sheet (convert_to)
-- Put a file from the web into Drive: curl -sSL <its url> | curl ... --upload-file - '<upload url>'`;
+- Put a file from the web into Drive: download it to a file first, then upload that file`;
 
 /** Single-quoted for a POSIX shell; a `'` inside becomes `'\''`. */
 function shellQuote(value: string): string {
@@ -101,11 +113,11 @@ export function createUploadUrlTool(clientFactory: ClientFactory): Tool {
 
         const url = await clientFactory().openUploadSession({ name: parsed.name, mimeType, parentId, convertTo });
 
-        let output = `Upload URL for "${parsed.name}" (${describeMimeType(mimeType)}`;
+        let output = `Upload URL for ${JSON.stringify(parsed.name)} (${describeMimeType(mimeType)}`;
         output += convertTo ? `, converted to a ${describeMimeType(convertTo)} on arrival)` : ')';
         output += parentId ? `, into folder ${parentId}\n\n` : ', into the top of My Drive\n\n';
-        output += 'Send the file with one PUT, replacing <path-to-file> with its path (or - for stdin):\n\n';
-        output += `curl -sS -X PUT -H ${shellQuote(`Content-Type: ${mimeType}`)} --upload-file <path-to-file> ${shellQuote(url)}\n\n`;
+        output += 'Send the file with one PUT, replacing <path-to-file> with its path:\n\n';
+        output += `curl -sS --fail-with-body -H ${shellQuote(`Content-Type: ${mimeType}`)} --upload-file <path-to-file> ${shellQuote(url)}\n\n`;
         output +=
           'Google answers 200 with the new file as JSON (id, name, mimeType, webViewLink). Nothing exists in ' +
           'Drive until that PUT completes. The URL is a secret key for this one upload: do not share or log it. ' +
