@@ -40,7 +40,7 @@ const PARAM_DESCRIPTIONS = {
     `At most ${PDF_LIMITS.maxPagesPerCall} come back per call. Default: the first ${PDF_LIMITS.defaultPages}.`,
   images:
     'PDF only. "auto" (default): a picture of each page whose text layer does not carry it (a scan, a page with almost ' +
-    'no text, a filled-in form). "always": a picture of every returned page, for charts, tables and layout. ' +
+    'no text, one with filled-in fields or annotations). "always": a picture of every returned page, for charts, tables and layout. ' +
     '"never": text only. A picture costs far more context than text.',
   start_char:
     'The character to start at, for reading a long file in pages. Default: 0. In a PDF it counts from the start of ' +
@@ -168,8 +168,9 @@ async function readPdfFile(
         maxChars: args.max_chars,
         defaultPages: limits.defaultPages,
         maxPagesPerCall: limits.maxPagesPerCall,
+        maxPages: limits.maxPages,
         maxImageWidth: limits.maxImageWidth,
-        maxImagePixels: limits.maxImagePixels,
+        maxImageHeight: limits.maxImageHeight,
         maxImageBytes: limits.maxImageBytes,
       },
       signal
@@ -193,7 +194,7 @@ function renderPdfResult(file: DriveFile, byteLength: number, result: PdfReadRes
     `page${returned.length === 1 ? '' : 's'} ${formatPages(returned)} of ${pageCount}.`;
   if (rest.length > 0) header += ` More: pages="${formatPages(rest)}"${cut ? ` start_char=${last.end}` : ''}`;
   if (result.stopped) header += `\nNot every page asked for is here: ${result.stopped}.`;
-  const bare = pages.filter((p) => p.textSource === 'none' && !p.failed).map((p) => p.page);
+  const bare = pages.filter((p) => p.textSource === 'none' && p.image).map((p) => p.page);
   if (bare.length > 0) {
     header += `\nNo text layer on page${bare.length === 1 ? '' : 's'} ${formatPages(bare)}: any words there are in the picture, not in text.`;
   }
@@ -215,7 +216,7 @@ function pageText(page: PdfPage): string {
     none: 'no text layer',
   }[page.textSource];
   const slice =
-    page.start > 0 || page.end < page.textLength ? `, characters ${page.start} to ${page.end} of ${page.textLength}` : '';
+    page.text && (page.start > 0 || page.end < page.textLength) ? `, characters ${page.start} to ${page.end} of ${page.textLength}` : '';
   const failed = page.failed ? [`this page could not be read in full: ${page.failed}`] : [];
   const notes = [...failed, ...(page.image ? ['picture follows'] : []), ...page.notes].map((n) => `; ${n}`).join('');
   return `## Page ${page.page} — ${page.failed && !page.text ? 'unread' : layer}${slice}${notes}${page.text ? `\n\n${page.text}` : ''}`;

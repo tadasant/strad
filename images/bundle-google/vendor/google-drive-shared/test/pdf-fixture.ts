@@ -9,6 +9,9 @@
  *   { ocr }             a scan with an invisible text layer over it
  *   { figure }          text, and a small image beside it
  *   { field }           text, and a form field filled in with this value
+ *   { hidden }          invisible text, beside whatever else the page has
+ *   { note }            text, and this typed onto the page as an annotation
+ *   { dropdown: true }  text, and a dropdown nobody has chosen from
  *   {}                  an empty page
  */
 export interface FixturePage {
@@ -18,11 +21,17 @@ export interface FixturePage {
   ocr?: string;
   figure?: string;
   field?: string;
+  hidden?: string;
+  note?: string;
+  dropdown?: boolean;
+  /** The page's size in points. Letter by default. */
+  size?: [number, number];
   /** Claimed pixel width of the scan, for an image past the decode limit. */
   width?: number;
 }
 
-export function buildPdf(pages: FixturePage[]): Uint8Array {
+/** `claimedPages` forges the page count, as a hostile file can. */
+export function buildPdf(pages: FixturePage[], claimedPages?: number): Uint8Array {
   const objects: Buffer[] = [];
   const add = (body: string | Buffer): number => objects.push(typeof body === "string" ? Buffer.from(body, "latin1") : body);
   const stream = (dict: string, data: Buffer): number =>
@@ -61,6 +70,7 @@ export function buildPdf(pages: FixturePage[]): Uint8Array {
     const text = page.text ?? page.figure ?? (page.field === undefined ? undefined : "A form with one field, whose printed label is this sentence.");
     if (text !== undefined) content += show(text);
     if (page.ocr !== undefined) content += show(page.ocr, 3);
+    if (page.hidden !== undefined) content += show(page.hidden, 3);
     if (page.field !== undefined) {
       const look = stream(
         `/Type /XObject /Subtype /Form /BBox [0 0 200 20] /Resources << /Font << /F1 ${font} 0 R >> >>`,
@@ -72,16 +82,34 @@ export function buildPdf(pages: FixturePage[]): Uint8Array {
       fields.push(field);
       annots = `/Annots [${field} 0 R]`;
     }
+    if (page.note !== undefined) {
+      annots = `/Annots [${add(`<< /Type /Annot /Subtype /FreeText /Contents (${page.note}) /DA (/F1 12 Tf 0 g) /Rect [72 600 272 620] /F 4 >>`)} 0 R]`;
+    }
+    if (page.dropdown) {
+      const field = add("<< /Type /Annot /Subtype /Widget /FT /Ch /Ff 131072 /T (pick) /Opt [(one) (two)] /Rect [72 600 272 620] /F 4 >>");
+      fields.push(field);
+      annots = `/Annots [${field} 0 R]`;
+    }
     const contents = stream("", Buffer.from(content, "latin1"));
     kids.push(
       add(
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >> ${xobject} >> /Contents ${contents} 0 R ${annots} >>`,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${(page.size ?? [612, 792]).join(" ")}] /Resources << /Font << /F1 ${font} 0 R >> ${xobject} >> /Contents ${contents} 0 R ${annots} >>`,
       ),
     );
   }
   const form = fields.length > 0 ? ` /AcroForm << /Fields [${fields.map((f) => `${f} 0 R`).join(" ")}] >>` : "";
   objects[0] = Buffer.from(`<< /Type /Catalog /Pages 2 0 R${form} >>`, "latin1");
-  objects[1] = Buffer.from(`<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`, "latin1");
+  let tree = kids;
+  if (claimedPages !== undefined) {
+    // PDF.js checks that the last page exists and takes the rest of the count on
+    // trust, so the lie is told about the pages before it.
+    const last = kids[kids.length - 1];
+    tree = [add(`<< /Type /Pages /Parent 2 0 R /Kids [${last} 0 R] /Count ${claimedPages - 1} >>`), last];
+  }
+  objects[1] = Buffer.from(
+    `<< /Type /Pages /Kids [${tree.map((k) => `${k} 0 R`).join(" ")}] /Count ${claimedPages ?? kids.length} >>`,
+    "latin1",
+  );
 
   const parts = [Buffer.from("%PDF-1.4\n", "latin1")];
   const offsets: number[] = [];

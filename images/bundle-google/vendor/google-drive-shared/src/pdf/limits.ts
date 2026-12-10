@@ -13,10 +13,18 @@ export interface PdfLimits {
   defaultPages: number;
   /** Pages returned in one call, at most. */
   maxPagesPerCall: number;
-  /** A page image is at most this wide… */
+  /**
+   * The most pages a PDF may claim to have. The count is the file's own word, and
+   * a few hundred bytes can claim tens of millions.
+   */
+  maxPages: number;
+  /** A page picture is at most this wide… */
   maxImageWidth: number;
-  /** …and at most this many pixels in all, whatever shape the page is. */
-  maxImagePixels: number;
+  /**
+   * …and this tall. Claude's API refuses an image over 2,000 pixels a side once a
+   * conversation holds more than 20, so a taller one would break later turns.
+   */
+  maxImageHeight: number;
   /** Past this many bytes of page images, the call stops after the current page. */
   maxImageBytes: number;
   /** How long a call may wait for the one before it. */
@@ -25,6 +33,12 @@ export interface PdfLimits {
   downloadTimeoutMs: number;
   /** Wall clock for reading the pages. What is done by then is returned. */
   readTimeoutMs: number;
+  /**
+   * The reading process is killed past this much memory, all of it counted: a
+   * JavaScript heap limit does not cover decoded images. A 600 dpi colour scan
+   * peaks at 575 MB.
+   */
+  maxMemoryMb: number;
   /** Calls allowed to wait, per process. */
   maxQueued: number;
 }
@@ -33,11 +47,13 @@ export const PDF_LIMITS: PdfLimits = {
   maxBytes: 40 * 1024 * 1024,
   defaultPages: 5,
   maxPagesPerCall: 10,
+  maxPages: 10_000,
   maxImageWidth: 1400,
-  maxImagePixels: 4_000_000,
+  maxImageHeight: 2000,
   maxImageBytes: 8 * 1024 * 1024,
   queueTimeoutMs: 20_000,
   downloadTimeoutMs: 40_000,
   readTimeoutMs: 45_000,
+  maxMemoryMb: 800,
   maxQueued: 4,
 };

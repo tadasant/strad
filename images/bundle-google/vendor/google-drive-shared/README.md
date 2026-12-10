@@ -69,8 +69,9 @@ picture of any page the text does not carry.
 - `pages` picks them: `3`, `1-4`, `2,5,7-9` or `all`. The default is the first 5,
   and a call returns at most 10.
 - `images` is `auto`, `always` or `never`. `auto` draws a page that has no text
-  layer or almost none, one whose text is OCR laid over a scan, and one with
-  filled-in form fields, because their values are not in the text. `always`
+  layer or almost none, one that images mostly cover (a scan, with or without
+  OCR or a stamp of text), and one with filled-in or signed fields, typed-on
+  text, stamps or ink, because those are not in the text. `always`
   draws every returned page, which is how to see a chart or a table's layout.
 - A page with no text layer says so, at the top of the result and on the page.
   A text page that also holds an image says that too.
@@ -78,10 +79,11 @@ picture of any page the text does not carry.
   fit in `max_chars` goes whole into the next call. Only a page longer than
   `max_chars` by itself is split, and then the line adds a `start_char`.
 
-A picture is the whole page as a viewer draws it, at most 1,400 pixels wide, by
-PDF.js on `@napi-rs/canvas`. A PDF is untrusted input, so it is read in a child
-process of its own, with an empty environment and a deadline, one PDF at a time
-per server process. The bounds are in `src/pdf/limits.ts`.
+A picture is the whole page as a viewer draws it, at most 1,400 pixels wide and
+2,000 tall, by PDF.js on `@napi-rs/canvas`. A PDF is untrusted input, so it is
+read in a child process with a deadline and a memory limit, one PDF at a time
+per server process. The child is handed an empty environment, but it runs as the
+same user, so it is not a sandbox. The bounds are in `src/pdf/limits.ts`.
 
 **Not here, on purpose:**
 
@@ -294,7 +296,10 @@ of this server.
 - A PDF may be up to 40 MB. A call has 20 seconds to wait its turn, 40 to
   download the file and 45 to read it. If the 45 run out, the pages that were
   finished come back and the result says so. With four calls already waiting, the
-  next is refused as busy. A password-protected PDF is refused.
+  next is refused as busy. A password-protected PDF is refused, and so is one that
+  claims more than 10,000 pages.
+- Reading a PDF may use 800 MB of memory. A page that needs more, or that crashes
+  the reader, is named in the result, with the call that goes on without it.
 - A PDF page's text is its text layer in the file's own order, so columns and
   tables can come out jumbled. `images="always"` shows the page. An embedded
   image over 40 million pixels is not decoded, and the page says its picture is

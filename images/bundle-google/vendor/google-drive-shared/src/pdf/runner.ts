@@ -6,12 +6,20 @@
  * keeps the event loop free, can be killed at its deadline whatever it is
  * doing, and takes its memory with it. It is a process and not a worker thread
  * because the canvas is native code: a crash in it would take a thread's whole
- * process down. The child gets an EMPTY environment, so it holds no credential.
+ * process down. The child watches its own memory (`render-process.ts`).
+ *
+ * Its environment is EMPTY, so no credential is handed to it. That is not a
+ * sandbox: it runs as the same user, and code that took the child over could
+ * read what that user can.
  */
 import { fork } from 'node:child_process';
 import { PDF_LIMITS } from './limits.js';
+import { formatPages } from './pages.js';
 import type { PdfJob, PdfPage } from './render.js';
-import type { ChildMessage } from './render-process.js';
+import type { ChildMessage, OUT_OF_MEMORY_SIGNAL } from './render-process.js';
+
+/** Typed against the child's, whose module only runs in the child. */
+const OUT_OF_MEMORY: typeof OUT_OF_MEMORY_SIGNAL = 'SIGUSR2';
 
 export interface PdfReadResult {
   pageCount: number;
@@ -74,12 +82,14 @@ export class Gate {
 
 export interface ProcessRunnerOptions {
   timeoutMs?: number;
+  maxMemoryMb?: number;
   /** The built child entry. Defaults to the one beside this module. */
   entry?: URL;
 }
 
 export function createProcessRunner(options: ProcessRunnerOptions = {}): RunPdf {
   const timeoutMs = options.timeoutMs ?? PDF_LIMITS.readTimeoutMs;
+  const maxMemoryMb = options.maxMemoryMb ?? PDF_LIMITS.maxMemoryMb;
   const entry = options.entry ?? new URL('./render-process.js', import.meta.url);
 
   return (job, signal) =>
@@ -110,19 +120,30 @@ export function createProcessRunner(options: ProcessRunnerOptions = {}): RunPdf 
       };
       const fail = (message: string) => finish(() => reject(new Error(message)));
       const onAbort = () => fail('The call was cancelled.');
-      /** Keep the pages that were finished; with none, it is an error. */
-      const stop = (partial: string, nothing: string) => {
+      /**
+       * Keep the pages that were finished. With none, it is an error that names
+       * the page it stopped on and the call that goes round it, because asking
+       * again for the same pages would stop in the same place.
+       */
+      const stop = (why: string, advice = '') => {
         if (outcome) return;
-        if (result.pages.length === 0) return fail(nothing);
-        result.stopped = partial;
-        finish(() => resolve(result));
+        const at = result.selected[result.pages.length];
+        if (at === undefined && result.pages.length === 0) return fail(`This PDF cannot be opened here: ${why}.`);
+        if (result.pages.length > 0) {
+          result.stopped = at === undefined ? why : `${why} on page ${at}`;
+          return finish(() => resolve(result));
+        }
+        const others = result.selected.slice(1);
+        fail(
+          `Page ${at} cannot be read here: ${why}.${advice}` +
+            (others.length > 0 ? ` To go on without it: pages="${formatPages(others)}".` : '')
+        );
       };
       const timer = setTimeout(
         () =>
           stop(
             `the read was stopped at its ${timeoutMs / 1000}s limit`,
-            `The PDF took longer than ${timeoutMs / 1000}s to read and was stopped before its first page was done. ` +
-              'Ask for one page at a time, or pass images="never" for the text alone.'
+            job.images === 'never' ? '' : ' images="never" skips drawing it and returns its text alone.'
           ),
         timeoutMs
       );
@@ -137,11 +158,14 @@ export function createProcessRunner(options: ProcessRunnerOptions = {}): RunPdf 
         else finish(() => resolve(result));
       });
       child.once('error', (err) => fail(`The PDF reader did not start: ${err.message}`));
-      child.once('exit', (code, sig) => {
-        const how = `the PDF reader stopped (${sig ?? `code ${code}`})`;
-        stop(`${how} on the next page`, `This PDF cannot be read here: ${how} on its first page.`);
-      });
-      child.send(job, (err) => {
+      child.once('exit', (code, sig) =>
+        stop(
+          sig === OUT_OF_MEMORY
+            ? `it needs more than the ${maxMemoryMb} MB of memory a PDF may use`
+            : `the PDF reader stopped (${sig ?? `code ${code}`})`
+        )
+      );
+      child.send({ job, maxMemoryMb }, (err) => {
         if (err) fail(`The PDF reader did not take the file: ${err.message}`);
       });
     });

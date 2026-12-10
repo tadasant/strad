@@ -4003,10 +4003,12 @@ instance per slug with an `oauth:` connector
   to wait. A scan comes back as page pictures, with no OCR of strad's own, so a
   model reads them by eye. A text page comes back as its text layer, where
   columns and tables can be jumbled, until a caller asks for `images="always"`.
-  A password-protected PDF is refused.
+  A password-protected PDF is refused, and so is one claiming over 10,000 pages.
 - **Drawing a page costs memory.** It runs in a child process, so a crash or a
   hang ends one call and not the bundle, but the memory is the shared
-  container's: a 600 dpi colour scan peaked at 575 MB while it was read.
+  container's. A 600 dpi colour scan peaked at 575 MB while it was read, and a
+  PDF that needs more than 800 MB is stopped. The child process holds no
+  credential of its own, but it is not a sandbox: it runs as the bundle's user.
 
 **How you would know.** A `read_file` on a Doc that comes back empty or as raw
 HTML, a `create_file` into a `create_folder` folder that is refused, or the

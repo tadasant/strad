@@ -106,13 +106,38 @@ describe("pages of a PDF", () => {
     const r = await read(pdf);
     expect(r.pages[0]).not.toContain("Ada Example");
     expect(r.kinds).toEqual(["text", "text", "image"]);
-    expect((await read(pdf, { images: "never" })).pages[0]).toContain("1 filled-in form field, not in the text");
+    expect((await read(pdf, { images: "never" })).pages[0]).toContain("1 filled-in field or annotation, not in the text");
+  });
+
+  it("draws a scan that carries only a stamp of text", async () => {
+    const r = await read(buildPdf([{ scan: true, text: "Envelope ID: 00000000-0000-0000-0000-000000000000 (synthetic)" }]));
+    expect(r.pages[0]).toContain("## Page 1 — text layer; picture follows");
+    expect(r.kinds).toEqual(["text", "text", "image"]);
+  });
+
+  it("draws a page with words typed on as an annotation, but not one with an empty dropdown", async () => {
+    const r = await read(buildPdf([{ text: SENTENCE, note: "Ada Example" }, { text: SENTENCE, dropdown: true }]));
+    expect(r.kinds).toEqual(["text", "text", "image", "text"]);
+    expect(r.pages[1]).toBe(`## Page 2 — text layer\n\n${SENTENCE}`);
+  });
+
+  it("does not call a page OCR for one invisible run of text", async () => {
+    const r = await read(buildPdf([{ text: SENTENCE, hidden: "x" }]));
+    expect(r.pages[0]).toContain("## Page 1 — text layer\n");
+    expect(r.kinds).toEqual(["text", "text"]);
+  });
+
+  it("fits a very tall page in the height limit, and says it is hard to read", async () => {
+    const r = await read(buildPdf([{ scan: true, size: [600, 14400] }]));
+    expect(await pixel(r, 0.5, 0.5)).toMatchObject({ width: 83, height: 2000 });
+    expect(r.pages[0]).toContain("its picture is 83 pixels wide");
   });
 
   it('images="never" returns text alone and says what a scan needs', async () => {
     const r = await read(buildPdf([{ scan: true }]), { images: "never" });
     expect(r.kinds).toEqual(["text", "text"]);
     expect(r.pages[0]).toBe('## Page 1 — no text layer; images="auto" returns a picture of it');
+    expect(r.head).not.toContain("picture");
   });
 
   it("calls an empty page blank, but not one whose image was too large to decode", async () => {
@@ -194,7 +219,25 @@ describe("limits on a PDF", () => {
   it("kills a read at its deadline", async () => {
     const r = await read(pdf, {}, { run: createProcessRunner({ entry, timeoutMs: 1 }) });
     expect(r.isError).toBe(true);
-    expect(r.head).toContain("stopped before its first page was done");
+    expect(r.head).toContain("This PDF cannot be opened here: the read was stopped at its 0.001s limit");
+  });
+
+  it("refuses a PDF that claims millions of pages", async () => {
+    const r = await read(buildPdf([{ text: SENTENCE }], 5_000_000));
+    expect(r.isError).toBe(true);
+    expect(r.head).toContain("The PDF says it has 5000000 pages, past the 10000 read_file opens.");
+  });
+
+  it("stops a read that is over its memory limit", async () => {
+    const r = await read(pdf, {}, { run: createProcessRunner({ entry, maxMemoryMb: 20 }) });
+    expect(r.isError).toBe(true);
+    expect(r.head).toContain("it needs more than the 20 MB of memory a PDF may use");
+  });
+
+  it("names the page that stopped a read, and the call that goes round it", async () => {
+    const r = await read(pdf, { pages: "3-12" }, { run: createProcessRunner({ entry: new URL("./fixtures/crash-on-first-page.mjs", import.meta.url) }) });
+    expect(r.isError).toBe(true);
+    expect(r.head).toContain('Page 3 cannot be read here: the PDF reader stopped (code 7). To go on without it: pages="4-12".');
   });
 
   it("keeps the pages a stopped read had finished", async () => {
