@@ -7,13 +7,17 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { parseOptions } from "../src/standalone/serve.js";
+import { buildPdf } from "../vendor/google-drive-shared/test/pdf-fixture.js";
 
 const CALENDAR = fileURLToPath(new URL("../dist/standalone/google-calendar.js", import.meta.url));
 const DRIVE = fileURLToPath(new URL("../dist/standalone/google-drive.js", import.meta.url));
@@ -371,6 +375,50 @@ describe("google-drive standalone", () => {
       expect(JSON.stringify(result.content)).toContain("GOOGLE_DRIVE_OAUTH_CLIENT_ID");
     } finally {
       await client.close();
+    }
+  });
+
+  // The whole path a caller takes: the built entrypoint, its Drive client, the
+  // child process that reads the PDF, and the result over each transport.
+  it("reads a PDF: a text page as text, a scan as a picture", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "drive-pdf-"));
+    const pdf = join(dir, "sample.pdf");
+    const words = "A synthetic page with a text layer, written for this test alone.";
+    writeFileSync(pdf, buildPdf([{ text: words }, { scan: true }]));
+    const env = cleanEnv({
+      NODE_OPTIONS: `--import ${new URL("./fixtures/drive-api-stub.mjs", import.meta.url).href}`,
+      DRIVE_STUB_PDF: pdf,
+      GOOGLE_DRIVE_ENABLED_TOOLGROUPS: "readonly",
+      GOOGLE_DRIVE_OAUTH_CLIENT_ID: "id",
+      GOOGLE_DRIVE_OAUTH_CLIENT_SECRET: "secret",
+      GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN: "refresh",
+    });
+    const { url } = await startHttp([], env, DRIVE);
+    try {
+      for (const transport of [
+        new StdioClientTransport({ command: process.execPath, args: [DRIVE], env, stderr: "ignore" }),
+        new StreamableHTTPClientTransport(url),
+      ]) {
+        const client = new Client({ name: "standalone-test", version: "0.0.0" });
+        await client.connect(transport);
+        try {
+          const described = await client.callTool({ name: "get_file", arguments: { file_id: "sample-pdf-id" } });
+          expect(JSON.stringify(described.content)).toContain("**read_file:** text page by page");
+          const result = await client.callTool({ name: "read_file", arguments: { file_id: "sample-pdf-id" } });
+          const content = result.content as Array<{ type: string; text?: string; mimeType?: string; data?: string }>;
+          expect(content.map((c) => c.type)).toEqual(["text", "text", "text", "image"]);
+          expect(content[0].text).toContain('PDF "Sample.pdf"');
+          expect(content[0].text).toContain("pages 1-2 of 2.");
+          expect(content[1].text).toBe(`## Page 1 — text layer\n\n${words}`);
+          expect(content[2].text).toBe("## Page 2 — no text layer; picture follows");
+          expect(content[3].mimeType).toBe("image/png");
+          expect(Buffer.from(content[3].data!, "base64").subarray(1, 4).toString()).toBe("PNG");
+        } finally {
+          await client.close();
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true });
     }
   });
 

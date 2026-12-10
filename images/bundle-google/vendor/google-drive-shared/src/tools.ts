@@ -37,7 +37,8 @@ export interface Tool {
     idempotentHint: boolean;
     openWorldHint: boolean;
   };
-  handler: (args: unknown) => Promise<ToolResult>;
+  /** `signal` is the caller's cancellation. */
+  handler: (args: unknown, signal?: AbortSignal) => Promise<ToolResult>;
 }
 
 type ToolFactory = (clientFactory: ClientFactory) => Tool;
@@ -126,11 +127,11 @@ export function createRegisterTools(clientFactory: ClientFactory, groups: ToolGr
       })),
     }));
 
-    server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       const { name, arguments: args } = request.params;
       const tool = tools.find((t) => t.name === name);
       if (!tool) throw new Error(`Unknown tool: ${name}`);
-      return await tool.handler(args);
+      return await tool.handler(args, extra.signal);
     });
   };
 }

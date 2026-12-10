@@ -6596,6 +6596,21 @@ overwriting a file's content: Drive can only replace a whole file, and a Google
 Doc rebuilt that way from Markdown loses its formatting. Editing a document in
 place is a job for a Google Docs server, not this one.
 
+`read_file` reads a PDF by drawing it. A page whose text layer does not carry it
+(a scan, above all) comes back as a picture of the whole page, rendered by
+`pdfjs-dist` on `@napi-rs/canvas`, which is native code. strad-fetch's
+`read_document` and WhatsApp's attachment reader use `unpdf` and no native code,
+but they only pull out text and the largest embedded image, which loses vector
+charts, form values and scans stored in strips. The native code is why
+the read is a child process, `src/pdf/runner.ts`, and not a worker thread: a
+crash in it ends one call and not the bundle. One child runs at a time per
+process. A JavaScript heap limit does not count decoded pixels, so the child
+watches its own memory and ends itself past 800 MB, which is checked every 25
+milliseconds and so can be overshot a little. Three 600 dpi colour letter scans
+took 5 seconds a page and peaked at 575 MB, and five pages of a typeset paper at
+264 MB. The child is handed no credential, but it runs as the server's own user,
+so code that took it over could read what that user can.
+
 Four claims the first live call settles:
 
 1. Drive's `text/markdown` export of a Google Doc is what `read_file` returns by

@@ -134,7 +134,8 @@ injected downstream (tadasant-internal) as App Platform SECRET env vars.
   three create-only tools on `drive.file` (`readwrite`), one of which hands
   the caller a one-time upload URL to `curl` a file to, and five that rename,
   move, copy, trash and restore an existing file on the full `drive` scope
-  (`full`). No tool rewrites a file's content. The collapsed bundle mounts it
+  (`full`). `read_file` reads a PDF in a child process (`src/pdf/`), as text and
+  page pictures. No tool rewrites a file's content. The collapsed bundle mounts it
   as google-sheets: a conventional `/google-drive` and one mount per slug that
   carries a `GOOGLE_DRIVE_OAUTH_*` app pair. This image's own `src/index.ts`
   does not mount it. On its own it runs through

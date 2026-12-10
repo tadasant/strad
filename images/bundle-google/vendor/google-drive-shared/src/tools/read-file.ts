@@ -9,12 +9,18 @@ import {
   GOOGLE_SHEET,
   GOOGLE_SHORTCUT,
   IMAGE_MIME_TYPES,
+  isPdf,
   isTextMimeType,
   type ReadFormat,
 } from '../utils/mime.js';
 import { FOLDER_MIME_TYPE } from '../drive-client/files.js';
 import type { DriveFile } from '../types.js';
 import { logError } from '../logging.js';
+import { formatBytes } from '../utils/render.js';
+import { PDF_LIMITS, type PdfLimits } from '../pdf/limits.js';
+import { formatPages } from '../pdf/pages.js';
+import type { PdfPage } from '../pdf/render.js';
+import { createProcessRunner, Gate, type PdfReadResult, type RunPdf } from '../pdf/runner.js';
 
 /** Google's own ceiling on an export, and the same bound for a stored text file. */
 export const MAX_TEXT_BYTES = 10 * 1024 * 1024;
@@ -29,13 +35,24 @@ const PARAM_DESCRIPTIONS = {
     'For a Google-native file, the text format to export it as. A Google Doc: markdown (default), ' +
     'text or html. A Google Sheet: csv (the first tab only). Google Slides: text. Ignored for any ' +
     'other file, which is returned as stored.',
-  start_char: 'The character to start at, for reading a long file in pages. Default: 0.',
-  max_chars: `The most characters to return in one call. Default: ${DEFAULT_MAX_CHARS}. Max: ${MAX_MAX_CHARS}.`,
+  pages:
+    'PDF only. Which pages to return: "3", "1-4", "2,5,7-9" or "all". ' +
+    `At most ${PDF_LIMITS.maxPagesPerCall} come back per call. Default: the first ${PDF_LIMITS.defaultPages}.`,
+  images:
+    'PDF only. "auto" (default): a picture of each page whose text layer does not carry it (a scan, a page with almost ' +
+    'no text, one with filled-in fields or annotations). "always": a picture of every returned page, for charts, tables and layout. ' +
+    '"never": text only. A picture costs far more context than text.',
+  start_char:
+    'The character to start at, for reading a long file in pages. Default: 0. In a PDF it counts from the start of ' +
+    'the first page in `pages`, for a single page longer than max_chars.',
+  max_chars: `The most characters to return in one call, across all pages of a PDF. Default: ${DEFAULT_MAX_CHARS}. Max: ${MAX_MAX_CHARS}.`,
 } as const;
 
 export const ReadFileSchema = z.object({
   file_id: z.string().min(1),
   format: z.enum(['markdown', 'text', 'html', 'csv']).optional(),
+  pages: z.string().trim().min(1).optional(),
+  images: z.enum(['auto', 'always', 'never']).default('auto'),
   start_char: z.number().int().min(0).default(0),
   max_chars: z.number().int().min(1).max(MAX_MAX_CHARS).default(DEFAULT_MAX_CHARS),
 });
@@ -50,7 +67,10 @@ const TOOL_DESCRIPTION = `Read the content of a Drive file as text, or see an im
 - **Stored text files** (.txt, .md, .csv, .json, .xml, .html, source code) come back
   as stored.
 - **Images** (PNG, JPEG, GIF, WebP, up to 5MB) come back as an image you can see.
-- Anything else — PDF, .docx, .xlsx, video, zip — is refused with the file's link.
+- **PDFs** (up to ${PDF_LIMITS.maxBytes / 1024 / 1024}MB) come back page by page: each page's text layer, plus a picture of every
+  page the text does not carry. A scan has NO text layer, and its page says so;
+  read it from the picture. Choose with pages and images.
+- Anything else — .docx, .xlsx, video, zip — is refused with the file's link.
   get_file says in advance which of these a file is.
 
 A shortcut is followed to the file it points to.
@@ -59,13 +79,22 @@ A shortcut is followed to the file it points to.
 
   Google Doc "Q3 plan", exported as markdown — characters 0 to 25000 of 81234. More: start_char=25000
 
-and you read on by calling again with that start_char.
+and you read on by calling again with that start_char. A PDF is paged by page:
+after "More:" comes exactly what to pass next.
+
+  PDF "Lease.pdf", 2.1 MB — pages 1-5 of 12. More: pages="6-12"
+  ## Page 1 — text layer
+  This lease is made on…
+  ## Page 2 — no text layer; picture follows
+  (image)
 
 **Use cases:**
 - Summarise or quote a document someone linked
 - Read a meeting-notes doc found with search_files
 - Pull a CSV or JSON file's data into the conversation
-- Look at a diagram or screenshot stored in Drive`;
+- Look at a diagram or screenshot stored in Drive
+- Read a contract, statement or scanned form stored as a PDF
+- See a chart or table in a PDF (pages="4", images="always")`;
 
 async function resolveShortcut(client: IGoogleDriveClient, file: DriveFile): Promise<DriveFile> {
   if (file.mimeType !== GOOGLE_SHORTCUT) return file;
@@ -94,9 +123,109 @@ function page(file: DriveFile, how: string, text: string, start: number, max: nu
   return { content: [{ type: 'text', text: `${header}\n\n${text.slice(start, end)}` }] };
 }
 
+/** One PDF at a time per PROCESS: every slug's Drive mount in a bundle shares this gate. */
+const sharedGate = new Gate(PDF_LIMITS.maxQueued);
+const runInProcess = createProcessRunner();
+
+export interface PdfDeps {
+  limits: PdfLimits;
+  run: RunPdf;
+  gate: Gate;
+}
+
+async function readPdfFile(
+  client: IGoogleDriveClient,
+  file: DriveFile,
+  args: z.infer<typeof ReadFileSchema>,
+  { limits, run, gate }: PdfDeps,
+  signal?: AbortSignal
+): Promise<ToolResult> {
+  const size = Number(file.size ?? 0);
+  if (size > limits.maxBytes) {
+    throw new Error(
+      `"${file.name}" is a PDF of ${formatBytes(file.size)}, past the ${formatBytes(String(limits.maxBytes))} read_file reads. ` +
+        `Open it in the browser: ${file.webViewLink ?? file.id}`
+    );
+  }
+  const release = await gate.acquire(limits.queueTimeoutMs, signal);
+  try {
+    const clock = AbortSignal.timeout(limits.downloadTimeoutMs);
+    let bytes: Uint8Array;
+    try {
+      bytes = await client.downloadFile(file.id, limits.maxBytes, signal ? AbortSignal.any([signal, clock]) : clock);
+    } catch (error) {
+      if (clock.aborted && !signal?.aborted) {
+        throw new Error(`Drive did not finish sending "${file.name}" within ${limits.downloadTimeoutMs / 1000}s. Try again.`);
+      }
+      throw error;
+    }
+    const result = await run(
+      {
+        bytes,
+        pages: args.pages ?? null,
+        images: args.images,
+        startChar: args.start_char,
+        maxChars: args.max_chars,
+        defaultPages: limits.defaultPages,
+        maxPagesPerCall: limits.maxPagesPerCall,
+        maxPages: limits.maxPages,
+        maxImageWidth: limits.maxImageWidth,
+        maxImageHeight: limits.maxImageHeight,
+        maxImageBytes: limits.maxImageBytes,
+      },
+      signal
+    );
+    return renderPdfResult(file, bytes.byteLength, result);
+  } finally {
+    release();
+  }
+}
+
+/** The header names the next call in full, so reading on is copying it. */
+function renderPdfResult(file: DriveFile, byteLength: number, result: PdfReadResult): ToolResult {
+  const { pages, selected, pageCount } = result;
+  const last = pages[pages.length - 1];
+  const cut = last !== undefined && last.end < last.textLength;
+  const rest = selected.slice(pages.length - (cut ? 1 : 0));
+  const returned = pages.map((p) => p.page);
+
+  let header =
+    `PDF "${file.name ?? file.id}", ${formatBytes(String(byteLength))} — ` +
+    `page${returned.length === 1 ? '' : 's'} ${formatPages(returned)} of ${pageCount}.`;
+  if (rest.length > 0) header += ` More: pages="${formatPages(rest)}"${cut ? ` start_char=${last.end}` : ''}`;
+  if (result.stopped) header += `\nNot every page asked for is here: ${result.stopped}.`;
+  const bare = pages.filter((p) => p.textSource === 'none' && p.image).map((p) => p.page);
+  if (bare.length > 0) {
+    header += `\nNo text layer on page${bare.length === 1 ? '' : 's'} ${formatPages(bare)}: any words there are in the picture, not in text.`;
+  }
+
+  const content: ToolResult['content'] = [{ type: 'text', text: header }];
+  for (const page of pages) {
+    content.push({ type: 'text', text: pageText(page) });
+    if (page.image) {
+      content.push({ type: 'image', data: Buffer.from(page.image.data).toString('base64'), mimeType: page.image.mimeType });
+    }
+  }
+  return { content };
+}
+
+function pageText(page: PdfPage): string {
+  const layer = {
+    text: 'text layer',
+    ocr: 'OCR text layer over a scan (only as accurate as the OCR)',
+    none: 'no text layer',
+  }[page.textSource];
+  const slice =
+    page.text && (page.start > 0 || page.end < page.textLength) ? `, characters ${page.start} to ${page.end} of ${page.textLength}` : '';
+  const failed = page.failed ? [`this page could not be read in full: ${page.failed}`] : [];
+  const notes = [...failed, ...(page.image ? ['picture follows'] : []), ...page.notes].map((n) => `; ${n}`).join('');
+  return `## Page ${page.page} — ${page.failed && !page.text ? 'unread' : layer}${slice}${notes}${page.text ? `\n\n${page.text}` : ''}`;
+}
+
 const decoder = new TextDecoder('utf-8');
 
-export function readFileTool(clientFactory: ClientFactory): Tool {
+export function readFileTool(clientFactory: ClientFactory, pdf: Partial<PdfDeps> = {}): Tool {
+  const pdfDeps: PdfDeps = { limits: PDF_LIMITS, run: runInProcess, gate: sharedGate, ...pdf };
   return {
     name: 'read_file',
     description: TOOL_DESCRIPTION,
@@ -105,6 +234,8 @@ export function readFileTool(clientFactory: ClientFactory): Tool {
       properties: {
         file_id: { type: 'string', description: PARAM_DESCRIPTIONS.file_id },
         format: { type: 'string', enum: ['markdown', 'text', 'html', 'csv'], description: PARAM_DESCRIPTIONS.format },
+        pages: { type: 'string', description: PARAM_DESCRIPTIONS.pages },
+        images: { type: 'string', enum: ['auto', 'always', 'never'], default: 'auto', description: PARAM_DESCRIPTIONS.images },
         start_char: { type: 'number', minimum: 0, description: PARAM_DESCRIPTIONS.start_char },
         max_chars: { type: 'number', minimum: 1, maximum: MAX_MAX_CHARS, description: PARAM_DESCRIPTIONS.max_chars },
       },
@@ -117,7 +248,7 @@ export function readFileTool(clientFactory: ClientFactory): Tool {
       idempotentHint: true,
       openWorldHint: true,
     },
-    handler: async (args) => {
+    handler: async (args, signal) => {
       try {
         const parsed = ReadFileSchema.parse(args ?? {});
         const client = clientFactory();
@@ -162,6 +293,8 @@ export function readFileTool(clientFactory: ClientFactory): Tool {
             ],
           };
         }
+
+        if (isPdf(file)) return await readPdfFile(client, file, parsed, pdfDeps, signal);
 
         throw new Error(
           `"${file.name}" is a ${describeMimeType(mime)}, which read_file does not convert to text. ` +

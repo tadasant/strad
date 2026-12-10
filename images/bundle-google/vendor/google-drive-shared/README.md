@@ -32,8 +32,9 @@ Eleven, in three tiers. Each tier holds the one before it:
   with, and what `read_file` can do with it.
 - `read_file` exports a Google Doc as Markdown (or text or HTML), a Google Sheet as
   CSV (first tab only), and Google Slides as text. It returns a stored text file as
-  is and an image as an image. Long files are paged with `start_char`. PDFs,
-  Office files and other binaries are refused, with the file's link.
+  is and an image as an image, and a PDF page by page (below). Long files are
+  paged with `start_char`. Office files and other binaries are refused, with the
+  file's link.
 - `create_folder`, `create_upload_url` and `create_file` **only create**. Each
   makes a new file with a new id.
 - `create_upload_url` is how a file gets into Drive. It opens a Drive
@@ -59,6 +60,30 @@ Eleven, in three tiers. Each tier holds the one before it:
 - `trash_file` moves a file or folder to Drive's trash, and `restore_file` takes
   it back out. A trashed folder takes what the account owns inside it along.
   Drive deletes a trashed file for good after 30 days.
+
+### PDFs
+
+`read_file` returns a PDF one page at a time: each page's text layer, and a
+picture of any page the text does not carry.
+
+- `pages` picks them: `3`, `1-4`, `2,5,7-9` or `all`. The default is the first 5,
+  and a call returns at most 10.
+- `images` is `auto`, `always` or `never`. `auto` draws a page that has no text
+  layer or almost none, one that images mostly cover (a scan, with or without
+  OCR or a stamp of text), and one with filled-in or signed fields, typed-on
+  text, stamps or ink, because those are not in the text. `always`
+  draws every returned page, which is how to see a chart or a table's layout.
+- A page with no text layer says so, at the top of the result and on the page.
+  A text page that also holds an image says that too.
+- The first line names the next call: `More: pages="6-12"`. A page that does not
+  fit in `max_chars` goes whole into the next call. Only a page longer than
+  `max_chars` by itself is split, and then the line adds a `start_char`.
+
+A picture is the whole page as a viewer draws it, at most 1,400 pixels wide and
+2,000 tall, by PDF.js on `@napi-rs/canvas`. A PDF is untrusted input, so it is
+read in a child process with a deadline and a memory limit, one PDF at a time
+per server process. The child is handed an empty environment, but it runs as the
+same user, so it is not a sandbox. The bounds are in `src/pdf/limits.ts`.
 
 **Not here, on purpose:**
 
@@ -268,6 +293,17 @@ of this server.
 
 - `read_file` reads at most 10 MB of text (Google's own export ceiling) and 5 MB
   of image, and returns at most 100,000 characters per call (25,000 by default).
+- A PDF may be up to 40 MB. A call has 20 seconds to wait its turn, 40 to
+  download the file and 45 to read it. If the 45 run out, the pages that were
+  finished come back and the result says so. With four calls already waiting, the
+  next is refused as busy. A password-protected PDF is refused, and so is one that
+  claims more than 10,000 pages.
+- Reading a PDF may use 800 MB of memory. A page that needs more, or that crashes
+  the reader, is named in the result, with the call that goes on without it.
+- A PDF page's text is its text layer in the file's own order, so columns and
+  tables can come out jumbled. `images="always"` shows the page. An embedded
+  image over 40 million pixels is not decoded, and the page says its picture is
+  incomplete.
 - `create_file` uploads at most 5 MB. Through strad, core's 4 MB `/mcp` body
   cap is the tighter bound on base64 content.
 - `create_upload_url` sets no size limit of its own; Drive stores up to 5 TB
@@ -283,8 +319,8 @@ of this server.
   `search_files`.
 - `name_contains` is Drive's prefix match on the words of a name, not a
   substring match. `query` matches anywhere, in content too.
-- Each `read_file` page exports or downloads the whole file again, so paging
-  through a large Doc costs one Drive call per page.
+- Each `read_file` call exports or downloads the whole file again, so paging
+  through a large Doc or PDF costs one whole transfer per call.
 - Stored text is decoded as UTF-8. A file in another encoding, such as a
   Latin-1 CSV, comes back with replacement characters.
 - A link-shared file that needs a resource key (`resourcekey=` in its URL) is
@@ -301,8 +337,11 @@ From `images/bundle-google`, `npm test` runs:
   the `invalid_grant` hint, and a 401 that refreshes. Also the search query and
   id parsing, each tool against a fake client (including every refusal the
   `full` tools make before they write, and the command `create_upload_url`
-  prints), and the tiers and tool groups.
+  prints), and the tiers and tool groups. `test/read-pdf.test.ts` reads synthetic
+  PDFs through the real child process: text pages, scans, OCR, forms, paging
+  and every limit.
 - `test/standalone.test.ts` — both transports against the built entrypoint, with
-  no credentials set, and the `readonly` and `readwrite` groups.
+  no credentials set, and the `readonly` and `readwrite` groups. One test reads a
+  PDF through the built entrypoint over both, with Drive's HTTP API faked.
 
 Nothing in CI calls Google, and no real account has been read or written through this server (`HACKS.md` #124).
