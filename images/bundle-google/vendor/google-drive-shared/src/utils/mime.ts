@@ -12,6 +12,8 @@ export const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessin
 export const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 export const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 
+export const PDF = 'application/pdf';
+
 /** The `type` filter `search_files` takes, and the Drive `q` term each one becomes. */
 export const FILE_TYPES = {
   folder: `mimeType = '${FOLDER_MIME_TYPE}'`,
@@ -33,7 +35,7 @@ const FRIENDLY: Record<string, string> = {
   [GOOGLE_SHORTCUT]: 'shortcut',
   'application/vnd.google-apps.form': 'Google Form',
   'application/vnd.google-apps.drawing': 'Google Drawing',
-  'application/pdf': 'PDF',
+  [PDF]: 'PDF',
   [DOCX]: 'Word document',
   [XLSX]: 'Excel workbook',
   [PPTX]: 'PowerPoint deck',
@@ -78,6 +80,15 @@ export function isTextMimeType(mimeType: string): boolean {
       mimeType
     ) || /\+(json|xml)$/.test(mimeType)
   );
+}
+
+/**
+ * A PDF by its type, or by its name when whatever uploaded it left the type
+ * generic.
+ */
+export function isPdf(file: { name?: string; mimeType?: string }): boolean {
+  if (file.mimeType === PDF || file.mimeType === 'application/x-pdf') return true;
+  return (file.mimeType ?? '') === 'application/octet-stream' && /\.pdf$/i.test(file.name ?? '');
 }
 
 /** Images a model can see, returned as MCP image content. */

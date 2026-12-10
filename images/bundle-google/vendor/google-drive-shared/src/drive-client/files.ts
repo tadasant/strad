@@ -130,11 +130,12 @@ export async function exportFile(
 export async function downloadFile(
   headers: Record<string, string>,
   fileId: string,
-  maxBytes: number
+  maxBytes: number,
+  signal?: AbortSignal
 ): Promise<Uint8Array> {
   const response = await send(
     filesUrl(`/${encodeURIComponent(fileId)}`, { alt: 'media', supportsAllDrives: 'true' }),
-    { method: 'GET', headers },
+    { method: 'GET', headers, signal },
     `Download Drive file ${fileId}`
   );
   return readCapped(response, maxBytes);

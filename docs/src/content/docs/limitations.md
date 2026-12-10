@@ -3996,8 +3996,17 @@ instance per slug with an `oauth:` connector
   `GOOGLE_DRIVE_ENABLED_TOOLGROUPS` to match the token.
 - **No permanent delete and no sharing.** `trash_file` is recoverable for 30
   days.
-- **`read_file` reads text and images.** A PDF or Office file is refused with
-  its link. A Google Sheet exports its first tab only.
+- **`read_file` reads text, images and PDFs.** An Office file is refused with its
+  link. A Google Sheet exports its first tab only.
+- **A PDF is bounded.** 40 MB, ten pages a call, 45 seconds of reading, and one
+  PDF at a time across every google-drive slug in a bundle, with four more allowed
+  to wait. A scan comes back as page pictures, with no OCR of strad's own, so a
+  model reads them by eye. A text page comes back as its text layer, where
+  columns and tables can be jumbled, until a caller asks for `images="always"`.
+  A password-protected PDF is refused.
+- **Drawing a page costs memory.** It runs in a child process, so a crash or a
+  hang ends one call and not the bundle, but the memory is the shared
+  container's: a 600 dpi colour scan peaked at 575 MB while it was read.
 
 **How you would know.** A `read_file` on a Doc that comes back empty or as raw
 HTML, a `create_file` into a `create_folder` folder that is refused, or the

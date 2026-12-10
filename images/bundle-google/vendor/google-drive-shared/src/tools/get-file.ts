@@ -2,8 +2,9 @@ import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
 import { errorResult, type Tool } from '../tools.js';
 import { parseFileId } from '../utils/file-id.js';
-import { describeMimeType, EXPORT_FORMATS, GOOGLE_SHORTCUT, IMAGE_MIME_TYPES, isTextMimeType } from '../utils/mime.js';
+import { describeMimeType, EXPORT_FORMATS, GOOGLE_SHORTCUT, IMAGE_MIME_TYPES, isPdf, isTextMimeType } from '../utils/mime.js';
 import { formatBytes, formatUser } from '../utils/render.js';
+import { PDF_LIMITS } from '../pdf/limits.js';
 import { FOLDER_MIME_TYPE } from '../drive-client/files.js';
 import type { DriveFile } from '../types.js';
 import { logError } from '../logging.js';
@@ -72,6 +73,11 @@ export function readability(file: DriveFile): string {
   if (formats) return formats.join(', ');
   if (isTextMimeType(mime)) return 'text';
   if (IMAGE_MIME_TYPES.has(mime)) return 'image';
+  if (isPdf(file)) {
+    return Number(file.size ?? 0) > PDF_LIMITS.maxBytes
+      ? `a PDF over the ${formatBytes(String(PDF_LIMITS.maxBytes))} it reads; open the link`
+      : 'text page by page, and a picture of each page that is a scan (pages, images)';
+  }
   return 'not readable as text or an image; open the link';
 }
 

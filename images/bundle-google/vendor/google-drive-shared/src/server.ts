@@ -70,7 +70,7 @@ export interface IGoogleDriveClient {
   listFiles(params: ListFilesParams): Promise<DriveFileList>;
   getFile(fileId: string): Promise<DriveFile>;
   exportFile(fileId: string, mimeType: string, maxBytes: number): Promise<Uint8Array>;
-  downloadFile(fileId: string, maxBytes: number): Promise<Uint8Array>;
+  downloadFile(fileId: string, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array>;
   createFolder(name: string, parentId?: string): Promise<DriveFile>;
   createFile(request: CreateFileRequest): Promise<DriveFile>;
   openUploadSession(request: UploadSessionRequest): Promise<string>;
@@ -177,9 +177,9 @@ class OAuthGoogleDriveClient implements IGoogleDriveClient {
     return this.withAuth((h) => exportFile(h, fileId, mimeType, maxBytes));
   }
 
-  async downloadFile(fileId: string, maxBytes: number): Promise<Uint8Array> {
+  async downloadFile(fileId: string, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array> {
     const { downloadFile } = await this.lib();
-    return this.withAuth((h) => downloadFile(h, fileId, maxBytes));
+    return this.withAuth((h) => downloadFile(h, fileId, maxBytes, signal));
   }
 
   async createFolder(name: string, parentId?: string): Promise<DriveFile> {

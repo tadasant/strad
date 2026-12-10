@@ -148,7 +148,7 @@ test("get_file renders sharing, and does not call a file private when Drive with
 
   const withheld = text(await getFileTool(() => drive).handler({ file_id: "shared1" }));
   assert.match(withheld, /did not return the sharing list/);
-  assert.match(withheld, /not readable as text/);
+  assert.match(withheld, /\*\*read_file:\*\* text page by page, and a picture of each page that is a scan/);
 });
 
 test("read_file exports a Google Doc as Markdown by default, and pages it", async () => {
@@ -189,11 +189,11 @@ test("read_file follows a shortcut to its target", async () => {
   assert.match(out, /notes\.txt", as stored — all 5 characters\.\n\nhello$/);
 });
 
-test("read_file returns an image as image content, and refuses a PDF and a folder", async () => {
+test("read_file returns an image as image content, and refuses a Word file and a folder", async () => {
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
   const drive = new FakeDrive()
     .add({ id: "img1", name: "chart.png", mimeType: "image/png" }, png)
-    .add({ id: "pdf1", name: "deck.pdf", mimeType: "application/pdf", webViewLink: "https://drive/pdf1" })
+    .add({ id: "doc1", name: "memo.docx", mimeType: "application/msword", webViewLink: "https://drive/doc1" })
     .add({ id: "dir1", name: "Projects", mimeType: "application/vnd.google-apps.folder" })
     .add({ id: "form1", name: "Survey", mimeType: "application/vnd.google-apps.form" });
 
@@ -201,9 +201,9 @@ test("read_file returns an image as image content, and refuses a PDF and a folde
   assert.deepEqual(drive.downloads[0], ["img1", MAX_IMAGE_BYTES]);
   assert.deepEqual(image.content[1], { type: "image", data: Buffer.from(png).toString("base64"), mimeType: "image/png" });
 
-  const pdf = await readFileTool(() => drive).handler({ file_id: "pdf1" });
-  assert.equal(pdf.isError, true);
-  assert.match(text(pdf), /https:\/\/drive\/pdf1/);
+  const word = await readFileTool(() => drive).handler({ file_id: "doc1" });
+  assert.equal(word.isError, true);
+  assert.match(text(word), /https:\/\/drive\/doc1/);
 
   const folder = await readFileTool(() => drive).handler({ file_id: "dir1" });
   assert.match(text(folder), /search_files folder_id="dir1"/);
