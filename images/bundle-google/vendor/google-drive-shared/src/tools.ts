@@ -88,7 +88,7 @@ export const TOOL_GROUPS: readonly ToolGroup[] = ['readonly', 'readwrite', 'full
 const ALL_TOOLS: Array<{ factory: ToolFactory; groups: ToolGroup[] }> = [
   { factory: searchFilesTool, groups: ['readonly', 'readwrite', 'full'] },
   { factory: getFileTool, groups: ['readonly', 'readwrite', 'full'] },
-  { factory: (clients) => readFileTool(clients), groups: ['readonly', 'readwrite', 'full'] },
+  { factory: (clients, context) => readFileTool(clients, {}, context), groups: ['readonly', 'readwrite', 'full'] },
   { factory: createDownloadUrlTool, groups: ['readonly', 'readwrite', 'full'] },
   { factory: createFolderTool, groups: ['readwrite', 'full'] },
   { factory: createUploadUrlTool, groups: ['readwrite', 'full'] },

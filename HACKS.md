@@ -6620,8 +6620,8 @@ Three bounds come with it. Used links are remembered in the bundle's memory, so
 a restart, or a second instance of the bundle, can honour one again inside its
 15 minutes. Any request spends a link, a `HEAD` included, because core turns it
 into a `GET`. And the bytes cross the bundle and core, so a 5 GB file is 5 GB of
-traffic through both. None of it is held: a 3 GB file raised the
-bundle side by about 35 MB and core by about 80.
+traffic through both. None of it is held: in three local runs a
+3 GB file raised the bundle side's memory by under 50 MB and core's by under 80.
 
 Five claims the first live call settles:
 
@@ -7049,9 +7049,10 @@ base64 `blob`, or decoded `text` for small UTF-8 text, and writes nothing to dis
   `images/bundle-google/test/gmail-download-attachments.test.ts` notices.
 
 **Undo.** strad already has a link for getting bytes out of a mount: core's
-sealed, single-use `/mcp-download/<slug>/<token>`, which slack, whatsapp and
-liveoak use. It needs `STRAD_PUBLIC_URL` and a per-slug public-slug variable
-on the bundle, deploy-time config only, and has no 25 MB ceiling. Moving
+sealed, single-use `/mcp-download/<slug>/<token>`, which slack, whatsapp,
+liveoak and google-drive use. It needs `STRAD_PUBLIC_URL` on the bundle, and a
+public-slug variable only for a mount that several slugs share; a gmail slug on
+its own path needs none, as google-drive's do not. It has no 25 MB ceiling. Moving
 attachments over a threshold onto it would lift the cap and keep large blobs
 out of both processes' memory.
 

@@ -390,7 +390,8 @@ delete one permanently.
 `create_download_url` is how a file gets out: a one-time strad URL the agent
 `curl`s the original to disk from, served through `/mcp-download/<slug>/…` like
 [Slack attachments](/servers/slack-attachments/). The link is addressed to the
-mount's own slug, so there is no public-slug variable to set. It needs
+mount's own slug, which a connector's slug always is (`path: /<its own slug>`),
+so there is no public-slug variable to set. It needs
 `gateway.publicUrl` in the config, and without it the tool says it cannot make a
 link. A slug whose `tools: allow` predates the tool has to add it.
 

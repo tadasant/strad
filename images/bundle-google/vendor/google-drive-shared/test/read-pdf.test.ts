@@ -208,7 +208,7 @@ describe("limits on a PDF", () => {
     const file = { size: String(PDF_LIMITS.maxBytes + 1) };
     const r = await read(pdf, {}, { file });
     expect(r.isError).toBe(true);
-    expect(r.head).toContain("past the 40.0 MB read_file reads. Save it to disk with create_download_url file_id=");
+    expect(r.head).toContain("past the 40.0 MB read_file reads. Open it in the browser: https://drive.example/report");
     expect(r.downloads).toEqual([]);
 
     const { client } = drive(pdf, file);

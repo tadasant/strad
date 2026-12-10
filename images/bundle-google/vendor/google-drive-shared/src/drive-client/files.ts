@@ -1,16 +1,17 @@
 /**
  * Every Drive API call this server makes.
  *
- * SCOPE DISCIPLINE, by tier. Five reads (list, describe, export,
- * download, and opening a download to stream) need `drive.readonly`. Three CREATES need only `drive.file`: a create always mints a
- * new file id, so neither can overwrite, lose or share a file that already
- * exists. The `full` tier's calls change a file that already exists but never
- * its content: a metadata PATCH (rename, describe, move, trash, restore), and
- * a copy; on a file someone else made they need the full `drive` scope, and
- * under `drive.file` they reach only files this OAuth app created. Nothing here
- * uploads over an existing file: both upload paths, the one-request multipart
- * and the resumable session, only ever POST a new file. There is no delete and no permission call: a trashed file stays
- * recoverable for 30 days, and nothing here can share a file.
+ * SCOPE DISCIPLINE, by tier. Five reads (list, describe, export, download, and
+ * opening a download to stream) need `drive.readonly`. Three CREATES need only
+ * `drive.file`: a create always mints a new file id, so none can overwrite, lose
+ * or share a file that already exists. The `full` tier's calls change a file that
+ * already exists but never its content: a metadata PATCH (rename, describe, move,
+ * trash, restore), and a copy; on a file someone else made they need the full
+ * `drive` scope, and under `drive.file` they reach only files this OAuth app
+ * created. Nothing here uploads over an existing file: both upload paths, the
+ * one-request multipart and the resumable session, only ever POST a new file.
+ * There is no delete and no permission call: a trashed file stays recoverable for
+ * 30 days, and nothing here can share a file.
  *
  * `supportsAllDrives` on every call that takes it: without it a file in a shared
  * drive 404s for an account that can plainly see it.
@@ -51,7 +52,7 @@ export class DriveFileTooLargeError extends Error {
   }
 }
 
-/** Drive did not start answering in time. */
+/** Drive did not start sending, or did not finish, in time. */
 export class DriveTimeoutError extends Error {
   constructor(message: string) {
     super(message);
@@ -151,9 +152,7 @@ export async function downloadFile(
 
 export interface DownloadLimits {
   maxBytes: number;
-  /** How long Drive may take to answer with headers. */
-  openTimeoutMs: number;
-  /** How long the whole body may take after that. */
+  /** How long the whole body may take. */
   totalTimeoutMs: number;
 }
 
@@ -168,9 +167,9 @@ export interface DownloadStream {
  * `exportMimeType` is given. Nothing is read here, so a file of any size costs
  * the same memory, and cancelling the body ends the request to Google.
  *
- * Two deadlines: one to the headers, then one over the body, which errors the
- * stream, so the caller's transfer breaks off rather than ending short as if it
- * were whole.
+ * The deadline over the body errors the stream, so the caller's transfer breaks
+ * off rather than ending short as if it were whole. How long Drive may take to
+ * answer at all is the caller's to bound (`download-link.ts`).
  */
 export async function openDownload(
   headers: Record<string, string>,
@@ -183,22 +182,13 @@ export async function openDownload(
     ? filesUrl(`${path}/export`, { mimeType: exportMimeType })
     : filesUrl(path, { alt: 'media', supportsAllDrives: 'true' });
   const controller = new AbortController();
-  const opening = setTimeout(
-    () => controller.abort(new DriveTimeoutError(`Drive did not answer within ${limits.openTimeoutMs / 1000}s.`)),
-    limits.openTimeoutMs
+  // `identity`: fetch would otherwise ask for gzip and decompress, and the
+  // declared length would then be the wrong one.
+  const response = await send(
+    url,
+    { method: 'GET', headers: { ...headers, 'Accept-Encoding': 'identity' }, signal: controller.signal },
+    exportMimeType ? `Export Drive file ${fileId} as ${exportMimeType}` : `Download Drive file ${fileId}`
   );
-  let response: Response;
-  try {
-    // `identity`: fetch would otherwise ask for gzip and decompress, and the
-    // declared length would then be the wrong one.
-    response = await send(
-      url,
-      { method: 'GET', headers: { ...headers, 'Accept-Encoding': 'identity' }, signal: controller.signal },
-      exportMimeType ? `Export Drive file ${fileId} as ${exportMimeType}` : `Download Drive file ${fileId}`
-    );
-  } finally {
-    clearTimeout(opening);
-  }
   const declared = response.headers.get('content-length');
   const contentLength = declared !== null && !response.headers.get('content-encoding') ? Number(declared) : undefined;
   if (contentLength !== undefined && contentLength > limits.maxBytes) {

@@ -29,12 +29,13 @@ Twelve, in three tiers. Each tier holds the one before it:
   name, kind, folder or date. With a folder id and no other filter, it lists the
   folder. `include_trashed=true` finds trashed files too.
 - `get_file` returns metadata: owner, parents, link, who the file is shared
-  with, and what `read_file` and `create_download_url` can do with it.
+  with, and what `read_file` can do with it (and `create_download_url`, inside
+  strad).
 - `read_file` exports a Google Doc as Markdown (or text or HTML), a Google Sheet as
   CSV (first tab only), and Google Slides as text. It returns a stored text file as
   is and an image as an image, and a PDF page by page (below). Long files are
-  paged with `start_char`. Office files and other binaries are refused, and the
-  refusal names `create_download_url`.
+  paged with `start_char`. Office files and other binaries are refused, with
+  the file's link and, inside strad, `create_download_url`.
 - `create_download_url` is how a file gets out of Drive: a one-time URL, in a
   ready-to-run `curl`, that saves the original to disk without its bytes passing
   through the conversation ([below](#downloads)). **It works only inside strad.**
@@ -97,7 +98,8 @@ with its own credential and streams it on. Google's token stays here.
   result also gives the file's SHA-256 when Drive has one.
 - The HTTP status says what went wrong: `410` used or expired, `403` not valid or not
   allowed, `404` gone, `409` no longer downloadable, `413` too large, `503`
-  throttled, `504` Drive did not start in time.
+  throttled, `504` Drive did not start in time. After a `503` or `504` the same
+  command can be run again.
 
 **On its own, this server has no gateway to serve a link**, and no
 authentication of its own to put in front of one, so the tool is listed and
@@ -355,8 +357,8 @@ of this server.
   session from that is not established. A PUT that dies part-way can be resumed against the same URL with
   Drive's documented `Content-Range` protocol; the command the tool prints
   sends the whole file at once.
-- `create_download_url` takes files up to 5 GB. Drive has 60 seconds to start
-  sending and the transfer 60 minutes to finish. Google exports at most 10 MB,
+- `create_download_url` takes files up to 5 GB. Drive has 60 seconds in all to
+  start sending and the transfer 60 minutes to finish. Google exports at most 10 MB,
   and that only shows when the link is used, as a `413`. Nothing is held in
   memory or on disk on the way.
 - Used links are remembered in memory. A restart forgets them, and a bundle run

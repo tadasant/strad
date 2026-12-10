@@ -24,9 +24,10 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import { DriveApiError } from './drive-client/api-errors.js';
 import { DriveFileTooLargeError, DriveTimeoutError } from './drive-client/files.js';
+import type { DownloadStream } from './drive-client/files.js';
 import type { IGoogleDriveClient } from './server.js';
 import { logError } from './logging.js';
-import { downloadPlan, NotDownloadableError, type ExportFormat } from './utils/download.js';
+import { downloadPlan, NotDownloadableError, type DownloadPlan, type ExportFormat } from './utils/download.js';
 
 export const DOWNLOAD_TTL_SECONDS = 15 * 60;
 
@@ -34,7 +35,11 @@ export const DOWNLOAD_TTL_SECONDS = 15 * 60;
 export const DOWNLOAD_LIMITS = {
   /** The largest stored file a link is made for. Google caps an export at 10MB itself. */
   maxBytes: 5 * 1024 * 1024 * 1024,
-  /** How long Drive may take to start sending. Shorter than core's 120s default idle limit. */
+  /**
+   * How long Drive may take to start sending, token refresh and metadata included.
+   * Shorter than core's 120s default idle limit, so it is this server that gives up
+   * first, and it can hand the link back.
+   */
   openTimeoutMs: 60_000,
   /** How long the whole transfer may take. */
   totalTimeoutMs: 60 * 60_000,
@@ -134,7 +139,12 @@ export class DownloadLinks {
   private readonly ledger = new NonceLedger();
   private readonly baseUrl: string;
 
-  constructor(config: DownloadLinkConfig, refreshToken: string, private readonly now: () => number = Date.now) {
+  constructor(
+    config: DownloadLinkConfig,
+    refreshToken: string,
+    private readonly now: () => number = Date.now,
+    private readonly openTimeoutMs: number = DOWNLOAD_LIMITS.openTimeoutMs
+  ) {
     this.key = deriveKey(config, refreshToken);
     this.baseUrl = `${config.publicBaseUrl.replace(/\/+$/, '')}/mcp-download/${encodeURIComponent(config.publicSlug)}`;
   }
@@ -166,9 +176,7 @@ export class DownloadLinks {
     if (claim === 'full') return { ok: false, status: 503, error: 'Too many downloads in the last few minutes. Try this link again shortly.' };
 
     try {
-      const drive = client();
-      const plan = downloadPlan(await drive.getFile(payload.f), payload.e, DOWNLOAD_LIMITS.maxBytes);
-      const stream = await drive.openDownload(payload.f, plan.exportMimeType, DOWNLOAD_LIMITS);
+      const { plan, stream } = await this.openInTime(client(), payload);
       return {
         ok: true,
         filename: plan.filename,
@@ -180,6 +188,31 @@ export class DownloadLinks {
       this.ledger.release(payload.n);
       logError('download-link', error);
       return refusal(error);
+    }
+  }
+
+  /** Describe and open the file under ONE deadline, dropping a body that arrives after it. */
+  private async openInTime(drive: IGoogleDriveClient, payload: Payload): Promise<{ plan: DownloadPlan; stream: DownloadStream }> {
+    const opening = (async () => {
+      const plan = downloadPlan(await drive.getFile(payload.f), payload.e, DOWNLOAD_LIMITS.maxBytes);
+      return { plan, stream: await drive.openDownload(payload.f, plan.exportMimeType, DOWNLOAD_LIMITS) };
+    })();
+    let timer: NodeJS.Timeout | undefined;
+    let late = false;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        late = true;
+        reject(new DriveTimeoutError(`Drive did not start sending within ${this.openTimeoutMs / 1000}s.`));
+      }, this.openTimeoutMs);
+    });
+    opening.then(
+      ({ stream }) => (late ? stream.body.cancel() : undefined),
+      () => {}
+    );
+    try {
+      return await Promise.race([opening, deadline]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

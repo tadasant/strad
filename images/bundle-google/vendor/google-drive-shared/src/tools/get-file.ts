@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
-import { errorResult, type Tool } from '../tools.js';
+import { errorResult, type Tool, type ToolContext } from '../tools.js';
 import { parseFileId } from '../utils/file-id.js';
 import { describeMimeType, EXPORT_FORMATS, GOOGLE_SHORTCUT, IMAGE_MIME_TYPES, isPdf, isTextMimeType } from '../utils/mime.js';
 import { DOWNLOAD_LIMITS } from '../download-link.js';
@@ -79,13 +79,13 @@ export function readability(file: DriveFile): string {
   if (IMAGE_MIME_TYPES.has(mime)) return 'image';
   if (isPdf(file)) {
     return Number(file.size ?? 0) > PDF_LIMITS.maxBytes
-      ? `a PDF over the ${formatBytes(String(PDF_LIMITS.maxBytes))} it reads; save it with create_download_url`
+      ? `a PDF over the ${formatBytes(String(PDF_LIMITS.maxBytes))} it reads; open the link`
       : 'text page by page, and a picture of each page that is a scan (pages, images)';
   }
-  return 'not readable as text or an image; save it with create_download_url';
+  return 'not readable as text or an image; open the link';
 }
 
-export function getFileTool(clientFactory: ClientFactory): Tool {
+export function getFileTool(clientFactory: ClientFactory, context: ToolContext = {}): Tool {
   return {
     name: 'get_file',
     description: TOOL_DESCRIPTION,
@@ -133,7 +133,8 @@ export function getFileTool(clientFactory: ClientFactory): Tool {
         if (file.starred) lines.push('**Starred**');
         if (file.trashed) lines.push('**In the trash**');
         lines.push(`**read_file:** ${readability(file)}`);
-        lines.push(`**create_download_url:** ${downloadability(file, DOWNLOAD_LIMITS.maxBytes)}`);
+        // Only where the tool can make a link. Elsewhere the line would send a model to a refusal.
+        if (context.downloads) lines.push(`**create_download_url:** ${downloadability(file, DOWNLOAD_LIMITS.maxBytes)}`);
 
         return { content: [{ type: 'text', text: `${lines.join('\n')}\n` }] };
       } catch (error) {

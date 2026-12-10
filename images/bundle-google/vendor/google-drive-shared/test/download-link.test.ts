@@ -11,6 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createMCPServer, type IGoogleDriveClient } from "../src/server.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { DownloadLinks, DOWNLOAD_LIMITS } from "../src/download-link.js";
 import { DriveApiError } from "../src/drive-client/api-errors.js";
 import { DriveTimeoutError, openDownload } from "../src/drive-client/files.js";
@@ -155,6 +158,54 @@ test("a link Drive produced no bytes for is not spent, and the answer carries no
   assert.ok((await links.serve(token, () => client)).ok);
 });
 
+test("one deadline covers the metadata too; past it the link is handed back and a late body is dropped", async () => {
+  for (const slow of ["getFile", "openDownload"] as const) {
+    const { client } = fakeDrive();
+    const real = client[slow].bind(client) as (...args: unknown[]) => Promise<unknown>;
+    let answer!: () => void;
+    let cancelled = false;
+    const stalled = {
+      ...client,
+      openDownload: async () => ({ body: new ReadableStream({ cancel: () => void (cancelled = true) }) }),
+    } as unknown as IGoogleDriveClient;
+    const then = stalled[slow].bind(stalled) as (...args: unknown[]) => Promise<unknown>;
+    (stalled as unknown as Record<string, unknown>)[slow] = async (...args: unknown[]) => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return (slow === "getFile" ? real : then)(...args);
+    };
+    const links = new DownloadLinks(CONFIG, "refresh", Date.now, 20);
+    const token = links.mint("zip1").url.split("/").pop()!;
+    const outcome = await links.serve(token, () => stalled);
+    assert.ok(!outcome.ok);
+    assert.equal(outcome.status, 504, slow);
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(cancelled, true, slow);
+    assert.ok((await links.serve(token, () => client)).ok, "the link still works");
+  }
+});
+
+test("one server mints and honours its links, whichever request's handlers minted them", async () => {
+  const drive = fakeDrive().client;
+  const created = createMCPServer({ version: "0", env: { GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN: "r" }, download: CONFIG });
+  const mintOnAFreshServer = async () => {
+    const server = new Server({ name: "t", version: "0" }, { capabilities: { tools: {} } });
+    await created.registerHandlers(server, () => drive);
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "t", version: "0" });
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const result = await client.callTool({ name: "create_download_url", arguments: { file_id: "zip1" } });
+    await client.close();
+    return tokenIn((result.content as Array<{ text: string }>)[0].text);
+  };
+  const first = await mintOnAFreshServer();
+  assert.ok((await created.handleDownload(first, () => drive)).ok);
+  const second = await mintOnAFreshServer();
+  const again = await created.handleDownload(first, () => drive);
+  assert.equal(again.ok ? 200 : again.status, 410);
+  assert.ok((await created.handleDownload(second, () => drive)).ok);
+});
+
 test("the file is checked again when the link is used", async () => {
   const files = { zip1: FILES.zip1 };
   const { client } = fakeDrive({ files });
@@ -256,15 +307,21 @@ test("the printed command, run by a real shell, passes the name as one argument"
   assert.deepEqual(readdirSync(dir), []);
 });
 
-test("read_file and get_file send a file read_file cannot open here", async () => {
+test("read_file and get_file point at a download, where this server can make one", async () => {
   const { client } = fakeDrive();
-  const read = async (file_id: string) => (await readFileTool(() => client).handler({ file_id })).content[0] as { text: string };
+  const context = { downloads: new DownloadLinks(CONFIG, "refresh") };
+  const read = async (file_id: string, c = context as { downloads?: DownloadLinks }) =>
+    (await readFileTool(() => client, {}, c).handler({ file_id })).content[0] as { text: string };
   assert.match((await read("zip1")).text, /Save it to disk with create_download_url file_id="zip1", or open it in the browser: https:\/\/drive\/zip1/);
   assert.match((await read("drawing1")).text, /create_download_url file_id="drawing1"/);
   assert.doesNotMatch((await read("form1")).text, /create_download_url/);
 
-  const describe = async (file_id: string) => (await getFileTool(() => client).handler({ file_id })).content[0] as { text: string };
-  assert.match((await describe("zip1")).text, /\*\*read_file:\*\* .*save it with create_download_url\n\*\*create_download_url:\*\* the original file/);
+  const describe = async (file_id: string, c = context as { downloads?: DownloadLinks }) =>
+    (await getFileTool(() => client, c).handler({ file_id })).content[0] as { text: string };
+  assert.doesNotMatch((await read("zip1", {})).text, /create_download_url/);
+  assert.match((await read("zip1", {})).text, /Open it in the browser: https:\/\/drive\/zip1/);
+  assert.doesNotMatch((await describe("zip1", {})).text, /create_download_url/);
+  assert.match((await describe("zip1")).text, /\*\*read_file:\*\* .*open the link\n\*\*create_download_url:\*\* the original file/);
   assert.match((await describe("sheet1")).text, /\*\*create_download_url:\*\* xlsx, pdf, ods, csv/);
   assert.match((await describe("folder1")).text, /\*\*create_download_url:\*\* no: a folder/);
   assert.match((await describe("locked1")).text, /\*\*create_download_url:\*\* no: the owner has turned off/);
@@ -276,7 +333,7 @@ const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
 });
-const LIMITS = { maxBytes: 100, openTimeoutMs: 1_000, totalTimeoutMs: 1_000 };
+const LIMITS = { maxBytes: 100, totalTimeoutMs: 1_000 };
 
 test("opening a download asks for the stored bytes uncompressed and reads none of them", async () => {
   const calls: Array<[string, Record<string, string>]> = [];
@@ -302,10 +359,7 @@ test("a body larger than the limit is refused, and a length that describes compr
   assert.equal((await openDownload({}, "a", undefined, LIMITS)).contentLength, undefined);
 });
 
-test("Drive gets one deadline to answer and another to finish, and a late body errors", async () => {
-  const hang = (signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
-  globalThis.fetch = (async (_: string, init: RequestInit) => hang(init.signal!)) as typeof fetch;
-  await assert.rejects(openDownload({}, "a", undefined, { ...LIMITS, openTimeoutMs: 20 }), DriveTimeoutError);
+test("a body that runs past the transfer limit errors rather than ending", async () => {
   globalThis.fetch = (async (_: string, init: RequestInit) =>
     new Response(new ReadableStream({ start: (c) => init.signal!.addEventListener("abort", () => c.error(init.signal!.reason)) }))) as typeof fetch;
   const { body } = await openDownload({}, "a", undefined, { ...LIMITS, totalTimeoutMs: 20 });

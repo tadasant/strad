@@ -3160,10 +3160,11 @@ async function main(): Promise<void> {
   // be in front of any body parser.
   //
   // NO `express.raw` HERE — a GET has no body to read, and the RESPONSE is what
-  // streams (`download-route.ts`). `pipeline` is what makes that true end to end: it propagates
-  // backpressure from the socket back to the upstream, and destroys the source if the
-  // caller hangs up, so a 500MB attachment nobody finishes downloading does not
-  // go on being fetched into a process that has stopped reading it.
+  // streams (`download-route.ts`). `pipeline` is what makes that true end to
+  // end: it propagates backpressure from the socket back to the upstream, and
+  // destroys the source if the caller hangs up, so a 500MB attachment nobody
+  // finishes downloading does not go on being fetched into a process that has
+  // stopped reading it.
   for (const mount of mounts) {
     if (!mount.download) continue;
     app.get(`/${mount.slug}/download/:token`, internalOnly, (req, res) => {

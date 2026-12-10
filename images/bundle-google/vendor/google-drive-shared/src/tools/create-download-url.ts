@@ -51,8 +51,10 @@ SHA-256 of the file: 9f86d0...
 The URL works ONCE, expires after ${TTL_MINUTES} minutes, and needs no token or header, so
 treat it as a secret: whoever holds it first can download this one file, and
 nothing else. Any request spends it, so do not open it to test it.
-If curl fails, the exit code is not 0 and what it saved, if anything, is not the
-whole file: delete it and call this tool again for a fresh URL.
+If curl fails with an HTTP error it saved nothing: 503 or 504 means run the same
+command again in a minute; for anything else call this tool again for a fresh
+URL. If it breaks off part-way, what it saved is not the whole file: delete that
+and call this tool again.
 
 **Google Docs, Sheets, Slides and Drawings** have no stored file. They are
 exported on the way out: docx, xlsx, pptx and png unless export_format says
@@ -116,8 +118,9 @@ export function createDownloadUrlTool(clientFactory: ClientFactory, context: Too
         if (!plan.exportFormat && file.sha256Checksum) output += `SHA-256 of the file: ${file.sha256Checksum}\n\n`;
         output +=
           `The URL works once and expires at ${expiresAt}. It is a secret key to this one file: do not share or log it. ` +
-          'If curl exits with an error, delete anything it saved and call create_download_url again' +
-          (plan.exportFormat ? '; a 413 means the export is over the 10MB Google allows.\n' : '.\n');
+          'If curl fails on an HTTP 503 or 504, run the same command again in a minute. ' +
+          (plan.exportFormat ? 'A 413 means the export is over the 10MB Google allows. ' : '') +
+          'On any other failure, call create_download_url again; a transfer that broke off part-way leaves an incomplete file.\n';
         return { content: [{ type: 'text', text: output }] };
       } catch (error) {
         logError('create-download-url-tool', error);

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { ClientFactory, IGoogleDriveClient } from '../server.js';
-import { errorResult, type Tool, type ToolResult } from '../tools.js';
+import { errorResult, type Tool, type ToolContext, type ToolResult } from '../tools.js';
 import { parseFileId } from '../utils/file-id.js';
 import {
   describeMimeType,
@@ -98,12 +98,12 @@ after "More:" comes exactly what to pass next.
 - Read a contract, statement or scanned form stored as a PDF
 - See a chart or table in a PDF (pages="4", images="always")`;
 
-/** Where a file read_file refuses goes instead. */
-function saveInstead(file: DriveFile): string {
-  return (
-    `Save it to disk with create_download_url file_id="${file.id}", or open it in the browser: ` +
-    `${file.webViewLink ?? file.id}`
-  );
+/** Where a file read_file refuses goes instead: to disk, when this server can make a link, or the browser. */
+function elsewhere(file: DriveFile, canDownload: boolean): string {
+  const link = file.webViewLink ?? file.id;
+  return canDownload
+    ? `Save it to disk with create_download_url file_id="${file.id}", or open it in the browser: ${link}`
+    : `Open it in the browser: ${link}`;
 }
 
 function page(file: DriveFile, how: string, text: string, start: number, max: number, note?: string): ToolResult {
@@ -141,13 +141,14 @@ async function readPdfFile(
   file: DriveFile,
   args: z.infer<typeof ReadFileSchema>,
   { limits, run, gate }: PdfDeps,
+  canDownload: boolean,
   signal?: AbortSignal
 ): Promise<ToolResult> {
   const size = Number(file.size ?? 0);
   if (size > limits.maxBytes) {
     throw new Error(
       `"${file.name}" is a PDF of ${formatBytes(file.size)}, past the ${formatBytes(String(limits.maxBytes))} read_file reads. ` +
-        saveInstead(file)
+        elsewhere(file, canDownload)
     );
   }
   const release = await gate.acquire(limits.queueTimeoutMs, signal);
@@ -227,7 +228,8 @@ function pageText(page: PdfPage): string {
 
 const decoder = new TextDecoder('utf-8');
 
-export function readFileTool(clientFactory: ClientFactory, pdf: Partial<PdfDeps> = {}): Tool {
+export function readFileTool(clientFactory: ClientFactory, pdf: Partial<PdfDeps> = {}, context: ToolContext = {}): Tool {
+  const canDownload = context.downloads !== undefined;
   const pdfDeps: PdfDeps = { limits: PDF_LIMITS, run: runInProcess, gate: sharedGate, ...pdf };
   return {
     name: 'read_file',
@@ -279,7 +281,7 @@ export function readFileTool(clientFactory: ClientFactory, pdf: Partial<PdfDeps>
         if (mime.startsWith('application/vnd.google-apps.')) {
           throw new Error(
             `A ${describeMimeType(mime)} cannot be exported as text. ` +
-              (DOWNLOAD_FORMATS[mime] ? saveInstead(file) : `Open it in the browser: ${file.webViewLink ?? file.id}`)
+              elsewhere(file, canDownload && DOWNLOAD_FORMATS[mime] !== undefined)
           );
         }
 
@@ -298,11 +300,11 @@ export function readFileTool(clientFactory: ClientFactory, pdf: Partial<PdfDeps>
           };
         }
 
-        if (isPdf(file)) return await readPdfFile(client, file, parsed, pdfDeps, signal);
+        if (isPdf(file)) return await readPdfFile(client, file, parsed, pdfDeps, canDownload, signal);
 
         throw new Error(
           `"${file.name}" is a ${describeMimeType(mime)}, which read_file does not convert to text. ` +
-            saveInstead(file)
+            elsewhere(file, canDownload)
         );
       } catch (error) {
         logError('read-file-tool', error);
