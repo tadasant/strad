@@ -4,6 +4,8 @@ import type { ClientFactory } from './server.js';
 import { searchFilesTool } from './tools/search-files.js';
 import { getFileTool } from './tools/get-file.js';
 import { readFileTool } from './tools/read-file.js';
+import { createDownloadUrlTool } from './tools/create-download-url.js';
+import type { DownloadLinks } from './download-link.js';
 import { createFolderTool } from './tools/create-folder.js';
 import { createFileTool } from './tools/create-file.js';
 import { createUploadUrlTool } from './tools/create-upload-url.js';
@@ -41,7 +43,12 @@ export interface Tool {
   handler: (args: unknown, signal?: AbortSignal) => Promise<ToolResult>;
 }
 
-type ToolFactory = (clientFactory: ClientFactory) => Tool;
+/** What a host gives the tools beyond a Drive client. */
+export interface ToolContext {
+  downloads?: DownloadLinks;
+}
+
+type ToolFactory = (clientFactory: ClientFactory, context: ToolContext) => Tool;
 
 /**
  * The tools that only read, the tools that create, and the tools that organise
@@ -52,7 +59,7 @@ type ToolFactory = (clientFactory: ClientFactory) => Tool;
  * list transcribed by hand into a config in another repository goes stale.
  * `test/tool-tiers.test.ts` holds these lists to the registered tools.
  */
-export const READ_TOOLS = ['search_files', 'get_file', 'read_file'] as const;
+export const READ_TOOLS = ['search_files', 'get_file', 'read_file', 'create_download_url'] as const;
 export const WRITE_TOOLS = ['create_folder', 'create_upload_url', 'create_file'] as const;
 export const ORGANISE_TOOLS = [
   'update_file_metadata',
@@ -65,7 +72,7 @@ export const ORGANISE_TOOLS = [
 /**
  * Each tier holds the one before it, and each asks for one more scope:
  *
- * readonly:  the three reads                          drive.readonly
+ * readonly:  the four reads                           drive.readonly
  * readwrite: the reads, and the three creates         + drive.file
  * full:      all of that, and the five organising tools  drive
  *
@@ -81,7 +88,8 @@ export const TOOL_GROUPS: readonly ToolGroup[] = ['readonly', 'readwrite', 'full
 const ALL_TOOLS: Array<{ factory: ToolFactory; groups: ToolGroup[] }> = [
   { factory: searchFilesTool, groups: ['readonly', 'readwrite', 'full'] },
   { factory: getFileTool, groups: ['readonly', 'readwrite', 'full'] },
-  { factory: readFileTool, groups: ['readonly', 'readwrite', 'full'] },
+  { factory: (clients) => readFileTool(clients), groups: ['readonly', 'readwrite', 'full'] },
+  { factory: createDownloadUrlTool, groups: ['readonly', 'readwrite', 'full'] },
   { factory: createFolderTool, groups: ['readwrite', 'full'] },
   { factory: createUploadUrlTool, groups: ['readwrite', 'full'] },
   { factory: createFileTool, groups: ['readwrite', 'full'] },
@@ -112,10 +120,14 @@ export function parseToolGroups(raw: string | undefined): ToolGroup[] {
   return names as ToolGroup[];
 }
 
-export function createRegisterTools(clientFactory: ClientFactory, groups: ToolGroup[] = [...TOOL_GROUPS]) {
+export function createRegisterTools(
+  clientFactory: ClientFactory,
+  groups: ToolGroup[] = [...TOOL_GROUPS],
+  context: ToolContext = {}
+) {
   return (server: Server) => {
     const tools = ALL_TOOLS.filter((t) => t.groups.some((g) => groups.includes(g))).map((t) =>
-      t.factory(clientFactory)
+      t.factory(clientFactory, context)
     );
 
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -141,7 +153,7 @@ export function toolNames(): string[] {
   const noClient: ClientFactory = () => {
     throw new Error('listing tool names does not build a client');
   };
-  return ALL_TOOLS.map((t) => t.factory(noClient).name);
+  return ALL_TOOLS.map((t) => t.factory(noClient, {}).name);
 }
 
 /** The error result every tool returns, with the cause's message intact. */

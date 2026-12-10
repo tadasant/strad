@@ -68,12 +68,13 @@ const EXPECT = {
   // `google-sheets-*-ro` slug is this same mount with the write six and the
   // share withheld by the gateway; a `-rw` slug withholds the share alone.
   "google-sheets": 11,
-  // Three reads, three creates (`readwrite`: a folder, a one-time upload URL,
+  // Four reads (one returns a one-time download URL), three creates
+  // (`readwrite`: a folder, a one-time upload URL,
   // a file from inline content) and five that organise files that already exist
   // (`full`): rename, move, copy, trash, restore. No permanent delete, no
   // share, no content rewrite. A `-ro` slug is this mount with the eight
   // withheld by the gateway.
-  "google-drive": 11,
+  "google-drive": 12,
   // Six reads and nothing else: properties, search analytics, sitemaps and URL
   // inspection. The Search Console API's writes (add a site, submit or delete a
   // sitemap) have no tool here, so a seventh tool is a write creeping in.
@@ -396,6 +397,18 @@ for (const [slug, expected] of Object.entries(EXPECT)) {
     failed += 1;
     console.log(`FAIL /${slug}: ${err.message}`);
   }
+}
+
+// google-drive's one-time links are served by a route beside its MCP mount, so a
+// mount that lists `create_download_url` with no route behind it passes every
+// check above and hands out dead links. A made-up token must be refused by the
+// MOUNT, whose refusals are JSON with an `error`, not by express's HTML 404.
+{
+  const res = await fetch(`${BASE}/google-drive/download/not-a-token`, { headers: AUTH });
+  const refusal = await res.json().catch(() => undefined);
+  const ok = !res.ok && typeof refusal?.error === "string";
+  if (!ok) failed += 1;
+  console.log(`${ok ? "ok  " : "FAIL"} /google-drive/download: HTTP ${res.status} ${refusal?.error ?? "(no JSON refusal)"}`);
 }
 
 if (failed) {

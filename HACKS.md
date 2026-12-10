@@ -6580,7 +6580,8 @@ Drive MCP server, in three tiers. `readonly` is `search_files`, `get_file` and
 `read_file` on `drive.readonly`. `readwrite` adds `create_folder`,
 `create_upload_url` and `create_file` on `drive.file`. `full` adds `update_file_metadata`,
 `move_file`, `copy_file`, `trash_file` and `restore_file` on the full `drive`
-scope. The bundle host mounts it the way it mounts google-sheets: a
+scope. `create_download_url` is a fourth read tool, on the same scope. The
+bundle host mounts it the way it mounts google-sheets: a
 conventional `/google-drive`, degraded until something gives it a credential,
 and one mount per slug whose `oauth:` connector seeds `GOOGLE_DRIVE_OAUTH_*`.
 It also runs on its own, from `dist/standalone/google-drive.js`, described in
@@ -6611,7 +6612,18 @@ took 5 seconds a page and peaked at 575 MB, and five pages of a typeset paper at
 264 MB. The child is handed no credential, but it runs as the server's own user,
 so code that took it over could read what that user can.
 
-Four claims the first live call settles:
+`create_download_url` hands a file out through strad, because Drive issues no
+key-in-the-URL link for a private download: `alt=media` and `export` take the
+account's bearer. The link is strad's, sealed and single-use, and goes through
+core's `/mcp-download/<slug>/<token>`, as Slack's, WhatsApp's and LiveOak's do.
+Three bounds come with it. Used links are remembered in the bundle's memory, so
+a restart, or a second instance of the bundle, can honour one again inside its
+15 minutes. Any request spends a link, a `HEAD` included, because core turns it
+into a `GET`. And the bytes cross the bundle and core, so a 5 GB file is 5 GB of
+traffic through both. None of it is held: a 3 GB file raised the
+bundle side by about 35 MB and core by about 80.
+
+Five claims the first live call settles:
 
 1. Drive's `text/markdown` export of a Google Doc is what `read_file` returns by
    default. The format is documented, and the output has not been looked at.
@@ -6634,7 +6646,12 @@ Four claims the first live call settles:
    sends a `Content-Length`; an unsized PUT (`--upload-file -`) is not offered,
    because whether Drive completes a session from one is not established.
 
-**Undo.** The first real calls through a `google-drive-*` slug settle 1 to 4.
+5. A stored file's `alt=media` answer carries the same `Content-Length` and
+   bytes as its metadata says, asked for with `Accept-Encoding: identity`. The
+   SHA-256 `create_download_url` prints comes from the metadata, so a first real
+   download checks itself.
+
+**Undo.** The first real calls through a `google-drive-*` slug settle 1 to 5.
 Then this entry goes.
 
 ## 125. google-calendar has a personal OAuth mode that strad added to a vendored tree

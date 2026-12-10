@@ -130,7 +130,8 @@ injected downstream (tadasant-internal) as App Platform SECRET env vars.
   unit tests (`npm test`), which the others do not.
 - `vendor/google-drive-shared/` — strad's own Google Drive server, written here
   in google-sheets' shape: one Google account per OAuth refresh token, read
-  out of an injected env. Three tiers: three read tools on `drive.readonly`,
+  out of an injected env. Three tiers: four read tools on `drive.readonly`,
+  one of which hands the caller a one-time download URL to `curl` a file from,
   three create-only tools on `drive.file` (`readwrite`), one of which hands
   the caller a one-time upload URL to `curl` a file to, and five that rename,
   move, copy, trash and restore an existing file on the full `drive` scope

@@ -2,8 +2,8 @@
 
 This is strad's Google Drive MCP server. It finds, describes and reads the files
 in one Google account's Drive. It can create new folders and files there, and
-hand a caller a one-time URL to upload a file of any size straight to Google,
-and in
+hand a caller a one-time URL to upload a file of any size straight to Google.
+Inside strad it can hand out a one-time URL to download one too. In
 its `full` tier it renames, moves, copies, trashes and restores files that
 already exist. It never rewrites an existing file's content. You can run it on
 its own, with no strad gateway: over **stdio** for a local MCP client, or over
@@ -17,24 +17,27 @@ to run it without strad.
 
 ## Tools
 
-Eleven, in three tiers. Each tier holds the one before it:
+Twelve, in three tiers. Each tier holds the one before it:
 
 | Group       | Tools                                                                                                              | Scope it needs                    |
 | ----------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
-| `readonly`  | `search_files`, `get_file`, `read_file`                                                                            | `drive.readonly`                  |
-| `readwrite` | the three above, plus `create_folder`, `create_upload_url` and `create_file`                                       | `drive.readonly` and `drive.file` |
-| `full`      | the six above, plus `update_file_metadata`, `move_file`, `copy_file`, `trash_file`, `restore_file`                 | `drive`                           |
+| `readonly`  | `search_files`, `get_file`, `read_file`, `create_download_url`                                                     | `drive.readonly`                  |
+| `readwrite` | the four above, plus `create_folder`, `create_upload_url` and `create_file`                                        | `drive.readonly` and `drive.file` |
+| `full`      | the seven above, plus `update_file_metadata`, `move_file`, `copy_file`, `trash_file`, `restore_file`               | `drive`                           |
 
 - `search_files` searches My Drive, "Shared with me" and shared drives, by text,
   name, kind, folder or date. With a folder id and no other filter, it lists the
   folder. `include_trashed=true` finds trashed files too.
 - `get_file` returns metadata: owner, parents, link, who the file is shared
-  with, and what `read_file` can do with it.
+  with, and what `read_file` and `create_download_url` can do with it.
 - `read_file` exports a Google Doc as Markdown (or text or HTML), a Google Sheet as
   CSV (first tab only), and Google Slides as text. It returns a stored text file as
   is and an image as an image, and a PDF page by page (below). Long files are
-  paged with `start_char`. Office files and other binaries are refused, with the
-  file's link.
+  paged with `start_char`. Office files and other binaries are refused, and the
+  refusal names `create_download_url`.
+- `create_download_url` is how a file gets out of Drive: a one-time URL, in a
+  ready-to-run `curl`, that saves the original to disk without its bytes passing
+  through the conversation ([below](#downloads)). **It works only inside strad.**
 - `create_folder`, `create_upload_url` and `create_file` **only create**. Each
   makes a new file with a new id.
 - `create_upload_url` is how a file gets into Drive. It opens a Drive
@@ -60,6 +63,45 @@ Eleven, in three tiers. Each tier holds the one before it:
 - `trash_file` moves a file or folder to Drive's trash, and `restore_file` takes
   it back out. A trashed folder takes what the account owns inside it along.
   Drive deletes a trashed file for good after 30 days.
+
+### Downloads
+
+`create_download_url` returns a `curl -o '<name>' '<url>'` command. It takes any
+stored file, and exports a Google-native one with `export_format`:
+
+| File   | Formats, default first                            |
+| ------ | ------------------------------------------------- |
+| Doc    | `docx`, `pdf`, `odt`, `rtf`, `epub`, `md`, `txt`  |
+| Sheet  | `xlsx`, `pdf`, `ods`, `csv` (the first tab only)  |
+| Slides | `pptx`, `pdf`, `odp`, `txt`                       |
+| Drawing | `png`, `pdf`, `svg`                              |
+
+Drive has no equivalent of an upload session for a download: fetching a private
+file takes the account's token. So the URL is strad's own. It goes through the
+gateway's `/mcp-download/<slug>/<token>` to this server, which fetches the file
+with its own credential and streams it on. Google's token stays here.
+
+- **It works once.** It is spent when it is presented, so any request counts,
+  and of two at the same moment one gets the file. If Drive refuses before it sends
+  a byte, the link is handed back and can be tried again. Once the file has
+  started, it stays spent: a transfer that breaks off cannot be resumed, `curl`
+  exits non-zero, and the caller asks for a new link.
+- **It lasts 15 minutes**, and opens one file, on one slug, for one account. The token
+  is sealed, so a log that records the URL does not record the file's id.
+- **It is a secret** until it is used: it needs no other credential.
+- The file is checked when the link is made and again when it is used. A folder,
+  a Form, and a file whose owner turned off downloading are refused. A shortcut
+  is followed.
+- The name in the command is Drive's, with everything but letters, digits,
+  spaces and `._()-` replaced, so it cannot break out of the command. The
+  result also gives the file's SHA-256 when Drive has one.
+- The HTTP status says what went wrong: `410` used or expired, `403` not valid or not
+  allowed, `404` gone, `409` no longer downloadable, `413` too large, `503`
+  throttled, `504` Drive did not start in time.
+
+**On its own, this server has no gateway to serve a link**, and no
+authentication of its own to put in front of one, so the tool is listed and
+refuses with a message that points at `read_file` and the file's browser link.
 
 ### PDFs
 
@@ -99,7 +141,7 @@ same user, so it is not a sandbox. The bounds are in `src/pdf/limits.ts`.
   orphan comments. Editing a document in place needs the Docs API, which is a Google
   Docs server's job. To produce new content, `create_file` makes a new file.
 
-All eleven are served unless you set `GOOGLE_DRIVE_ENABLED_TOOLGROUPS`. The
+All twelve are served unless you set `GOOGLE_DRIVE_ENABLED_TOOLGROUPS`. The
 server refuses to start on a group it does not recognise (`read-only`, say) and
 exits 2, instead of reading the typo as "every group".
 
@@ -313,7 +355,14 @@ of this server.
   session from that is not established. A PUT that dies part-way can be resumed against the same URL with
   Drive's documented `Content-Range` protocol; the command the tool prints
   sends the whole file at once.
-- A Google Sheet exports its first tab only. For the other tabs, ranges or
+- `create_download_url` takes files up to 5 GB. Drive has 60 seconds to start
+  sending and the transfer 60 minutes to finish. Google exports at most 10 MB,
+  and that only shows when the link is used, as a `413`. Nothing is held in
+  memory or on disk on the way.
+- Used links are remembered in memory. A restart forgets them, and a bundle run
+  at more than one instance keeps one list per instance, so in those cases a link
+  could be used again until its 15 minutes are up.
+- `read_file` exports a Google Sheet's first tab only. For the other tabs, ranges or
   formulas, use the google-sheets server.
 - A search across many shared drives can be partial. Drive says so, and so does
   `search_files`.
@@ -337,7 +386,9 @@ From `images/bundle-google`, `npm test` runs:
   the `invalid_grant` hint, and a 401 that refreshes. Also the search query and
   id parsing, each tool against a fake client (including every refusal the
   `full` tools make before they write, and the command `create_upload_url`
-  prints), and the tiers and tool groups. `test/read-pdf.test.ts` reads synthetic
+  prints), and the tiers and tool groups. `test/download-link.test.ts` covers
+  download links: once, the expiry, the slug and account they are bound to, what is
+  refused, and the printed command under a real shell. `test/read-pdf.test.ts` reads synthetic
   PDFs through the real child process: text pages, scans, OCR, forms, paging
   and every limit.
 - `test/standalone.test.ts` — both transports against the built entrypoint, with

@@ -73,6 +73,17 @@ function recoveryHint(status: number, reason: string | undefined, detail: string
     );
   }
 
+  if (reason === 'cannotDownloadFile') {
+    return 'The owner has turned off downloading for this account. Open the file in the browser; get_file returns its link.';
+  }
+
+  if (reason === 'cannotDownloadAbusiveFile') {
+    return (
+      'Google has flagged this file as malware or spam, and lets only its owner download it, in the browser, after a ' +
+      'warning. This server does not override that.'
+    );
+  }
+
   if (reason === 'accessNotConfigured' || text.includes('has not been used in project')) {
     return 'The Google Drive API is not enabled on the GCP project behind this OAuth client.';
   }

@@ -30,6 +30,8 @@ export interface DriveFile {
   description?: string;
   /** Bytes, as a STRING: Drive reports int64 fields as strings in JSON. Absent on Google-native files. */
   size?: string;
+  /** Of a stored file's bytes, in hex. Absent on Google-native files and some old uploads. */
+  sha256Checksum?: string;
   createdTime?: string;
   modifiedTime?: string;
   owners?: DriveUser[];

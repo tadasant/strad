@@ -21,5 +21,6 @@ export {
   toolNames,
   type ToolGroup,
 } from './tools.js';
+export { type DownloadLinkConfig, type DownloadOutcome } from './download-link.js';
 export { DriveApiError } from './drive-client/api-errors.js';
 export * from './types.js';

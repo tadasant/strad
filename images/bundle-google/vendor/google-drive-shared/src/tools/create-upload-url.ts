@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
 import { errorResult, type Tool } from '../tools.js';
 import { parseFileId } from '../utils/file-id.js';
+import { shellQuote } from '../utils/shell.js';
 import { CONVERT_TARGETS, conversionTarget, describeMimeType, inferMimeType, type ConvertTarget } from '../utils/mime.js';
 import { CONVERT_TO_DESCRIPTION } from './create-file.js';
 import { logError } from '../logging.js';
@@ -74,11 +75,6 @@ drive.file) only folders this server created, or the top of My Drive.
 - Save a generated PDF, image, video, archive or dataset into a folder
 - Import a local .docx or .xlsx as an editable Google Doc or Sheet (convert_to)
 - Put a file from the web into Drive: download it to a file first, then upload that file`;
-
-/** Single-quoted for a POSIX shell; a `'` inside becomes `'\''`. */
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
 
 export function createUploadUrlTool(clientFactory: ClientFactory): Tool {
   return {

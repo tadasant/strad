@@ -1074,7 +1074,8 @@ servers:
 
   # google-drive IS google-sheets' shape: OAuth only, one account per slug, its
   # own path. Name the three variables. Its tiers are its own tool groups:
-  #   -ro    drive.readonly               search_files, get_file, read_file
+  #   -ro    drive.readonly               search_files, get_file, read_file,
+  #                                         create_download_url
   #   -rw    drive.readonly + drive.file  + create_folder, create_upload_url,
   #                                         create_file
   #   full   drive                        + update_file_metadata, move_file,
@@ -1084,6 +1085,8 @@ servers:
   # tier shares a file or deletes one permanently. `create_upload_url` is the
   # way to upload: it returns a one-time Drive URL the caller `curl`s the file
   # to, so the bytes never pass through strad or the conversation.
+  # `create_download_url` is the way back out: a one-time strad URL, served through
+  # `/mcp-download`, which is why it needs `gateway.publicUrl`.
   - slug: google-drive-someone-ro
     kind: supplementary-image
     image: ghcr.io/tadasant/strad-bundle:latest
@@ -1103,6 +1106,7 @@ servers:
         - search_files
         - get_file
         - read_file
+        - create_download_url
 
   # --- google-search-console, one property owner's account per slug -----------
   # google-sheets' shape: OAuth only, one Google account per refresh token, a
