@@ -1,16 +1,17 @@
 /**
  * Every Drive API call this server makes.
  *
- * SCOPE DISCIPLINE, by tier. Four reads (list, describe, export, download) need
- * `drive.readonly`. Three CREATES need only `drive.file`: a create always mints a
- * new file id, so neither can overwrite, lose or share a file that already
- * exists. The `full` tier's calls change a file that already exists but never
- * its content: a metadata PATCH (rename, describe, move, trash, restore), and
- * a copy; on a file someone else made they need the full `drive` scope, and
- * under `drive.file` they reach only files this OAuth app created. Nothing here
- * uploads over an existing file: both upload paths, the one-request multipart
- * and the resumable session, only ever POST a new file. There is no delete and no permission call: a trashed file stays
- * recoverable for 30 days, and nothing here can share a file.
+ * SCOPE DISCIPLINE, by tier. Five reads (list, describe, export, download, and
+ * opening a download to stream) need `drive.readonly`. Three CREATES need only
+ * `drive.file`: a create always mints a new file id, so none can overwrite, lose
+ * or share a file that already exists. The `full` tier's calls change a file that
+ * already exists but never its content: a metadata PATCH (rename, describe, move,
+ * trash, restore), and a copy; on a file someone else made they need the full
+ * `drive` scope, and under `drive.file` they reach only files this OAuth app
+ * created. Nothing here uploads over an existing file: both upload paths, the
+ * one-request multipart and the resumable session, only ever POST a new file.
+ * There is no delete and no permission call: a trashed file stays recoverable for
+ * 30 days, and nothing here can share a file.
  *
  * `supportsAllDrives` on every call that takes it: without it a file in a shared
  * drive 404s for an account that can plainly see it.
@@ -29,7 +30,7 @@ export const LIST_FIELDS =
 
 /** What `get_file` asks for. */
 export const FILE_FIELDS =
-  'id,name,mimeType,description,size,createdTime,modifiedTime,' +
+  'id,name,mimeType,description,size,sha256Checksum,createdTime,modifiedTime,' +
   'owners(displayName,emailAddress),lastModifyingUser(displayName,emailAddress),' +
   'parents,webViewLink,shared,starred,trashed,driveId,shortcutDetails,' +
   'permissions(type,role,emailAddress,domain,displayName),' +
@@ -48,6 +49,14 @@ export class DriveFileTooLargeError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'DriveFileTooLargeError';
+  }
+}
+
+/** Drive did not start sending, or did not finish, in time. */
+export class DriveTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DriveTimeoutError';
   }
 }
 
@@ -141,6 +150,58 @@ export async function downloadFile(
   return readCapped(response, maxBytes);
 }
 
+export interface DownloadLimits {
+  maxBytes: number;
+  /** How long the whole body may take. */
+  totalTimeoutMs: number;
+}
+
+export interface DownloadStream {
+  /** Only what Drive's response declared; absent on an export. */
+  contentLength?: number;
+  body: ReadableStream<Uint8Array>;
+}
+
+/**
+ * A file's bytes as Drive's OPEN response body: stored bytes, or an export when
+ * `exportMimeType` is given. Nothing is read here, so a file of any size costs
+ * the same memory, and cancelling the body ends the request to Google.
+ *
+ * The deadline over the body errors the stream, so the caller's transfer breaks
+ * off rather than ending short as if it were whole. How long Drive may take to
+ * answer at all is the caller's to bound (`download-link.ts`).
+ */
+export async function openDownload(
+  headers: Record<string, string>,
+  fileId: string,
+  exportMimeType: string | undefined,
+  limits: DownloadLimits
+): Promise<DownloadStream> {
+  const path = `/${encodeURIComponent(fileId)}`;
+  const url = exportMimeType
+    ? filesUrl(`${path}/export`, { mimeType: exportMimeType })
+    : filesUrl(path, { alt: 'media', supportsAllDrives: 'true' });
+  const controller = new AbortController();
+  // `identity`: fetch would otherwise ask for gzip and decompress, and the
+  // declared length would then be the wrong one.
+  const response = await send(
+    url,
+    { method: 'GET', headers: { ...headers, 'Accept-Encoding': 'identity' }, signal: controller.signal },
+    exportMimeType ? `Export Drive file ${fileId} as ${exportMimeType}` : `Download Drive file ${fileId}`
+  );
+  const declared = response.headers.get('content-length');
+  const contentLength = declared !== null && !response.headers.get('content-encoding') ? Number(declared) : undefined;
+  if (contentLength !== undefined && contentLength > limits.maxBytes) {
+    await response.body?.cancel();
+    throw new DriveFileTooLargeError(`Drive is sending ${contentLength} bytes, past the ${limits.maxBytes} a download link serves.`);
+  }
+  setTimeout(
+    () => controller.abort(new DriveTimeoutError(`The transfer ran past ${limits.totalTimeoutMs / 60_000} minutes.`)),
+    limits.totalTimeoutMs
+  ).unref();
+  return { contentLength, body: response.body ?? new Blob([]).stream() };
+}
+
 /**
  * Read a body in chunks and stop at the cap. `arrayBuffer()` would allocate the
  * whole body before anything could refuse it, and `content-length` is absent on
@@ -179,7 +240,7 @@ function tooLarge(bytes: number, maxBytes: number): string {
   const mb = (n: number) => (n / (1024 * 1024)).toFixed(1);
   return (
     `This file is at least ${mb(bytes)}MB, past the ${mb(maxBytes)}MB this server reads in one ` +
-    'call. Open it in the browser instead; get_file returns its link.'
+    'call. Save it to disk with create_download_url instead, or open it in the browser; get_file returns its link.'
   );
 }
 

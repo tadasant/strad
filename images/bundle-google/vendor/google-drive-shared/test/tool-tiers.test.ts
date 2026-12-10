@@ -64,10 +64,10 @@ test("each tier holds the one before it; unset lists every tool", async () => {
   const names = async (groups?: string) =>
     (await listed({ version: "0", env: {}, enabledToolGroups: groups })).map((t) => t.name);
   assert.deepEqual(await names("readonly"), [...READ_TOOLS]);
-  assert.equal((await listed({ version: "0", env: { GOOGLE_DRIVE_ENABLED_TOOLGROUPS: "readonly" } })).length, 3);
+  assert.equal((await listed({ version: "0", env: { GOOGLE_DRIVE_ENABLED_TOOLGROUPS: "readonly" } })).length, 4);
   assert.deepEqual(await names("readwrite"), [...READ_TOOLS, ...WRITE_TOOLS]);
   assert.deepEqual(await names("full"), [...READ_TOOLS, ...WRITE_TOOLS, ...ORGANISE_TOOLS]);
-  assert.equal((await listed({ version: "0", env: {} })).length, 11);
+  assert.equal((await listed({ version: "0", env: {} })).length, 12);
 });
 
 test("an unknown tool group throws rather than widening to every tool", () => {

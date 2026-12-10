@@ -7,6 +7,7 @@ import { FOLDER_MIME_TYPE } from '../drive-client/files.js';
 export const GOOGLE_DOC = 'application/vnd.google-apps.document';
 export const GOOGLE_SHEET = 'application/vnd.google-apps.spreadsheet';
 export const GOOGLE_SLIDES = 'application/vnd.google-apps.presentation';
+export const GOOGLE_DRAWING = 'application/vnd.google-apps.drawing';
 export const GOOGLE_SHORTCUT = 'application/vnd.google-apps.shortcut';
 export const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 export const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -34,7 +35,7 @@ const FRIENDLY: Record<string, string> = {
   [GOOGLE_SLIDES]: 'Google Slides',
   [GOOGLE_SHORTCUT]: 'shortcut',
   'application/vnd.google-apps.form': 'Google Form',
-  'application/vnd.google-apps.drawing': 'Google Drawing',
+  [GOOGLE_DRAWING]: 'Google Drawing',
   [PDF]: 'PDF',
   [DOCX]: 'Word document',
   [XLSX]: 'Excel workbook',

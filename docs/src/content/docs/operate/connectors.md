@@ -371,11 +371,11 @@ only per-account name a per-slug mount drops. Name the variables
 `GOOGLE_DRIVE_OAUTH_CLIENT_ID`, `GOOGLE_DRIVE_OAUTH_CLIENT_SECRET` and
 `GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN`. Its three tiers are the server's own groups:
 
-| Tier  | Scopes                         | Tools                                                                  |
-| ----- | ------------------------------ | ---------------------------------------------------------------------- |
-| `-ro` | `drive.readonly`               | `search_files`, `get_file`, `read_file`                                |
-| `-rw` | `drive.readonly`, `drive.file` | the three, plus `create_folder`, `create_upload_url` and `create_file` |
-| full  | `drive`                        | all eleven: also rename, move, copy, trash and restore existing files  |
+| Tier  | Scopes                         | Tools                                                                 |
+| ----- | ------------------------------ | --------------------------------------------------------------------- |
+| `-ro` | `drive.readonly`               | `search_files`, `get_file`, `read_file`, `create_download_url`        |
+| `-rw` | `drive.readonly`, `drive.file` | the four, plus `create_folder`, `create_upload_url` and `create_file` |
+| full  | `drive`                        | all twelve: also rename, move, copy, trash and restore existing files |
 
 Google enforces the first two as well as the gateway: `drive.file` writes only
 files the app created, which is all the three create tools ever touch, so a
@@ -386,6 +386,14 @@ session's only key; it creates that one file and expires after a week. The
 bytes never pass through strad or the conversation. `create_file` is the inline
 mode, for a short text the model has already written. None of the tiers can share a file or
 delete one permanently.
+
+`create_download_url` is how a file gets out: a one-time strad URL the agent
+`curl`s the original to disk from, served through `/mcp-download/<slug>/…` like
+[Slack attachments](/servers/slack-attachments/). The link is addressed to the
+mount's own slug, which a connector's slug always is (`path: /<its own slug>`),
+so there is no public-slug variable to set. It needs
+`gateway.publicUrl` in the config, and without it the tool says it cannot make a
+link. A slug whose `tools: allow` predates the tool has to add it.
 
 ### The credential arrives under the slug's own variable name, and only that one
 

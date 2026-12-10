@@ -313,12 +313,14 @@ after a failure is a truncated file delivered under a `200`, and a half-written
 archive that looks whole is worse than an obvious error. See `streamFailure` in
 `src/http/async-route.ts`.
 
-The four users of this today are the artifact store's `get_upload_url` (in),
+The five users of this today are the artifact store's `get_upload_url` (in),
 Slack's `slack_download_file` (out), described in
 [the Slack attachment flow](/servers/slack-attachments/), WhatsApp's
 `whatsapp_get_attachment` (out), described under
-[WhatsApp attachments](/servers/whatsapp/#attachments), and LiveOak's
-`get_statement` (out), described under [the link](/servers/liveoak/#the-link).
+[WhatsApp attachments](/servers/whatsapp/#attachments), LiveOak's
+`get_statement` (out), described under [the link](/servers/liveoak/#the-link),
+and google-drive's `create_download_url` (out), under
+[connectors](/operate/connectors/).
 
 ### One connection per slug, shared — so nothing closes it unilaterally
 

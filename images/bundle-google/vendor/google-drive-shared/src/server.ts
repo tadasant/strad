@@ -1,10 +1,13 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { OAuth2Client } from 'google-auth-library';
 import { createRegisterTools, parseToolGroups } from './tools.js';
+import { DownloadLinks, type DownloadLinkConfig, type DownloadOutcome } from './download-link.js';
 import type { DriveFile, DriveFileList } from './types.js';
 import type {
   CopyFileRequest,
   CreateFileRequest,
+  DownloadLimits,
+  DownloadStream,
   FileMetadataPatch,
   UploadSessionRequest,
   ListFilesParams,
@@ -29,7 +32,7 @@ import type {
  * nothing else.
  */
 export const GOOGLE_DRIVE_SCOPES = {
-  /** Every read tool: search_files, get_file, read_file. */
+  /** Every read tool: search_files, get_file, read_file, create_download_url. */
   readonly: 'https://www.googleapis.com/auth/drive.readonly',
   /** The three create tools, in addition to `readonly`. */
   file: 'https://www.googleapis.com/auth/drive.file',
@@ -65,12 +68,13 @@ export function missingCredentials(env: EnvLike): string[] {
   return GOOGLE_DRIVE_ENV_NAMES.filter((name) => !env[name]);
 }
 
-/** Everything the tools can ask Drive for: four reads, three creates, then a metadata PATCH and a copy. */
+/** Everything the tools can ask Drive for: five reads, three creates, then a metadata PATCH and a copy. */
 export interface IGoogleDriveClient {
   listFiles(params: ListFilesParams): Promise<DriveFileList>;
   getFile(fileId: string): Promise<DriveFile>;
   exportFile(fileId: string, mimeType: string, maxBytes: number): Promise<Uint8Array>;
   downloadFile(fileId: string, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array>;
+  openDownload(fileId: string, exportMimeType: string | undefined, limits: DownloadLimits): Promise<DownloadStream>;
   createFolder(name: string, parentId?: string): Promise<DriveFile>;
   createFile(request: CreateFileRequest): Promise<DriveFile>;
   openUploadSession(request: UploadSessionRequest): Promise<string>;
@@ -182,6 +186,11 @@ class OAuthGoogleDriveClient implements IGoogleDriveClient {
     return this.withAuth((h) => downloadFile(h, fileId, maxBytes, signal));
   }
 
+  async openDownload(fileId: string, exportMimeType: string | undefined, limits: DownloadLimits): Promise<DownloadStream> {
+    const { openDownload } = await this.lib();
+    return this.withAuth((h) => openDownload(h, fileId, exportMimeType, limits));
+  }
+
   async createFolder(name: string, parentId?: string): Promise<DriveFile> {
     const { createFolder } = await this.lib();
     return this.withAuth((h) => createFolder(h, name, parentId));
@@ -257,11 +266,24 @@ export interface CreateMCPServerOptions {
    * `read-only` cannot serve the write tools.
    */
   enabledToolGroups?: string;
+  /**
+   * What `create_download_url` mints links from, given by a host that serves
+   * them: strad's bundle. Absent when this server runs on its own, and then the
+   * tool says so instead of minting a URL nothing answers.
+   */
+  download?: DownloadLinkConfig;
 }
 
+/**
+ * A host that passes `download` must build this ONCE per mount and call
+ * `registerHandlers` per request: the links remember which were used.
+ */
 export function createMCPServer(options: CreateMCPServerOptions) {
   const env = options.env ?? process.env;
   const groups = parseToolGroups(options.enabledToolGroups ?? env[GOOGLE_DRIVE_TOOLGROUPS_ENV]);
+
+  const downloads =
+    options.download && new DownloadLinks(options.download, env.GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN ?? '');
 
   const server = new Server(
     { name: 'google-drive-workspace-mcp-server', version: options.version },
@@ -270,8 +292,14 @@ export function createMCPServer(options: CreateMCPServerOptions) {
 
   const registerHandlers = async (server: Server, clientFactory?: ClientFactory) => {
     const factory = clientFactory ?? (() => createDefaultClient(env));
-    createRegisterTools(factory, groups)(server);
+    createRegisterTools(factory, groups, { downloads })(server);
   };
 
-  return { server, registerHandlers };
+  /** Honours one link, for the host's `GET /<mount>/download/:token`. */
+  const handleDownload = async (token: string, clientFactory?: ClientFactory): Promise<DownloadOutcome> =>
+    downloads
+      ? downloads.serve(token, clientFactory ?? (() => createDefaultClient(env)))
+      : { ok: false, status: 404, error: 'This server does not serve downloads.' };
+
+  return { server, registerHandlers, handleDownload };
 }

@@ -3968,23 +3968,33 @@ See `HACKS.md` #123.
 ### 124. google-drive has met only fakes
 
 `images/bundle-google/vendor/google-drive-shared` is a Google Drive MCP server
-in three tiers: three read tools on `drive.readonly`, `create_folder`,
+in three tiers: four read tools on `drive.readonly`, `create_folder`,
 `create_upload_url` and `create_file` on `drive.file`, and five tools that rename, move, copy, trash
 and restore existing files on the full `drive` scope. The bundle mounts one
 instance per slug with an `oauth:` connector
 ([connectors](/operate/connectors/)), and it also runs
 [on its own](/servers/standalone/), over stdio or on a localhost port.
 
-- **No request has reached Google.** Its tests fake the network. Four things
+- **No request has reached Google.** Its tests fake the network. Five things
   are still unverified: the Markdown a Doc exports as, how Drive refuses a
   `drive.file` write into a folder made by hand, whether an upload converts
-  into a Doc, a Sheet or Slides, and that a PUT to the session URL
+  into a Doc, a Sheet or Slides, that a PUT to the session URL
   `create_upload_url` returns needs no Authorization header, as Drive's
-  resumable-upload guide shows it.
+  resumable-upload guide shows it, and that a download's length and bytes match
+  the metadata.
 - **An upload URL is a bearer key for one file.** Whoever holds the URL
   `create_upload_url` returns can create that one file in the account's Drive,
   without a token, for a week. It cannot read or change any other file. The tool
   result is the only place it appears; strad's telemetry never records results.
+- **A download URL is strad's, and works once.** Drive has no pre-signed link for
+  a private file, so `create_download_url` returns a strad link the file is
+  streamed through. It opens one file on one slug, expires after 15 minutes, and
+  is spent by the first request of any kind. Used links are remembered in memory:
+  a bundle restart, or a second instance of the bundle, can honour one again until
+  it expires. A transfer that breaks off cannot be resumed; ask for a new link.
+  Files are capped at 5 GB and an hour, and a Google-native file at Google's own
+  10 MB export limit, which shows only when the link is used. Outside strad, or
+  with no `gateway.publicUrl`, the tool says it cannot make a link.
 - **Only the `full` tier changes existing files.** `readwrite` only creates, so
   it can stay on `drive.file`. Under `drive.file`, a create should work only at
   the top of My Drive or in a folder `create_folder` made.
@@ -3996,8 +4006,8 @@ instance per slug with an `oauth:` connector
   `GOOGLE_DRIVE_ENABLED_TOOLGROUPS` to match the token.
 - **No permanent delete and no sharing.** `trash_file` is recoverable for 30
   days.
-- **`read_file` reads text, images and PDFs.** An Office file is refused with its
-  link. A Google Sheet exports its first tab only.
+- **`read_file` reads text, images and PDFs.** An Office file is refused, pointing
+  at `create_download_url`. A Google Sheet exports its first tab only.
 - **A PDF is bounded.** 40 MB, ten pages a call, 45 seconds of reading, and one
   PDF at a time across every google-drive slug in a bundle, with four more allowed
   to wait. A scan comes back as page pictures, with no OCR of strad's own, so a
@@ -4012,7 +4022,8 @@ instance per slug with an `oauth:` connector
 
 **How you would know.** A `read_file` on a Doc that comes back empty or as raw
 HTML, a `create_file` into a `create_folder` folder that is refused, or the
-`curl` that `create_upload_url` prints answered `401`.
+`curl` that `create_upload_url` prints answered `401`, or a downloaded file whose
+SHA-256 is not the one `create_download_url` printed.
 
 See `HACKS.md` #124.
 

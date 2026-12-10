@@ -1,13 +1,12 @@
 import { z } from 'zod';
 import type { ClientFactory, IGoogleDriveClient } from '../server.js';
-import { errorResult, type Tool, type ToolResult } from '../tools.js';
+import { errorResult, type Tool, type ToolContext, type ToolResult } from '../tools.js';
 import { parseFileId } from '../utils/file-id.js';
 import {
   describeMimeType,
   EXPORT_FORMATS,
   exportMimeType,
   GOOGLE_SHEET,
-  GOOGLE_SHORTCUT,
   IMAGE_MIME_TYPES,
   isPdf,
   isTextMimeType,
@@ -17,6 +16,8 @@ import { FOLDER_MIME_TYPE } from '../drive-client/files.js';
 import type { DriveFile } from '../types.js';
 import { logError } from '../logging.js';
 import { formatBytes } from '../utils/render.js';
+import { resolveShortcut } from '../utils/shortcut.js';
+import { DOWNLOAD_FORMATS } from '../utils/download.js';
 import { PDF_LIMITS, type PdfLimits } from '../pdf/limits.js';
 import { formatPages } from '../pdf/pages.js';
 import type { PdfPage } from '../pdf/render.js';
@@ -70,7 +71,8 @@ const TOOL_DESCRIPTION = `Read the content of a Drive file as text, or see an im
 - **PDFs** (up to ${PDF_LIMITS.maxBytes / 1024 / 1024}MB) come back page by page: each page's text layer, plus a picture of every
   page the text does not carry. A scan has NO text layer, and its page says so;
   read it from the picture. Choose with pages and images.
-- Anything else — .docx, .xlsx, video, zip — is refused with the file's link.
+- Anything else — .docx, .xlsx, video, zip — is refused. create_download_url saves
+  any of these to disk, without its bytes entering the conversation.
   get_file says in advance which of these a file is.
 
 A shortcut is followed to the file it points to.
@@ -96,11 +98,12 @@ after "More:" comes exactly what to pass next.
 - Read a contract, statement or scanned form stored as a PDF
 - See a chart or table in a PDF (pages="4", images="always")`;
 
-async function resolveShortcut(client: IGoogleDriveClient, file: DriveFile): Promise<DriveFile> {
-  if (file.mimeType !== GOOGLE_SHORTCUT) return file;
-  const target = file.shortcutDetails?.targetId;
-  if (!target) throw new Error(`"${file.name}" is a shortcut whose target Drive did not return.`);
-  return client.getFile(target);
+/** Where a file read_file refuses goes instead: to disk, when this server can make a link, or the browser. */
+function elsewhere(file: DriveFile, canDownload: boolean): string {
+  const link = file.webViewLink ?? file.id;
+  return canDownload
+    ? `Save it to disk with create_download_url file_id="${file.id}", or open it in the browser: ${link}`
+    : `Open it in the browser: ${link}`;
 }
 
 function page(file: DriveFile, how: string, text: string, start: number, max: number, note?: string): ToolResult {
@@ -138,13 +141,14 @@ async function readPdfFile(
   file: DriveFile,
   args: z.infer<typeof ReadFileSchema>,
   { limits, run, gate }: PdfDeps,
+  canDownload: boolean,
   signal?: AbortSignal
 ): Promise<ToolResult> {
   const size = Number(file.size ?? 0);
   if (size > limits.maxBytes) {
     throw new Error(
       `"${file.name}" is a PDF of ${formatBytes(file.size)}, past the ${formatBytes(String(limits.maxBytes))} read_file reads. ` +
-        `Open it in the browser: ${file.webViewLink ?? file.id}`
+        elsewhere(file, canDownload)
     );
   }
   const release = await gate.acquire(limits.queueTimeoutMs, signal);
@@ -224,7 +228,8 @@ function pageText(page: PdfPage): string {
 
 const decoder = new TextDecoder('utf-8');
 
-export function readFileTool(clientFactory: ClientFactory, pdf: Partial<PdfDeps> = {}): Tool {
+export function readFileTool(clientFactory: ClientFactory, pdf: Partial<PdfDeps> = {}, context: ToolContext = {}): Tool {
+  const canDownload = context.downloads !== undefined;
   const pdfDeps: PdfDeps = { limits: PDF_LIMITS, run: runInProcess, gate: sharedGate, ...pdf };
   return {
     name: 'read_file',
@@ -275,7 +280,8 @@ export function readFileTool(clientFactory: ClientFactory, pdf: Partial<PdfDeps>
 
         if (mime.startsWith('application/vnd.google-apps.')) {
           throw new Error(
-            `A ${describeMimeType(mime)} cannot be exported as text. Open it in the browser: ${file.webViewLink ?? file.id}`
+            `A ${describeMimeType(mime)} cannot be exported as text. ` +
+              elsewhere(file, canDownload && DOWNLOAD_FORMATS[mime] !== undefined)
           );
         }
 
@@ -294,11 +300,11 @@ export function readFileTool(clientFactory: ClientFactory, pdf: Partial<PdfDeps>
           };
         }
 
-        if (isPdf(file)) return await readPdfFile(client, file, parsed, pdfDeps, signal);
+        if (isPdf(file)) return await readPdfFile(client, file, parsed, pdfDeps, canDownload, signal);
 
         throw new Error(
           `"${file.name}" is a ${describeMimeType(mime)}, which read_file does not convert to text. ` +
-            `Open it in the browser: ${file.webViewLink ?? file.id}`
+            elsewhere(file, canDownload)
         );
       } catch (error) {
         logError('read-file-tool', error);

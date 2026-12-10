@@ -83,11 +83,10 @@ import express, { type Request, type Response } from "express";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
 import { getSharedBrowser, closeSharedBrowser, browserIsUp, browserLaunchCount } from "./browser.js";
+import { serveDownload, type DownloadOutcome } from "./download-route.js";
 import { prefixedEnvName, slugEnvView } from "./env-prefix.js";
 import { requireInternalToken } from "./internal-auth.js";
 import { errMessage, log, logError, logWarn } from "./log.js";
@@ -160,22 +159,6 @@ interface Created {
   handleDownload?: (token: string) => Promise<DownloadOutcome>;
   close?: () => Promise<void>;
 }
-
-/**
- * What a mount answers when a signed download link is presented.
- *
- * The body is a live stream, never a Buffer: the route below pipes it, so an
- * attachment of any size costs this process a fixed amount of memory.
- */
-type DownloadOutcome =
-  | {
-      ok: true;
-      filename: string;
-      contentType: string;
-      contentLength?: number;
-      body: ReadableStream<Uint8Array>;
-    }
-  | { ok: false; status: number; error: string };
 
 interface Mount {
   /** URL path segment. Matches the `path:` of the strad servers that select it. */
@@ -880,7 +863,9 @@ interface GoogleCalendarModule {
 
 /** The google-drive tree, which is strad's own and already takes an injected env. */
 interface GoogleDriveModule {
-  createMCPServer: Factory;
+  createMCPServer: (opts: Record<string, unknown>) => Created & {
+    handleDownload: (token: string) => Promise<DownloadOutcome>;
+  };
   missingCredentials: (env: Record<string, string | undefined>) => string[];
   /** The variables ONE account's credential is made of. */
   GOOGLE_DRIVE_ENV_NAMES: readonly string[];
@@ -1424,9 +1409,15 @@ function loadGoogleCalendar(calendar: GoogleCalendarModule, slug: string): Mount
  * mount reads the bare names and is degraded until something seeds them.
  *
  * The three tiers (`readonly`, `readwrite`, `full`) are the gateway's `tools:`
- * policy and the scopes the slug consented; this mount serves all ten tools.
+ * policy and the scopes the slug consented; this mount serves all twelve tools.
  * `GOOGLE_DRIVE_ENABLED_TOOLGROUPS` is a capability toggle and is scrubbed
  * from the process at boot like every other (`scrubCapabilityEnv`).
+ *
+ * BUILT ONCE, unlike its google siblings, because `create_download_url`'s links
+ * are single-use and the server is what remembers which were used. `download`
+ * serves them, addressed to this mount's own slug: a slug with a google-drive
+ * connector is on `path: /<its own slug>`, so the mount and the gateway agree on
+ * the name and nothing has to be configured.
  */
 function loadGoogleDrive(
   drive: GoogleDriveModule,
@@ -1451,6 +1442,20 @@ function loadGoogleDrive(
       : {}),
   };
   const missing = drive.missingCredentials(env);
+  const publicBaseUrl = process.env.STRAD_PUBLIC_URL;
+  const internalToken = process.env.STRAD_INTERNAL_TOKEN;
+  // The renderer puts both on every bundle component (the first when the config
+  // declares `gateway.publicUrl`). Without them a link would be dead, so the
+  // tool says it cannot make one.
+  const download =
+    publicBaseUrl && internalToken ? { publicSlug: slug, publicBaseUrl, internalToken } : undefined;
+  if (!download) {
+    logWarn(
+      `${slug}: ${publicBaseUrl ? "STRAD_INTERNAL_TOKEN" : "STRAD_PUBLIC_URL"} is not set; ` +
+        `create_download_url will report that this deployment cannot make download links`,
+    );
+  }
+  const created = drive.createMCPServer({ version: VERSION, env, download });
 
   return {
     slug,
@@ -1458,9 +1463,8 @@ function loadGoogleDrive(
     serverName: "google-drive-workspace-mcp-server",
     capabilities: { tools: {} },
     degraded: missingCredentialsDegraded(missing),
-    register: async (s) => {
-      await drive.createMCPServer({ version: VERSION, env }).registerHandlers(s);
-    },
+    register: (s) => created.registerHandlers(s),
+    download: created.handleDownload,
   };
 }
 
@@ -3156,52 +3160,15 @@ async function main(): Promise<void> {
   // be in front of any body parser.
   //
   // NO `express.raw` HERE — a GET has no body to read, and the RESPONSE is what
-  // streams. `pipeline` is what makes that true end to end: it propagates
-  // backpressure from the socket back to Slack, and destroys the source if the
-  // caller hangs up, so a 500MB attachment nobody finishes downloading does not
-  // go on being fetched into a process that has stopped reading it.
+  // streams (`download-route.ts`). `pipeline` is what makes that true end to
+  // end: it propagates backpressure from the socket back to the upstream, and
+  // destroys the source if the caller hangs up, so a 500MB attachment nobody
+  // finishes downloading does not go on being fetched into a process that has
+  // stopped reading it.
   for (const mount of mounts) {
     if (!mount.download) continue;
     app.get(`/${mount.slug}/download/:token`, internalOnly, (req, res) => {
-      void mount
-        .download!(req.params.token)
-        .then(async (outcome) => {
-          if (!outcome.ok) {
-            res.status(outcome.status).type("application/json").send({ error: outcome.error });
-            return;
-          }
-
-          res.status(200);
-          res.setHeader("content-type", outcome.contentType);
-          if (outcome.contentLength !== undefined) {
-            res.setHeader("content-length", String(outcome.contentLength));
-          }
-          // The filename lives HERE and nowhere else — never in the URL, which
-          // would put it in every access log between here and the caller. See
-          // the header comment in the fork's `src/download-link.ts`.
-          res.setHeader(
-            "content-disposition",
-            `attachment; filename*=UTF-8''${encodeURIComponent(outcome.filename)}`,
-          );
-          // Signed, single-use and short-lived: there is nothing here a cache
-          // could usefully hold, and a cached copy would outlive the link.
-          res.setHeader("cache-control", "no-store");
-          // The content type comes from Slack, which took it from whoever
-          // uploaded the file. `Content-Disposition: attachment` already stops a
-          // browser rendering it, but this origin also serves the SSO'd console,
-          // so the sniffing argument is not one worth leaving open.
-          res.setHeader("x-content-type-options", "nosniff");
-
-          await pipeline(Readable.fromWeb(outcome.body), res);
-        })
-        .catch((err: unknown) => {
-          logError(mount.slug, err);
-          // Headers are already out once the body has begun, so the only honest
-          // signal left is to destroy the connection — a truncated response that
-          // ended in a clean 200 would look like a complete file.
-          if (res.headersSent) res.destroy();
-          else res.status(502).json(jsonRpcError(err));
-        });
+      void serveDownload(mount.slug, () => mount.download!(req.params.token), res);
     });
   }
 

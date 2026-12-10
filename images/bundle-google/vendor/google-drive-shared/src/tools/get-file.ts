@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
-import { errorResult, type Tool } from '../tools.js';
+import { errorResult, type Tool, type ToolContext } from '../tools.js';
 import { parseFileId } from '../utils/file-id.js';
 import { describeMimeType, EXPORT_FORMATS, GOOGLE_SHORTCUT, IMAGE_MIME_TYPES, isPdf, isTextMimeType } from '../utils/mime.js';
+import { DOWNLOAD_LIMITS } from '../download-link.js';
+import { downloadability } from '../utils/download.js';
 import { formatBytes, formatUser } from '../utils/render.js';
 import { PDF_LIMITS } from '../pdf/limits.js';
 import { FOLDER_MIME_TYPE } from '../drive-client/files.js';
@@ -21,7 +23,8 @@ export const GetFileSchema = z.object({
 
 const TOOL_DESCRIPTION = `Describe one Drive file or folder: what it is, where it lives, who owns it and who it is shared with.
 
-Reads metadata only, never content — use read_file for that.
+Reads metadata only, never content: read_file reads it here, and create_download_url
+saves the file to disk.
 
 **Returns**, for example:
 
@@ -35,6 +38,7 @@ Reads metadata only, never content — use read_file for that.
 **Shared with:** anyone with the link (reader); ben@example.com (writer)
 **This account can:** comment, download
 **read_file:** text
+**create_download_url:** pptx, pdf, odp, txt
 
 "Shared with" lists the sharing entries Drive returns to this account. Drive
 omits them where the account may not see the sharing list (often in a shared
@@ -43,7 +47,7 @@ drive), and the output says so rather than claiming the file is private.
 **Use cases:**
 - Check who a document is shared with before quoting from it
 - Find the folder a file is in (then search_files with folder_id)
-- See whether read_file can read it, and in which formats
+- See whether read_file can read it and create_download_url can save it, and in which formats
 - Resolve a shortcut to the file it points to`;
 
 function sharingSummary(file: DriveFile): string {
@@ -81,7 +85,7 @@ export function readability(file: DriveFile): string {
   return 'not readable as text or an image; open the link';
 }
 
-export function getFileTool(clientFactory: ClientFactory): Tool {
+export function getFileTool(clientFactory: ClientFactory, context: ToolContext = {}): Tool {
   return {
     name: 'get_file',
     description: TOOL_DESCRIPTION,
@@ -129,6 +133,8 @@ export function getFileTool(clientFactory: ClientFactory): Tool {
         if (file.starred) lines.push('**Starred**');
         if (file.trashed) lines.push('**In the trash**');
         lines.push(`**read_file:** ${readability(file)}`);
+        // Only where the tool can make a link. Elsewhere the line would send a model to a refusal.
+        if (context.downloads) lines.push(`**create_download_url:** ${downloadability(file, DOWNLOAD_LIMITS.maxBytes)}`);
 
         return { content: [{ type: 'text', text: `${lines.join('\n')}\n` }] };
       } catch (error) {

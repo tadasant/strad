@@ -1,5 +1,5 @@
 /**
- * The eleven tools against a fake Drive client: what each asks for, and what a
+ * The tools against a fake Drive client: what each asks for, and what a
  * model reads back.
  */
 import { test } from "vitest";
@@ -58,6 +58,9 @@ class FakeDrive implements IGoogleDriveClient {
   async downloadFile(id: string, max: number) {
     this.downloads.push([id, max]);
     return this.content.get(id) ?? new Uint8Array();
+  }
+  async openDownload(): Promise<never> {
+    throw new Error("no tool here opens a download");
   }
   async createFolder(name: string, parent?: string) {
     this.folders.push([name, parent]);

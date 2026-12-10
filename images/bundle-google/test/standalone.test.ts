@@ -54,6 +54,7 @@ const DOCS_WRITE_TOOLS = [
 const DOCS_TOOLS = [...DOCS_READ_TOOLS, ...DOCS_WRITE_TOOLS, "share_document"].sort();
 const DRIVE_TOOLS = [
   "copy_file",
+  "create_download_url",
   "create_file",
   "create_folder",
   "create_upload_url",
@@ -308,7 +309,7 @@ describe("google-calendar standalone", () => {
 });
 
 describe("google-drive standalone", () => {
-  it("serves all eleven tools over stdio with no credentials set", async () => {
+  it("serves all twelve tools over stdio with no credentials set", async () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [DRIVE],
@@ -328,7 +329,7 @@ describe("google-drive standalone", () => {
     }
   });
 
-  it("serves all eleven tools over Streamable HTTP on the port it is given", async () => {
+  it("serves all twelve tools over Streamable HTTP on the port it is given", async () => {
     const { url } = await startHttp([], cleanEnv(), DRIVE);
     expect(url.hostname).toBe("127.0.0.1");
     const client = new Client({ name: "standalone-test", version: "0.0.0" });
@@ -343,12 +344,25 @@ describe("google-drive standalone", () => {
     expect(await health.json()).toEqual({ ok: true, server: "google-drive" });
   });
 
+  it("create_download_url says there is no gateway to serve a link, and what to use instead", async () => {
+    const { url } = await startHttp([], cleanEnv(), DRIVE);
+    const client = new Client({ name: "t", version: "0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(url)));
+    try {
+      const result = await client.callTool({ name: "create_download_url", arguments: { file_id: "abc" } });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toMatch(/no strad gateway.*read_file/);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("honours GOOGLE_DRIVE_ENABLED_TOOLGROUPS=readonly", async () => {
     const { url } = await startHttp([], cleanEnv({ GOOGLE_DRIVE_ENABLED_TOOLGROUPS: "readonly" }), DRIVE);
     const client = new Client({ name: "standalone-test", version: "0.0.0" });
     await client.connect(new StreamableHTTPClientTransport(url));
     try {
-      expect(await toolNames(client)).toEqual(["get_file", "read_file", "search_files"]);
+      expect(await toolNames(client)).toEqual(["create_download_url", "get_file", "read_file", "search_files"]);
     } finally {
       await client.close();
     }
@@ -359,7 +373,7 @@ describe("google-drive standalone", () => {
     const client = new Client({ name: "standalone-test", version: "0.0.0" });
     await client.connect(new StreamableHTTPClientTransport(url));
     try {
-      expect(await toolNames(client)).toEqual(["create_file", "create_folder", "create_upload_url", "get_file", "read_file", "search_files"]);
+      expect(await toolNames(client)).toEqual(["create_download_url", "create_file", "create_folder", "create_upload_url", "get_file", "read_file", "search_files"]);
     } finally {
       await client.close();
     }
