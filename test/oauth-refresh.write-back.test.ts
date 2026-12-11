@@ -714,6 +714,31 @@ describe("createParameterWriteBack: a transient refusal is waited out (strad#606
       };
     };
 
+  it("a 400 on the read before the write is waited out, not the end of the credential (strad#618)", async () => {
+    let left = 2;
+    const h = harness("gcp-parameter-store", undefined, {
+      reader: failingReader(() =>
+        left-- > 0
+          ? new ParameterStoreError(
+              "GET parameters/x/versions/v1 failed: 400 Bad Request",
+              400,
+            )
+          : undefined,
+      ),
+    });
+    await h.fake.store.create({
+      path: OAUTH_PATH,
+      secret: true,
+      value: "rt-0",
+    });
+
+    await h.writeBack("granola", VARIABLE, "rt-1", (c) => c === "rt-0");
+
+    expect(await h.fake.store.reveal(OAUTH_PATH)).toBe("rt-1");
+    expect(h.events("strad.param_write_failed")).toEqual([]);
+    expect(h.events("strad.param_write_retry")).toHaveLength(2);
+  });
+
   it("a payload the store answered but strad cannot read is not retried, though it is a 502", async () => {
     const h = harness("gcp-parameter-store", undefined, {
       reader: failingReader(() => new UnreadablePayloadError("parameters/x")),

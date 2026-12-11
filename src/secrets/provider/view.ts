@@ -26,6 +26,11 @@
  * off, so an outage costs one failed read per `FAILURE_BACKOFF_MS`, not per
  * request.
  *
+ * The one failure that is NOT answered from what is held is a `final` one
+ * (`UnrenderableParameterError`): the resolver has already served a parameter's
+ * last good value for as long as it may and the store still refuses it. What is
+ * held here may be that same value, so it is dropped and the error propagates.
+ *
  * With nothing held, a failed read is tried again before it is believed. There
  * are exactly two ways to hold nothing: a cold start, and the moment after an
  * `invalidate` — which every secret write makes, including the OAuth refresh
@@ -58,6 +63,7 @@
  */
 
 import { errorSummary } from "../../util/error-text.ts";
+import { UnrenderableParameterError } from "../parameters/types.ts";
 import {
   isRetryableStatus,
   type RetryBudget,
@@ -134,6 +140,7 @@ const COLD_RETRY_DEADLINE_MS = 2_000;
  * aborted fetch, a payload that would not parse) is assumed to be a bad moment.
  */
 function mayRetry(err: unknown): boolean {
+  if (err instanceof UnrenderableParameterError) return err.transient;
   const status = (err as { status?: unknown } | null)?.status;
   if (typeof status !== "number" || status === 0) return true;
   return isRetryableStatus(status, true);
@@ -332,6 +339,15 @@ export class NamespaceView {
           if (current && current.generation === generation) {
             this.entries.set(key, { ...current, lastFailureAt: this.now() });
           }
+          throw err;
+        }
+        if (err instanceof UnrenderableParameterError && err.final) {
+          this.entries.set(key, {
+            ...current!,
+            values: {},
+            fetchedAt: -Infinity,
+            lastFailureAt: this.now(),
+          });
           throw err;
         }
         this.entries.set(key, {

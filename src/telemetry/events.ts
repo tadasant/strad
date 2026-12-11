@@ -467,6 +467,30 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      */
     "strad.param_write_superseded": ["slug", "variable"],
     /**
+     * A store READ answered `400` and about to be asked again (`retrying` in
+     * src/secrets/parameters/gcp.ts), at Info. `status` is the number and
+     * `store_status` is Google's canonical error code, matched against a closed
+     * set — never the message or anything else in the body, which can quote the
+     * secret. No resource is named. `attempt` and `delay_ms` are numbers strad
+     * computed.
+     */
+    "strad.store_read_retry": ["status", "store_status", "attempt", "delay_ms"],
+    /**
+     * A parameter that stopped rendering (`renderTracked`, same file), at Info:
+     * once when the failures start, once more when the last good value stops
+     * covering for them. `variable` is the store path's last segment, the same
+     * name `strad.param_written` ships; `serving` is `last_good` or `nothing`;
+     * `status` and `store_status` are as above. NOT the page: a server with
+     * nothing to be served still fails its listing, and
+     * `mcp.list_tools_failed` at ERROR is what says so.
+     */
+    "strad.param_render_refused": [
+      "variable",
+      "status",
+      "store_status",
+      "serving",
+    ],
+    /**
      * A secret rotate's best-effort destroy of the Secret Manager versions it
      * superseded (`pruneSupersededSecretVersions` in
      * src/secrets/parameters/gcp.ts). Two counts and the store's numeric HTTP

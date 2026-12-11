@@ -9769,3 +9769,37 @@ back. A move edits only the `Folder` reference (and `Folders` and
 **Undo.** Once a scratch note has been created, appended to, replaced, moved,
 deleted and purged on the real account, and the Mac and iCloud.com have shown
 each step correctly after a sync, drop the first two bullets.
+
+## 191. A refused render is covered for fifteen minutes, so a secret destroyed outside strad outlives it by that much
+
+`renderTracked` (`src/secrets/parameters/gcp.ts`) answers a failed `:render` with
+the value the parameter last rendered to, for up to `STALE_RENDER_WINDOW_MS`,
+before the failure reaches `resolve()` and the server's listing pages. It exists
+because Parameter Manager answered one `400` for a parameter it rendered before
+and after with no write in between, and strad held that answer for the snapshot
+TTL: a slug was dead until the core process restarted (strad#618). What had
+re-rendered a healthy value at all was another slug's hourly token write-back,
+which drops the process's whole reading of the store.
+
+**What it costs.**
+
+- **The version check cannot see a secret rotation.** A secret's envelope points
+  at `versions/latest`, so rotating or destroying the Secret Manager version
+  leaves the parameter version alone, and the resolver credential cannot list
+  Secret Manager versions to find out. What ends the old value is the write being
+  announced: `invalidate()` and `forget()` drop every last good value unless the
+  caller names the parameters it wrote (`StoreWrite`). A new caller that names
+  too few would bring a rotated credential back; naming none is always safe. A
+  change made with `gcloud` announces nothing and is bounded by the window only.
+- **A page for a real failure is up to fifteen minutes late.**
+- **The resolver and the view above it both hold a last good value.** The view's
+  (`src/secrets/provider/view.ts`) is per namespace and unbounded, for a store
+  that is down. The resolver's is per parameter and bounded. The `final` flag on
+  `UnrenderableParameterError` is what stops the first from hiding that the
+  second ran out; without it a dead parameter would be served forever.
+- **Enumeration has no such cover.** A listing that fails right after a write
+  fails the reads behind it until one succeeds. It is never remembered.
+
+**Undo.** Nothing to undo while Parameter Manager can refuse a healthy
+parameter. If `strad.param_render_refused` shows why it does, and that cause can
+be avoided, drop the last good value and keep the retry and the backoff.

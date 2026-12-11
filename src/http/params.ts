@@ -429,13 +429,17 @@ export function createParamWriteHandler(
       // and, for a secret parameter, writes only to Secret Manager so the
       // per-parameter `secretAccessor` grant survives. A second write path
       // here would be a second chance to get both of those wrong.
-      await rotateFirstHeld(resolved.store, found.paths, parsed.value);
+      const path = await rotateFirstHeld(
+        resolved.store,
+        found.paths,
+        parsed.value,
+      );
       // Both halves of what this process holds about the store, exactly as
       // a console write drops them: the runtime providers' reading, and the
       // diagnosis pass `/connectors` and `/api/secrets/readiness` reuse for up to a
       // minute. Without the second, a connector that has just healed itself
       // through this route keeps reading as broken to whoever polls readiness.
-      opts.secretProvider?.invalidate();
+      opts.secretProvider?.invalidate({ written: [path] });
       forgetDeploymentDiagnosis({
         env: opts.env,
         store: opts.diagnosticStore,
@@ -749,7 +753,7 @@ function unrefSleep(ms: number): Promise<void> {
 
 /** One write-back attempt's outcome. */
 type WriteBackOutcome =
-  | { ok: true }
+  | { ok: true; path: string }
   | {
       ok: false;
       reason: WriteBackRefusal;
@@ -812,7 +816,8 @@ type WriteBackOutcome =
  * ## A refusal that is only a moment is waited out
  *
  * A `read_failed` or `write_failed` whose cause is transient — a quota `429`,
- * a 5xx, an attempt that ran out its deadline — is not the end: the WHOLE
+ * a 5xx, an attempt that ran out its deadline — or a `read_failed` on a `400`
+ * is not the end: the WHOLE
  * attempt (read, `ours`, `rotate()`) is made again within
  * `WRITE_BACK_RETRY_BUDGET`, a few minutes, each wait recorded at Info as
  * `strad.param_write_retry`. `strad.param_write_failed` fires, at Error, only
@@ -910,7 +915,7 @@ export function createParameterWriteBack(
       } catch (err) {
         return refuse("write_failed", errorSummary(err), err);
       }
-      return { ok: true };
+      return { ok: true, path };
     }
     return refuse(
       "not_held",
@@ -957,7 +962,10 @@ export function createParameterWriteBack(
     for (let n = 0; ; n++) {
       const outcome = await attemptOnce(slug, variable, value, ours);
       if (outcome.ok) {
-        opts.secretProvider?.invalidate();
+        // By name: this runs hourly, unattended, and every OTHER slug's value
+        // is re-rendered because of it. Those keep the last good value they
+        // fall back on if that render is refused (strad#618).
+        opts.secretProvider?.invalidate({ written: [outcome.path] });
         forgetDeploymentDiagnosis({
           env: opts.env,
           store: opts.diagnosticStore,
@@ -974,7 +982,11 @@ export function createParameterWriteBack(
           : undefined;
       const transient =
         (reason === "read_failed" || reason === "write_failed") &&
-        isTransientWriteFailure(err);
+        (isTransientWriteFailure(err) ||
+          // A refused READ of a parameter this process read before: worth
+          // waiting out, because giving up costs the credential (strad#618). A
+          // `400` to the write itself is an answer about the write.
+          (reason === "read_failed" && status === 400));
       const delay = transient
         ? retryDelayMs({
             attempt: n,
