@@ -15,6 +15,7 @@ import {
   type PlaygroundOptions,
 } from "./playground.ts";
 import { entitledServers } from "../gateway/entitlements.ts";
+import { requestToolList } from "../gateway/list-tools.ts";
 import type { Registry } from "../gateway/registry.ts";
 import {
   compileToolPolicies,
@@ -166,7 +167,7 @@ async function loadApp(
   slug: string,
   uri: string | undefined,
 ): Promise<AppResource | null> {
-  const tools = (await client.listTools()).tools;
+  const tools = (await requestToolList(client)).tools;
   const declaring = tools.find((t) => {
     const declared = toolResourceUri(t._meta);
     return declared !== null && (uri === undefined || declared === uri);
@@ -461,7 +462,7 @@ export function mountApps(
             // requests from apps for tools that don't include `app` in
             // visibility". A tool the listing does not carry is left to the
             // gateway, which refuses it on the action anyway.
-            const listed = (await client.listTools()).tools.find(
+            const listed = (await requestToolList(client)).tools.find(
               (t) => t.name === name,
             );
             //
