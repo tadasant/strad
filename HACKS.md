@@ -9796,7 +9796,11 @@ which drops the process's whole reading of the store.
   (`src/secrets/provider/view.ts`) is per namespace and unbounded, for a store
   that is down. The resolver's is per parameter and bounded. The `final` flag on
   `UnrenderableParameterError` is what stops the first from hiding that the
-  second ran out; without it a dead parameter would be served forever.
+  second ran out, or that the value was replaced; without it a dead parameter
+  would be served forever. A 5xx or a timeout is never `final` on time alone.
+- **`render-spec` sends `console.log` to stderr.** Its stdout is the app spec,
+  and the store client records an absorbed refusal through `event()`, which
+  writes to `console.log`.
 - **Enumeration has no such cover.** A listing that fails right after a write
   fails the reads behind it until one succeeds. It is never remembered.
 

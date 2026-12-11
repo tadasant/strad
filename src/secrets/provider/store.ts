@@ -68,8 +68,8 @@ import type { SecretProvider } from "./types.ts";
  * gateway is offline", which is the worse failure by a wide margin.
  *
  * One failure is NOT answered from the held map: `final` on the resolver's
- * `UnrenderableParameterError`. The resolver keeps a last good value of its own
- * per parameter, for a bounded time, and says so when that time is spent.
+ * `UnrenderableParameterError`. One parameter the store refuses is covered for a
+ * bounded time, not for as long as a whole store that is down.
  *
  * With nothing held — a cold start, or the read straight after `invalidate()`
  * — a failed read is retried within a small budget first (see

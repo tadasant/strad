@@ -301,11 +301,10 @@ export interface ResolvedNamespace {
      */
     transient?: boolean;
     /**
-     * This run of failures was answered with the parameter's last good value
-     * for as long as that is allowed, and no longer is. See `final` on
-     * `UnrenderableParameterError`.
+     * No older value may stand in for this one, wherever it is held. See
+     * `final` on `UnrenderableParameterError`.
      */
-    staleSpent?: boolean;
+    final?: boolean;
   }[];
   /**
    * When the reading these values came from was taken, epoch ms.
@@ -359,10 +358,10 @@ export class UnrenderableParameterError extends ParameterStoreError {
     /** Every failure was a moment, so reading again right away may help. */
     readonly transient: boolean,
     /**
-     * The resolver already served the last good value for as long as it may,
-     * and the store still refuses. A caller holding an older map must not serve
-     * it: that map may be the very value the resolver just stopped vouching
-     * for, and masking this would keep a dead parameter from ever being loud.
+     * A caller holding an older map must not serve it. Either a value in it is
+     * known to have been replaced, or the store has refused this parameter for
+     * longer than an old value may cover for it — and masking that would keep a
+     * dead parameter from ever being loud.
      */
     readonly final: boolean,
   ) {

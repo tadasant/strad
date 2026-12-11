@@ -130,22 +130,23 @@ const DEFAULT_TIMEOUT_MS = 10_000;
  *
  * A `400` reads like a settled answer and usually is one, but Parameter Manager
  * has answered one for a parameter it rendered before and after with no write in
- * between (strad#618). Two more tries cost about a second when the refusal is
- * real and nothing is lost when it is not. Only a `GET`: a refused write is not
+ * between (strad#618). Two more tries cost about a second on the default budget
+ * when the refusal is real, and nothing is lost when it is not. Only a `GET`: a refused write is not
  * repeated.
  */
 const BAD_REQUEST_RETRIES = 2;
 
 /**
  * How long a failed render is remembered before the parameter is asked again:
- * fifteen seconds, doubling, up to fifteen minutes.
+ * fifteen seconds, doubling, up to five minutes.
  *
- * The floor bounds how long a stray refusal can disable a slug; the ceiling
- * bounds the billed reads of a parameter that will never render (strad#239) to
- * about a hundred probes a day, however often it is asked for.
+ * The floor bounds how long a stray refusal can disable a slug. The ceiling
+ * bounds two things: how long a parameter that heals stays broken here, and the
+ * billed reads of one that never does (strad#239) — under three hundred probes
+ * a day, of at most three tries each, however often it is asked for.
  */
 const RENDER_RETRY_FLOOR_MS = 15_000;
-const RENDER_RETRY_CEILING_MS = 900_000;
+const RENDER_RETRY_CEILING_MS = 300_000;
 
 /**
  * How long a parameter that stopped rendering is answered with the value it
@@ -554,9 +555,12 @@ export function createGcpParameterStore(
       count: number;
       retryAt: number;
       outcome: RenderFailure;
-      /** The last good value has been served during this run of failures. */
-      served: boolean;
     };
+    /**
+     * A write was announced, or a new version appeared, since this parameter
+     * last rendered: any older value, held here or above, is known to be wrong.
+     */
+    replaced?: boolean;
   }
 
   interface RawVersion {
@@ -964,13 +968,20 @@ export function createGcpParameterStore(
   function forget(write?: StoreWrite): void {
     held = undefined;
     dirty.clear();
-    if (!write) renders.clear();
-    else for (const path of write.written) renders.delete(parameterId(path));
+    const ids = write ? write.written.map(parameterId) : [...renders.keys()];
+    for (const id of ids) replaced(id);
+  }
+
+  /** The value `id` last rendered to may no longer be its value. See `renders`. */
+  function replaced(id: string): void {
+    // A new object, so a render in flight notices it is out of date; and a key
+    // no version matches, so nothing recorded under it is ever reused.
+    renders.set(id, { key: "", replaced: true });
   }
 
   /** A write through this client landed on `id`. See `snapshot()`. */
   function touched(id: string): void {
-    renders.delete(id);
+    replaced(id);
     if (held) dirty.add(id);
   }
 
@@ -1601,6 +1612,13 @@ export function createGcpParameterStore(
    * billed reads — except a transient one with no value to serve, which the
    * next read tries again at once, because somebody is waiting on it.
    *
+   * `final` on a failure is what the layer above needs to know: a namespace's
+   * whole map may be held there too (`NamespaceView`), and it must not outlast
+   * the rule. So it is set at once when the value is known to have been
+   * replaced, and once the window is spent otherwise. A TRANSIENT failure is
+   * the exception to the second: a store that is down is ridden out on what is
+   * held for as long as it is down, which is that layer's job.
+   *
    * Without a snapshot TTL there is no memory to keep any of this in, and the
    * render is the store's answer as it stands.
    */
@@ -1617,7 +1635,7 @@ export function createGcpParameterStore(
     const key = `${meta.path}@${meta.latestVersion ?? ""}@${meta.updatedAt ?? ""}`;
     let state = renders.get(id);
     if (!state || state.key !== key) {
-      state = { key };
+      state = { key, ...(state ? { replaced: true } : {}) };
       renders.set(id, state);
     }
     if (state.failing && now() < state.failing.retryAt)
@@ -1634,6 +1652,7 @@ export function createGcpParameterStore(
 
     if ("value" in outcome) {
       state.failing = undefined;
+      state.replaced = undefined;
       // With no `createTime` the version alone cannot tell a re-created
       // parameter from the one that rendered, so nothing is kept to fall back on.
       state.good = meta.updatedAt
@@ -1642,44 +1661,48 @@ export function createGcpParameterStore(
       return { outcome, retryAt: Infinity };
     }
 
+    // Another reader's render started later and succeeded: this is the older
+    // answer, arriving last.
+    if (state.good?.readAt !== undefined && state.good.readAt > startedAt)
+      return { outcome: state.good, retryAt: Infinity };
+
     const at = now();
-    const prev = state.failing;
+    // A run of failures nobody asked about for longer than the window is not
+    // evidence about now: this failure starts a new one.
+    const prev =
+      state.failing && at - state.failing.retryAt < STALE_RENDER_WINDOW_MS
+        ? state.failing
+        : undefined;
     const since = prev?.since ?? at;
     const count = (prev?.count ?? 0) + 1;
+    const windowEnd = since + STALE_RENDER_WINDOW_MS;
+    const spent = at >= windowEnd;
     if (
       outcome.status === 401 ||
       outcome.status === 403 ||
       outcome.status === 404 ||
-      at - since >= STALE_RENDER_WINDOW_MS
+      spent
     )
       state.good = undefined;
 
     const serving = state.good !== undefined;
-    if (prev?.served && !serving) outcome.failure.staleSpent = true;
+    const { failure } = outcome;
+    failure.final =
+      !serving && (state.replaced === true || (spent && !failure.transient));
     const backoff = Math.min(
       RENDER_RETRY_CEILING_MS,
       RENDER_RETRY_FLOOR_MS * 2 ** Math.min(count - 1, 10),
     );
-    const retryAt = serving
-      ? Math.min(at + backoff, since + STALE_RENDER_WINDOW_MS)
-      : outcome.failure.transient
-        ? at
-        : at + backoff;
-    state.failing = {
-      since,
-      count,
-      retryAt,
-      outcome,
-      served: serving || prev?.served === true,
-    };
-    // Once per run of failures, and once more when the last good value stops
-    // covering for it. Info: what pages is the error this becomes when there is
+    // Asked again AT the window's end, so it ends when it says it does.
+    let retryAt = spent ? at + backoff : Math.min(at + backoff, windowEnd);
+    if (!serving && failure.transient) retryAt = at;
+    state.failing = { since, count, retryAt, outcome };
+    // Once per run of failures, and once more when it becomes final. Info: what pages is the error this becomes when there is
     // nothing to serve (`mcp.list_tools_failed`).
-    const spent = outcome.failure.staleSpent === true;
-    if (!prev || (spent && !prev.outcome.failure.staleSpent))
+    if (!prev || (failure.final && !prev.outcome.failure.final))
       event({
         evt: "strad.param_render_refused",
-        variable: outcome.failure.variable,
+        variable: failure.variable,
         ...(outcome.status !== undefined ? { status: outcome.status } : {}),
         ...(outcome.storeStatus ? { store_status: outcome.storeStatus } : {}),
         serving: serving ? "last_good" : "nothing",
@@ -1801,7 +1824,7 @@ export function createGcpParameterStore(
         `${hard.length} parameter(s) under ${namespace} could not be rendered ` +
           `(${details})`,
         hard.every((u) => u.transient === true),
-        hard.some((u) => u.staleSpent === true && !u.transient),
+        hard.some((u) => u.final === true),
       );
     }
     // A copy: the map is memoised on the snapshot and handed to several

@@ -172,9 +172,14 @@ the process restarted (strad#618). Every failed render gets one rule:
 3. **A loud error.** With nothing to fall back on, or once the fifteen minutes
    are spent, the namespace fails: the server's listing logs
    `mcp.list_tools_failed` at ERROR, and that pages. The parameter is still
-   probed, at most every fifteen minutes, so a fix made elsewhere lands without
+   probed, at most every five minutes, so a fix made elsewhere lands without
    a restart. That bound is also what keeps a parameter that will never render
    from costing a billed read per request.
+
+A parameter that keeps answering a throttle, a 5xx or a timeout is the one
+exception to the third step. That is a store that is down, and a server that
+still holds its values runs on them until the store is back or a write drops
+them.
 
 Only the parameters that failed are rendered again. The rest of the namespace
 keeps what it read.
@@ -184,12 +189,13 @@ trusted to say a secret was rotated: its envelope points at `versions/latest`,
 so a rotation leaves the version where it was. So the last good value is dropped
 when a write to that parameter is announced (the console, the write-back, the
 `secrets` MCP server, **Re-read the store**), when the version changes, when the
-parameter is gone, and on a `401`, `403` or `404`. A secret rotated or destroyed
-with `gcloud`, which announces nothing, can be served for the fifteen minutes
+parameter is gone, and on a `401`, `403` or `404`. A change made in Google Cloud
+directly announces nothing. A secret rotated, destroyed or cut off from its
+parameter that way can be served for the fifteen minutes
 ([limitation #191](/limitations/#191-a-refused-render-is-covered-for-fifteen-minutes-so-a-secret-destroyed-outside-strad-outlives-it-by-that-much)).
 
 `strad.param_render_refused` (Info) records the start of a run of failures and
-the moment the last good value stops covering for it, with Google's own error
+the moment no older value may cover for it, with Google's own error
 code (`INVALID_ARGUMENT`, `FAILED_PRECONDITION`). The rest of the error body is
 never recorded, because it can quote the secret. Until the value runs out, the
 console grades the parameter as rendering: it is what the server is running on.

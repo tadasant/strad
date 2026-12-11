@@ -477,8 +477,8 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
     "strad.store_read_retry": ["status", "store_status", "attempt", "delay_ms"],
     /**
      * A parameter that stopped rendering (`renderTracked`, same file), at Info:
-     * once when the failures start, once more when the last good value stops
-     * covering for them. `variable` is the store path's last segment, the same
+     * once when the failures start, once more when no older value may cover for
+     * them. `variable` is the store path's last segment, the same
      * name `strad.param_written` ships; `serving` is `last_good` or `nothing`;
      * `status` and `store_status` are as above. NOT the page: a server with
      * nothing to be served still fails its listing, and
@@ -994,6 +994,9 @@ const THROTTLED = new Set([
   // Client-driven through the request path, though the minter's backoff
   // already holds it to one attempt per window per slug.
   "strad.upstream_token_refresh_failed",
+  // A failed enumeration is never remembered, so while the store answers 400 a
+  // client drives up to two of these per parameter with every request.
+  "strad.store_read_retry",
   // A signed-in console session can press Connect as often as it likes, and
   // every press on a deployment that cannot carry it through is an ERROR
   // record. One a minute per slug says the same thing.

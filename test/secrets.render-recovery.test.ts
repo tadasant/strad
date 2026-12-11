@@ -25,6 +25,7 @@ import {
 } from "../src/secrets/parameters/namespace.ts";
 import { parameterId } from "../src/secrets/parameters/wire.ts";
 import { buildSecretProviders } from "../src/secrets/provider/index.ts";
+import { NamespaceView } from "../src/secrets/provider/view.ts";
 import {
   disableEventExport,
   enableEventExport,
@@ -81,7 +82,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-type Refusal = { status: number; code?: string } | undefined;
+type Refusal = { status: number; code?: string; body?: unknown } | undefined;
 
 async function harness(config = CONFIG()) {
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -121,14 +122,16 @@ async function harness(config = CONFIG()) {
         const refusal = refusals.get(path)?.();
         if (refusal)
           return new Response(
-            JSON.stringify({
-              error: {
-                code: refusal.status,
-                message: `cannot render ${LEAK}`,
-                status: refusal.code ?? "INVALID_ARGUMENT",
-                details: [{ reason: LEAK }],
+            JSON.stringify(
+              refusal.body ?? {
+                error: {
+                  code: refusal.status,
+                  message: `cannot render ${LEAK}`,
+                  status: refusal.code ?? "INVALID_ARGUMENT",
+                  details: [{ reason: LEAK }],
+                },
               },
-            }),
+            ),
             { status: refusal.status, statusText: "Bad Request" },
           );
       }
@@ -145,6 +148,12 @@ async function harness(config = CONFIG()) {
     get: () => providers.forServer(SLUG).get(VAR),
     renders: (path = PATH) => renders.get(path) ?? 0,
     advance: (ms: number) => (t += ms),
+    /** A last-known-good view on the harness clock, so its backoff elapses. */
+    view: () =>
+      new NamespaceView((ns) => store.resolve(ns), {
+        now,
+        sleep: async () => {},
+      }),
     /** Refuse the next `n` renders, then answer. */
     refuse: (
       n: number,
@@ -242,7 +251,21 @@ describe("a stray 400 recovers", () => {
     expect(h.renders(OTHER_PATH)).toBe(1);
   });
 
-  it("a 503 or a dead socket is covered by the last good value too", async () => {
+  it("a render that comes back empty or undecodable is covered, and asked again", async () => {
+    const h = await harness();
+    await h.get();
+    for (const body of [{}, { renderedPayload: "bm90IGFuIGVudmVsb3Bl" }]) {
+      h.refuse(1, { status: 200, body });
+      await h.otherWrite();
+      expect(await h.get()).toBe("good-token");
+      const before = h.renders();
+      h.advance(15 * SECOND);
+      expect(await h.get()).toBe("good-token");
+      expect(h.renders()).toBe(before + 1);
+    }
+  });
+
+  it("a 503 is covered by the last good value too", async () => {
     const h = await harness();
     await h.get();
     h.refuse(4, { status: 503 });
@@ -273,7 +296,48 @@ describe("a persistent 400 still errors", () => {
 
     // Until the store answers again, when it heals with no restart.
     h.refuse(0);
-    h.advance(15 * MINUTE);
+    h.advance(5 * MINUTE);
+    expect(await h.get()).toBe("good-token");
+  });
+
+  it("a 403 nobody announced is masked by what is held for the window, and no longer", async () => {
+    const h = await harness();
+    const view = h.view();
+    await view.get(NS);
+    h.advance(TTL);
+    h.refuse(Infinity, { status: 403, code: "PERMISSION_DENIED" });
+    let covered = 0;
+    while (covered < 60 && (await view.get(NS).catch(() => null)) !== null) {
+      covered += 1;
+      h.advance(MINUTE);
+    }
+    expect(covered * MINUTE).toBe(STALE_RENDER_WINDOW_MS);
+    await expect(view.get(NS)).rejects.toThrow(/403/);
+  });
+
+  it("a store that answers 503 for hours is ridden out, as an outage is", async () => {
+    const h = await harness();
+    const view = h.view();
+    await view.get(NS);
+    h.advance(TTL);
+    h.refuse(Infinity, { status: 503 });
+    for (let m = 0; m < 40; m++) {
+      expect(await view.get(NS)).toEqual({ [VAR]: "good-token" });
+      h.advance(MINUTE);
+    }
+    // It kept asking, rather than passing because nothing looked.
+    expect(h.renders()).toBeGreaterThan(40);
+  });
+
+  it("a failure long after the last one starts a new window", async () => {
+    const h = await harness();
+    await h.get();
+    h.refuse(3);
+    await h.otherWrite();
+    expect(await h.get()).toBe("good-token");
+    // Nobody asks for hours; the next render is refused too.
+    h.advance(6 * 60 * MINUTE);
+    h.refuse(3);
     expect(await h.get()).toBe("good-token");
   });
 
@@ -284,9 +348,9 @@ describe("a persistent 400 still errors", () => {
       await expect(h.get()).rejects.toThrow();
       h.advance(MINUTE);
     }
-    // Three tries per probe; probes double from 15s to fifteen minutes apart.
+    // Three tries per probe; probes double from 15s to five minutes apart.
     // Un-held, a day of one read a minute would be 4,320.
-    expect(h.renders()).toBeLessThan(320);
+    expect(h.renders()).toBeLessThan(900);
   });
 
   it("logs mcp.list_tools_failed at ERROR once the window is spent, and not before", async () => {
@@ -399,6 +463,28 @@ describe("a replaced credential does not come back", () => {
     h.refuse(Infinity);
     await h.otherWrite();
     await expect(h.get()).rejects.toThrow(/could not be rendered/);
+  });
+
+  it("nor when nothing was announced and the view still holds the old one", async () => {
+    const h = await harness();
+    await h.get();
+    await h.gcp.another().setNote(PATH, "moved to v2");
+    h.refuse(Infinity);
+    h.advance(TTL);
+    await expect(h.get()).rejects.toThrow(/could not be rendered/);
+  });
+
+  it("an announced rotation reaches a view nobody invalidated", async () => {
+    // The registry's view over a `params: true` server, which only the resolver
+    // hears about writes for.
+    const h = await harness();
+    const view = h.view();
+    expect(await view.get(NS)).toEqual({ [VAR]: "good-token" });
+    await h.gcp.another().rotate(PATH, "rotated-token");
+    h.providers.invalidate({ written: [PATH] });
+    h.refuse(Infinity);
+    await expect(view.get(NS)).rejects.toThrow(/could not be rendered/);
+    expect(view.peek(NS)).toEqual({});
   });
 
   it("a 403 is not covered: access withdrawn is withdrawn", async () => {

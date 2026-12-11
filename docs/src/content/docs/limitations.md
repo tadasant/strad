@@ -5814,13 +5814,18 @@ keeps serving the [last good value](/operate/secrets/#one-parameter-that-will-no
 for up to fifteen minutes before it reports the failure.
 
 - **A change strad was not told about looks the same as a glitch.** A secret
-  rotated or destroyed with `gcloud` leaves the parameter's version unchanged, so
-  if its render then fails, the old value is served for that window. Rotate
+  rotated, destroyed or cut off from its parameter (its `secretAccessor` grant
+  removed) with `gcloud` leaves the parameter's version unchanged, so if its
+  render then fails, the old value is served for that window. Rotate
   through the console or the `secrets` MCP server, or press **Re-read the
   store**, and it is dropped at once.
 - **A parameter that breaks for good pages up to fifteen minutes later** than it
   would have. After that the error is loud, even in a process that still holds
-  the old value.
+  the old value. For the gateway's own namespace, which holds `STRAD_TOKENS`,
+  loud means `/mcp` refuses everybody.
+- **A 5xx, a throttle or a timeout has no such end.** That is a store that is
+  down, and a server still holding its values runs on them until it is back or a
+  write drops them.
 - **Only renders are covered.** A failure to LIST the store straight after a
   write still fails the reads that follow it, until one succeeds: without the
   listing there is no version to check a remembered value against.

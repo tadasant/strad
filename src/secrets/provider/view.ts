@@ -27,9 +27,10 @@
  * request.
  *
  * The one failure that is NOT answered from what is held is a `final` one
- * (`UnrenderableParameterError`): the resolver has already served a parameter's
- * last good value for as long as it may and the store still refuses it. What is
- * held here may be that same value, so it is dropped and the error propagates.
+ * (`UnrenderableParameterError`): the store has refused a parameter for longer
+ * than an old value may cover for it, or refuses one whose old value is known to
+ * have been replaced. What is held here may be that value, so it is dropped and
+ * the error propagates.
  *
  * With nothing held, a failed read is tried again before it is believed. There
  * are exactly two ways to hold nothing: a cold start, and the moment after an
