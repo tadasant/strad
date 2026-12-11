@@ -10,6 +10,7 @@ import {
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   ErrorCode,
+  ListToolsResultSchema,
   McpError,
   ResultSchema,
   type Tool,
@@ -923,11 +924,32 @@ export class HttpServerAdapter implements ServerAdapter {
     return this.transient("tools", () => this.listToolsOnce());
   }
 
+  /**
+   * A plain `tools/list` request, and NOT the SDK's `client.listTools()`.
+   *
+   * The helper also compiles a validator for every tool's `outputSchema`, with
+   * an Ajv instance that lives as long as the `Client` and caches each compiled
+   * schema under the schema OBJECT. Every listing parses new objects, so on a
+   * connection this adapter keeps for hours the cache only grows, and the
+   * compile itself blocks the event loop. One upstream tool with a 42 KB
+   * `outputSchema` cost about 740 KB and 250 ms per listing, and the
+   * reachability prober lists every slug every minute: that was core's heap
+   * leak (#619).
+   *
+   * Nothing is lost that strad wants. `callTool` validates a result only
+   * against what the last `listTools()` on that connection compiled, so the
+   * gateway relays a tool's `structuredContent` as the upstream sent it, and
+   * the client that asked for it judges it against the schema it was listed.
+   */
   private async listToolsOnce(): Promise<Tool[]> {
     return this.authorized(async () => {
       const conn = await this.leased();
       const res = await this.lease(conn, "list_tools", (client) =>
-        client.listTools({}, { timeout: this.opts.timeoutMs }),
+        client.request(
+          { method: "tools/list", params: {} },
+          ListToolsResultSchema,
+          { timeout: this.opts.timeoutMs },
+        ),
       );
       return res.tools.map((t) => ({ ...t, name: this.strip(t.name) }));
     });
