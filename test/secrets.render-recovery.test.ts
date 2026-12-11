@@ -341,6 +341,21 @@ describe("a persistent 400 still errors", () => {
     expect(await h.get()).toBe("good-token");
   });
 
+  it("is loud for a reader slower than the window too", async () => {
+    for (const status of [400, 403]) {
+      const h = await harness();
+      const view = h.view();
+      await view.get(NS);
+      h.advance(TTL);
+      h.refuse(Infinity, { status });
+      expect(await view.get(NS)).toEqual({ [VAR]: "good-token" });
+      h.advance(20 * MINUTE);
+      expect(await view.get(NS)).toEqual({ [VAR]: "good-token" });
+      h.advance(20 * MINUTE);
+      await expect(view.get(NS)).rejects.toThrow(/could not be rendered/);
+    }
+  });
+
   it("costs a bounded number of billed renders, however often it is asked for", async () => {
     const h = await harness();
     h.refuse(Infinity);

@@ -189,7 +189,9 @@ trusted to say a secret was rotated: its envelope points at `versions/latest`,
 so a rotation leaves the version where it was. So the last good value is dropped
 when a write to that parameter is announced (the console, the write-back, the
 `secrets` MCP server, **Re-read the store**), when the version changes, when the
-parameter is gone, and on a `401`, `403` or `404`. A change made in Google Cloud
+parameter is gone, and on a `401`, `403` or `404`. After a `403` nobody
+announced, a server already running on the value keeps it until the fifteen
+minutes are up, because one refusal can be a glitch too. A change made in Google Cloud
 directly announces nothing. A secret rotated, destroyed or cut off from its
 parameter that way can be served for the fifteen minutes
 ([limitation #191](/limitations/#191-a-refused-render-is-covered-for-fifteen-minutes-so-a-secret-destroyed-outside-strad-outlives-it-by-that-much)).

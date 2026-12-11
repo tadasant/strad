@@ -555,6 +555,8 @@ export function createGcpParameterStore(
       count: number;
       retryAt: number;
       outcome: RenderFailure;
+      /** This run replaced an older one nobody had asked about for a while. */
+      restarted: boolean;
     };
     /**
      * A write was announced, or a new version appeared, since this parameter
@@ -1668,11 +1670,15 @@ export function createGcpParameterStore(
 
     const at = now();
     // A run of failures nobody asked about for longer than the window is not
-    // evidence about now: this failure starts a new one.
-    const prev =
-      state.failing && at - state.failing.retryAt < STALE_RENDER_WINDOW_MS
-        ? state.failing
-        : undefined;
+    // evidence about now: this failure starts a new one. ONCE, with no render in
+    // between — a parameter read less often than the window would otherwise
+    // start over on every read, and never be loud.
+    const last = state.failing;
+    const restarted =
+      last !== undefined &&
+      !last.restarted &&
+      at - last.retryAt >= STALE_RENDER_WINDOW_MS;
+    const prev = restarted ? undefined : last;
     const since = prev?.since ?? at;
     const count = (prev?.count ?? 0) + 1;
     const windowEnd = since + STALE_RENDER_WINDOW_MS;
@@ -1696,7 +1702,13 @@ export function createGcpParameterStore(
     // Asked again AT the window's end, so it ends when it says it does.
     let retryAt = spent ? at + backoff : Math.min(at + backoff, windowEnd);
     if (!serving && failure.transient) retryAt = at;
-    state.failing = { since, count, retryAt, outcome };
+    state.failing = {
+      since,
+      count,
+      retryAt,
+      outcome,
+      restarted: restarted || prev?.restarted === true,
+    };
     // Once per run of failures, and once more when it becomes final. Info: what pages is the error this becomes when there is
     // nothing to serve (`mcp.list_tools_failed`).
     if (!prev || (failure.final && !prev.outcome.failure.final))
