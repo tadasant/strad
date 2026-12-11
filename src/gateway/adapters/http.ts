@@ -55,6 +55,7 @@ import type {
   ServerAdapter,
 } from "./types.ts";
 import { EVENTS_EXTENSION } from "../events.ts";
+import { requestToolList } from "../list-tools.ts";
 import { errorText } from "../../util/error-text.ts";
 import {
   isRetryableStatus,
@@ -927,7 +928,7 @@ export class HttpServerAdapter implements ServerAdapter {
     return this.authorized(async () => {
       const conn = await this.leased();
       const res = await this.lease(conn, "list_tools", (client) =>
-        client.listTools({}, { timeout: this.opts.timeoutMs }),
+        requestToolList(client, { timeout: this.opts.timeoutMs }),
       );
       return res.tools.map((t) => ({ ...t, name: this.strip(t.name) }));
     });

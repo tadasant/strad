@@ -10,6 +10,7 @@ import type { ServerConfig, StradConfig } from "../config/schema.ts";
 import { asyncRoute, jsonFailure } from "../http/async-route.ts";
 import { entitledServers, resolveSelection } from "../gateway/entitlements.ts";
 import { buildGatewayServer, type Surface } from "../gateway/mcpServer.ts";
+import { requestToolList } from "../gateway/list-tools.ts";
 import type { Registry } from "../gateway/registry.ts";
 import { compileToolPolicies } from "../gateway/toolPolicy.ts";
 import { denamespace } from "../gateway/adapters/types.ts";
@@ -212,7 +213,7 @@ export function mountPlayground(
     requireJson,
     asyncRoute(async (req, res) => {
       await withSession(req, res, opts, policies, async (client, server) => {
-        const listed = await client.listTools();
+        const listed = await requestToolList(client);
         const version = client.getServerVersion();
         res.json({
           ok: true,

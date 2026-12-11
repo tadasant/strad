@@ -343,6 +343,24 @@ would be pointless churn. Retirement is also scoped to the exact connection that
 failed, so a slow failure cannot evict a fresh one another caller has since
 installed.
 
+### A listing leaves nothing behind on that connection
+
+The connection is kept for hours and the reachability prober lists every slug
+every minute, so whatever one `tools/list` retains is a leak. strad therefore
+sends `tools/list` as a plain request (`src/gateway/list-tools.ts`) rather than
+through the MCP SDK's `client.listTools()`. That helper compiles a validator for
+every tool's `outputSchema` and caches each copy for the life of the client. One
+upstream tool with a 42 KB `outputSchema` cost about 740 KB of heap and 250 ms of
+blocked event loop per listing. The console's app host and playground list the
+same way, for the event loop's sake.
+`test/adapter.list-heap.test.ts` bounds the heap across repeated listings on one
+connection.
+
+It also means strad does not judge results. A tool's `outputSchema` reaches the
+client as the upstream wrote it, and so does its `structuredContent`. Checking one
+against the other is left to the client, and a client that does not check will not
+hear from strad about a mismatch.
+
 ### A bundle's handshake is believed for five minutes
 
 What `initialize` answered — the upstream's capabilities, the events extension
