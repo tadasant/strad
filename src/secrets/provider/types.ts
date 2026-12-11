@@ -1,3 +1,5 @@
+import type { StoreWrite } from "../parameters/types.ts";
+
 /**
  * The RUNTIME secret-provider seam.
  *
@@ -36,11 +38,14 @@ export interface SecretProvider {
    *
    * With no argument, drop everything. This is what makes a change made THROUGH
    * strad (the SSO-gated console) visible immediately rather than at the next
-   * TTL boundary — the writer invalidates what it just wrote.
+   * TTL boundary — the writer invalidates what it just wrote. `write` names the
+   * parameters it touched, by full path, when the caller knows: everything is
+   * still re-read, but only those lose the last good value a failing re-read
+   * may fall back on (`ParameterResolver.forget`).
    *
    * A provider that holds no cache implements this as a no-op.
    */
-  invalidate(name?: string): void;
+  invalidate(write?: StoreWrite): void;
 }
 
 /**

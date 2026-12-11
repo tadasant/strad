@@ -396,6 +396,30 @@ async function render(yaml: string): Promise<{
 }
 
 describe("render-spec, store-backed", () => {
+  it("emits a spec and nothing else on stdout when a store read was refused and retried (strad#618)", async () => {
+    const answer = fake.fetchImpl;
+    let refusals = 1;
+    fake.fetchImpl = async (input, init) => {
+      if (refusals > 0 && /\/versions\/[^/?]+$/.test(String(input))) {
+        refusals -= 1;
+        return new Response(
+          JSON.stringify({ error: { status: "INVALID_ARGUMENT" } }),
+          { status: 400, statusText: "Bad Request" },
+        );
+      }
+      return answer(input, init);
+    };
+    try {
+      // `render` parses stdout, so a stray line there fails it.
+      const result = await render(CONFIG_YAML());
+      expect(result.ok).toBe(true);
+      expect(refusals).toBe(0);
+      expect(result.stderr).toContain("strad.store_read_retry");
+    } finally {
+      fake.fetchImpl = answer;
+    }
+  });
+
   it("puts exactly ONE secret in the spec: the store credential", async () => {
     const result = await render(CONFIG_YAML());
     expect(result.ok).toBe(true);

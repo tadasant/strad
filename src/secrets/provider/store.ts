@@ -1,5 +1,5 @@
 import { isUsableValue } from "../parameters/namespace.ts";
-import type { ParameterResolver } from "../parameters/types.ts";
+import type { ParameterResolver, StoreWrite } from "../parameters/types.ts";
 import { NamespaceView } from "./view.ts";
 import type { SecretProvider } from "./types.ts";
 
@@ -66,6 +66,10 @@ import type { SecretProvider } from "./types.ts";
  * error — never a value, never a name-to-value pairing). A store outage must not
  * take `/mcp` down; strad would otherwise trade "secrets are stale" for "the
  * gateway is offline", which is the worse failure by a wide margin.
+ *
+ * One failure is NOT answered from the held map: `final` on the resolver's
+ * `UnrenderableParameterError`. One parameter the store refuses is covered for a
+ * bounded time, not for as long as a whole store that is down.
  *
  * With nothing held — a cold start, or the read straight after `invalidate()`
  * — a failed read is retried within a small budget first (see
@@ -151,7 +155,9 @@ export class StoreSecretProvider implements SecretProvider {
       now - this.lastMissRefreshAt >= this.negativeTtlMs
     ) {
       this.lastMissRefreshAt = now;
-      this.resolver.forget?.();
+      // A re-read, not a write: nothing is known to have changed, so a value
+      // that fails to re-render may still be answered from its last good one.
+      this.resolver.forget?.({ written: [] });
       await this.view.refresh(this.namespace);
       const retry = this.view.peek(this.namespace)?.[name];
       if (retry !== undefined && isUsableValue(retry)) return retry;
@@ -160,13 +166,13 @@ export class StoreSecretProvider implements SecretProvider {
     return null;
   }
 
-  invalidate(): void {
+  invalidate(write?: StoreWrite): void {
     // Whole-namespace, and whole-snapshot: the caller just wrote to the store,
     // and the write may have touched more than it names. Dropping the
     // resolver's snapshot is what makes the next `get` reach the store; the
     // view's own generation bump is what stops a read already in flight from
     // installing what it captured before the write.
-    this.resolver.forget?.();
+    this.resolver.forget?.(write);
     this.view.invalidate(this.namespace);
     this.lastMissRefreshAt = -Infinity;
   }

@@ -45,12 +45,14 @@ import {
 import {
   ParameterStoreError,
   UnreadablePayloadError,
+  UnrenderableParameterError,
   type ConsoleReadGrant,
   type CreateParameterInput,
   type ParameterListing,
   type ParameterMeta,
   type ParameterStore,
   type ResolvedNamespace,
+  type StoreWrite,
 } from "./types.ts";
 import { errorSummary } from "../../util/error-text.ts";
 import { event } from "../../telemetry/index.ts";
@@ -121,6 +123,41 @@ export interface GcpParameterStoreConfig {
 const DEFAULT_PM_BASE = "https://parametermanager.googleapis.com";
 const DEFAULT_SM_BASE = "https://secretmanager.googleapis.com";
 const DEFAULT_TIMEOUT_MS = 10_000;
+
+/**
+ * How many times a READ refused with a `400` is asked again before the refusal
+ * is believed.
+ *
+ * A `400` reads like a settled answer and usually is one, but Parameter Manager
+ * has answered one for a parameter it rendered before and after with no write in
+ * between (strad#618). Two more tries cost about a second on the default budget
+ * when the refusal is real, and nothing is lost when it is not. Only a `GET`: a refused write is not
+ * repeated.
+ */
+const BAD_REQUEST_RETRIES = 2;
+
+/**
+ * How long a failed render is remembered before the parameter is asked again:
+ * fifteen seconds, doubling, up to five minutes.
+ *
+ * The floor bounds how long a stray refusal can disable a slug. The ceiling
+ * bounds two things: how long a parameter that heals stays broken here, and the
+ * billed reads of one that never does (strad#239) — under three hundred probes
+ * a day, of at most three tries each, however often it is asked for.
+ */
+const RENDER_RETRY_FLOOR_MS = 15_000;
+const RENDER_RETRY_CEILING_MS = 300_000;
+
+/**
+ * How long a parameter that stopped rendering is answered with the value it
+ * last rendered, counted from the first failure.
+ *
+ * A bound, because nothing this client can read separates a store that is
+ * misbehaving from a secret somebody destroyed or rotated with `gcloud`: both
+ * are a refusal on an unchanged parameter version. Past it the refusal is
+ * reported, which is what pages.
+ */
+export const STALE_RENDER_WINDOW_MS = 900_000;
 
 /** How many store requests one enumeration or render keeps in flight. */
 const FANOUT = 10;
@@ -247,6 +284,26 @@ export function createGcpParameterStore(
   >();
 
   /**
+   * What this process remembers about each parameter's renders, by id: the last
+   * good value, and the run of failures since. Outlives a snapshot — a re-read
+   * that fails is exactly when the last good value is wanted — and only exists
+   * on a client that holds snapshots at all.
+   *
+   * `good` is a SECRET, held in memory like the snapshot's own rendered values.
+   * Four things end it:
+   *
+   *   - a write that touched the parameter (`touched`, `forget`). This is the
+   *     one that matters, and the version cannot stand in for it: a secret's
+   *     envelope points at `versions/latest`, so rotating it leaves the
+   *     parameter version exactly as it was;
+   *   - a new parameter version, or the same path re-created (`key`);
+   *   - an answer that the credential may not read it or it is gone
+   *     (`401`/`403`/`404`);
+   *   - `STALE_RENDER_WINDOW_MS` of continuous failure.
+   */
+  const renders = new Map<string, RenderState>();
+
+  /**
    * The bearer every call carries, minted once per hour and shared.
    *
    * Bounded and retried exactly like the calls it authorizes. It is on the same
@@ -298,12 +355,19 @@ export function createGcpParameterStore(
    *
    * An attempt that hit its own deadline is retried at most once per call, and
    * only when the call is idempotent — see `isOwnTimeout()`.
+   *
+   * `read` marks a call that changes nothing, whose `400` is asked again up to
+   * `BAD_REQUEST_RETRIES` times. Each of those IS recorded, at Info and without
+   * naming the resource: a refusal the retry absorbed leaves no other trace,
+   * and Google's code for it is the only evidence of why it happened.
    */
   async function retrying<T>(
     idempotent: boolean,
     attempt: () => Promise<T>,
+    read = false,
   ): Promise<T> {
     let spentMs = 0;
+    let badRequests = 0;
     let timedOut = false;
     for (let n = 0; ; n++) {
       try {
@@ -313,6 +377,9 @@ export function createGcpParameterStore(
         if (isOwnTimeout(err)) {
           if (!idempotent || timedOut) throw err;
           timedOut = true;
+        } else if (read && status === 400) {
+          if (badRequests++ >= BAD_REQUEST_RETRIES)
+            throw gaveUp(err, n + 1, spentMs);
         } else if (
           status === undefined ||
           !isRetryableStatus(status, idempotent)
@@ -326,6 +393,15 @@ export function createGcpParameterStore(
           budget,
         });
         if (delay === undefined) throw gaveUp(err, n + 1, spentMs);
+        if (read && status === 400) {
+          event({
+            evt: "strad.store_read_retry",
+            status,
+            ...(apiStatusOf(err) ? { store_status: apiStatusOf(err) } : {}),
+            attempt: n + 1,
+            delay_ms: delay,
+          });
+        }
         await sleep(delay);
         spentMs += delay;
       }
@@ -345,6 +421,7 @@ export function createGcpParameterStore(
         `${(spentMs / 1_000).toFixed(1)}s of backoff)`,
       err.status,
       err.retryAfterMs,
+      err.apiStatus,
     );
     // Keep the frames of the attempt that was refused, under the new message.
     if (err.stack)
@@ -366,38 +443,47 @@ export function createGcpParameterStore(
     // of its own, and nesting the two would multiply them into sixteen attempts
     // at one throttled token endpoint.
     const bearer = await token();
-    return retrying(idempotent, async () => {
-      const res = await fetchImpl(`${base}/v1/${path}`, {
-        method,
-        headers: {
-          authorization: `Bearer ${bearer}`,
-          "content-type": "application/json",
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        // Bound every ATTEMPT — a fresh signal each time round, because an
-        // AbortSignal that has already fired aborts the next request instantly.
-        // See `timeoutMs` above: an unbounded read is the one failure the
-        // runtime provider cannot degrade around, and retrying widens that bound
-        // rather than removing it (see `src/http/retry.ts` for the ceiling).
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (!res.ok) {
-        if (isRetryableStatus(res.status, idempotent)) {
-          // Release the socket before sleeping on it. The body of a refused
-          // request is a Google error payload we never read, and leaving it
-          // undrained holds the connection open for the whole backoff.
-          await res.body?.cancel().catch(() => {});
+    return retrying(
+      idempotent,
+      async () => {
+        const res = await fetchImpl(`${base}/v1/${path}`, {
+          method,
+          headers: {
+            authorization: `Bearer ${bearer}`,
+            "content-type": "application/json",
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          // Bound every ATTEMPT — a fresh signal each time round, because an
+          // AbortSignal that has already fired aborts the next request instantly.
+          // See `timeoutMs` above: an unbounded read is the one failure the
+          // runtime provider cannot degrade around, and retrying widens that bound
+          // rather than removing it (see `src/http/retry.ts` for the ceiling).
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) {
+          if (isRetryableStatus(res.status, idempotent)) {
+            // Release the socket before sleeping on it. The body of a refused
+            // request is a Google error payload we never read, and leaving it
+            // undrained holds the connection open for the whole backoff.
+            await res.body?.cancel().catch(() => {});
+          }
+          const code = isRetryableStatus(res.status, idempotent)
+            ? undefined
+            : await canonicalCode(res);
+          throw new ParameterStoreError(
+            `${method} ${resource} failed: ${res.status} ${res.statusText}` +
+              (code ? ` [${code}]` : ""),
+            res.status,
+            parseRetryAfter(res.headers.get("retry-after")),
+            code,
+          );
         }
-        throw new ParameterStoreError(
-          `${method} ${resource} failed: ${res.status} ${res.statusText}`,
-          res.status,
-          parseRetryAfter(res.headers.get("retry-after")),
-        );
-      }
-      if (res.status === 204) return {};
-      const text = await res.text();
-      return text ? (JSON.parse(text) as unknown) : {};
-    });
+        if (res.status === 204) return {};
+        const text = await res.text();
+        return text ? (JSON.parse(text) as unknown) : {};
+      },
+      method === "GET",
+    );
   }
 
   const pm = (m: string, p: string, b?: unknown) => call(pmBase, m, p, b);
@@ -445,7 +531,38 @@ export function createGcpParameterStore(
   interface Snapshot {
     at: number;
     roster: Promise<Roster>;
-    rendered: Map<string, Promise<ResolvedNamespace>>;
+    rendered: Map<string, RenderMemo>;
+  }
+
+  /**
+   * One namespace's render, held on its snapshot until `retryAt` — forever, for
+   * a clean one, and `Infinity` while it is in flight so concurrent readers
+   * share it. `good` is what rendered, so reading again asks only for the
+   * parameters that did not.
+   */
+  interface RenderMemo {
+    pending: Promise<ResolvedNamespace>;
+    good: Map<string, RenderedValue>;
+    retryAt: number;
+  }
+
+  interface RenderState {
+    /** Path, version and version `createTime`: what `good` was rendered from. */
+    key: string;
+    good?: RenderedValue;
+    failing?: {
+      since: number;
+      count: number;
+      retryAt: number;
+      outcome: RenderFailure;
+      /** This run replaced an older one nobody had asked about for a while. */
+      restarted: boolean;
+    };
+    /**
+     * A write was announced, or a new version appeared, since this parameter
+     * last rendered: any older value, held here or above, is known to be wrong.
+     */
+    replaced?: boolean;
   }
 
   interface RawVersion {
@@ -573,7 +690,12 @@ export function createGcpParameterStore(
     } catch {
       throw new UnreadablePayloadError(resource);
     }
-    const read = { envelope, versionId: vid, createTime: raw.createTime };
+    const read = {
+      envelope,
+      versionId: vid,
+      // Either answer may carry it, and it is the same version's.
+      createTime: raw.createTime ?? cur.createTime,
+    };
     if (key) envelopes.set(id, { key, read });
     return { ...read };
   }
@@ -701,6 +823,7 @@ export function createGcpParameterStore(
     // elsewhere stops being remembered at the next enumeration.
     const seen = new Set(ids);
     for (const id of envelopes.keys()) if (!seen.has(id)) envelopes.delete(id);
+    for (const id of renders.keys()) if (!seen.has(id)) renders.delete(id);
     return roster;
   }
 
@@ -839,14 +962,28 @@ export function createGcpParameterStore(
    * — the two signals, besides the TTL, on which a running gateway re-reads the
    * store. The console's "Re-read the store" reaches it through
    * `forgetConsoleStores` (`src/ui/store-client.ts`).
+   *
+   * What each parameter last rendered to goes too, unless the caller says which
+   * ones a write touched: then only those do, so one slug's write-back does not
+   * cost every other slug the value it would fall back on.
    */
-  function forget(): void {
+  function forget(write?: StoreWrite): void {
     held = undefined;
     dirty.clear();
+    const ids = write ? write.written.map(parameterId) : [...renders.keys()];
+    for (const id of ids) replaced(id);
+  }
+
+  /** The value `id` last rendered to may no longer be its value. See `renders`. */
+  function replaced(id: string): void {
+    // A new object, so a render in flight notices it is out of date; and a key
+    // no version matches, so nothing recorded under it is ever reused.
+    renders.set(id, { key: "", replaced: true });
   }
 
   /** A write through this client landed on `id`. See `snapshot()`. */
   function touched(id: string): void {
+    replaced(id);
     if (held) dirty.add(id);
   }
 
@@ -1380,35 +1517,45 @@ export function createGcpParameterStore(
    *
    * Memoised on the snapshot, per namespace. The second reader of a namespace
    * inside the TTL — the provider's next `${NAME}`, the console's diagnosis,
-   * the registry's next tool call — gets the render already made. A render
-   * that met a TRANSIENT failure (a 429, a 5xx, a timeout) on any parameter is
-   * not kept: the outcome is still returned, so the caller degrades exactly as
-   * it did, but the next reader re-renders rather than inheriting one bad
-   * moment for the length of the TTL. A `400` is kept — it is the store's
-   * settled answer about that parameter, and a rotate that fixes it drops the
-   * snapshot on its own.
+   * the registry's next tool call — gets the render already made.
+   *
+   * A FAILED render is never kept for the TTL, whatever its status. `400` was
+   * once, as the store's settled answer, and one stray `400` disabled a slug
+   * until the process restarted (strad#618). One rule covers every failure, in
+   * `renderTracked`: retry, then the last good value, then a loud error. Only
+   * the parameters that failed are asked again; the rest of the namespace keeps
+   * what it rendered.
    */
   async function renderAll(namespace: string): Promise<ResolvedNamespace> {
     const snap = snapshot();
     const memo = snap.rendered.get(namespace);
-    if (memo) return memo;
-    const pending = renderFrom(snap, namespace);
-    snap.rendered.set(namespace, pending);
-    pending.then(
-      (out) => {
-        if (out.unrenderable.some((u) => u.transient)) {
-          snap.rendered.delete(namespace);
-        }
-      },
-      () => snap.rendered.delete(namespace),
-    );
-    return pending;
+    if (memo && now() < memo.retryAt) return memo.pending;
+    const good = new Map(memo?.good);
+    const next: RenderMemo = {
+      good,
+      retryAt: Infinity,
+      pending: renderFrom(snap, namespace, good).then(
+        ({ resolved, retryAt }) => {
+          next.retryAt = retryAt;
+          return resolved;
+        },
+        (err: unknown) => {
+          if (snap.rendered.get(namespace) === next)
+            snap.rendered.delete(namespace);
+          throw err;
+        },
+      ),
+    };
+    snap.rendered.set(namespace, next);
+    return next.pending;
   }
 
+  /** Renders what `good` does not already hold, and adds to it what rendered. */
   async function renderFrom(
     snap: Snapshot,
     namespace: string,
-  ): Promise<ResolvedNamespace> {
+    good: Map<string, RenderedValue>,
+  ): Promise<{ resolved: ResolvedNamespace; retryAt: number }> {
     const metas = await listFrom(snap.roster, namespace);
     const values: Record<string, string> = {};
     const unrenderable: ResolvedNamespace["unrenderable"] = [];
@@ -1418,19 +1565,162 @@ export function createGcpParameterStore(
     // tolerable while the loop stopped at the first failure; it is not now that
     // every parameter is rendered on its own, because a namespace-wide 403 would
     // otherwise cost N round trips end to end on the deploy path.
-    const outcomes = await pooled(metas, FANOUT, (meta) =>
-      renderOne(meta.path, meta.latestVersion),
-    );
-    for (const outcome of outcomes) {
-      if ("value" in outcome) values[outcome.variable] = outcome.value;
-      else unrenderable.push(outcome);
+    const outcomes = await pooled(metas, FANOUT, async (meta) => {
+      const known = good.get(meta.path);
+      if (known) return { outcome: known, retryAt: Infinity };
+      const tracked = await renderTracked(meta);
+      if ("value" in tracked.outcome && tracked.retryAt === Infinity)
+        good.set(meta.path, tracked.outcome);
+      return tracked;
+    });
+    let retryAt = Infinity;
+    let readAt = snap.at;
+    for (const { outcome, retryAt: at } of outcomes) {
+      retryAt = Math.min(retryAt, at);
+      if ("value" in outcome) {
+        values[outcome.variable] = outcome.value;
+        readAt = Math.min(readAt, outcome.readAt ?? readAt);
+      } else unrenderable.push(outcome.failure);
     }
-    return { values, unrenderable, readAt: snap.at };
+    return { resolved: { values, unrenderable, readAt }, retryAt };
   }
 
-  type RenderOutcome =
-    | { variable: string; value: string }
-    | { variable: string; hard: boolean; reason: string; transient?: boolean };
+  interface RenderedValue {
+    variable: string;
+    value: string;
+    /** When it rendered, on a value served from memory after a failure. */
+    readAt?: number;
+  }
+  interface RenderFailure {
+    failure: ResolvedNamespace["unrenderable"][number];
+    /** The HTTP status and Google's code behind it, when there was an answer. */
+    status?: number;
+    storeStatus?: string;
+  }
+  type RenderOutcome = RenderedValue | RenderFailure;
+
+  /**
+   * One parameter's render, under the rule every failure gets: RETRY, then the
+   * LAST GOOD VALUE, then a LOUD ERROR.
+   *
+   * The retry is the store call's own (`retrying`). When that is spent, a
+   * parameter whose version has not moved since it last rendered is answered
+   * with that value for up to `STALE_RENDER_WINDOW_MS`; one with nothing to
+   * fall back on is the failure itself, which `resolve()` throws. `renders`
+   * says what ends a last good value.
+   *
+   * `retryAt` is when the parameter is asked for again. A failure is held with
+   * backoff, so a parameter that will never render costs a bounded number of
+   * billed reads — except a transient one with no value to serve, which the
+   * next read tries again at once, because somebody is waiting on it.
+   *
+   * `final` on a failure is what the layer above needs to know: a namespace's
+   * whole map may be held there too (`NamespaceView`), and it must not outlast
+   * the rule. So it is set at once when the value is known to have been
+   * replaced, and once the window is spent otherwise. A TRANSIENT failure is
+   * the exception to the second: a store that is down is ridden out on what is
+   * held for as long as it is down, which is that layer's job.
+   *
+   * Without a snapshot TTL there is no memory to keep any of this in, and the
+   * render is the store's answer as it stands.
+   */
+  async function renderTracked(
+    meta: ParameterMeta,
+  ): Promise<{ outcome: RenderOutcome; retryAt: number }> {
+    if (snapshotTtlMs <= 0)
+      return {
+        outcome: await renderOne(meta.path, meta.latestVersion),
+        retryAt: Infinity,
+      };
+
+    const id = parameterId(meta.path);
+    const key = `${meta.path}@${meta.latestVersion ?? ""}@${meta.updatedAt ?? ""}`;
+    let state = renders.get(id);
+    if (!state || state.key !== key) {
+      state = { key, ...(state ? { replaced: true } : {}) };
+      renders.set(id, state);
+    }
+    if (state.failing && now() < state.failing.retryAt)
+      return {
+        outcome: state.good ?? state.failing.outcome,
+        retryAt: state.failing.retryAt,
+      };
+
+    const startedAt = now();
+    const outcome = await renderOne(meta.path, meta.latestVersion);
+    // A write was announced while this was in flight, so what it captured may
+    // predate it: hand it to this caller, and remember nothing.
+    if (renders.get(id) !== state) return { outcome, retryAt: now() };
+
+    if ("value" in outcome) {
+      state.failing = undefined;
+      state.replaced = undefined;
+      // With no `createTime` the version alone cannot tell a re-created
+      // parameter from the one that rendered, so nothing is kept to fall back on.
+      state.good = meta.updatedAt
+        ? { ...outcome, readAt: startedAt }
+        : undefined;
+      return { outcome, retryAt: Infinity };
+    }
+
+    // Another reader's render started later and succeeded: this is the older
+    // answer, arriving last.
+    if (state.good?.readAt !== undefined && state.good.readAt > startedAt)
+      return { outcome: state.good, retryAt: Infinity };
+
+    const at = now();
+    // A run of failures nobody asked about for longer than the window is not
+    // evidence about now: this failure starts a new one. ONCE, with no render in
+    // between — a parameter read less often than the window would otherwise
+    // start over on every read, and never be loud.
+    const last = state.failing;
+    const restarted =
+      last !== undefined &&
+      !last.restarted &&
+      at - last.retryAt >= STALE_RENDER_WINDOW_MS;
+    const prev = restarted ? undefined : last;
+    const since = prev?.since ?? at;
+    const count = (prev?.count ?? 0) + 1;
+    const windowEnd = since + STALE_RENDER_WINDOW_MS;
+    const spent = at >= windowEnd;
+    if (
+      outcome.status === 401 ||
+      outcome.status === 403 ||
+      outcome.status === 404 ||
+      spent
+    )
+      state.good = undefined;
+
+    const serving = state.good !== undefined;
+    const { failure } = outcome;
+    failure.final =
+      !serving && (state.replaced === true || (spent && !failure.transient));
+    const backoff = Math.min(
+      RENDER_RETRY_CEILING_MS,
+      RENDER_RETRY_FLOOR_MS * 2 ** Math.min(count - 1, 10),
+    );
+    // Asked again AT the window's end, so it ends when it says it does.
+    let retryAt = spent ? at + backoff : Math.min(at + backoff, windowEnd);
+    if (!serving && failure.transient) retryAt = at;
+    state.failing = {
+      since,
+      count,
+      retryAt,
+      outcome,
+      restarted: restarted || prev?.restarted === true,
+    };
+    // Once per run of failures, and once more when it becomes final. Info: what pages is the error this becomes when there is
+    // nothing to serve (`mcp.list_tools_failed`).
+    if (!prev || (failure.final && !prev.outcome.failure.final))
+      event({
+        evt: "strad.param_render_refused",
+        variable: failure.variable,
+        ...(outcome.status !== undefined ? { status: outcome.status } : {}),
+        ...(outcome.storeStatus ? { store_status: outcome.storeStatus } : {}),
+        serving: serving ? "last_good" : "nothing",
+      });
+    return { outcome: state.good ?? outcome, retryAt };
+  }
 
   /**
    * One parameter: its value, or the shape of why it has none.
@@ -1458,10 +1748,12 @@ export function createGcpParameterStore(
     const vid = knownVid ?? (await currentVersionId(id));
     if (!vid) {
       return {
-        variable,
-        hard: false,
-        reason:
-          "the parameter exists but has no version, so there is nothing to render",
+        failure: {
+          variable,
+          hard: false,
+          reason:
+            "the parameter exists but has no version, so there is nothing to render",
+        },
       };
     }
 
@@ -1478,17 +1770,23 @@ export function createGcpParameterStore(
       data = rendered.renderedPayload ?? rendered.payload?.data;
     } catch (err) {
       return {
-        variable,
-        hard: true,
-        reason: renderFailureReason(err),
-        transient: isTransient(err),
+        failure: {
+          variable,
+          hard: true,
+          reason: renderFailureReason(err),
+          transient: isTransient(err),
+        },
+        status: statusOf(err),
+        storeStatus: apiStatusOf(err),
       };
     }
     if (data == null) {
       return {
-        variable,
-        hard: false,
-        reason: "the render returned no payload",
+        failure: {
+          variable,
+          hard: false,
+          reason: "the render returned no payload",
+        },
       };
     }
 
@@ -1515,9 +1813,11 @@ export function createGcpParameterStore(
       // it throws, and the input here is a rendered payload — it holds the
       // secret. That message must not travel, not even as a `cause`.
       return {
-        variable,
-        hard: true,
-        reason: "the rendered payload did not decode into a usable value",
+        failure: {
+          variable,
+          hard: true,
+          reason: "the rendered payload did not decode into a usable value",
+        },
       };
     }
   }
@@ -1532,10 +1832,11 @@ export function createGcpParameterStore(
     const hard = unrenderable.filter((u) => u.hard);
     if (hard.length > 0) {
       const details = hard.map((u) => `${u.variable}: ${u.reason}`).join("; ");
-      throw new ParameterStoreError(
+      throw new UnrenderableParameterError(
         `${hard.length} parameter(s) under ${namespace} could not be rendered ` +
           `(${details})`,
-        500,
+        hard.every((u) => u.transient === true),
+        hard.some((u) => u.final === true),
       );
     }
     // A copy: the map is memoised on the snapshot and handed to several
@@ -1636,9 +1937,8 @@ export function createGcpParameterStore(
     renderPath,
     destroy: writing(destroy, (path) => path),
     // `writing`, even though it writes no parameter: it changes whether this
-    // namespace RENDERS, and a resolver-configured client memoises a failed
-    // render for the length of its TTL (a 403 is the store's settled answer, so
-    // `renderAll` keeps it). Dropping the reading is what stops a grant landing
+    // namespace RENDERS, and a resolver-configured client holds a failed render
+    // with backoff (`renderTracked`). Dropping that is what stops a grant landing
     // and the next read still reporting the refusal it just fixed. The
     // verification read inside is live either way — `reveal` never consults the
     // snapshot.
@@ -1655,17 +1955,68 @@ export function createGcpParameterStore(
  *
  * A throttle, a server error and a request that never answered are moments;
  * a `400` (the reference will not dereference) and a `403` (the credential may
- * not) are the store's settled view of that parameter until something changes.
- * Deliberately WIDER than `isRetryableStatus`, and the difference is the point:
- * that partition decides what is worth trying AGAIN, this one decides what is
- * worth REMEMBERING. A `501` is not worth a retry — the server will not start
- * implementing it in 400ms — but it is equally not the store's settled view of
- * that parameter, so caching it would answer a later read with an outage that
- * had already passed.
+ * not) are an answer about that parameter, usually a lasting one — so those are
+ * held, briefly and with backoff, while a moment is asked again on the next
+ * read (`renderTracked`). Deliberately WIDER than `isRetryableStatus`, and the
+ * difference is the point: that partition decides what is worth trying AGAIN,
+ * this one decides what is worth REMEMBERING. A `501` is not worth a retry —
+ * the server will not start implementing it in 400ms — but it is equally not an
+ * answer about that parameter, so holding it would answer a later read with an
+ * outage that had already passed.
  */
 function isTransient(err: unknown): boolean {
   const status = statusOf(err);
   return status === undefined || status === 429 || status >= 500;
+}
+
+/**
+ * Google's canonical error codes (`google.rpc.Code`), the closed set
+ * `error.status` is drawn from.
+ */
+const CANONICAL_CODES: ReadonlySet<string> = new Set([
+  "CANCELLED",
+  "UNKNOWN",
+  "INVALID_ARGUMENT",
+  "DEADLINE_EXCEEDED",
+  "NOT_FOUND",
+  "ALREADY_EXISTS",
+  "PERMISSION_DENIED",
+  "UNAUTHENTICATED",
+  "RESOURCE_EXHAUSTED",
+  "FAILED_PRECONDITION",
+  "ABORTED",
+  "OUT_OF_RANGE",
+  "UNIMPLEMENTED",
+  "INTERNAL",
+  "UNAVAILABLE",
+  "DATA_LOSS",
+]);
+
+/**
+ * The one field of a refusal's body that may leave this function.
+ *
+ * The rest can quote the payload that was refused, which on a `:render` is the
+ * dereferenced secret. So the code is matched against the closed set rather
+ * than copied out, and a body that cannot be read or parsed is `undefined` —
+ * the parse error is dropped, because its message quotes its input.
+ */
+async function canonicalCode(res: Response): Promise<string | undefined> {
+  try {
+    const body = JSON.parse(await res.text()) as {
+      error?: { status?: unknown };
+    } | null;
+    const code = body?.error?.status;
+    return typeof code === "string" && CANONICAL_CODES.has(code)
+      ? code
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Google's canonical code behind a failure, when the refusal named one. */
+function apiStatusOf(err: unknown): string | undefined {
+  return err instanceof ParameterStoreError ? err.apiStatus : undefined;
 }
 
 /**
@@ -1678,17 +2029,18 @@ function isTransient(err: unknown): boolean {
  * body, and on THIS path the body is the dereferenced secret.
  *
  * What this function adds is per-surface SHAPING on top of that base, never a
- * second derivation of the string. The 400 is called out by name because it is
- * the one an operator can act on: Parameter Manager refuses to dereference a
- * payload whose rendered value carries a quote, a brace or a newline, which is
- * every structural credential.
+ * second derivation of the string. The 400 is called out by name because an
+ * operator can act on it: the causes strad knows are listed, as candidates and
+ * not as the diagnosis, because Parameter Manager has also refused a parameter
+ * that had nothing wrong with it (strad#618).
  */
 function renderFailureReason(err: unknown): string {
   if (err instanceof ParameterStoreError) {
     return err.status === 400
       ? `Parameter Manager refused to dereference this parameter (${err.message}). ` +
-          `A rendered value carrying a quote, a brace or a newline — a service-account ` +
-          `key, a PEM — is the known cause.`
+          `Known causes: a raw stored value carrying a quote, a brace or a newline ` +
+          `(a service-account key, a PEM), or a secret the parameter's own principal ` +
+          `may not read. If neither applies, the refusal may be momentary.`
       : err.message;
   }
   return errorSummary(err);

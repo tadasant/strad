@@ -140,22 +140,67 @@ Three behaviours matter more than the numbers:
   Only a read that failed fast is retried: no retry starts more than 2s after
   the first attempt, so a read that hung to its deadline (or that the store
   client already retried) is not repeated, and a status that says "not ever"
-  (`403`, `404`, a `400` render failure) is not retried at all. After a
+  (`403`, `404`, a parameter that will not render) is not retried here. After a
   nothing-held read has failed, the next reads inside the 5s backoff make one
   attempt each, so an outage still costs one read per request. Then the error
   propagates, because there is nothing to serve and reporting a config problem
   for what is an outage would be a lie. The map from before the write is
   deliberately not kept as a fallback: the read after a token revocation would
-  otherwise be able to serve the revoked token. A render that failed on a
-  throttle, a server error or a timeout is not remembered either: the next
-  reader renders again,
-  rather than inheriting one bad moment for the length of the TTL.
+  otherwise be able to serve the revoked token. One parameter that will not
+  render is a different failure with a rule of its own:
+  [below](#one-parameter-that-will-not-render).
 - **Every store read carries a 10s deadline**, and with something held, a
   failed read backs off for 5s before being retried. Both exist for the same reason: a request that HANGS
   is worse than one that fails, because a never-settling read pins every
   concurrent reader behind the single-flight it shares — the availability claim
   above rests on reads eventually settling. The backoff keeps an outage from
   costing one failed call and one log line per request.
+
+### One parameter that will not render
+
+A refusal is never remembered for the TTL, whatever its status. Parameter
+Manager has answered `400` for a parameter it rendered before and after, with no
+write in between, and holding that answer for a day disabled the server until
+the process restarted (strad#618). Every failed render gets one rule:
+
+1. **Retry.** A `400` on a read is asked twice more within about a second; a
+   throttle or a 5xx has the store client's usual budget.
+2. **The last good value.** If this process has rendered the parameter before
+   and its version has not changed, that value is served for up to fifteen
+   minutes from the first failure, while the parameter is asked for again after
+   15s, 30s, 1m and so on.
+3. **A loud error.** With nothing to fall back on, or once the fifteen minutes
+   are spent, the namespace fails: the server's listing logs
+   `mcp.list_tools_failed` at ERROR, and that pages. The parameter is still
+   probed, at most every five minutes, so a fix made elsewhere lands without
+   a restart. That bound is also what keeps a parameter that will never render
+   from costing a billed read per request.
+
+A parameter that keeps answering a throttle, a 5xx or a timeout is the one
+exception to the third step. That is a store that is down, and a server that
+still holds its values runs on them until the store is back or a write drops
+them.
+
+Only the parameters that failed are rendered again. The rest of the namespace
+keeps what it read.
+
+**A replaced value does not come back.** The parameter's version cannot be
+trusted to say a secret was rotated: its envelope points at `versions/latest`,
+so a rotation leaves the version where it was. So the last good value is dropped
+when a write to that parameter is announced (the console, the write-back, the
+`secrets` MCP server, **Re-read the store**), when the version changes, when the
+parameter is gone, and on a `401`, `403` or `404`. After a `403` nobody
+announced, a server already running on the value keeps it until the fifteen
+minutes are up, because one refusal can be a glitch too. A change made in Google Cloud
+directly announces nothing. A secret rotated, destroyed or cut off from its
+parameter that way can be served for the fifteen minutes
+([limitation #191](/limitations/#191-a-refused-render-is-covered-for-fifteen-minutes-so-a-secret-destroyed-outside-strad-outlives-it-by-that-much)).
+
+`strad.param_render_refused` (Info) records the start of a run of failures and
+the moment no older value may cover for it, with Google's own error
+code (`INVALID_ARGUMENT`, `FAILED_PRECONDITION`). The rest of the error body is
+never recorded, because it can quote the secret. Until the value runs out, the
+console grades the parameter as rendering: it is what the server is running on.
 
 ### One reading of the store per process
 
@@ -1795,7 +1840,8 @@ quote a value; stderr has the full sentence.
 
 **A refusal that is only a moment is waited out.** A `read_failed` or
 `write_failed` caused by a quota `429`, a 5xx, a request that timed out or one
-that never reached the store is not the end of the write-back: the whole attempt
+that never reached the store, or a `read_failed` caused by a `400`, is not the
+end of the write-back: the whole attempt
 — the read, the lineage check, the write — is made again, up to six times, after
 waits that sum to between about one and a half and three minutes
 (`WRITE_BACK_RETRY_BUDGET` in `src/http/params.ts`), long enough that the last

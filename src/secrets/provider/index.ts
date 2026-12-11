@@ -1,7 +1,7 @@
 import type { StradConfig } from "../../config/schema.ts";
 import { gatewayNamespace, serverNamespaces } from "../parameters/namespace.ts";
 import { resolverFromEnv } from "../parameters/resolver.ts";
-import type { ParameterResolver } from "../parameters/types.ts";
+import type { ParameterResolver, StoreWrite } from "../parameters/types.ts";
 import { ChainSecretProvider } from "./chain.ts";
 import { EnvSecretProvider } from "./env.ts";
 import { StoreSecretProvider } from "./store.ts";
@@ -112,7 +112,7 @@ export interface ServerSecretProviders {
    * Drop the process's reading of the store, so the next `get` anywhere reaches
    * it. What a write through strad's own console calls.
    */
-  invalidate(name?: string): void;
+  invalidate(write?: StoreWrite): void;
 }
 
 /**
@@ -145,7 +145,7 @@ export function sharedSecretProviders(
     // cannot exist under this provider anyway, because
     // `gateway.configStore.enabled` requires the store one.
     forServerIsolated: () => EMPTY_PROVIDER,
-    invalidate: (name?: string) => provider.invalidate(name),
+    invalidate: (write?: StoreWrite) => provider.invalidate(write),
   };
 }
 
@@ -299,10 +299,10 @@ export function buildSecretProviders(
     gatewayStore: store,
     forServer,
     forServerIsolated,
-    invalidate: (name?: string) => {
-      shared.invalidate(name);
-      for (const provider of perServer.values()) provider.invalidate(name);
-      for (const provider of isolated.values()) provider.invalidate(name);
+    invalidate: (write?: StoreWrite) => {
+      shared.invalidate(write);
+      for (const provider of perServer.values()) provider.invalidate(write);
+      for (const provider of isolated.values()) provider.invalidate(write);
     },
   };
 }

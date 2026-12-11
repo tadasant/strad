@@ -118,6 +118,12 @@ import { unusedWaivers, waivedNames } from "../src/deploy/unseeded.ts";
 import { isInstancePath } from "../src/secrets/param-route.ts";
 import { ENV_COPIES_VAR, parseEnvCopies } from "../src/secrets/env-prefix.ts";
 
+// stdout IS the spec: the deploy redirects it to a file and hands that to
+// `doctl`. The store client logs what it retried through `event()`, which writes
+// to `console.log`, and one such line makes the file unparseable. Everything but
+// the spec itself (`process.stdout.write`, at the end) goes to stderr.
+console.log = console.error;
+
 const { values } = parseArgs({
   options: {
     config: { type: "string" },

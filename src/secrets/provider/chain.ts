@@ -1,3 +1,4 @@
+import type { StoreWrite } from "../parameters/types.ts";
 import type { SecretProvider } from "./types.ts";
 
 /**
@@ -32,7 +33,7 @@ export class ChainSecretProvider implements SecretProvider {
     return null;
   }
 
-  invalidate(name?: string): void {
-    for (const provider of this.providers) provider.invalidate(name);
+  invalidate(write?: StoreWrite): void {
+    for (const provider of this.providers) provider.invalidate(write);
   }
 }

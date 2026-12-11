@@ -251,8 +251,14 @@ export interface ParameterResolver {
    * it exists it is the runtime provider's `invalidate()` and its miss-driven
    * refresh — the two signals, besides the TTL, on which a running gateway
    * re-reads the store. See `snapshot()` in gcp.ts.
+   *
+   * `write` says what changed, for a caller that knows. A resolver that keeps a
+   * parameter's last good value to ride out a refusal must not keep one a write
+   * has replaced, and the store cannot tell it: rotating a secret leaves the
+   * parameter's own version unchanged. So with no argument ANY parameter may
+   * have moved, and every last good value goes with the reading.
    */
-  forget?(): void;
+  forget?(write?: StoreWrite): void;
   /**
    * How old the held reading is, in ms; `Infinity` when nothing is held.
    *
@@ -260,6 +266,14 @@ export interface ParameterResolver {
    * and the name is not there" from "the name may have been added since".
    */
   snapshotAgeMs?(): number;
+}
+
+/**
+ * Which parameters a write touched, as full paths. An empty list is a re-read
+ * that follows no write at all.
+ */
+export interface StoreWrite {
+  written: readonly string[];
 }
 
 export interface ResolvedNamespace {
@@ -281,10 +295,16 @@ export interface ResolvedNamespace {
     reason: string;
     /**
      * The failure was a moment — a throttle, a server error, a timeout — and
-     * not the store's settled answer about the parameter. A resolver holding a
-     * snapshot does not remember a render that carries one.
+     * not the store's answer about the parameter. A resolver holding a snapshot
+     * asks again on the very next read; any other failure it remembers briefly,
+     * with backoff.
      */
     transient?: boolean;
+    /**
+     * No older value may stand in for this one, wherever it is held. See
+     * `final` on `UnrenderableParameterError`.
+     */
+    final?: boolean;
   }[];
   /**
    * When the reading these values came from was taken, epoch ms.
@@ -313,9 +333,39 @@ export class ParameterStoreError extends Error {
      * store will next answer.
      */
     readonly retryAfterMs?: number,
+    /**
+     * Google's canonical error code (`error.status`, e.g. `INVALID_ARGUMENT`)
+     * when the refusal carried one from the closed set. Never the message or
+     * any other part of the body: on a `:render` those can quote the secret.
+     */
+    readonly apiStatus?: string,
   ) {
     super(message);
     this.name = "ParameterStoreError";
+  }
+}
+
+/**
+ * `resolve()` could not produce every value in a namespace.
+ *
+ * Keeps the inherited `name` for the reason `UnreadablePayloadError` gives.
+ * The two flags are for the last-known-good layer above the resolver
+ * (`src/secrets/provider/view.ts`), which sees only this error.
+ */
+export class UnrenderableParameterError extends ParameterStoreError {
+  constructor(
+    message: string,
+    /** Every failure was a moment, so reading again right away may help. */
+    readonly transient: boolean,
+    /**
+     * A caller holding an older map must not serve it. Either a value in it is
+     * known to have been replaced, or the store has refused this parameter for
+     * longer than an old value may cover for it — and masking that would keep a
+     * dead parameter from ever being loud.
+     */
+    readonly final: boolean,
+  ) {
+    super(message, 500);
   }
 }
 
