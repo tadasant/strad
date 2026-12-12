@@ -727,6 +727,25 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
         return;
       }
 
+      // The allowlist again, from THIS process's config: a deploy that removed
+      // the address inside the ten minutes since the callback must not end in
+      // an active grant record holding a live Google refresh token.
+      if (!emailAllowed(oauth.allowedEmails, approval.identity.email)) {
+        denied("email_not_allowed");
+        void oauth.google
+          .revoke(approval.googleRefreshToken)
+          .catch(() => false);
+        page(
+          res,
+          403,
+          renderAllowlistRefusal({
+            email: approval.identity.email,
+            ...(approval.clientName ? { clientName: approval.clientName } : {}),
+          }),
+        );
+        return;
+      }
+
       if (body.decision !== "allow") {
         denied("declined");
         res.redirect(

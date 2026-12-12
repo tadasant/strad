@@ -1918,6 +1918,15 @@ const MIN_CONSOLE_SESSION_SECONDS = 60;
 const MAX_CONSOLE_SESSION_SECONDS = 30 * 24 * 60 * 60;
 
 /**
+ * A door's sign-in allowlist (`src/auth/email-allowlist.ts`). At least one
+ * address: an empty list would admit nobody, which is a lockout rather than a
+ * policy, so it is refused here instead of being honoured at the door.
+ */
+const EMAIL_ALLOWLIST = z
+  .array(z.string().trim().email().max(320))
+  .min(1, "an empty allowlist admits nobody; leave the field unset instead");
+
+/**
  * strad is on the open internet. There is no network perimeter — no tailnet,
  * no VPN, no IP allowlist. Auth is the ONLY gate. Two doors:
  *
@@ -1931,15 +1940,6 @@ const MAX_CONSOLE_SESSION_SECONDS = 30 * 24 * 60 * 60;
  *               prod — a single-use login token either one can mint for an
  *               automated actor.
  */
-/**
- * A door's sign-in allowlist (`src/auth/email-allowlist.ts`). At least one
- * address: an empty list would admit nobody, which is a lockout rather than a
- * policy, so it is refused here instead of being honoured at the door.
- */
-const EMAIL_ALLOWLIST = z
-  .array(z.string().trim().email().max(320))
-  .min(1, "an empty allowlist admits nobody; leave the field unset instead");
-
 const AuthConfig = z.object({
   google: z
     .object({
@@ -2777,6 +2777,36 @@ export const StradConfig = z
           });
         }
       }
+    }
+
+    // AN ALLOWLISTED ADDRESS MUST BE ONE ITS DOOR CAN ADMIT.
+    //
+    // Each door checks `hd` before the allowlist, so an address outside the
+    // door's domain can never sign in. Listing one is a typo, and a typo here
+    // is the lockout the empty-list rule exists to prevent, arriving silently.
+    const doors: [string, string[] | undefined, string | undefined][] = [
+      ["google", cfg.auth.google?.allowedEmails, cfg.auth.google?.hostedDomain],
+      [
+        "mcpOAuth",
+        cfg.auth.mcpOAuth.allowedEmails,
+        cfg.auth.mcpOAuth.hostedDomain ?? cfg.auth.google?.hostedDomain,
+      ],
+    ];
+    for (const [door, list, domain] of doors) {
+      if (!list || !domain) continue;
+      const suffix = `@${domain.toLowerCase()}`;
+      list.forEach((email, i) => {
+        if (!email.toLowerCase().endsWith(suffix)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message:
+              `auth.${door}.allowedEmails "${email}" is not an address in ` +
+              `${domain}, the domain this door checks first, so it could ` +
+              `never sign in`,
+            path: ["auth", door, "allowedEmails", i],
+          });
+        }
+      });
     }
 
     // THE OAUTH DOMAIN CONSTRAINT MUST NAME A DOMAIN.

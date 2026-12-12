@@ -452,9 +452,97 @@ describe("auth.mcpOAuth.allowedEmails", () => {
     // Unset is no narrowing at all — what every deployment had before.
     const open = { ...oauth, allowedEmails: null };
     const verdict = await verifyAccessToken(issued, open, `${ORIGIN}/mcp`);
-    expect(verdict.ok === false && verdict.reason).not.toBe(
-      "oauth_email_not_allowed",
+    expect(verdict.ok && verdict.principal.label).toBe("tadas@tadasant.com");
+  });
+
+  it("re-checks it when consent is approved, against the approving process's config", async () => {
+    // An approval sealed by a process that admitted the account, approved by
+    // one whose config has since narrowed: a deploy landing inside the ten
+    // minutes between the callback and the click.
+    const narrowedYaml = YAML.replace(
+      "allowedEmails: [Tadas@Tadasant.com, t@tadasant.com]",
+      "allowedEmails: [t@tadasant.com]",
     );
+    expect(narrowedYaml).not.toBe(YAML);
+    const narrowed = parseConfig(narrowedYaml);
+    const env = {
+      NODE_ENV: "test",
+      STRAD_OAUTH_KEY: KEY,
+      STRAD_TOKENS: "[]",
+    } as NodeJS.ProcessEnv;
+    const app = createApp({
+      config: narrowed,
+      registry: await Registry.build({
+        config: narrowed,
+        secrets: sharedSecretProviders(new EnvSecretProvider({})),
+        mode: "core",
+        env,
+      }),
+      tokenStore: tokenStoreFromConfig(narrowed, env),
+      mode: "core",
+      env,
+      mcpOAuthGoogle: google,
+    });
+    const other = await new Promise<Server>((resolve) => {
+      const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    try {
+      const clientId = await newClient();
+      const { challenge } = pkce();
+      const { consent } = await signIn(clientId, challenge);
+      expect(consent.status).toBe(200);
+      const approval = /name="approval" value="([^"]+)"/.exec(
+        await consent.text(),
+      )?.[1];
+      const port = (other.address() as AddressInfo).port;
+      const approved = await fetch(`http://127.0.0.1:${port}/oauth/approve`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          approval: approval ?? "",
+          decision: "allow",
+        }),
+        redirect: "manual",
+      });
+      expect(approved.status).toBe(403);
+      expect(await approved.text()).toContain("not allowed to connect");
+      await vi.waitFor(() =>
+        expect(google.live()).not.toContain(google.lastRefreshToken),
+      );
+    } finally {
+      await new Promise<void>((r) => other.close(() => r()));
+    }
+  });
+
+  it("is not inherited from auth.google.allowedEmails", () => {
+    const cfg = parseConfig(`
+version: 1
+gateway: { name: strad, env: test }
+auth:
+  google: { enabled: true, hostedDomain: tadasant.com, allowedEmails: [t@tadasant.com] }
+  mcpOAuth: { enabled: true, roles: [admin] }
+roles:
+  admin: { servers: ["*"] }
+servers: []
+`);
+    const oauth = resolveMcpOAuth({
+      config: cfg,
+      env: { STRAD_OAUTH_KEY: KEY } as NodeJS.ProcessEnv,
+      google,
+      log: () => {},
+    });
+    expect(oauth?.allowedEmails).toBeNull();
+  });
+
+  it("refuses, at parse time, an address its door could never admit", () => {
+    expect(() =>
+      parseConfig(
+        YAML.replace(
+          "allowedEmails: [Tadas@Tadasant.com, t@tadasant.com]",
+          "allowedEmails: [t@tadasant.co]",
+        ),
+      ),
+    ).toThrow(/not an address in tadasant.com/);
   });
 });
 

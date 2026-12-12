@@ -1486,9 +1486,11 @@ auth:
 `hostedDomain` admits every member of the Workspace. This narrows that to named
 accounts. It is checked after the `hd` test, never instead of it, and compared
 case-insensitively. It is checked at the callback, where an unlisted member gets
-a `403` and no cookie, and again on every request, so removing an address ends
-that person's sessions at their next click. Unset, every member is admitted. The
-parse refuses an empty list, because a console that admits nobody is a lockout.
+a `403` and no cookie, and again on every request, so once the deploy that
+removes an address is live, that person's sessions end at their next click.
+Unset, every member is admitted. The parse refuses an empty list, because a
+console that admits nobody is a lockout, and an address outside the door's
+domain, because it could never sign in.
 
 ## `auth.mcpOAuth`
 
@@ -1540,8 +1542,9 @@ no domain to enforce admits the first Google account that arrives at it.
 `allowedEmails` narrows the domain to named accounts, the same way
 `auth.google.allowedEmails` does for the console. It is checked at authorization
 (an unlisted member gets a refusal page, no token, and strad hands Google's
-refresh token straight back), at every refresh, and on every `/mcp` request, so
-removing an address ends tokens already issued to it at their next use. It is
+refresh token straight back), again when the consent screen is approved, at
+every refresh, and on every `/mcp` request, so once the deploy that removes an
+address is live, tokens already issued to it fail at their next use. It is
 deliberately **not** inherited from `auth.google.allowedEmails`: the console and
 `/mcp` are separate doors, and an agent's seat account may need the second
 without the first. Unset admits every member of the domain. An empty list is

@@ -289,7 +289,10 @@ export type AccessVerdict =
 /**
  * Verify an OAuth access token presented at `/mcp`.
  *
- * Three checks, and the order is not arbitrary.
+ * The checks run in this order, and the order is not arbitrary. The domain
+ * check is followed by `auth.mcpOAuth.allowedEmails`, read from this
+ * process's config like the domain, so an address taken off the list loses its
+ * tokens at their next use after the deploy that removes it.
  *
  * 1. **The envelope.** AES-GCM either opens it or it does not, which covers
  *    forgery, tampering and a token from a rotated key in one answer. Expiry is
