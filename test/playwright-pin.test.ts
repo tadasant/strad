@@ -453,6 +453,13 @@ describe("the Chromium revision the prose names", () => {
   });
 });
 
+/**
+ * Files that name the image without building on it or stating its version.
+ * `.github/dependabot.yml` names it to IGNORE it, so that Dependabot never
+ * moves the base image apart from the npm pin this file holds it to.
+ */
+const NAMES_WITHOUT_BUILDING = new Set([".github/dependabot.yml"]);
+
 describe("the lists this file guards", () => {
   // `IMAGES`, `TREES` and `PROSE` are literals, because a globbed list can go
   // empty and report agreement. The cost of a literal is that a fifth image or
@@ -463,7 +470,9 @@ describe("the lists this file guards", () => {
   it("name every file that builds on the Playwright image", () => {
     const swept = REPO.filter(
       (path) =>
-        path !== SELF && read(path).includes("mcr.microsoft.com/playwright"),
+        path !== SELF &&
+        !NAMES_WITHOUT_BUILDING.has(path) &&
+        read(path).includes("mcr.microsoft.com/playwright"),
     );
     expect(swept.sort()).toEqual(
       [...IMAGES, ...PROSE.map((prose) => prose.path)].sort(),
