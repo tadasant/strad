@@ -192,13 +192,14 @@ async function walk(
     scope?: string;
     tick?: "all" | string[];
     choose?: string | string[];
+    redirectUri?: string;
   },
 ): Promise<Walk> {
   const { verifier, challenge } = pkce();
   const url = new URL(`${g.base}/oauth/authorize`);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("client_id", opts.clientId);
-  url.searchParams.set("redirect_uri", CALLBACK);
+  url.searchParams.set("redirect_uri", opts.redirectUri ?? CALLBACK);
   url.searchParams.set("code_challenge", challenge);
   url.searchParams.set("code_challenge_method", "S256");
   url.searchParams.set("state", "s");
@@ -860,6 +861,129 @@ describe("closing the door to unlisted clients", () => {
   });
 });
 
+describe("a pre-registered public client, with registration closed", () => {
+  // The shape `strad.prod.yaml` takes to close the door: strad's iOS app as a
+  // fixed public client beside a metadata-document client, and nothing else.
+  const APP = "strad-ios";
+  const APP_CALLBACK = "com.tadasant.strad:/oauth/callback";
+  let g: Gateway;
+  beforeAll(
+    async () =>
+      (g = await gateway(`    allowUnlistedClients: false
+    dynamicRegistration: false
+    clients:
+      - clientId: ${CLAUDE}
+      - clientId: ${APP}
+        name: strad for iOS
+        redirectUris: ["${APP_CALLBACK}"]`)),
+  );
+  afterAll(async () => g.close());
+
+  it("completes a grant, a refresh and an /mcp call under its fixed id", async () => {
+    const w = await walk(g, {
+      clientId: APP,
+      redirectUri: APP_CALLBACK,
+      tick: "all",
+    });
+    expect(w.consent).toContain("strad for iOS");
+    expect(w.consent).toContain("listed by this gateway");
+    expect(`${w.landed?.protocol}${w.landed?.pathname}`).toBe(APP_CALLBACK);
+    expect(w.landed?.searchParams.get("state")).toBe("s");
+    const { status, json } = await exchange(g, APP, w);
+    expect(status).toBe(200);
+    expect(json.scope).toBe("mcp");
+    expect((await principalOf(g, json.access_token)).roles).toEqual(["admin"]);
+    expect(await mcp(g, json.access_token, "?servers=alpha")).toBe(200);
+    const refreshed = await token(g, {
+      grant_type: "refresh_token",
+      refresh_token: json.refresh_token,
+      client_id: APP,
+    });
+    expect(refreshed.status).toBe(200);
+    expect(await mcp(g, refreshed.json.access_token, "?servers=gamma")).toBe(
+      200,
+    );
+  });
+
+  it("omits redirect_uri only because exactly one is configured", async () => {
+    const { challenge } = pkce();
+    const url = new URL(`${g.base}/oauth/authorize`);
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("client_id", APP);
+    url.searchParams.set("code_challenge", challenge);
+    url.searchParams.set("code_challenge_method", "S256");
+    const res = await fetch(url, { redirect: "manual" });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toMatch(/^https:\/\/accounts/);
+  });
+
+  it("refuses a redirect URI the config does not list, on a page", async () => {
+    for (const redirectUri of [
+      "com.tadasant.strad:/oauth/elsewhere",
+      "com.attacker.app:/oauth/callback",
+      CALLBACK,
+    ]) {
+      const w = await walk(g, { clientId: APP, redirectUri });
+      expect(w.refused?.status).toBe(400);
+      expect(await w.refused?.text()).toContain(
+        "not one this client registered",
+      );
+    }
+  });
+
+  it("does not let the code be spent under another client id", async () => {
+    const w = await walk(g, {
+      clientId: APP,
+      redirectUri: APP_CALLBACK,
+      tick: "all",
+    });
+    const { status, json } = await exchange(g, CLAUDE, w);
+    expect(status).toBe(400);
+    expect(json.error).toBe("invalid_grant");
+  });
+
+  it("knows only the ids the config lists", async () => {
+    const w = await walk(g, {
+      clientId: "strad-android",
+      redirectUri: APP_CALLBACK,
+    });
+    expect(w.refused?.status).toBe(400);
+    expect(await w.refused?.text()).toContain("Unknown client");
+    const { status, json } = await token(g, {
+      grant_type: "authorization_code",
+      code: "anything",
+      client_id: "strad-android",
+      code_verifier: "x".repeat(43),
+    });
+    expect(status).toBe(401);
+    expect(json.error).toBe("invalid_client");
+  });
+
+  it("revokes its own refresh token", async () => {
+    const w = await walk(g, {
+      clientId: APP,
+      redirectUri: APP_CALLBACK,
+      tick: "all",
+    });
+    const { json } = await exchange(g, APP, w);
+    const revoked = await fetch(`${g.base}/oauth/revoke`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token: json.refresh_token, client_id: APP }),
+    });
+    expect(revoked.status).toBe(200);
+  });
+
+  it("leaves registration closed in the route and the metadata", async () => {
+    expect((await register(g)).status).toBe(404);
+    const as = (await (
+      await fetch(`${g.base}/.well-known/oauth-authorization-server`)
+    ).json()) as Record<string, unknown>;
+    expect(as.registration_endpoint).toBe(undefined);
+    expect(as.token_endpoint_auth_methods_supported).toEqual(["none"]);
+  });
+});
+
 describe("the pieces", () => {
   const cfg = parseConfig(yaml());
 
@@ -910,5 +1034,33 @@ describe("the pieces", () => {
     expect(bad(`      - clientId: ${CLAUDE}\n        roles: [nobody]`)).toThrow(
       /unknown role "nobody"/,
     );
+  });
+
+  it("takes a plain id only with redirectUris, and keeps that entry public", () => {
+    const bad = (clients: string) => () =>
+      parseConfig(yaml(`    clients:\n${clients}`));
+    const app = `      - clientId: strad-ios\n        redirectUris: ["com.tadasant.strad:/oauth/callback"]`;
+    expect(() => parseConfig(yaml(`    clients:\n${app}`))).not.toThrow();
+    expect(bad(`      - clientId: strad-ios`)).toThrow(/redirectUris/);
+    expect(
+      bad(`      - clientId: ${CLAUDE}\n        redirectUris: ["${CALLBACK}"]`),
+    ).toThrow(/plain name/);
+    expect(
+      bad(
+        `      - clientId: strad-ios\n        redirectUris: ["http://example.com/cb"]`,
+      ),
+    ).toThrow(/redirectUris\[0\]/);
+    expect(
+      bad(
+        `      - clientId: strad-ios\n        redirectUris: ["javascript:alert(1)"]`,
+      ),
+    ).toThrow(/redirectUris\[0\]/);
+    expect(
+      bad(`${app}\n        tokenEndpointAuthMethod: private_key_jwt`),
+    ).toThrow(/PUBLIC pre-registered client/);
+    expect(bad(`${app}\n${app}`)).toThrow(/twice/);
+    // Defaults: no entry carries redirectUris, so nothing is pre-registered.
+    const open = new ClientPolicies(parseConfig(yaml()).auth.mcpOAuth);
+    expect(open.preRegistered("strad-ios")).toBe(null);
   });
 });

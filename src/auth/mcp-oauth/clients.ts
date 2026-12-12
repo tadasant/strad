@@ -74,6 +74,16 @@ import type { Sealer } from "../session.ts";
  *     of them rides inside every client id, which rides inside a URL.
  */
 
+/**
+ * The shape of a PRE-REGISTERED client's id (`auth.mcpOAuth.clients[]` with
+ * `redirectUris`): a plain name an app can carry as a constant. No `:`, so it
+ * is never read as a metadata document URL (`isMetadataClientId`), and short
+ * enough that it can never be mistaken for a sealed registration, which is a
+ * few hundred characters of base64url with a MAC on the end. It is looked up
+ * before either, so the two could not collide even if it were.
+ */
+export const PRE_REGISTERED_CLIENT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
 /** The sealed record. Small on purpose: it is inside every client id. */
 export interface ClientRecord {
   v: 1;

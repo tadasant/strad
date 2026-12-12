@@ -211,6 +211,12 @@ auth:
       #     childTokenTtlSeconds: 21600     # when the request names none
       #     maxChildTokenTtlSeconds: 21600  # most a request may ask for
       #     maxLiveChildren: 500            # per grant; refused at the cap
+      # A PRE-REGISTERED PUBLIC client: a native app with no metadata document
+      # and no registration. A plain id (no URL), its exact redirect URIs, PKCE.
+      # strad's iOS app falls back to strad-ios when registration is off.
+      # - clientId: strad-ios
+      #   name: strad for iOS
+      #   redirectUris: ["com.tadasant.strad:/oauth/callback"]
     # false = only the clients listed above may sign in, refresh, or use a
     # token they already hold.
     allowUnlistedClients: true

@@ -64,6 +64,16 @@ export interface ClientPolicy {
   tokenExchange?: TokenExchangePolicy;
 }
 
+/**
+ * A PRE-REGISTERED public client (`clients[]` with `redirectUris`): what
+ * `/oauth/authorize` needs in place of a sealed registration or a fetched
+ * document.
+ */
+export interface PreRegisteredClient {
+  uris: string[];
+  name?: string;
+}
+
 /** A client's token-exchange bounds, resolved from its config entry. */
 export interface TokenExchangePolicy {
   /** A child's lifetime when the request names none. */
@@ -84,6 +94,7 @@ export interface TokenExchangePolicy {
 export class ClientPolicies {
   private readonly byId = new Map<string, ClientPolicy>();
   private readonly byCid = new Map<string, ClientPolicy>();
+  private readonly preRegisteredById = new Map<string, PreRegisteredClient>();
   private readonly fallback: ClientPolicy;
   readonly allowUnlisted: boolean;
   readonly dynamicRegistration: boolean;
@@ -158,7 +169,22 @@ export class ClientPolicies {
       };
       this.byId.set(entry.clientId, policy);
       this.byCid.set(clientFingerprint(entry.clientId), policy);
+      if (entry.redirectUris) {
+        this.preRegisteredById.set(entry.clientId, {
+          uris: [...entry.redirectUris],
+          ...(entry.name ? { name: entry.name } : {}),
+        });
+      }
     }
+  }
+
+  /**
+   * The pre-registered client with this exact id, or null. Read before a
+   * sealed registration, so a configured id always means the configured
+   * client. Empty unless some entry carries `redirectUris`.
+   */
+  preRegistered(clientId: string): PreRegisteredClient | null {
+    return this.preRegisteredById.get(clientId) ?? null;
   }
 
   /** The policy for a client id, or null when this client may not hold a grant. */

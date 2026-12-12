@@ -18,6 +18,13 @@ final class OAuthFlowTests: XCTestCase {
         XCTAssertThrowsError(try OAuthFlow.clientID(fromRegistration: json(404, "{}"), client: .strad)) { error in
             XCTAssertTrue("\(error)".contains("auth.mcpOAuth"))
         }
+        // Registration switched off: the pre-registered id, and only for that answer.
+        XCTAssertEqual(try OAuthFlow.clientID(fromRegistration: json(404, #"{"error":"registration_disabled"}"#), client: .strad), "strad-ios")
+        var unlisted = OAuthClient.strad
+        unlisted.preRegisteredClientID = nil
+        XCTAssertThrowsError(try OAuthFlow.clientID(fromRegistration: json(404, #"{"error":"registration_disabled"}"#), client: unlisted)) { error in
+            XCTAssertTrue("\(error)".contains("auth.mcpOAuth"))
+        }
         XCTAssertThrowsError(try OAuthFlow.clientID(fromRegistration: json(400, #"{"error":"invalid_request","error_description":"nope"}"#), client: .strad)) { error in
             XCTAssertEqual(error as? StradError, .http(status: 400, message: "nope"))
         }
@@ -96,6 +103,26 @@ final class AuthSessionTests: XCTestCase {
         let elsewhere = await session.isSignedIn(to: URL(string: "https://other.example.com")!)
         XCTAssertFalse(elsewhere)
         XCTAssertEqual(form(transport.requests[1])["code"], "K")
+    }
+
+    func test_a_strad_with_registration_off_is_signed_in_to_as_the_pre_registered_client() async throws {
+        let store = InMemoryTokenStore()
+        let transport = ScriptedTransport { request in
+            switch request.url.path {
+            case "/oauth/register": return json(404, #"{"error":"registration_disabled"}"#)
+            case "/oauth/token": return json(200, #"{"access_token":"A","refresh_token":"R","expires_in":3600}"#)
+            default: return json(404, "{}")
+            }
+        }
+        let session = AuthSession(store: store, transport: transport)
+        try await session.signIn(origin: origin) { url in
+            let q = query(url)
+            XCTAssertEqual(q["client_id"], "strad-ios")
+            XCTAssertEqual(q["redirect_uri"], "com.tadasant.strad:/oauth/callback")
+            return URL(string: "com.tadasant.strad:/oauth/callback?code=K&state=\(q["state"]!)&iss=https://strad.example.com")!
+        }
+        XCTAssertEqual(store.load()?.clientID, "strad-ios")
+        XCTAssertEqual(form(transport.requests[1])["client_id"], "strad-ios")
     }
 
     func test_a_closed_sheet_signs_nobody_in() async {

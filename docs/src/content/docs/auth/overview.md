@@ -514,7 +514,8 @@ been verified yet. See [Known limitations](/limitations/) for what this costs.
 ### Per-client policy and slug scopes
 
 Every client has a **ceiling**: a set of roles, and optionally a slug allowlist.
-A client listed in `auth.mcpOAuth.clients` — by its exact metadata-document URL —
+A client listed in `auth.mcpOAuth.clients` — by its exact metadata-document URL,
+or by the plain id of a [pre-registered client](#pre-registered-public-clients) —
 gets its entry's; every other client gets `auth.mcpOAuth.roles` and no allowlist.
 A token then reaches
 
@@ -554,7 +555,8 @@ auth:
   endpoint, and a `401` at `/mcp` — so flipping it revokes an unlisted client's
   refresh tokens at once and its access tokens within one access-token lifetime.
   A dynamically registered client's id is a sealed blob minted at registration,
-  so it cannot be listed: with this off, only metadata-document clients connect.
+  so it cannot be listed: with this off, only metadata-document clients and
+  pre-registered clients connect.
 - **`dynamicRegistration: false`** stops new registrations. Clients already
   registered keep their ids, subject to `allowUnlistedClients`.
 - **A refresh may ask for less, never more.** A `scope` naming `slug:` values
@@ -562,6 +564,30 @@ auth:
   the access token carries the subset and the refresh token keeps the grant's
   scope. A refresh naming no slug — `mcp`, or nothing — gets the grant as given,
   which is what a client whose human unticked boxes it never saw will send.
+
+### Pre-registered public clients
+
+A native app has no document host to publish a client id metadata document
+from, so without registration it has no id to send. An entry with
+`redirectUris` gives it one:
+
+```yaml
+clients:
+  - clientId: strad-ios # a plain id: letters, digits, . _ -; no URL
+    name: strad for iOS
+    redirectUris: ["com.tadasant.strad:/oauth/callback"]
+```
+
+The client sends `strad-ios` as its `client_id`. strad fetches nothing and
+registers nothing: the redirect URIs are the entry's, matched exactly, under
+registration's rules (`https`, loopback `http`, or a private-use scheme). It is
+a public client — PKCE, no secret — so the entry takes no
+`tokenEndpointAuthMethod`, `jwksUri` or `tokenExchange`, and a URL `clientId`
+with `redirectUris` is a config error. It is listed, so it connects with
+`allowUnlistedClients: false` and `dynamicRegistration: false` both set, which
+is the shape that closes the door entirely. strad's iOS app uses `strad-ios`
+when registration answers `404 registration_disabled`. With no entry carrying
+`redirectUris`, nothing is pre-registered.
 
 The empty defaults change nothing about any grant: with no `clients` block every
 client gets the global roles and TTL, and a token minted before slug scopes
