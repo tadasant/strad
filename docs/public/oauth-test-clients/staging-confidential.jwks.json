@@ -1,3 +1,13 @@
 {
-  "keys": []
+  "keys": [
+    {
+      "kty": "EC",
+      "x": "KSoPyo4Z9k6xMuujUJ_0Ntn-kl5yk-aWp54UuR2BY20",
+      "y": "EUqKMalILp4eIILHK1NVzvZ3E3ed1U8RhBYw5hGq8EQ",
+      "crv": "P-256",
+      "kid": "staging-test-2026-12-12-42aca6",
+      "use": "sig",
+      "alg": "ES256"
+    }
+  ]
 }
