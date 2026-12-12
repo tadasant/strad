@@ -10,11 +10,11 @@
     "test": "npm run build && vitest run --config vitest.config.ts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "baileys": "7.0.0-rc14",
     "qrcode": "^1.5.4",
     "unpdf": "^1.8.1",
-    "zod": "^4.6.5"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/node": "^22.10.6",

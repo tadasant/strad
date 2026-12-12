@@ -16,9 +16,9 @@
     "test": "npm run build && vitest run --config vitest.config.ts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "libphonenumber-js": "^1.13.15",
-    "ws": "^8.22.0",
+    "ws": "^8.23.0",
     "zod": "^3.24.1"
   },
   "devDependencies": {
