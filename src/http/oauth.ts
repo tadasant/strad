@@ -901,29 +901,43 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       const body = req.body as Record<string, unknown>;
       const grantType = str(body.grant_type);
 
-      // Note what this endpoint does NOT need: the request's origin. Every
-      // audience it stamps comes from the grant being spent, so a token
-      // exchange is answerable without re-deriving what this deployment is.
-      if (grantType === "authorization_code") {
-        await codeGrant(req, res);
-        return;
+      try {
+        // Note what this endpoint does NOT need: the request's origin. Every
+        // audience it stamps comes from the grant being spent, so a token
+        // exchange is answerable without re-deriving what this deployment is.
+        if (grantType === "authorization_code") {
+          await codeGrant(req, res);
+          return;
+        }
+        if (grantType === "refresh_token") {
+          await refreshGrant(req, res);
+          return;
+        }
+        if (exchangeOn && grantType === TOKEN_EXCHANGE_GRANT) {
+          await exchangeGrant(req, res);
+          return;
+        }
+        tokenError(
+          res,
+          400,
+          "unsupported_grant_type",
+          exchangeOn
+            ? "this server supports authorization_code, refresh_token and token exchange."
+            : "this server supports authorization_code and refresh_token.",
+        );
+      } finally {
+        // Every refusal this route answered, whichever grant answered it.
+        // `tokenError` leaves the code it sent on `res.locals`; both fields
+        // are mapped onto words this file wrote before they are logged.
+        const sent: unknown = res.locals[TOKEN_ERROR_LOCAL];
+        if (typeof sent === "string") {
+          log({
+            evt: "mcp_oauth.token_refused",
+            grant: grantLabel(grantType),
+            code: TOKEN_ERROR_CODES.has(sent) ? sent : "other",
+          });
+        }
       }
-      if (grantType === "refresh_token") {
-        await refreshGrant(req, res);
-        return;
-      }
-      if (exchangeOn && grantType === TOKEN_EXCHANGE_GRANT) {
-        await exchangeGrant(req, res);
-        return;
-      }
-      tokenError(
-        res,
-        400,
-        "unsupported_grant_type",
-        exchangeOn
-          ? "this server supports authorization_code, refresh_token and token exchange."
-          : "this server supports authorization_code and refresh_token.",
-      );
     }, jsonFailure("mcp_oauth_token")),
   );
 
@@ -2421,10 +2435,10 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
    * A refusal BEFORE any human has been identified — an unregistered client, a
    * missing PKCE challenge, a stale transaction.
    *
-   * Every field is a word this file wrote down, but the record is not exported,
-   * and the reason is `mcp.auth_failed`'s verbatim: these fire on public,
-   * unauthenticated routes, so anyone who can reach the gateway can produce one
-   * per request and evict the records this pipeline exists to deliver.
+   * Every field is a word this file wrote down. The record ships throttled, one
+   * per stage and reason per minute, for `mcp.auth_failed`'s reason: these fire
+   * on public, unauthenticated routes, so anyone who can reach the gateway can
+   * produce one per request.
    */
   function refused(stage: string, reason: string): void {
     log({ evt: "mcp_oauth.refused", stage, reason });
@@ -2561,7 +2575,33 @@ function tokenError(
   error: string,
   description: string,
 ): void {
+  res.locals[TOKEN_ERROR_LOCAL] = error;
   res.status(status).json({ error, error_description: description });
+}
+
+/** Where `tokenError` leaves its code for the token route's refusal event. */
+const TOKEN_ERROR_LOCAL = "stradTokenError";
+
+/** RFC 6749 §5.2 and RFC 8693 §2.2.2 codes. Anything else logs as `other`. */
+const TOKEN_ERROR_CODES: ReadonlySet<string> = new Set([
+  "invalid_request",
+  "invalid_client",
+  "invalid_grant",
+  "unauthorized_client",
+  "unsupported_grant_type",
+  "invalid_scope",
+  "invalid_target",
+  "temporarily_unavailable",
+]);
+
+/** The caller's `grant_type`, as one of four words this file wrote. */
+function grantLabel(
+  grantType: string | undefined,
+): "authorization_code" | "refresh_token" | "token_exchange" | "other" {
+  if (grantType === "authorization_code") return grantType;
+  if (grantType === "refresh_token") return grantType;
+  if (grantType === TOKEN_EXCHANGE_GRANT) return "token_exchange";
+  return "other";
 }
 
 /** RFC 6749 §4.1.2.1 — an authorization error, delivered to a verified URI. */

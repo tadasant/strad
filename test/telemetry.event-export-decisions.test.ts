@@ -105,7 +105,7 @@ describe("every emitted event has a written-down export verdict", () => {
     // assertion below pass by comparing empty sets. Two events by name, one
     // from each table, rather than a count somebody has to maintain.
     expect(emitted.has("mcp.list_tools_failed")).toBe(true);
-    expect(emitted.has("mcp.auth_failed")).toBe(true);
+    expect(emitted.has("mcp.request")).toBe(true);
 
     const both = exportable.filter((evt) => evt in NOT_EXPORTED).sort();
     expect(

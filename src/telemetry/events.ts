@@ -332,16 +332,59 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      */
     "mcp_oauth.granted": ["grant", "client"],
     /**
+     * AUTHENTICATION FAILURES. Five events, one per door, so "is anyone trying
+     * to get in?" is answerable from the log channel and alertable on.
+     *
+     *   mcp.auth_failed            — `/mcp` refused a bearer: missing, garbled,
+     *                                unknown, revoked, expired, or an OAuth
+     *                                token refused by `verifyAccessToken`.
+     *   mcp_oauth.refused          — an `/oauth/*` refusal before a human is
+     *                                identified: an unregistered client, a
+     *                                redirect_uri it did not register, a stale
+     *                                transaction, a client the config does not
+     *                                admit.
+     *   mcp_oauth.token_refused    — `POST /oauth/token` answered an error: a
+     *                                spent or forged code, a PKCE mismatch, a
+     *                                failed client assertion, a dead refresh
+     *                                token.
+     *   console.login_refused      — the console's Google sign-in refused: a
+     *                                forged or stale callback, an account
+     *                                outside the Workspace, or one the
+     *                                allowlist does not name.
+     *   console.token_login_refused — the console login-token exchange refused
+     *                                a garbled, unknown or wrong-secret token.
+     *
+     * Every field is a closed set this repo wrote down at the call site:
+     * `reason` and `stage` are literals; `grant` is one of four words the
+     * token route maps the caller's `grant_type` onto (`other` for anything it
+     * does not serve), never the caller's bytes; `code` is the RFC 6749 error
+     * code the route answered with, mapped onto a fixed list (`other` for
+     * anything off it). It is not called `error`, because `error` is on no
+     * list. No address, no token, no client id, no account.
+     *
+     * Each is emitted BEFORE authentication succeeds, so anyone who can reach
+     * the route can produce one per request. That is why all five are in
+     * THROTTLED, bucketed by their own fields: a spray of bad bearers exports
+     * one record per reason per minute, which is the "someone is trying"
+     * signal, and cannot evict the faults this channel exists to deliver. The
+     * per-request COUNT stays where it was, in `strad.mcp.auth_failures`.
+     */
+    "mcp.auth_failed": ["reason"],
+    "mcp_oauth.refused": ["stage", "reason"],
+    "mcp_oauth.token_refused": ["grant", "code"],
+    "console.login_refused": ["reason"],
+    "console.token_login_refused": ["reason"],
+    /**
      * A refusal on the far side of a completed Google sign-in: the Workspace
      * domain check, a human pressing Deny, or a grant Google will no longer
      * refresh.
      *
      * `reason` is one of a closed set of words this repo authors at the
      * `denied(...)` call sites in src/http/oauth.ts. It ships where
-     * `mcp_oauth.refused` does not because producing one costs a real sign-in
-     * at accounts.google.com — the queue-starvation argument that keeps every
-     * pre-authentication refusal off this list cannot reach a route you have to
-     * authenticate to Google to get to. And it is the record that matters: a
+     * unthrottled, where `mcp_oauth.refused` ships one record per reason per
+     * minute, because producing one costs a real sign-in at accounts.google.com
+     * — the queue-starvation argument that throttles every pre-authentication
+     * refusal cannot reach a route you have to authenticate to Google to get to. And it is the record that matters: a
      * `wrong_domain` run is either a person using the wrong account or a
      * deployment pointed at the wrong Workspace, and neither is visible
      * anywhere else. `email_not_allowed` is the same record for
@@ -363,8 +406,8 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
     /**
      * An RFC 8693 token exchange (`exchangeGrant` in src/http/oauth.ts),
      * issued or refused AFTER the client's `private_key_jwt` assertion
-     * verified — a refusal before that is `mcp_oauth.refused` and does not
-     * ship, so producing one of these costs the client's private key and a
+     * verified — a refusal before that is `mcp_oauth.token_refused`, which is
+     * throttled, so producing one of these costs the client's private key and a
      * live access token, and the volume argument does not reach it.
      *
      * `outcome` is `issued` or `refused`; `reason` is a closed set the
@@ -401,8 +444,7 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      * closed set this repo wrote (`consent`, `refresh`, `grace`,
      * `refresh_replay`, `code_replay`, `console`, …). Every one of these costs
      * a completed sign-in or a valid refresh token to produce, so the volume
-     * argument that keeps pre-authentication refusals off this list does not
-     * reach it — and `revoked` / `refresh_replay` is the record of a
+     * argument that throttles pre-authentication refusals does not reach it — and `revoked` / `refresh_replay` is the record of a
      * suspected stolen token.
      */
     "mcp_oauth.grant": ["action", "reason"],
@@ -826,13 +868,6 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
  * entry mean something.
  */
 export const NOT_EXPORTED: Readonly<Record<string, string>> = Object.freeze({
-  "console.token_login_refused":
-    "The unauthenticated half of the console token exchange: a garbled, " +
-    "unknown or wrong-secret token, or none at all. Its one field, `reason`, " +
-    "is a closed set, but anyone who can reach the route produces one record " +
-    "per request — mcp.auth_failed's queue-starvation argument, on the console " +
-    "door. A refusal of a token whose secret DID verify is a different event, " +
-    "console.token_exchange_failed, and that one ships.",
   "mcp.events_forbidden":
     "An events/poll naming an event whose server the request did not select. " +
     "The only field is `principal`, which is a token pubid through /mcp, and " +
@@ -844,35 +879,19 @@ export const NOT_EXPORTED: Readonly<Record<string, string>> = Object.freeze({
     "(src/http/origin-auth.ts). Its fields are closed sets — `reason` is " +
     "missing or mismatch, `mode` is log or enforce — but it is emitted before " +
     "anything is authenticated, so anyone who can reach the platform's ingress " +
-    "produces one record per request: mcp.auth_failed's queue-starvation " +
-    "argument. strad.gateway.origin_auth counts the same thing by the same " +
+    "produces one record per request: the queue-starvation argument that " +
+    "throttles mcp.auth_failed. strad.gateway.origin_auth counts the same thing by the same " +
     "fields, in a channel with no queue to starve. The header's value is never " +
     "in it.",
   "gateway.origin_auth_unconfigured":
     "Boot-time: gateway.originAuth is set in log mode and STRAD_ORIGIN_SECRET " +
     "is not, so nothing is checked. Once per boot, on stdout, beside " +
     "strad.boot_env which already names the absent key.",
-  "mcp.auth_failed":
-    "Its attributes are safe — `reason` is a closed set — but it is emitted " +
-    "BEFORE authentication succeeds, so anyone who can reach /mcp produces one " +
-    "exported record per request. A bot spraying bad bearer tokens would fill " +
-    "the batch queue and evict mcp.list_tools_failed, which is the one signal " +
-    "this file exists to deliver. strad.mcp.auth_failures already counts the " +
-    "same thing, by the same `reason`, in a channel with no queue to starve.",
-  "mcp_oauth.refused":
-    "Every refusal on the /oauth/* routes that happens BEFORE a human has been " +
-    "identified: an unregistered client_id, a redirect_uri that is not one the " +
-    "client registered, a missing or `plain` PKCE challenge, an expired " +
-    "transaction. Its two fields are closed sets this repo wrote down, and the " +
-    "objection is the one that keeps mcp.auth_failed off the list: these are " +
-    "public, unauthenticated routes, so anyone who can reach the gateway can " +
-    "produce one exported record per request and evict the records this " +
-    "pipeline exists to deliver. The refusals that CANNOT be sprayed — the ones " +
-    "on the far side of a completed Google sign-in — are a separate event, " +
-    "mcp_oauth.denied, and that one ships.",
   "mcp.request":
     "It fires on EVERY authenticated request, which is the queue-starvation " +
-    "argument that keeps mcp.auth_failed off the list, one token further in. " +
+    "argument that throttles mcp.auth_failed, one token further in — and a " +
+    "throttle would not help here, because a record a minute of a successful " +
+    "request says nothing the metric does not. " +
     "Its fields would survive the field test — resolveSelection has already " +
     "matched every slug in `requested` against the entitled set, so an " +
     "unconfigured string never reaches this line — but the volume is the " +
@@ -972,8 +991,8 @@ export function eventExportEnabled(): boolean {
  * records a second; `mcp.policy_unmatched_tools` fires on every `tools/list` for
  * a slug with one typo in its `tools.allow`; `mcp.unavailable` fires on every
  * 424. The batch processor's queue is shared, and a flood of one fact evicts the
- * others — which is the same argument that keeps `mcp.auth_failed` off the
- * allowlist entirely. The only difference here is that it takes a valid token.
+ * others. The authentication failures are the same shape without even needing
+ * a valid token, which is why they are here too, keyed by reason.
  *
  * One record a minute per slug says exactly as much. `mcp.unavailable` carries
  * no slug, so it keys on one global bucket, which is the right granularity for
@@ -982,6 +1001,14 @@ export function eventExportEnabled(): boolean {
  * stdout is never throttled. It has no queue to starve.
  */
 const THROTTLED = new Set([
+  // The authentication failures (see their EXPORTABLE entry): anyone who can
+  // reach the route produces one per request. Bucketed by reason below, so
+  // each distinct reason still exports its first record of the minute.
+  "mcp.auth_failed",
+  "mcp_oauth.refused",
+  "mcp_oauth.token_refused",
+  "console.login_refused",
+  "console.token_login_refused",
   "mcp.list_tools_failed",
   "mcp.list_resources_failed",
   // Up to two per failing listing, and a client drives listings.
@@ -1071,12 +1098,19 @@ export function event(payload: Record<string, unknown>): void {
     // without it, one failing route's 60s bucket would swallow every other
     // route's first record. `jti` and `state` for the same reason, one event
     // over.
+    //
+    // The authentication failures carry none of those, and key on their own
+    // closed-set fields instead, so one reason being sprayed cannot hide the
+    // first record of another.
     const bucket =
       payload.slug ??
       payload.route ??
       (payload.jti !== undefined
         ? `${String(payload.jti)}:${String(payload.state)}`
-        : "");
+        : [payload.stage, payload.grant, payload.code, payload.reason]
+            .filter((v) => v !== undefined)
+            .map(String)
+            .join(":"));
     const key = `${evt}:${String(bucket)}`;
     const now = Date.now();
     const last = lastExported.get(key);

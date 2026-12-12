@@ -245,14 +245,18 @@ beforeAll(async () => {
   // 2. A 401, driven with a canary TOKEN. The token is the most dangerous string
   //    in the whole system and it is the one an eager "log the auth header"
   //    change would expose first.
-  await fetch(`${baseUrl}/mcp`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${CANARY_TOKEN}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-  });
+  //    Sent several times, as a spray would be: the export is throttled per
+  //    reason, and the assertion below holds it to one record.
+  for (let i = 0; i < 5; i++) {
+    await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CANARY_TOKEN}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+  }
 
   // 3. A 424 fail-closed: a real token asking for a server it may not have.
   await fetch(`${baseUrl}/mcp?servers=beta`, {
@@ -564,11 +568,18 @@ describe("telemetry exports the signals we actually need", () => {
     const records = logExporter.getFinishedLogRecords();
     expect(records.length).toBeGreaterThan(0);
 
-    // `mcp.auth_failed` is deliberately NOT exported, even though its fields are
-    // safe: it fires before authentication succeeds, so anyone who can POST
-    // /mcp could fill the batch queue and evict the signals that matter. The
-    // metric counts it instead, in a channel with no queue to starve.
-    expect(records.some((r) => r.body === "mcp.auth_failed")).toBe(false);
+    // `mcp.auth_failed` ships so "is anyone trying?" has an answer in the log
+    // channel, but THROTTLED per reason: it fires before authentication
+    // succeeds, so anyone who can POST /mcp could otherwise fill the batch
+    // queue and evict the signals that matter. Five identical failures above,
+    // one record. The per-request count stays on the metric.
+    const authFailed = records.filter((r) => r.body === "mcp.auth_failed");
+    expect(authFailed, "the 401 exported no mcp.auth_failed").toHaveLength(1);
+    // `reason` and nothing else: no address, no token, no header.
+    expect(Object.keys(authFailed[0]!.attributes).sort()).toEqual([
+      "reason",
+      "strad.evt",
+    ]);
     expect(allMetricNames()).toContain("strad.mcp.auth_failures");
 
     // The 424 for `beta`: a CONFIGURED slug, so it may be named.
