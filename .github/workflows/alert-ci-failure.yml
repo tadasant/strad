@@ -143,8 +143,9 @@ jobs:
           # workflow_run, and the jobs of one burst finish within seconds of each other, so
           # merging them needs state this job does not have: a `concurrency` group keeps one
           # pending run and CANCELS the rest (a dropped page), and threading under the first
-          # post needs Slack history, and the bot is granted chat:write only. The burst is cut at the
-          # source instead -- an advisory nothing can patch stops re-running once it is fixed.
+          # post needs Slack history, and the bot is granted chat:write only. The burst is
+          # cut at the source instead: once a tree's advisories are patched, its jobs have
+          # nothing left to run.
           HEADLINE="🚨 *CI failure on \`main\`*"
           DEPENDABOT_ALERTS_URL=""
           case "$WORKFLOW_PATH" in

@@ -9890,9 +9890,12 @@ the lockfile, succeeds.
 The jobs that failed covered seven member directories in six trees:
 `servers/{onepassword,pointsyeah,pulse-subregistry,remote-filesystem,strad-fetch}/shared`
 and `servers/x-twitter/{local,shared}`. The advisories behind them were vite,
-`@vitest/mocker`, `source-map-js` (dev-only, fixed by vitest `^4.1.12`) and zod
+`@vitest/mocker`, `source-map-js` (dev-only, fixed by locking vitest 4.1.12) and zod
 GHSA-mrhx-c7xc-m3w5, which covers every zod 3. Each of the six trees now
-declares `zod: ^4.6.6` and resolves 4.6.7. Their tool schemas parse the same.
+declares `zod: ^4.6.6` and resolves 4.6.7. Their tool schemas accept and
+reject the same inputs. The text of a validation error follows zod 4's
+wording. Their `vitest` range stays the repo's `^4.1.9`
+(`test/vitest-convergence.test.ts`), and the lockfiles pin 4.1.12.
 strad-fetch's two `.errors` reads became `.issues` (`servers/strad-fetch/FORK.md`
 #13). Two of the six are vendor copies, `servers/onepassword/shared` and
 `servers/pointsyeah/shared`. The zod range is the only change to each (beside

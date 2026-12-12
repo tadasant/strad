@@ -36,7 +36,7 @@ servers/onepassword/
   | Delta to `shared/` | Why |
   |---|---|
   | `package.json`: `@pulsemcp/mcp-elicitation` is a workspace `*`, not upstream's `file:` path | the library is vendored beside it as `elicitation/` (`HACKS.md` #15) |
-  | `package.json`: `zod` is `^4.6.6`, not upstream's `^3.25.76` | every zod 3 is inside GHSA-mrhx-c7xc-m3w5; the tools' schemas parse the same on zod 4. `test/vendor-deltas.test.ts` (`HACKS.md` #194) |
+  | `package.json`: `zod` is `^4.6.6`, not upstream's `^3.25.76` | every zod 3 is inside GHSA-mrhx-c7xc-m3w5; the tools' schemas accept the same inputs on zod 4. `test/vendor-deltas.test.ts` (`HACKS.md` #194) |
 - **`elicitation/`** is `@pulsemcp/mcp-elicitation`, vendored from
   [`pulsemcp/mcp-servers` `libs/elicitation`](https://github.com/pulsemcp/mcp-servers/tree/main/libs/elicitation)
   because it is not published to npm and `shared/` depends on it. It has no

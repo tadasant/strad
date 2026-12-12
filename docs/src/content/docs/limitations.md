@@ -5891,7 +5891,8 @@ fails there, because the lockfile is at the workspace root. Each failed job
 pages #alerts as "Dependabot could not complete an update on `main`", one page
 per job, and Dependabot re-runs the jobs on every push to `main`.
 
-The six trees whose jobs failed are on zod 4 and patched dev dependencies.
+The six trees whose jobs failed are on zod 4 and patched dev dependencies. A
+validation error in them carries zod 4's wording rather than zod 3's.
 Their alerts are gone, so their jobs have nothing left to do. Other members still
 declare zod 3: `fetchpet`, `good-eggs`, `nutrition-facts` and `image-tools`
 `shared/`, and the six `servers/bundle-api` upstream and fork trees. Any of them

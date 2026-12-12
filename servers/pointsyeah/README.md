@@ -26,7 +26,7 @@ servers/pointsyeah/
 
   | Delta to `shared/` | Why |
   |---|---|
-  | `package.json`: `zod` is `^4.6.6`, not upstream's `^3.25.76` | every zod 3 is inside GHSA-mrhx-c7xc-m3w5; the tool schemas parse the same on zod 4. `test/vendor-deltas.test.ts` (`HACKS.md` #194) |
+  | `package.json`: `zod` is `^4.6.6`, not upstream's `^3.25.76` | every zod 3 is inside GHSA-mrhx-c7xc-m3w5; the tool schemas accept the same inputs on zod 4. `test/vendor-deltas.test.ts` (`HACKS.md` #194) |
 - **`remote/`** is the only new logic: it swaps the upstream stdio transport for
   an Express + `StreamableHTTPServerTransport` front door, and injects a
   browser-reusing `PlaywrightSearchDeps` (see below). Nothing in `shared/` is

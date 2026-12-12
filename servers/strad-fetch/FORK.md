@@ -324,7 +324,7 @@ not an inHere problem.
 read a `ZodError`'s `.errors`.
 
 **Here.** `zod: ^4.6.6`, and `.issues`, which zod 4 keeps and zod 3 also had.
-The message an invalid call gets back is unchanged.
+An invalid call still gets `Invalid arguments: <path>: <message>` back. The `<message>` part is zod 4's wording: a missing `url` reads `Invalid input: expected string, received undefined` rather than zod 3's `Required`.
 
 **Why.** Every zod 3 is inside GHSA-mrhx-c7xc-m3w5 (`< 4.6.6`), and no zod 3
 release patches it. `HACKS.md` #194.
