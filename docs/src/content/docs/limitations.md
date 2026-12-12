@@ -5881,3 +5881,24 @@ Turning `enforce` on with no `STRAD_ORIGIN_SECRET` stops the gateway booting, so
 the deploy fails and the previous release keeps serving.
 
 See `HACKS.md` #192.
+
+### 194. Dependabot cannot patch a workspace member, and pages for it
+
+GitHub reads a workspace member's `package.json` (`servers/x-twitter/shared`,
+`servers/onepassword/shared`, …) as a manifest of its own. When an advisory
+touches it, Dependabot runs a security update in that directory, and the update
+fails there, because the lockfile is at the workspace root. Each failed job
+pages #alerts as "Dependabot could not complete an update on `main`", one page
+per job, and Dependabot re-runs the jobs on every push to `main`.
+
+The six trees whose jobs failed are on zod 4 and patched dev dependencies.
+Their alerts are gone, so their jobs have nothing left to do. Other members still
+declare zod 3: `fetchpet`, `good-eggs`, `nutrition-facts` and `image-tools`
+`shared/`, and the six `servers/bundle-api` upstream and fork trees. Any of them
+can fail the same way until it is migrated.
+
+`onepassword/shared` and `pointsyeah/shared` are vendor copies with one strad
+delta each, the zod range. A re-vendor has to keep it, and their
+`test/vendor-deltas.test.ts` fails if it does not.
+
+See `HACKS.md` #194.

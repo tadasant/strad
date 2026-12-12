@@ -15,23 +15,28 @@ It talks to 1Password by shelling out to the **1Password CLI (`op`)**, which is
 ```
 servers/onepassword/
   elicitation/  # VENDORED @pulsemcp/mcp-elicitation (shared/ imports it; unpublished on npm)
-  shared/       # VENDORED VERBATIM from pulsemcp/mcp-servers (the tool logic)
+  shared/       # PATCHED VENDOR of pulsemcp/mcp-servers (the tool logic; deltas below)
   remote/       # NEW: streamable-HTTP entrypoint over shared/, and strad's
                 #      confirmation layer (remote/src/confirm.ts) the bundle uses
   test/         # NEW: the tree's Vitest suite (kept OUT of the vendored shared/)
   Dockerfile    # bakes in a pinned `op`, builds elicitation -> shared -> remote
 ```
 
-- **`shared/`** is copied unchanged from
-  [`pulsemcp/mcp-servers` `experimental/onepassword/shared`](https://github.com/pulsemcp/mcp-servers/tree/main/experimental/onepassword).
+- **`shared/`** is copied from
+  [`pulsemcp/mcp-servers` `experimental/onepassword/shared`](https://github.com/pulsemcp/mcp-servers/tree/main/experimental/onepassword),
+  with the deltas in the table below and nothing else.
   It holds the nine tools (`onepassword_list_vaults`, `onepassword_list_items`,
   `onepassword_get_item`, `onepassword_get_item_metadata`,
   `onepassword_list_items_by_tag`, `onepassword_create_login`,
   `onepassword_create_secure_note`, `onepassword_share_item`,
   `onepassword_create_api_credential`), the credential redaction, and the
-  elicitation gating. **Do not edit it here** — fixes belong upstream, then
-  re-vendor. `remote/` reuses `createMCPServer()` from it; nothing is
+  elicitation gating. A change to it lands here as a row in the table below,
+  with a test in `test/` that fails if a re-vendor reverts it. `remote/` reuses `createMCPServer()` from it; nothing is
   reimplemented.
+  | Delta to `shared/` | Why |
+  |---|---|
+  | `package.json`: `@pulsemcp/mcp-elicitation` is a workspace `*`, not upstream's `file:` path | the library is vendored beside it as `elicitation/` (`HACKS.md` #15) |
+  | `package.json`: `zod` is `^4.6.6`, not upstream's `^3.25.76` | every zod 3 is inside GHSA-mrhx-c7xc-m3w5; the tools' schemas parse the same on zod 4. `test/vendor-deltas.test.ts` (`HACKS.md` #194) |
 - **`elicitation/`** is `@pulsemcp/mcp-elicitation`, vendored from
   [`pulsemcp/mcp-servers` `libs/elicitation`](https://github.com/pulsemcp/mcp-servers/tree/main/libs/elicitation)
   because it is not published to npm and `shared/` depends on it. It has no
@@ -142,7 +147,7 @@ travels in the environment rather than in argv) and its **response-shaping**
 Two things about how it is arranged:
 
 - **The tests live in `test/` at the tree root, not in `shared/`.** `shared/` is
-  a verbatim vendor copy (HACKS.md #15) that a re-vendor overwrites, so a test
+  a vendor copy (HACKS.md #15, #194) that a re-vendor overwrites, so a test
   file added there would be a merge conflict every time. From the tree root the
   suite imports the vendored TypeScript sources directly.
 - **`npm run build` stays in front of `vitest run`.** Testing sources rather

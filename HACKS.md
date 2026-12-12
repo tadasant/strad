@@ -471,8 +471,8 @@ then re-vendor — unlike good-eggs (#10), which is a fork. One extra wrinkle: `
 path). So that library is vendored too, as `servers/onepassword/elicitation/`, a
 third workspace built before `shared/`. It has no runtime deps of its own (only
 `node:crypto`). `shared/package.json`'s dependency is repointed from the upstream
-`file:../../../libs/elicitation` to a workspace `*` — the only edit to the
-otherwise-verbatim `shared/`.
+`file:../../../libs/elicitation` to a workspace `*`. That and the zod range
+(#194) are the only edits to `shared/`, both in its `package.json`.
 
 **And the elicitation library exists twice.** `images/bundle-google` needs the
 same unpublished package for its send-email confirmation, and it is its own
@@ -9869,3 +9869,54 @@ token does not cut that token off. Someone has to revoke it at `/tokens`.
 
 **Undo.** Record the minting principal on each static token, and on boot revoke
 every token and grant record whose minter or holder is no longer admitted.
+
+---
+
+## 194. Dependabot cannot run a security update in a workspace member, and six trees moved to zod 4 for it
+
+**What.** GitHub's dependency graph reads a workspace member's `package.json`
+(`servers/x-twitter/shared/package.json`, `servers/onepassword/shared/package.json`, …)
+as a manifest of its own, so an advisory that touches a member is also an alert
+on that member, and Dependabot schedules a security update in the member's
+directory. The member has no lockfile there, since the workspace root holds it,
+so the job fails with `security_update_dependency_not_found` or
+`dependency_file_not_supported`. GitHub reports each failed job as a failed run
+on `main`, and `alert-ci-failure.yml` pages #alerts once per run. On 2026-12-12
+that was ten pages in 16 seconds after #626 enabled Dependabot, and four more on
+the next push. `.github/dependabot.yml` cannot exclude those directories, because
+they are not in it to begin with. The job for the workspace ROOT, which does hold
+the lockfile, succeeds.
+
+The jobs that failed covered seven member directories in six trees:
+`servers/{onepassword,pointsyeah,pulse-subregistry,remote-filesystem,strad-fetch}/shared`
+and `servers/x-twitter/{local,shared}`. The advisories behind them were vite,
+`@vitest/mocker`, `source-map-js` (dev-only, fixed by vitest `^4.1.12`) and zod
+GHSA-mrhx-c7xc-m3w5, which covers every zod 3. Each of the six trees now
+declares `zod: ^4.6.6` and resolves 4.6.7. Their tool schemas parse the same.
+strad-fetch's two `.errors` reads became `.issues` (`servers/strad-fetch/FORK.md`
+#13). Two of the six are vendor copies, `servers/onepassword/shared` and
+`servers/pointsyeah/shared`. The zod range is the only change to each (beside
+onepassword's existing elicitation path, #15), so both trees are PATCHED vendors.
+Their READMEs list the delta, and `test/vendor-deltas.test.ts` in each fails if a
+re-vendor puts upstream's `^3.25.76` back. `servers/remote-filesystem` also
+overrides `uuid` to `^11.1.1` (GHSA-w5hq-g745-h8pq) under
+`@google-cloud/storage` 7, whose fix is a major bump to 9. gaxios and
+teeny-request call only `v4`, which uuid 11 still exports to `require`.
+
+**Still open, same shape.** Other workspace members carry a zod 3 alert on their
+own `package.json`: `servers/{fetchpet,good-eggs,nutrition-facts,image-tools}/shared`
+(image-tools adds three `sharp` alerts), the three `servers/bundle-api/upstream/*`
+and the three `servers/bundle-api/fork/*`. None of them failed in the 2026-12-12
+bursts. Each is its own zod 3 → 4 migration. Until it lands, a security job
+scheduled in one of those directories fails and pages under the Dependabot
+headline.
+
+**What it costs.** A security job that can never succeed pages #alerts every
+time Dependabot re-runs it, and a push to `main` re-runs it. The page says
+"Dependabot could not complete an update", not "CI failure", but it is still one
+page per job. No silence was added. The page means an advisory is unpatched, and
+that is true.
+
+**Undo.** Move each remaining member off zod 3. If Dependabot learns to run a
+workspace member's security update from the root's lockfile, this entry goes
+away entirely.

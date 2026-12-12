@@ -184,7 +184,7 @@ Fetching: a direct request first, then BrightData's Web Unlocker when this deplo
       } catch (err) {
         if (err instanceof z.ZodError) {
           return errorResult(
-            `Invalid arguments: ${err.errors.map((e) => `${e.path.join('.')}: ${e.message}`).join(', ')}`
+            `Invalid arguments: ${err.issues.map((e) => `${e.path.join('.')}: ${e.message}`).join(', ')}`
           );
         }
         if (

@@ -104,6 +104,10 @@ jobs:
           COMMIT_MESSAGE: ${{ github.event.workflow_run.head_commit.message }}
           COMMIT_AUTHOR: ${{ github.event.workflow_run.head_commit.author.name }}
           FAILED_RUN_ID: ${{ github.event.workflow_run.id }}
+          # `dynamic/dependabot/...` for a Dependabot update job (version or security), which
+          # GitHub reports as a workflow run on main named
+          # "<ecosystem> in <dir> for <dep> - Update #<n>".
+          WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
         run: |
           set -euo pipefail
 
@@ -127,6 +131,29 @@ jobs:
           COMMIT_SUBJECT="${COMMIT_SUBJECT:-(commit message unavailable)}"
           COMMIT_AUTHOR="${COMMIT_AUTHOR:-(author unknown)}"
 
+          # A failed Dependabot update job is not a CI failure, and the commit at the head of
+          # main had nothing to do with it -- but it still pages. A failed SECURITY update
+          # (`security_update_not_possible`, a parent package pinning the vulnerable version;
+          # `security_update_dependency_not_found`, a workspace member's package.json with no
+          # lockfile of its own) means a known advisory stays unpatched until somebody bumps
+          # the parent or adds an npm `overrides` entry. So it gets its own headline, no
+          # commit line, and a link to the open alerts, rather than going quiet.
+          #
+          # It is one post per failed run, not one per burst. Every Dependabot job is its own
+          # workflow_run, and the jobs of one burst finish within seconds of each other, so
+          # merging them needs state this job does not have: a `concurrency` group keeps one
+          # pending run and CANCELS the rest (a dropped page), and threading under the first
+          # post needs Slack history, and the bot is granted chat:write only. The burst is cut at the
+          # source instead -- an advisory nothing can patch stops re-running once it is fixed.
+          HEADLINE="🚨 *CI failure on \`main\`*"
+          DEPENDABOT_ALERTS_URL=""
+          case "$WORKFLOW_PATH" in
+            dynamic/dependabot/*)
+              HEADLINE="🔒 *Dependabot could not complete an update on \`main\`*"
+              DEPENDABOT_ALERTS_URL="https://github.com/${REPO}/security/dependabot"
+              ;;
+          esac
+
           # Built before the secrets are checked, and logged: it contains nothing secret
           # (GitHub masks the channel id anyway), so a broken alert can be debugged from
           # the run log, and the escaping above is exercised even on a runner with no
@@ -138,6 +165,8 @@ jobs:
             --arg subject "$COMMIT_SUBJECT" \
             --arg author "$COMMIT_AUTHOR" \
             --arg url "$RUN_URL" \
+            --arg headline "$HEADLINE" \
+            --arg alerts "$DEPENDABOT_ALERTS_URL" \
             '
             # Slack mrkdwn gives & < > special meaning; escape them or a commit message
             # like `fix: guard a < b` renders as a broken tag, and an author name of
@@ -145,10 +174,12 @@ jobs:
             def slack: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
             {
               channel: $channel,
-              text: ("🚨 *CI failure on `main`* in `\($repo | slack)`\n"
+              text: ("\($headline) in `\($repo | slack)`\n"
                    + "*Workflow:* \($workflow | slack)\n"
-                   + "*Commit:* \($subject | slack) — _\($author | slack)_\n"
-                   + "<\($url)|View the failed run>")
+                   + (if $alerts == "" then "*Commit:* \($subject | slack) — _\($author | slack)_\n"
+                      else "*What it means:* if this was a security update, a known vulnerability is still unpatched: bump the package that pins it, or add an npm `overrides` entry.\n" end)
+                   + "<\($url)|View the failed run>"
+                   + (if $alerts == "" then "" else " · <\($alerts)|Open Dependabot alerts>" end))
             }')"
           echo "Slack payload:"
           echo "$payload"

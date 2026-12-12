@@ -15,7 +15,7 @@
  * credential. Every token below is a synthetic JWT built by `jwt()` with a
  * literal `signature` — none is a PointsYeah credential and none would verify.
  *
- * Tests live at the TREE root rather than in `shared/`, which is a verbatim
+ * Tests live at the TREE root rather than in `shared/`, which is a patched
  * vendor copy of pulsemcp/mcp-servers (HACKS.md #15 and #19) — a test file added
  * there would be a merge conflict on every re-vendor. They import the vendored
  * TypeScript sources directly.
