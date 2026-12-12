@@ -123,6 +123,17 @@
   .est table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   .est td { padding: 4px 0; border-top: 1px solid var(--line); }
   .est td.n { text-align: right; }
+  /* Progress */
+  .pchart { position: relative; padding: 10px 10px 6px; margin-bottom: 12px; }
+  .pchart svg { display: block; touch-action: pan-y; }
+  .phead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  .phead .k { font-weight: 650; }
+  .phead .v { font-variant-numeric: tabular-nums; font-weight: 650; }
+  .psub { font-size: 12.5px; color: var(--ink-2); margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+  .ptip { position: absolute; top: 34px; pointer-events: none; background: var(--ink); color: var(--bg); border-radius: 8px; padding: 6px 8px; font-size: 12px; line-height: 1.35; white-space: nowrap; font-variant-numeric: tabular-nums; box-shadow: var(--shadow); z-index: 2; }
+  .ptip b { display: block; font-weight: 650; }
+  .plegend { display: flex; gap: 12px; justify-content: center; font-size: 12px; color: var(--ink-2); margin-top: 4px; flex-wrap: wrap; }
+  .plegend i { display: inline-block; vertical-align: middle; margin-right: 4px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -130,6 +141,7 @@
 <div id="main" aria-live="polite"></div>
 <nav class="tabs" id="tabs">
   <button type="button" data-tab="today">Today</button>
+  <button type="button" data-tab="progress">Progress</button>
   <button type="button" data-tab="trends">Trends</button>
   <button type="button" data-tab="body">Body</button>
   <button type="button" data-tab="library">Library</button>
@@ -142,7 +154,7 @@
   "use strict";
   /*@@PURE@@*/
   const P = DietPure;
-  const APP = { name: "diet-tracker-app", version: "0.6.0" };
+  const APP = { name: "diet-tracker-app", version: "0.7.0" };
   const $ = (id) => document.getElementById(id);
 
   // ── The host bridge ────────────────────────────────────────────────
@@ -455,7 +467,7 @@
   function render() {
     for (const b of $("tabs").querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === state.route.tab);
     const main = $("main");
-    main.replaceChildren(...(state.route.tab === "library" ? renderLibrary() : state.route.tab === "trends" ? renderTrends() : state.route.tab === "body" ? renderBody() : renderToday()));
+    main.replaceChildren(...(state.route.tab === "library" ? renderLibrary() : state.route.tab === "trends" ? renderTrends() : state.route.tab === "progress" ? renderProgress() : state.route.tab === "body" ? renderBody() : renderToday()));
     renderSheet();
   }
 
@@ -560,9 +572,11 @@
   const trends = { cache: new Map(), loading: new Set(), errors: new Map(), gen: 0 };
   const trendKey = (n) => `${n}|${today()}`;
   function invalidateTrends() {
+    invalidateProgress("log");
     trends.gen += 1;
     trends.cache.clear();
     trends.loading.clear();
+    trends.errors.clear();
     if (state.route.tab === "trends") render();
   }
   async function loadTrends(n) {
@@ -647,6 +661,179 @@
     return out;
   }
 
+  // ── Progress ───────────────────────────────────────────────────────
+  // Weight (each weigh-in and the trailing 7-day average), kcal and protein
+  // per day against the goal in force that day, over 2 weeks, 1 month,
+  // 3 months or all (as far back as one read reaches, 366 days). Two reads per
+  // range, get_log and get_body, cached until a write lands; P.progressData
+  // lines them up. One measure per chart: three charts on one date axis,
+  // never two scales on one. Hover, or touch and drag, reads a day out.
+  // The address is #progress[/14|/30|/90|/all], so a message can link to it.
+  // The two halves are cached apart, so a food or goal write drops only the
+  // get_log half and a body write only the get_body half: get_body can start a
+  // scale sync, and a diary write has no reason to pay for one.
+  const progress = { log: new Map(), body: new Map(), loading: new Set(), errors: new Map(), gen: { log: 0, body: 0 } };
+  const progressKey = (r) => `${r}|${today()}`;
+  // The width the charts were last drawn at; a resize to another width redraws them.
+  let progressWidth = 0;
+  function invalidateProgress(half) {
+    progress.gen[half] += 1;
+    progress[half].clear();
+    for (const k of [...progress.loading]) if (k.startsWith(`${half}|`)) progress.loading.delete(k);
+    progress.errors.clear();
+    if (state.route.tab === "progress") render();
+  }
+  async function loadProgressHalf(half, r) {
+    const key = `${half}|${progressKey(r)}`;
+    if (progress.loading.has(key) || progress[half].has(key)) return;
+    const gen = progress.gen[half];
+    const tool = half === "log" ? "get_log" : "get_body";
+    progress.loading.add(key);
+    let res = null, err = "";
+    try { res = await callTool(tool, P.progressRange(today(), r)[half]); } catch (e) { err = e.message; }
+    if (gen !== progress.gen[half]) return;
+    progress.loading.delete(key);
+    if (res && Array.isArray(res.days)) progress[half].set(key, res);
+    else progress.errors.set(progressKey(r), err || `${tool} answered with no days.`);
+    if (state.route.tab === "progress") render();
+  }
+  function loadProgress(r) {
+    progress.errors.delete(progressKey(r));
+    loadProgressHalf("log", r);
+    loadProgressHalf("body", r);
+  }
+  function progressFor(r) {
+    const key = progressKey(r);
+    const log = progress.log.get(`log|${key}`), bodyData = progress.body.get(`body|${key}`);
+    return log && bodyData ? P.progressData(log, bodyData, r) : null;
+  }
+
+  const PROGRESS_COLOR = { weight: "var(--c)", kcal: "var(--f)", protein: "var(--p)" };
+  function progressCard(data, kind, title, headline, sub, legend) {
+    // Drawn at the width it is shown at, so 11 px text is 11 px on a phone too.
+    progressWidth = $("main").clientWidth;
+    const W = Math.round(Math.max(280, Math.min(560, (progressWidth || 390) - 46)));
+    const H = kind === "weight" ? 190 : 150;
+    const c = P.progressChart(data.days, kind, W, H);
+    const color = PROGRESS_COLOR[kind];
+    const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": `${title}, ${P.shortDate(data.from)} to ${P.shortDate(data.to)}`, "data-chart": kind });
+    // Recessive grid: a hairline per tick, the value at the left.
+    for (const t of c.ticks) {
+      g.append(svg("line", { x1: c.plot.x, x2: c.plot.x + c.plot.w, y1: t.y, y2: t.y, stroke: "var(--line)", "stroke-width": 1 }));
+      const lab = svg("text", { x: c.plot.x - 6, y: t.y + 3.5, "text-anchor": "end", "font-size": 11, fill: "var(--ink-3)" });
+      lab.textContent = t.value.toLocaleString("en-US");
+      g.append(lab);
+    }
+    const marks = svg("g", {});
+    if (kind === "weight") {
+      for (const d of c.dots) marks.append(svg("circle", { cx: d.x, cy: d.y, r: 3.5, fill: color, opacity: 0.35, "data-dot": d.date }));
+      if (c.line) marks.append(svg("path", { d: c.line, fill: "none", stroke: color, "stroke-width": 2.5, "stroke-linejoin": "round", "stroke-linecap": "round", "data-average": "" }));
+      else if (c.single) { const [x, y] = c.single.split(","); marks.append(svg("circle", { cx: x, cy: y, r: 3, fill: color })); }
+    } else {
+      for (const b of c.bars) marks.append(svg("rect", { x: b.x, y: b.y, width: b.w, height: Math.max(0.5, b.h), rx: Math.min(2, b.w / 2), fill: color, opacity: 0.85, "data-bar": b.date }));
+      for (const l of c.goalLines) marks.append(svg("line", { x1: l.x1, x2: l.x2, y1: l.y, y2: l.y, stroke: "var(--ink)", "stroke-width": 1.5, "stroke-dasharray": "4 3", "data-goal-line": "" }));
+    }
+    g.append(marks);
+    const dateLabel = (x, anchor, text) => { const t = svg("text", { x, y: H - 5, "text-anchor": anchor, "font-size": 11, fill: "var(--ink-3)" }); t.textContent = text; return t; };
+    g.append(dateLabel(c.plot.x, "start", P.shortDate(data.from)), dateLabel(c.plot.x + c.plot.w, "end", P.shortDate(data.to)));
+    // The crosshair, and a hit area over the whole plot: hover with a mouse,
+    // touch and drag on a phone. The readout is HTML over the card.
+    const cross = svg("line", { x1: 0, x2: 0, y1: c.plot.y, y2: c.plot.y + c.plot.h, stroke: "var(--ink-2)", "stroke-width": 1, visibility: "hidden" });
+    const hl = svg("circle", { r: 4.5, fill: color, stroke: "var(--card)", "stroke-width": 2, visibility: "hidden" });
+    g.append(cross, hl);
+    const hit = svg("rect", { x: c.plot.x, y: 0, width: c.plot.w, height: H, fill: "transparent", "data-hit": kind });
+    g.append(hit);
+    const tip = el("div", { class: "ptip", hidden: true, "aria-hidden": "true", "data-tip": kind });
+    const card = el("div", { class: "card pchart", "data-progress": kind },
+      el("div", { class: "phead" }, el("span", { class: "k" }, title), el("span", { class: "v" }, headline)),
+      el("div", { class: "psub" }, sub), g, tip, legend ? el("div", { class: "plegend" }, legend) : null);
+    const show = (evt) => {
+      const box = g.getBoundingClientRect();
+      if (!box.width) return;
+      const x = ((evt.clientX - box.left) / box.width) * W;
+      const i = P.progressIndexAt(x, c, data.days.length);
+      const day = data.days[i];
+      const cx = c.plot.x + (i + 0.5) * (c.plot.w / data.days.length);
+      cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+      let yv = null;
+      if (kind === "weight") yv = day.average !== null ? day.average : day.weight;
+      else yv = kind === "kcal" ? day.kcal : day.protein;
+      const tick0 = c.ticks[0], tickN = c.ticks[c.ticks.length - 1];
+      if (yv !== null) {
+        const y = tick0.y + ((yv - tick0.value) / (tickN.value - tick0.value)) * (tickN.y - tick0.y);
+        hl.setAttribute("cx", cx); hl.setAttribute("cy", y); hl.setAttribute("visibility", "visible");
+      } else hl.setAttribute("visibility", "hidden");
+      const t = P.progressTip(day, kind, data.unit);
+      tip.replaceChildren(el("b", {}, t.title), ...t.lines.map((line) => el("div", {}, line)));
+      tip.hidden = false;
+      // Keep the readout inside the card: left of the crosshair past the middle.
+      const px = (cx / W) * box.width + (box.left - card.getBoundingClientRect().left);
+      const right = cx > W / 2;
+      tip.style.left = right ? "" : `${px + 10}px`;
+      tip.style.right = right ? `${card.getBoundingClientRect().width - px + 10}px` : "";
+    };
+    const hide = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); hl.setAttribute("visibility", "hidden"); };
+    hit.addEventListener("pointermove", show);
+    hit.addEventListener("pointerdown", show);
+    hit.addEventListener("pointerleave", hide);
+    hit.addEventListener("pointercancel", hide);
+    return card;
+  }
+
+  function renderProgress() {
+    const r = state.route.range || P.PROGRESS_DEFAULT;
+    const out = [el("div", { class: "seg", id: "progress-ranges" }, P.PROGRESS_RANGES.map((x) =>
+      btn(`chip${x === r ? " on" : ""}`, P.progressLabel(x), () => go({ tab: "progress", date: null, sheet: null, range: x }, { replace: true }), { "data-range": String(x) })))];
+    const key = progressKey(r);
+    const data = progressFor(r);
+    if (!data) {
+      const err = progress.errors.get(key);
+      if (err) out.push(el("div", { class: "center" }, el("div", { class: "err" }, err), btn("chip", "Try again", () => loadProgress(r))));
+      else { out.push(el("div", { class: "center muted" }, "Loading…")); loadProgress(r); }
+      return out;
+    }
+    const s = data.stats;
+    out.push(el("div", { class: "muted", style: "text-align:center;font-size:13px", id: "progress-head" },
+      `${P.shortDate(data.from)} – ${P.shortDate(data.to)} · ${s.days} days · ${s.kcal.logged} logged · ${s.weighIns} weigh-ins`));
+    const swatch = (style) => el("i", { style });
+    // Weight.
+    const unit = data.unit;
+    const wHead = s.latestAverage !== null ? `${s.latestAverage} ${unit}` : "—";
+    const wSub = s.latestAverage === null ? "No weigh-ins in this range."
+      : `7-day average on ${P.shortDate(s.latestDate)}${s.change !== null ? ` · ${P.signed(s.change)} ${unit} over the range` : ""}`;
+    out.push(progressCard(data, "weight", "Weight", wHead, wSub, [
+      el("span", {}, swatch("width:8px;height:8px;border-radius:4px;background:var(--c);opacity:.35"), "Weigh-in"),
+      el("span", {}, swatch("width:14px;height:3px;border-radius:2px;background:var(--c)"), "7-day average")]));
+    // kcal and protein.
+    const macroSub = (m, u) => {
+      if (!m.logged) return "Nothing logged in this range.";
+      const n = (v) => Math.round(v).toLocaleString("en-US");
+      if (!m.judged) return `Average per logged day · no goal set`;
+      const within = `${m.within} of ${m.judged} days within 10%`;
+      // Like for like: when a goal covers only some logged days, intake on those days against it.
+      if (m.judged === m.logged) return `Goal ${n(m.goal)}${u} · ${within}`;
+      return `On the ${m.judged} days with a goal: ${n(m.averageOnJudged)} vs ${n(m.goal)}${u} · ${within}`;
+    };
+    const goalLegend = (color, name) => [
+      el("span", {}, swatch(`width:9px;height:9px;border-radius:2px;background:${color}`), name),
+      el("span", {}, swatch("width:14px;border-top:1.5px dashed var(--ink)"), "Goal")];
+    out.push(progressCard(data, "kcal", "kcal per day", s.kcal.average !== null ? `${Math.round(s.kcal.average).toLocaleString("en-US")} avg` : "—", macroSub(s.kcal, " kcal"), goalLegend("var(--f)", "kcal")));
+    out.push(progressCard(data, "protein", "Protein per day", s.protein.average !== null ? `${Math.round(s.protein.average)} g avg` : "—", macroSub(s.protein, " g"), goalLegend("var(--p)", "Protein")));
+    out.push(el("div", { class: "muted", style: "font-size:12.5px;margin-top:8px" },
+      "A day with nothing logged is a gap, not a zero. Averages are over logged days; today counts as it stands. Hover, or touch and drag, to read a day."));
+    return out;
+  }
+  // The charts are drawn at the width they are shown at: draw them again when it changes.
+  let progressResize = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(progressResize);
+    progressResize = setTimeout(() => {
+      const w = $("main").clientWidth;
+      if (state.route.tab === "progress" && w !== progressWidth) render();
+      progressWidth = w;
+    }, 150);
+  });
+
   // ── Body ───────────────────────────────────────────────────────────
   // Weigh-ins, tape measurements and progress-photo links. One get_body call
   // for the last eight weeks, read again after every write. A write keeps its
@@ -658,6 +845,7 @@
     tapeMetric: "waist", tape: "", tapeUnit: null, tapeId: null,
     pose: "front", link: "", linkId: null };
   function invalidateBody() {
+    invalidateProgress("body");
     body.gen += 1;
     body.data = null;
     body.loading = false;

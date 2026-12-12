@@ -105,6 +105,7 @@ const DietPure = (() => {
   //   library · library/goal   the Library tab, and its goal editor
   //   library/recipe/<id>      a recipe
   //   trends · trends/28       the Trends tab, over 7 (the default), 28 or 90 days
+  //   progress · progress/90   the Progress tab, over 14, 30 (the default), 90 days or all
   // A route is `{tab, date, sheet}`; `date` is null for "today".
   const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
   function parseRoute(hash) {
@@ -117,6 +118,10 @@ const DietPure = (() => {
       return { tab: "library", date: null, sheet: null };
     }
     if (parts[0] === "body") return { tab: "body", date: null, sheet: null };
+    if (parts[0] === "progress") {
+      const r = parts[1] === "all" ? "all" : Number(parts[1]);
+      return { tab: "progress", date: null, sheet: null, range: PROGRESS_RANGES.includes(r) ? r : PROGRESS_DEFAULT };
+    }
     if (parts[0] === "trends") {
       const n = Number(parts[1]);
       return { tab: "trends", date: null, sheet: null, range: TREND_RANGES.includes(n) ? n : 7 };
@@ -140,6 +145,7 @@ const DietPure = (() => {
       return "library";
     }
     if (route.tab === "body") return "body";
+    if (route.tab === "progress") return route.range && route.range !== PROGRESS_DEFAULT && PROGRESS_RANGES.includes(route.range) ? `progress/${route.range}` : "progress";
     if (route.tab === "trends") return route.range && route.range !== 7 ? `trends/${route.range}` : "trends";
     const parts = route.date ? ["day", route.date] : [];
     const s = route.sheet;
@@ -533,6 +539,255 @@ const DietPure = (() => {
     return `${MONTH[d.getUTCMonth()]} ${d.getUTCDate()}`;
   }
 
+  // ── Progress ──────────────────────────────────────────────────────────
+  //
+  // Three charts over one range: weight (each day's weigh-in, and a trailing
+  // 7-day average), kcal per day and protein per day, each against the goal in
+  // force that day. Two reads per view — get_log and get_body over the same
+  // days — and nothing else: the server decides every number, these pieces
+  // only line them up and lay them out. One measure per chart, never two
+  // scales on one axis.
+  const PROGRESS_RANGES = [14, 30, 90, "all"];
+  const PROGRESS_DEFAULT = 30;
+  /** The longest span one get_log or get_body call answers, and so what "all" can reach back. */
+  const PROGRESS_MAX_DAYS = 366;
+  const progressLabel = (r) => (r === "all" ? "All" : r === 14 ? "2 weeks" : r === 30 ? "1 month" : r === 90 ? "3 months" : `${r} days`);
+  /**
+   * The two reads for a range ending `today`. get_body starts six days earlier
+   * so the first day's 7-day average has its week behind it — never past what
+   * one call answers. "all" is the most one call answers; the page trims it to
+   * the first day with anything recorded.
+   */
+  function progressRange(today, r) {
+    const n = r === "all" ? PROGRESS_MAX_DAYS : r;
+    const from = addDays(today, -(n - 1));
+    const earliest = addDays(today, -(PROGRESS_MAX_DAYS - 1));
+    const bodyFrom = addDays(from, -6) < earliest ? earliest : addDays(from, -6);
+    return { log: { from, to: today }, body: { from: bodyFrom, to: today } };
+  }
+
+  /**
+   * The trailing 7-day average of DAILY weights, for each of `dates`: the
+   * mean of the daily weights from six days before it to that day, or null
+   * when none of those seven days has a weigh-in. A day weighed three times
+   * counts once, as in get_body's weekly averages. `days` is get_body's
+   * `days` (only days with something recorded). A day with no weigh-in of
+   * its own still has an average while its week has one, so the line runs
+   * through a skipped morning and breaks only after a week without any.
+   */
+  function movingAverage(days, dates, window) {
+    const w = window || 7;
+    const weight = new Map(days.filter((d) => typeof d.weight === "number").map((d) => [d.date, d.weight]));
+    return dates.map((date) => {
+      let sum = 0, n = 0;
+      for (let k = 0; k < w; k++) {
+        const v = weight.get(addDays(date, -k));
+        if (v !== undefined) { sum += v; n += 1; }
+      }
+      return { date, weight: weight.has(date) ? weight.get(date) : null, average: n ? round1(sum / n) : null, count: n };
+    });
+  }
+
+  /** Every date from `from` to `to`, inclusive. */
+  function dateSpan(from, to) {
+    const out = [];
+    for (let d = from; d <= to && out.length < 1000; d = addDays(d, 1)) out.push(d);
+    return out;
+  }
+
+  /**
+   * The view's data: one row per day of the range. `log` is get_log's answer,
+   * `body` get_body's. For "all" the range starts at the first day with
+   * anything logged or weighed (or stays as asked when there is nothing).
+   * A day with nothing logged has `kcal: null` — a gap, never a zero.
+   */
+  function progressData(log, body, r) {
+    let from = log.from;
+    const to = log.to;
+    const bodyDays = (body && Array.isArray(body.days)) ? body.days : [];
+    if (r === "all") {
+      const firsts = [];
+      const logged = log.days.find((d) => d.logged);
+      if (logged) firsts.push(logged.date);
+      const weighed = bodyDays.find((d) => typeof d.weight === "number" && d.date >= from);
+      if (weighed) firsts.push(weighed.date);
+      if (firsts.length) from = firsts.sort()[0];
+    }
+    const span = dateSpan(from, to);
+    const avg = new Map(movingAverage(bodyDays, span).map((p) => [p.date, p]));
+    const logByDate = new Map(log.days.map((d) => [d.date, d]));
+    const days = span.map((date) => {
+      const l = logByDate.get(date);
+      const w = avg.get(date);
+      const goal = l && l.goal ? l.goal : null;
+      // Within 10% is judged on the UNROUNDED totals, as get_log does
+      // (withinOf, with its epsilon): protein takes get_log's own verdict when
+      // it gave one, and kcal, which get_log does not judge, the same rule.
+      const kcalRaw = l && l.logged ? (l.totals.kcal !== undefined ? l.totals.kcal : kcalOf(pick(l.totals))) : null;
+      const kcalGoalRaw = goal ? (goal.kcal !== undefined ? goal.kcal : kcalOf(pick(goal))) : null;
+      const near = (t, g) => Math.abs(t - g) <= g * 0.1 + 1e-9;
+      const served = l && l.within_goal && typeof l.within_goal.protein_g === "boolean" ? l.within_goal.protein_g : null;
+      return {
+        date,
+        weight: w.weight,
+        average: w.average,
+        kcal: l && l.logged ? Math.round(l.totals.kcal !== undefined ? l.totals.kcal : kcalOf(pick(l.totals))) : null,
+        protein: l && l.logged ? round1(l.totals.protein_g) : null,
+        kcalGoal: goal ? Math.round(goal.kcal !== undefined ? goal.kcal : kcalOf(pick(goal))) : null,
+        proteinGoal: goal ? round1(goal.protein_g) : null,
+        kcalWithin: kcalRaw !== null && kcalGoalRaw !== null ? near(kcalRaw, kcalGoalRaw) : null,
+        proteinWithin: l && l.logged && goal ? (served !== null ? served : near(l.totals.protein_g, goal.protein_g)) : null,
+      };
+    });
+    const unit = (body && body.units && body.units.weight) || "kg";
+    return { from, to, unit, days, stats: progressStats(days) };
+  }
+
+  const meanOf = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  /**
+   * The headline numbers. Weight: the latest 7-day average and its change
+   * from the first one in the range. kcal and protein: the average over
+   * LOGGED days against the average goal over those same days (like for
+   * like), and on how many of them the day was within goal by get_log's rule
+   * (within 10%).
+   */
+  function progressStats(days) {
+    const weighed = days.filter((d) => d.average !== null);
+    const first = weighed[0], last = weighed[weighed.length - 1];
+    const macro = (k, g) => {
+      const logged = days.filter((d) => d[k] !== null);
+      const judged = logged.filter((d) => d[g] !== null);
+      const within = judged.filter((d) => d[`${k}Within`] === true).length;
+      const a = meanOf(logged.map((d) => d[k]));
+      const ga = meanOf(judged.map((d) => d[g]));
+      const ja = meanOf(judged.map((d) => d[k]));
+      return {
+        logged: logged.length,
+        judged: judged.length,
+        within,
+        average: a === null ? null : round1(a),
+        averageOnJudged: ja === null ? null : round1(ja),
+        goal: ga === null ? null : round1(ga),
+      };
+    };
+    return {
+      days: days.length,
+      weighIns: days.filter((d) => d.weight !== null).length,
+      latestAverage: last ? last.average : null,
+      latestDate: last ? last.date : null,
+      change: first && last && first !== last ? round1(last.average - first.average) : null,
+      kcal: macro("kcal", "kcalGoal"),
+      protein: macro("protein", "proteinGoal"),
+    };
+  }
+
+  /** "+1.2", "−0.8", "±0" — a change, with a real minus sign. */
+  function signed(n) {
+    if (n === null || n === undefined) return "";
+    const r = round1(n);
+    if (r === 0) return "±0";
+    return r > 0 ? `+${r}` : `−${Math.abs(r)}`;
+  }
+
+  /** Round axis values: a step of 1, 2, 2.5 or 5 × 10^k giving about `count` ticks over [lo, hi]. */
+  function niceTicks(lo, hi, count) {
+    const c = count || 4;
+    if (!(hi > lo)) { const pad = Math.abs(lo) * 0.05 || 1; lo -= pad; hi += pad; }
+    const raw = (hi - lo) / c;
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) || 10 * mag;
+    const start = Math.floor(lo / step) * step;
+    const end = Math.ceil(hi / step) * step;
+    const ticks = [];
+    for (let v = start; v <= end + step / 2; v += step) ticks.push(Math.round(v * 1000) / 1000);
+    return { min: start, max: end, step, ticks };
+  }
+
+  /**
+   * One chart's geometry in a `width` × `height` box. `days` are
+   * progressData's rows; `kind` is "weight" (a dot per weigh-in and the 7-day
+   * average as a line, the axis fitted to the weights) or "kcal" / "protein"
+   * (a bar per logged day from zero, and the goal as a dashed line that
+   * breaks where no goal was in force). Every day has a slot of the same
+   * width, so the three charts line up date for date.
+   */
+  function progressChart(days, kind, width, height) {
+    const L = 40, R = 6, T = 8, B = 20;
+    const pw = width - L - R, ph = height - T - B;
+    const n = Math.max(1, days.length);
+    const step = pw / n;
+    const cx = (i) => round1(L + (i + 0.5) * step);
+    const key = kind === "weight" ? "weight" : kind;
+    const goalKey = kind === "kcal" ? "kcalGoal" : kind === "protein" ? "proteinGoal" : null;
+    const vals = [];
+    for (const d of days) {
+      if (kind === "weight") { if (d.weight !== null) vals.push(d.weight); if (d.average !== null) vals.push(d.average); }
+      else { if (d[key] !== null) vals.push(d[key]); if (d[goalKey] !== null) vals.push(d[goalKey]); }
+    }
+    let scale;
+    if (kind === "weight") scale = vals.length ? niceTicks(Math.min(...vals), Math.max(...vals), 4) : niceTicks(0, 1, 4);
+    else scale = niceTicks(0, Math.max(kind === "kcal" ? 500 : 50, ...vals) * 1.05, 4);
+    const y = (v) => round1(T + ph - ((v - scale.min) / (scale.max - scale.min)) * ph);
+    const out = { kind, width, height, plot: { x: L, y: T, w: round1(pw), h: ph }, step: round1(step), ticks: scale.ticks.map((v) => ({ value: v, y: y(v) })) };
+    if (kind === "weight") {
+      out.dots = [];
+      // The average as one path, broken (a new M) after a day with none.
+      let d = "", run = 0, points = 0, last = null;
+      days.forEach((day, i) => {
+        if (day.weight !== null) out.dots.push({ date: day.date, x: cx(i), y: y(day.weight) });
+        if (day.average === null) { run = 0; return; }
+        d += `${run ? "L" : "M"}${cx(i)},${y(day.average)}`;
+        run += 1;
+        points += 1;
+        last = `${cx(i)},${y(day.average)}`;
+      });
+      out.line = points > 1 ? d : "";
+      out.single = points === 1 ? last : null;
+    } else {
+      const barW = Math.max(1, round1(step * (n > 60 ? 0.85 : 0.66)));
+      out.bars = [];
+      days.forEach((d, i) => {
+        if (d[key] === null) return;
+        const top = y(d[key]);
+        out.bars.push({ date: d.date, x: round1(cx(i) - barW / 2), w: barW, y: top, h: round1(T + ph - top) });
+      });
+      out.goalLines = [];
+      let run = null;
+      days.forEach((d, i) => {
+        const v = d[goalKey];
+        if (v === null) { run = null; return; }
+        if (run && run.value === v) { run.x2 = round1(L + (i + 1) * step); return; }
+        run = { value: v, x1: round1(L + i * step), x2: round1(L + (i + 1) * step), y: y(v) };
+        out.goalLines.push(run);
+      });
+    }
+    return out;
+  }
+
+  /** The day under an x position in the chart's own units, clamped to the range. */
+  function progressIndexAt(x, chart, count) {
+    const i = Math.floor((x - chart.plot.x) / ((chart.plot.w) / Math.max(1, count)));
+    return Math.max(0, Math.min(count - 1, i));
+  }
+
+  /** The hover readout for one day: a title and one line per measure. */
+  function progressTip(day, kind, unit) {
+    const lines = [];
+    if (kind === "weight") {
+      lines.push(day.weight !== null ? `Weigh-in ${day.weight} ${unit}` : "No weigh-in");
+      if (day.average !== null) lines.push(`7-day avg ${day.average} ${unit}`);
+    } else {
+      const v = kind === "kcal" ? day.kcal : day.protein;
+      const g = kind === "kcal" ? day.kcalGoal : day.proteinGoal;
+      const u = kind === "kcal" ? " kcal" : " g protein";
+      if (v === null) lines.push("Nothing logged");
+      else lines.push(`${Math.round(v).toLocaleString("en-US")}${u}`);
+      if (g !== null) lines.push(`Goal ${Math.round(g).toLocaleString("en-US")}${v !== null ? ` (${signed(Math.round(v - g))})` : ""}`);
+    }
+    const d = new Date(`${day.date}T00:00:00Z`);
+    return { title: `${WEEKDAY[d.getUTCDay()]} ${MONTH[d.getUTCMonth()]} ${d.getUTCDate()}`, lines };
+  }
+
   // ── Writes (ops) and the day the page draws ───────────────────────────
   //
   // An op is one tool call the page made, kept until a fresh `get_day` for its
@@ -876,6 +1131,8 @@ const DietPure = (() => {
     alcoholGrams, drinkFood, foodAsItem, filterLibrary, defaultAmount,
     recipeStatus, recipeBadge, ingredientSub, syncSummary,
     TREND_RANGES, trendRange, trendRows, trendChart, shortDate, KCAL_PER_G,
+    PROGRESS_RANGES, PROGRESS_DEFAULT, PROGRESS_MAX_DAYS, progressLabel, progressRange, movingAverage, dateSpan, progressData, progressStats,
+    signed, niceTicks, progressChart, progressIndexAt, progressTip,
     FATSECRET, namesFatSecret, SOURCE_LABEL, sourceLine, dbUnits, dbStart, dbScale, dbStep, dbName, dbPlan, restaurantPlan, rangeText,
     opDates, opIds, applyOps, nextOp, dayModel, bars, remainingOf, settle,
     BODY_WEEKS, TAPE, METRIC_LABEL, mondayOf, bodyRange, parseReading, bodyValue, changeText, photoLine, hhmm, parseLink,

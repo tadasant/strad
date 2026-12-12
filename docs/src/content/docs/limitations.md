@@ -5501,6 +5501,11 @@ its own. It is the first flow-through source on the public bundle image.
 - **The app has met only the dev harness.** It is built to the console's bridge
   and frame policy, and a harness that copies them, but has not been opened on
   the console itself.
+- **Progress' "All" is a year, at most.** The Progress tab reads ONE `get_log`
+  and ONE `get_body` per range, and one read answers at most 366 days, so "All"
+  starts no earlier than a year ago. At that edge the body read cannot start six
+  days early, so the first few days of an "All" range average fewer than a full
+  week. There is no weight goal line: the server keeps no weight goal.
 - **Undoing a failed log only forgets it.** If the log did land and only its
   answer was lost, the entry comes back on the next read of the day, and is
   deleted from there.
