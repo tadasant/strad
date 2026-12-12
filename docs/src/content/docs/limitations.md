@@ -1899,7 +1899,7 @@ produces the bug, and never mention the tilde. The fork rewrites those
 descriptions and appends a warning to the tool result when the text that was
 just sent contains a construct Slack will render differently.
 
-The fork also **adds seven tools** upstream does not have. Four are the DM
+The fork also **adds eight tools** upstream does not have. Four are the DM
 surface — `slack_send_dm`, `slack_get_dm`, `slack_get_dms` and
 `slack_find_user`. Upstream can post to a
 channel and to a thread and cannot address a person at all, and Slack's own DM
@@ -1907,7 +1907,14 @@ flow is two calls an agent should not have to know about. The OAuth scopes they
 need are [#59](#59-a-dm-needs-slack-scopes-the-channel-tools-never-asked-for).
 The other three are `slack_events_status` for the events feed, and `slack_list_files` and
 `slack_scan_channel`, which reach files and replies inside threads
-([#175](#175-slack-has-no-search-here-only-a-bounded-scan)).
+([#175](#175-slack-has-no-search-here-only-a-bounded-scan)), and
+`slack_upload_file`, which posts an image or other binary file inline —
+upstream's only upload is `slack_upload_snippet`, which takes a string. Its
+`source_url` is fetched from inside strad, so it goes through the webhook
+transport's SSRF guard: https only, public addresses only (re-checked on each
+of at most three redirects), and at most 50 MB, held in memory for the call.
+`content_base64` is bounded by core's 4 MB `/mcp` body limit instead, about
+3 MB of file.
 
 **Cost:** a fork has no upstream to diff against, so a re-vendor that pastes
 `experimental/slack/shared/src` over `fork/slack/src` reverts the fix and nothing
@@ -1916,7 +1923,7 @@ drift test; this has neither, by construction. What stands in for one is
 `fork/slack/test/mrkdwn.test.ts` and `fork/slack/test/dm.test.ts`,
 run on every PR by `ci.yml`'s `servers (bundle-api)` leg. They fail if a write tool stops
 leading with the tilde rule, if the registered set is no longer exactly the
-sixteen expected names, or if the server starts rewriting a caller's text.
+seventeen expected names, or if the server starts rewriting a caller's text.
 
 **The warning is after the fact.** It cannot stop the bad message — nothing
 errors, so there is no send to refuse — and it is heuristic: deliberately lenient

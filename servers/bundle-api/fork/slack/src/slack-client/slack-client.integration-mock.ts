@@ -1,6 +1,7 @@
 import type { ISlackClient } from '../server.js';
 import type { OpenDmResult } from './lib/open-dm.js';
 import type { SlackFileStream } from './lib/download-file.js';
+import type { UploadFileOptions } from './lib/upload-file.js';
 import { compareMatches } from './lib/find-users.js';
 import type {
   Channel,
@@ -249,6 +250,16 @@ export function createIntegrationMockSlackClient(
         }),
         contentType: 'text/plain',
         contentLength: bytes.length,
+      };
+    },
+
+    async uploadFile(bytes: Buffer, options: UploadFileOptions): Promise<SlackFile> {
+      return {
+        id: `F${Date.now()}`,
+        name: options.filename,
+        title: options.title,
+        size: bytes.length,
+        permalink: `https://slack.com/files/mock/${options.filename}`,
       };
     },
 

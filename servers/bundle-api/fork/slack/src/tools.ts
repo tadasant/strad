@@ -13,6 +13,8 @@ import { updateMessageTool } from './tools/update-message.js';
 import { reactToMessageTool } from './tools/react-to-message.js';
 import { downloadFileTool, type DownloadLinkConfig } from './tools/download-file.js';
 import { uploadSnippetTool } from './tools/upload-snippet.js';
+import { uploadFileTool } from './tools/upload-file.js';
+import type { SourceFetcher } from './fetch-source.js';
 import { findUserTool } from './tools/find-user.js';
 import { getDmsTool } from './tools/get-dms.js';
 import { getDmTool } from './tools/get-dm.js';
@@ -79,6 +81,8 @@ export interface ToolContext {
   downloadLink?: DownloadLinkConfig;
   /** The MCP Events ingest, for `slack_events_status`. See src/events/ingest.ts. */
   events?: SlackEventsIngest;
+  /** Tests only: replaces the network fetch behind `slack_upload_file`'s `source_url`. */
+  fetchSource?: SourceFetcher;
 }
 
 type ToolFactory = (
@@ -113,6 +117,7 @@ const ALL_TOOLS: ToolDefinition[] = [
   { factory: updateMessageTool, groups: ['write'] },
   { factory: reactToMessageTool, groups: ['write'] },
   { factory: uploadSnippetTool, groups: ['write'] },
+  { factory: uploadFileTool, groups: ['write'] },
   { factory: sendDmTool, groups: ['write'] },
 ];
 

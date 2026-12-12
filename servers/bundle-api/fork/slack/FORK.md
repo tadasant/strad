@@ -12,11 +12,11 @@ v0.0.7. At that commit the vendored copy was byte-identical to upstream.
 
 ## Why it is forked
 
-Five reasons, in the order they arrived: the message format upstream describes
+Six reasons, in the order they arrived: the message format upstream describes
 wrongly, the conversation type upstream cannot address at all, the file
 download upstream reports as a success the caller cannot use, the feed of
-new messages upstream does not have, and the history and thread content
-upstream cannot reach past one page.
+new messages upstream does not have, the history and thread content
+upstream cannot reach past one page, and the image upstream cannot post.
 
 ### 1. mrkdwn is not Markdown
 
@@ -354,9 +354,52 @@ token's last measured scope set (see the DM section above), and the live mount
 already serves `slack_download_file` (`files.info`) and thread reads. No scope
 change.
 
-All sixteen tools are read-only apart from upstream's five writes and
-`slack_send_dm`. The two new tools are in the read-only group, and
-`slack-readonly` allows them.
+The two new tools are in the read-only group, and `slack-readonly` allows
+them.
+
+### 6. Upstream cannot post an image
+
+Upstream's only upload is `slack_upload_snippet`, and it takes a string. A
+coach agent that rendered a progress chart as a PNG could only post a LINK to
+it — a sign-in-gated artifact URL — when what the reader wanted was the picture
+in the DM. `slack_upload_file` posts bytes: an image renders inline, and it can
+go into a thread with a caption.
+
+| File | Change |
+| --- | --- |
+| `src/tools/upload-file.ts` | **New.** `slack_upload_file`: `channel_id`, exactly one of `source_url` and `content_base64`, and optional `filename`, `title`, `initial_comment`, `alt_text`, `thread_ts`. A caption is a message, so it carries the mrkdwn rules and gets the advisory. A missing filename is derived from the URL or from the bytes' magic number, because Slack picks the preview from the extension. |
+| `src/fetch-source.ts` | **New.** The `source_url` fetch. https only, the webhook transport's `guardedLookup` (every resolved address must be globally routable, and the socket goes to the address that was checked), an IP literal checked directly, at most three redirects each re-checked, a 50 MB cap read as the body arrives, a 30 s timeout. |
+| `src/slack-client/lib/upload-file.ts` | **New.** The external-upload flow over bytes: `files.getUploadURLExternal` (with `alt_txt`), the POST, `files.completeUploadExternal` (with `thread_ts`, `initial_comment`). `upload-snippet.ts` is now this with UTF-8 text. Errors carry Slack's `needed` scope. |
+| `src/server.ts`, `src/tools.ts`, the mock | `uploadFile` on the interface; the tool in the `write` group; a `fetchSource` seam in `ToolContext` for tests. |
+
+`test/upload-file.test.ts` pins it: the bytes Slack gets are the caller's, the
+thread, caption and alt text reach Slack's two calls, both-or-neither sources is
+refused before Slack is called, and the fetch refuses http, credentials, private
+and IPv4-mapped literals, a hostname that resolves to loopback, a redirect onto
+any of those, a fourth redirect, an oversized body and a server that never
+answers.
+
+**Why a URL as well as base64.** An agent that rendered a chart has it on its
+own disk; the cheap way across is to upload it to the artifact store and hand
+over the signed link, so the bytes never ride through the model's context as
+base64. Base64 stays for small files and for bytes no URL reaches, at most
+3 MB of them: core parses the `/mcp` body with a 4 MB limit, so the tool's own
+cap is set below it and its error points at `source_url`.
+
+`files.completeUploadExternal` rarely answers with a permalink, so the tool
+reads one with `files.info` (`files:read`, already held) and reports the upload
+as a success whether or not that read works.
+
+#### Scopes
+
+`files.getUploadURLExternal` and `files.completeUploadExternal` need
+`files:write`, which `slack_upload_snippet` already needed and the installed
+token already holds (HACKS.md #59's measured set). No scope change. A token
+without it fails the call with `missing_scope — this call needs the OAuth
+scope: files:write`.
+
+All seventeen tools are read-only apart from upstream's five writes,
+`slack_send_dm` and `slack_upload_file`.
 
 ## Re-vendoring
 
