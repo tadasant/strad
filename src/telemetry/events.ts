@@ -321,7 +321,9 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      * the holder presents: that one carries the whole sealed registration. For
      * a metadata-document client it is `cimd-` and twelve hex characters of a
      * SHA-256 of the document URL (`src/auth/mcp-oauth/cimd.ts`) — derived by
-     * this repo, never the caller-chosen URL itself.
+     * this repo, never the caller-chosen URL itself. For a pre-registered
+     * client (`auth.mcpOAuth.clients[]` with `redirectUris`) it is the id the
+     * checked-in config gives it, logged only once it matched that entry.
      *
      * The HOLDER is absent, and deliberately. It would be a Google `sub` or an
      * email address — a person's account identifier, which is the same field

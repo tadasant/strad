@@ -300,7 +300,17 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       // refusals are pages for the same reason an unknown client's is: nothing
       // about the redirect URI has been verified yet.
       let client: ResolvedClient | null = null;
-      if (clientId && isMetadataClientId(clientId)) {
+      const preRegistered = clientId
+        ? oauth.policies.preRegistered(clientId)
+        : null;
+      if (preRegistered) {
+        // A pre-registered public client (`clients[]` with `redirectUris`):
+        // its redirect URIs are the operator's, read from config.
+        client = {
+          uris: preRegistered.uris,
+          ...(preRegistered.name ? { name: preRegistered.name } : {}),
+        };
+      } else if (clientId && isMetadataClientId(clientId)) {
         const outcome = await oauth.clientMetadata.resolve(clientId);
         if (!outcome.ok) {
           refused("authorize", outcome.reason);
@@ -382,8 +392,12 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
               ? `The redirect_uri on this request is not one listed in the ` +
                 `client's metadata document at ${client.host}, or the document ` +
                 "lists several and the request named none."
-              : "The redirect_uri on this request is not one this client registered, " +
-                "or the client registered several and named none.",
+              : preRegistered
+                ? "The redirect_uri on this request is not one this gateway's " +
+                  "configuration lists for this client, or it lists several and " +
+                  "the request named none."
+                : "The redirect_uri on this request is not one this client registered, " +
+                  "or the client registered several and named none.",
           }),
         );
         return;
@@ -695,6 +709,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
           slugs: offered,
           narrowed: request.slugs !== undefined,
           ...(policy.name ? { configuredName: policy.name } : {}),
+          ...(policy.preRegistered ? { preRegistered: true } : {}),
           approval: oauth.keys.approval.seal(approval),
           action: APPROVE_PATH,
         }),
@@ -1178,6 +1193,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
     // with `allowUnlistedClients: false` cannot spend a code or a refresh
     // token, whatever it holds.
     if (!oauth.policies.forClient(clientId)) return false;
+    if (oauth.policies.preRegistered(clientId)) return true;
     if (isMetadataClientId(clientId))
       return clientIdUrlProblem(clientId) === null;
     return readClient(clientId, oauth.keys.client) !== null;
@@ -1302,7 +1318,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
     const { client, policy } = authn;
     const exchange = policy.tokenExchange;
     const grants = oauth.grants;
-    const handle = clientIdOf(client.clientId, oauth.keys.client);
+    const handle = clientIdOf(client.clientId, oauth);
     const refuse = (
       status: number,
       error: string,
@@ -2421,7 +2437,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
     log({
       evt: "mcp_oauth.granted",
       grant,
-      client: clientIdOf(clientId, oauth.keys.client),
+      client: clientIdOf(clientId, oauth),
     });
     res.json({
       access_token: access,
@@ -2662,11 +2678,15 @@ function sent(value: unknown): string | undefined {
 
 /**
  * The client's own short id, for a log line. Never the whole registration, and
- * never a metadata document's URL — a derived handle stands in for that.
+ * never a metadata document's URL — a derived handle stands in for that. A
+ * pre-registered client is logged by its configured id.
  */
-function clientIdOf(clientId: string, sealer: Sealer): string {
+function clientIdOf(clientId: string, oauth: McpOAuth): string {
+  // A pre-registered id is the operator's, from checked-in config, and only
+  // reaches here once it has matched an entry — never caller free text.
+  if (oauth.policies.preRegistered(clientId)) return clientId;
   if (isMetadataClientId(clientId)) return metadataClientHandle(clientId);
-  return readClient(clientId, sealer)?.id ?? "unknown";
+  return readClient(clientId, oauth.keys.client)?.id ?? "unknown";
 }
 
 /**

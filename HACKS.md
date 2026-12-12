@@ -8387,9 +8387,12 @@ parameter is the one OAuth gives a client to ask with.
 
 1. **A dynamically registered client cannot be listed.** Its id is a sealed
    blob minted at registration, so there is nothing to write down in advance.
-   With `allowUnlistedClients: false`, only metadata-document clients connect;
-   the schema refuses an entry that is not an `https` URL with a path, because
-   it could never match.
+   With `allowUnlistedClients: false`, only metadata-document clients and
+   pre-registered public clients (an entry with `redirectUris` and a plain id)
+   connect; the schema refuses any other entry that is not an `https` URL with a
+   path, because it could never match. A pre-registered id is a public
+   constant, not a credential: the exact redirect URI and PKCE bind the code to
+   the app, as they do for a registered one.
 2. **A narrowed grant does not follow the roster.** An `mcp` grant reaches
    whatever the ceiling reaches today, new slugs included. A grant narrowed to
    `slug:a slug:b` stays that set until the client signs in again. A slug that

@@ -5116,7 +5116,11 @@ See `HACKS.md` #159.
 
 - **A dynamically registered client cannot be listed.** Its id is minted at
   registration, so with `allowUnlistedClients: false` only metadata-document
-  clients (claude.ai, VS Code) can connect.
+  clients (claude.ai, VS Code) and pre-registered clients (an entry with
+  `redirectUris`, such as strad's iOS app as `strad-ios`) can connect. A
+  pre-registered id is a constant in the app, so anything that can open the
+  sign-in sheet can send it. The redirect URI and PKCE are what keep the code
+  with the app, exactly as for a self-registered one.
 - **A narrowed grant does not follow the roster.** An `mcp` grant reaches what
   the client's ceiling reaches today, new slugs included. A grant narrowed to
   named slugs keeps that set until the client signs in again. A slug that

@@ -7,7 +7,9 @@ import Foundation
 /// with one redirect URI, the private-use scheme `com.tadasant.strad:/oauth/callback`
 /// (RFC 8252 §7.1). The `client_id` strad answers with is a sealed record of that
 /// registration, kept beside the tokens; strad has no client table, so there is nothing to
-/// pre-register and no operator step.
+/// pre-register and no operator step. A strad that has switched registration off answers
+/// `404 registration_disabled`, and the app then signs in as the pre-registered public client
+/// `strad-ios` instead, which that strad's operator lists with this redirect URI.
 ///
 /// It then opens `/oauth/authorize` in the system sign-in sheet (`ASWebAuthenticationSession`
 /// — a real browser, so Google's sign-in works there, which it refuses to do inside an
@@ -66,6 +68,13 @@ public struct OAuthFlow: Sendable {
     public static func clientID(fromRegistration response: HTTPResponse, client: OAuthClient) throws -> String {
         guard (200..<300).contains(response.statusCode) else {
             let body = try? JSONDecoder().decode(OAuthErrorBody.self, from: response.body)
+            // strad runs its OAuth server with registration switched off
+            // (`auth.mcpOAuth.dynamicRegistration: false`): the app is then one of the
+            // operator's pre-registered clients, under its fixed id.
+            if response.statusCode == 404, body?.error == "registration_disabled",
+               let fixed = client.preRegisteredClientID, !fixed.isEmpty {
+                return fixed
+            }
             if response.statusCode == 404 {
                 throw StradError.signIn(client.noRegistrationMessage)
             }
@@ -174,17 +183,23 @@ public struct OAuthClient: Hashable, Sendable {
     /// `CFBundleURLTypes`: `ASWebAuthenticationSession` hands the callback straight back.
     public var redirectURI: String
     public var scope: String
-    /// A client id the server already knows (a built-in native client), in place of
-    /// registering. Nil registers afresh on every sign-in.
+    /// A client id to use INSTEAD of registering, always (Zimmer's built-in `strad-ios`).
+    /// Nil registers afresh on every sign-in.
     public var fixedClientID: String?
+    /// A client id to fall back to only when registering is answered
+    /// `404 registration_disabled` — the id an operator pre-registers the app under.
+    /// Registering stays the first choice, so a server that still registers is
+    /// unaffected; nil means no fallback.
+    public var preRegisteredClientID: String?
     public var noRegistrationMessage: String
     public var redirectRefusedMessage: String
 
-    public init(name: String, redirectURI: String, scope: String, fixedClientID: String? = nil, noRegistrationMessage: String, redirectRefusedMessage: String) {
+    public init(name: String, redirectURI: String, scope: String, fixedClientID: String? = nil, preRegisteredClientID: String? = nil, noRegistrationMessage: String, redirectRefusedMessage: String) {
         self.name = name
         self.redirectURI = redirectURI
         self.scope = scope
         self.fixedClientID = fixedClientID
+        self.preRegisteredClientID = preRegisteredClientID
         self.noRegistrationMessage = noRegistrationMessage
         self.redirectRefusedMessage = redirectRefusedMessage
     }
@@ -202,7 +217,10 @@ public struct OAuthClient: Hashable, Sendable {
         // `slug:` per tile so that adding an app on the phone needs no second consent, and so
         // the app picker can list the apps the grant reaches.
         scope: "mcp",
-        noRegistrationMessage: "This strad does not run its own sign-in for apps (auth.mcpOAuth is off, or dynamic registration is).",
+        // A strad that has closed registration lists the app under this id, with exactly
+        // this redirect URI (`auth.mcpOAuth.clients[]` with `redirectUris`).
+        preRegisteredClientID: "strad-ios",
+        noRegistrationMessage: "This strad does not run its own sign-in for apps (auth.mcpOAuth is off, or dynamic registration is off and the app is not listed).",
         redirectRefusedMessage: "This strad refused the app's sign-in callback."
     )
 }

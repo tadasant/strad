@@ -7,6 +7,10 @@ import {
 import { z } from "zod";
 import { jwksUriProblem } from "../auth/mcp-oauth/cimd.ts";
 import {
+  PRE_REGISTERED_CLIENT_ID,
+  redirectUriProblem,
+} from "../auth/mcp-oauth/clients.ts";
+import {
   MAX_VARIABLE_LENGTH,
   isEnvName,
   secretRefsIn,
@@ -2106,7 +2110,8 @@ const AuthConfig = z.object({
       /**
        * Per-client policy, keyed by the exact `client_id` — a client id
        * metadata document URL, since a dynamically registered client's id is a
-       * sealed blob nobody can write down in advance.
+       * sealed blob nobody can write down in advance — or, for an entry that
+       * carries `redirectUris`, a PRE-REGISTERED public client's plain id.
        *
        * A listed client's grants are bounded by ITS entry instead of the
        * defaults above:
@@ -2126,6 +2131,18 @@ const AuthConfig = z.object({
        *                           document's `jwks`/`jwks_uri` are ignored, so a
        *                           tampered document cannot swap the keys either.
        *                           Only with `tokenEndpointAuthMethod`.
+       *   redirectUris          — makes the entry a PRE-REGISTERED PUBLIC
+       *                           client: `clientId` is a plain id the client
+       *                           sends as is (`strad-ios`, not a URL), no
+       *                           document is fetched and nothing registers,
+       *                           and these are its redirect URIs, matched
+       *                           exactly. The rules are registration's
+       *                           (`redirectUriProblem`): https, loopback http,
+       *                           or a private-use scheme. Public only — PKCE,
+       *                           no `tokenEndpointAuthMethod`, `jwksUri` or
+       *                           `tokenExchange`. It is how a native app keeps
+       *                           a fixed identity once `dynamicRegistration`
+       *                           is off.
        *
        * An entry REPLACES the defaults, so its `roles` may be wider than the
        * global ones as well as narrower. Applied at every verification and
@@ -2149,6 +2166,11 @@ const AuthConfig = z.object({
               .optional(),
             tokenEndpointAuthMethod: z.literal("private_key_jwt").optional(),
             jwksUri: z.string().min(1).max(2048).optional(),
+            redirectUris: z
+              .array(z.string().min(1).max(512))
+              .min(1)
+              .max(8)
+              .optional(),
             /**
              * This client's refresh-token lifetime, overriding
              * `grants.refreshTokenTtlSeconds`. Only read for record-backed
@@ -2881,13 +2903,62 @@ export const StradConfig = z
       } catch {
         url = null;
       }
-      if (!url || url.protocol !== "https:" || url.pathname === "/") {
+      if (client.redirectUris !== undefined) {
+        // A pre-registered public client: a plain id, never a URL — a URL is
+        // a metadata document and is fetched (`isMetadataClientId`), so a
+        // listed URL with its own redirect URIs would mean two things.
+        if (!PRE_REGISTERED_CLIENT_ID.test(client.clientId)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message:
+              `auth.mcpOAuth.clients[${i}].clientId: an entry with redirectUris ` +
+              "is a pre-registered client, and its id is a plain name — letters, " +
+              "digits, '.', '_' and '-', at most 128 characters, no URL.",
+            path: [...at, "clientId"],
+          });
+        }
+        client.redirectUris.forEach((uri, j) => {
+          if (client.redirectUris?.indexOf(uri) !== j) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `auth.mcpOAuth.clients[${i}].redirectUris lists "${uri}" twice`,
+              path: [...at, "redirectUris", j],
+            });
+          }
+          const problem = redirectUriProblem(uri);
+          if (problem) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `auth.mcpOAuth.clients[${i}].redirectUris[${j}]: ${problem}`,
+              path: [...at, "redirectUris", j],
+            });
+          }
+        });
+        for (const key of [
+          "tokenEndpointAuthMethod",
+          "jwksUri",
+          "tokenExchange",
+        ] as const) {
+          if (client[key] !== undefined) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message:
+                `auth.mcpOAuth.clients[${i}].${key}: an entry with redirectUris ` +
+                "is a PUBLIC pre-registered client (PKCE, no client secret or " +
+                "keys). A confidential client is listed by its metadata document.",
+              path: [...at, key],
+            });
+          }
+        }
+      } else if (!url || url.protocol !== "https:" || url.pathname === "/") {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message:
             `auth.mcpOAuth.clients[${i}].clientId must be a client id metadata ` +
-            "document URL (https, with a path). A dynamically registered " +
-            "client's id is minted at registration and cannot be listed.",
+            "document URL (https, with a path), or the entry must carry " +
+            "redirectUris to pre-register a public client under a plain id. A " +
+            "dynamically registered client's id is minted at registration and " +
+            "cannot be listed.",
           path: [...at, "clientId"],
         });
       }

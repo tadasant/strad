@@ -100,7 +100,10 @@ in front of `/mcp` (`src/auth/mcp-oauth/`). It is Zimmer's model on strad's serv
    `com.tadasant.strad:/oauth/callback`. strad answers with a `client_id` that is
    a sealed record of the registration. There is no client table and no operator
    step. The app registers afresh on every sign-in: a registration costs nothing,
-   and rotating `STRAD_OAUTH_KEY` voids them all.
+   and rotating `STRAD_OAUTH_KEY` voids them all. A strad with registration off
+   answers `404 registration_disabled`; the app then uses the fixed public client
+   id `strad-ios` (`OAuthClient.preRegisteredClientID`), which that strad lists in
+   `auth.mcpOAuth.clients` with `redirectUris: ["com.tadasant.strad:/oauth/callback"]`.
 2. **Authorize** in `ASWebAuthenticationSession`, PKCE S256, `resource=<origin>/mcp`,
    `scope=mcp`. The sheet is a real browser, so Google signs the person in there
    (it refuses inside an embedded web view, `disallowed_useragent`). strad enforces

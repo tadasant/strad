@@ -1567,7 +1567,9 @@ carries no expiry at all and is revoked at Google. The whole model is in
 `clients` sets a ceiling per client, keyed by the exact `clientId` — a client id
 metadata document URL (`https`, with a path; a dynamically registered client's
 id cannot be written down in advance, and an entry that could never match is a
-config error, as are a duplicate and an unknown role):
+config error, as are a duplicate and an unknown role), or the plain id of a
+pre-registered public client, which an entry declares by carrying
+`redirectUris`:
 
 ```yaml
     clients:
@@ -1583,7 +1585,19 @@ config error, as are a duplicate and an unknown role):
           childTokenTtlSeconds: 21600 # default 3600; 300..86400
           maxChildTokenTtlSeconds: 21600 # default = childTokenTtlSeconds
           maxLiveChildren: 500 # default 500; 1..2000, per grant
+      - clientId: strad-ios # plain id: [A-Za-z0-9][A-Za-z0-9._-]{0,127}
+        name: strad for iOS
+        redirectUris: ["com.tadasant.strad:/oauth/callback"] # 1..8, ≤512 chars each
 ```
+
+`redirectUris` makes the entry a pre-registered PUBLIC client: no document is
+fetched, nothing registers, and an authorization request's `redirect_uri` must
+equal one of these exactly. Each must pass registration's rule (`https`,
+loopback `http` with its port matched exactly too, or a reverse-domain
+private-use scheme), and none may repeat. The `clientId` must be
+a plain id, not a URL, and the entry may not carry `tokenEndpointAuthMethod`,
+`jwksUri` or `tokenExchange`; `config:check` refuses each. See
+[Auth](/auth/overview/#pre-registered-public-clients).
 
 `tokenEndpointAuthMethod: private_key_jwt` makes the client confidential
 whatever its document says: every token and revocation call needs an RFC 7523
