@@ -39,7 +39,7 @@ row in place.
 | Tool             | Kind  | What it does                                                                                                                                                  |
 | ---------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_day`        | read  | One day: entries by slot, the goal in force, totals, what is left, the current slot, and per-slot suggestions. `include_library` adds the whole library. Names the app. |
-| `get_log`        | read  | A range of up to 366 days: each day's totals, the goal in force on **that** day, the delta against it, and within-goal per macro; a summary (below). One call a week, or 90 days for Trends. |
+| `get_log`        | read  | A range of up to 366 days: each day's totals, the goal in force on **that** day, the delta against it, and within-goal per macro; a summary (below). One call a week, 90 days for Trends, up to 366 for Progress. |
 | `search_library` | read  | The diary's own foods, drinks and recipes, by name or brand, ordered by how often and how recently they are logged, each with the amount last used.           |
 | `log_entries`    | write | Log `items` (a `food_id`, a `recipe_id` or a `quick` set of macros) into one slot, or `copy_from` another day's slot. Idempotent on each item's `id`.        |
 | `update_entry`   | write | Change an entry's amount, unit, slot, date, macros or note; delete it, or undo a delete. Each change is a new revision.                                       |
@@ -547,7 +547,8 @@ measurements. Below
   is a gap, never a zero. Hovering, or touching and dragging on a phone, puts
   a crosshair on a day and reads it out: the weigh-in and the average, or the
   intake, the goal and the difference. Each range is two reads, ONE `get_log`
-  and ONE `get_body`, kept until a write lands. **All** reaches back as far as
+  and ONE `get_body`, cached apart: a diary or goal write drops only the
+  `get_log` read, a body write only the `get_body` one. **All** reaches back as far as
   one call does, 366 days, and starts at the first day with anything logged or
   weighed. There is no weight goal: the server keeps none, so the weight chart
   has no goal line. The charts are inline SVG drawn from `ui/pure.js`'s

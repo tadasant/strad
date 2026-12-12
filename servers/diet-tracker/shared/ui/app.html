@@ -572,10 +572,11 @@
   const trends = { cache: new Map(), loading: new Set(), errors: new Map(), gen: 0 };
   const trendKey = (n) => `${n}|${today()}`;
   function invalidateTrends() {
-    invalidateProgress();
+    invalidateProgress("log");
     trends.gen += 1;
     trends.cache.clear();
     trends.loading.clear();
+    trends.errors.clear();
     if (state.route.tab === "trends") render();
   }
   async function loadTrends(n) {
@@ -668,36 +669,50 @@
   // lines them up. One measure per chart: three charts on one date axis,
   // never two scales on one. Hover, or touch and drag, reads a day out.
   // The address is #progress[/14|/30|/90|/all], so a message can link to it.
-  const progress = { cache: new Map(), loading: new Set(), errors: new Map(), gen: 0 };
+  // The two halves are cached apart, so a food or goal write drops only the
+  // get_log half and a body write only the get_body half: get_body can start a
+  // scale sync, and a diary write has no reason to pay for one.
+  const progress = { log: new Map(), body: new Map(), loading: new Set(), errors: new Map(), gen: { log: 0, body: 0 } };
   const progressKey = (r) => `${r}|${today()}`;
-  function invalidateProgress() {
-    progress.gen += 1;
-    progress.cache.clear();
-    progress.loading.clear();
+  // The width the charts were last drawn at; a resize to another width redraws them.
+  let progressWidth = 0;
+  function invalidateProgress(half) {
+    progress.gen[half] += 1;
+    progress[half].clear();
+    for (const k of [...progress.loading]) if (k.startsWith(`${half}|`)) progress.loading.delete(k);
+    progress.errors.clear();
     if (state.route.tab === "progress") render();
   }
-  async function loadProgress(r) {
-    const key = progressKey(r);
-    if (progress.loading.has(key)) return;
-    const gen = progress.gen;
+  async function loadProgressHalf(half, r) {
+    const key = `${half}|${progressKey(r)}`;
+    if (progress.loading.has(key) || progress[half].has(key)) return;
+    const gen = progress.gen[half];
+    const tool = half === "log" ? "get_log" : "get_body";
     progress.loading.add(key);
-    progress.errors.delete(key);
-    const range = P.progressRange(today(), r);
-    let log = null, bodyData = null, err = "";
-    try {
-      [log, bodyData] = await Promise.all([callTool("get_log", range.log), callTool("get_body", range.body)]);
-    } catch (e) { err = e.message; }
-    if (gen !== progress.gen) return;
+    let res = null, err = "";
+    try { res = await callTool(tool, P.progressRange(today(), r)[half]); } catch (e) { err = e.message; }
+    if (gen !== progress.gen[half]) return;
     progress.loading.delete(key);
-    if (log && Array.isArray(log.days) && bodyData && Array.isArray(bodyData.days)) progress.cache.set(key, P.progressData(log, bodyData, r));
-    else progress.errors.set(key, err || "get_log or get_body answered with no days.");
+    if (res && Array.isArray(res.days)) progress[half].set(key, res);
+    else progress.errors.set(progressKey(r), err || `${tool} answered with no days.`);
     if (state.route.tab === "progress") render();
+  }
+  function loadProgress(r) {
+    progress.errors.delete(progressKey(r));
+    loadProgressHalf("log", r);
+    loadProgressHalf("body", r);
+  }
+  function progressFor(r) {
+    const key = progressKey(r);
+    const log = progress.log.get(`log|${key}`), bodyData = progress.body.get(`body|${key}`);
+    return log && bodyData ? P.progressData(log, bodyData, r) : null;
   }
 
   const PROGRESS_COLOR = { weight: "var(--c)", kcal: "var(--f)", protein: "var(--p)" };
   function progressCard(data, kind, title, headline, sub, legend) {
     // Drawn at the width it is shown at, so 11 px text is 11 px on a phone too.
-    const W = Math.round(Math.max(280, Math.min(560, ($("main").clientWidth || 390) - 46)));
+    progressWidth = $("main").clientWidth;
+    const W = Math.round(Math.max(280, Math.min(560, (progressWidth || 390) - 46)));
     const H = kind === "weight" ? 190 : 150;
     const c = P.progressChart(data.days, kind, W, H);
     const color = PROGRESS_COLOR[kind];
@@ -728,7 +743,7 @@
     g.append(cross, hl);
     const hit = svg("rect", { x: c.plot.x, y: 0, width: c.plot.w, height: H, fill: "transparent", "data-hit": kind });
     g.append(hit);
-    const tip = el("div", { class: "ptip", hidden: true, "data-tip": kind });
+    const tip = el("div", { class: "ptip", hidden: true, "aria-hidden": "true", "data-tip": kind });
     const card = el("div", { class: "card pchart", "data-progress": kind },
       el("div", { class: "phead" }, el("span", { class: "k" }, title), el("span", { class: "v" }, headline)),
       el("div", { class: "psub" }, sub), g, tip, legend ? el("div", { class: "plegend" }, legend) : null);
@@ -770,7 +785,7 @@
     const out = [el("div", { class: "seg", id: "progress-ranges" }, P.PROGRESS_RANGES.map((x) =>
       btn(`chip${x === r ? " on" : ""}`, P.progressLabel(x), () => go({ tab: "progress", date: null, sheet: null, range: x }, { replace: true }), { "data-range": String(x) })))];
     const key = progressKey(r);
-    const data = progress.cache.get(key);
+    const data = progressFor(r);
     if (!data) {
       const err = progress.errors.get(key);
       if (err) out.push(el("div", { class: "center" }, el("div", { class: "err" }, err), btn("chip", "Try again", () => loadProgress(r))));
@@ -809,7 +824,7 @@
     return out;
   }
   // The charts are drawn at the width they are shown at: draw them again when it changes.
-  let progressWidth = 0, progressResize = null;
+  let progressResize = null;
   window.addEventListener("resize", () => {
     clearTimeout(progressResize);
     progressResize = setTimeout(() => {
@@ -830,7 +845,7 @@
     tapeMetric: "waist", tape: "", tapeUnit: null, tapeId: null,
     pose: "front", link: "", linkId: null };
   function invalidateBody() {
-    invalidateProgress();
+    invalidateProgress("body");
     body.gen += 1;
     body.data = null;
     body.loading = false;

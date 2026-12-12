@@ -620,6 +620,13 @@ const DietPure = (() => {
       const l = logByDate.get(date);
       const w = avg.get(date);
       const goal = l && l.goal ? l.goal : null;
+      // Within 10% is judged on the UNROUNDED totals, as get_log does
+      // (withinOf, with its epsilon): protein takes get_log's own verdict when
+      // it gave one, and kcal, which get_log does not judge, the same rule.
+      const kcalRaw = l && l.logged ? (l.totals.kcal !== undefined ? l.totals.kcal : kcalOf(pick(l.totals))) : null;
+      const kcalGoalRaw = goal ? (goal.kcal !== undefined ? goal.kcal : kcalOf(pick(goal))) : null;
+      const near = (t, g) => Math.abs(t - g) <= g * 0.1 + 1e-9;
+      const served = l && l.within_goal && typeof l.within_goal.protein_g === "boolean" ? l.within_goal.protein_g : null;
       return {
         date,
         weight: w.weight,
@@ -628,6 +635,8 @@ const DietPure = (() => {
         protein: l && l.logged ? round1(l.totals.protein_g) : null,
         kcalGoal: goal ? Math.round(goal.kcal !== undefined ? goal.kcal : kcalOf(pick(goal))) : null,
         proteinGoal: goal ? round1(goal.protein_g) : null,
+        kcalWithin: kcalRaw !== null && kcalGoalRaw !== null ? near(kcalRaw, kcalGoalRaw) : null,
+        proteinWithin: l && l.logged && goal ? (served !== null ? served : near(l.totals.protein_g, goal.protein_g)) : null,
       };
     });
     const unit = (body && body.units && body.units.weight) || "kg";
@@ -648,7 +657,7 @@ const DietPure = (() => {
     const macro = (k, g) => {
       const logged = days.filter((d) => d[k] !== null);
       const judged = logged.filter((d) => d[g] !== null);
-      const within = judged.filter((d) => Math.abs(d[k] - d[g]) <= d[g] * 0.1).length;
+      const within = judged.filter((d) => d[`${k}Within`] === true).length;
       const a = meanOf(logged.map((d) => d[k]));
       const ga = meanOf(judged.map((d) => d[g]));
       const ja = meanOf(judged.map((d) => d[k]));

@@ -9227,6 +9227,11 @@ interface if the sheet turns out too slow.
   not rendered it yet. Undoing a log whose write FAILED forgets it without a
   delete; if it had landed and only the answer was lost, it reappears on the
   next read of the day.
+- **Progress' "All" is a year, at most.** The Progress tab reads ONE `get_log`
+  and ONE `get_body` per range, and one read answers at most 366 days, so "All"
+  starts no earlier than a year ago. At that edge the body read cannot start six
+  days early, so the first few days of an "All" range average fewer than a full
+  week. There is no weight goal line: the server keeps no weight goal.
 - **The body log is health data on the same sheet and the same grant.**
   Weigh-ins, body fat, tape measurements and progress-photo links go in two
   more tabs, `Measurements` and `Photos`, so every mount on `bundle` that can

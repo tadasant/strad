@@ -562,14 +562,35 @@ describe("progress", () => {
     const d = P.progressData(log, body, 14);
     expect(d.unit).toBe("lb");
     expect(d.days).toEqual([
-      { date: "2026-11-28", weight: null, average: 182, kcal: 2100, protein: 150, kcalGoal: 2293, proteinGoal: 160 },
-      { date: "2026-11-29", weight: 180, average: 181, kcal: null, protein: null, kcalGoal: 2293, proteinGoal: 160 },
-      { date: "2026-11-30", weight: null, average: 181, kcal: 2400, protein: 170, kcalGoal: null, proteinGoal: null },
+      { date: "2026-11-28", weight: null, average: 182, kcal: 2100, protein: 150, kcalGoal: 2293, proteinGoal: 160, kcalWithin: true, proteinWithin: true },
+      { date: "2026-11-29", weight: 180, average: 181, kcal: null, protein: null, kcalGoal: 2293, proteinGoal: 160, kcalWithin: null, proteinWithin: null },
+      { date: "2026-11-30", weight: null, average: 181, kcal: 2400, protein: 170, kcalGoal: null, proteinGoal: null, kcalWithin: null, proteinWithin: null },
     ]);
     // Like for like: intake on the one judged day against that day's goal; within 10% on protein.
     expect(d.stats.protein).toEqual({ logged: 2, judged: 1, within: 1, average: 160, averageOnJudged: 150, goal: 160 });
     expect(d.stats.kcal.within).toBe(1);
     expect(d.stats).toMatchObject({ days: 3, weighIns: 1, latestAverage: 181, latestDate: "2026-11-30", change: -1 });
+  });
+
+  it("judges within 10% on unrounded totals, and takes get_log's own protein verdict", () => {
+    // 176.04 g against 160 is 16.04 over, outside 10%; rounded to 176.0 it would pass.
+    const edge = { from: "2026-11-30", to: "2026-11-30", days: [logDay("2026-11-30", true, 176.04, 2293)] };
+    const d = P.progressData(edge, { days: [] }, 14);
+    expect(d.days[0].protein).toBe(176);
+    expect(d.stats.protein.within).toBe(0);
+    expect(d.stats.kcal.within).toBe(1);
+    // get_log's verdict wins where it gave one.
+    const served = { ...edge, days: [{ ...edge.days[0], totals: { ...edge.days[0].totals, protein_g: 150 }, within_goal: { protein_g: false } }] };
+    expect(P.progressData(served, { days: [] }, 14).stats.protein.within).toBe(0);
+  });
+
+  it("reports the weight change over the range, and nothing when nothing was recorded", () => {
+    const log = { from: "2026-11-28", to: "2026-11-30", days: [logDay("2026-11-28", false), logDay("2026-11-29", false), logDay("2026-11-30", false)] };
+    const empty = P.progressData(log, { days: [] }, 14).stats;
+    expect(empty).toMatchObject({ weighIns: 0, latestAverage: null, change: null });
+    expect(empty.kcal).toMatchObject({ logged: 0, judged: 0, within: 0, average: null });
+    const s = P.progressData(log, { days: [{ date: "2026-11-28", weight: 82 }, { date: "2026-11-30", weight: 80 }] }, 14).stats;
+    expect(s).toMatchObject({ weighIns: 2, latestAverage: 81, change: -1 });
   });
 
   it("starts 'all' at the first day with anything recorded", () => {
