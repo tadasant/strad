@@ -32,6 +32,7 @@ servers/fetchpet/
   | `telemetry.ts`                                           | a browser launch and a Chromium crash are the two things an operator needs, and only this process sees them |
   | `login.ts` + a retried login (`server.ts`)               | see below                                                                                                   |
   | `test/`                                                  | the two above, over a fake browser, with no Fetch account                                                   |
+  | `package.json`: `zod` `^4.6.6`, not upstream's `^3.25.76` | every zod 3 is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches (`HACKS.md` #194); `test/zod-floor.test.ts` at the repo root fails if a re-vendor reverts it |
 
 - **`remote/`** is the only new logic: it swaps the upstream stdio transport for
   an Express + `StreamableHTTPServerTransport` front door. Mirrors the upstream

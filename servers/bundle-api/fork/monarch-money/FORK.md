@@ -1,7 +1,8 @@
 # monarch-money — a fork, not a vendor copy
 
-Everything under `servers/bundle-api/upstream/` is copied verbatim: fixes go
-upstream, then get re-vendored. This directory is one of three exceptions, and
+Everything under `servers/bundle-api/upstream/` is a vendor copy whose only
+deltas are listed in `../../README.md`: other fixes go upstream, then get
+re-vendored. This directory is one of three exceptions, and
 it sits in `fork/` so that the difference is visible from the path.
 
 **Forked from** `monarch-money-mcp-server-shared` v0.0.6, the `shared/` package
@@ -287,6 +288,12 @@ and did not clear it, so this fork fixes the existing
 `get_accounts(includeHoldings)` path only. The portfolio-wide client method
 (`getHoldingsByAccount`) is the piece such a tool would build on, if someone
 files for it.
+
+## zod 4
+
+`package.json` declares `zod: ^4.6.6`, not upstream's `^3.25.76`: every zod 3
+is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches. No source changed. A
+validation error's text follows zod 4's wording. `HACKS.md` #194.
 
 ## Undo
 

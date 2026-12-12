@@ -1,7 +1,8 @@
 # slack — a fork, not a vendor copy
 
-Everything under `servers/bundle-api/upstream/` is copied verbatim: fixes go
-upstream, then get re-vendored. This directory is one of three exceptions, and
+Everything under `servers/bundle-api/upstream/` is a vendor copy whose only
+deltas are listed in `../../README.md`: other fixes go upstream, then get
+re-vendored. This directory is one of three exceptions, and
 it sits in `fork/` so that the difference is visible from the path.
 
 **Forked from** [`pulsemcp/mcp-servers`](https://github.com/pulsemcp/mcp-servers)
@@ -400,6 +401,13 @@ scope: files:write`.
 
 All seventeen tools are read-only apart from upstream's five writes,
 `slack_send_dm` and `slack_upload_file`.
+
+## zod 4
+
+`package.json` declares `zod: ^4.6.6`, not upstream's `^3.25.76`: every zod 3
+is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches.
+`src/events/protocol.ts` names the key schema of its two `z.record`s, which
+zod 4's types require. A validation error's text follows zod 4's wording. `HACKS.md` #194.
 
 ## Re-vendoring
 

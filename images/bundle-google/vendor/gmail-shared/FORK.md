@@ -494,3 +494,9 @@ system-only call with no label list. The tool lists in
 `images/bundle-google/test/gmail.test.ts` and
 `images/bundle-google/test/standalone.test.ts` hold the groups. Stubs only; no
 live mailbox was labelled.
+
+## 9. zod 4
+
+`package.json` declares `zod: ^4.6.6`, not upstream's `^3.25.76`: every zod 3
+is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches. No source
+changed. A validation error's text follows zod 4's wording. `HACKS.md` #194.

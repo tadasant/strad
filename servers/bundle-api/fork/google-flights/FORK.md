@@ -1,7 +1,8 @@
 # google-flights — a fork, not a vendor copy
 
-Everything under `servers/bundle-api/upstream/` is copied verbatim: fixes go
-upstream, then get re-vendored. This directory is one of three exceptions, and it
+Everything under `servers/bundle-api/upstream/` is a vendor copy whose only
+deltas are listed in `../../README.md`: other fixes go upstream, then get
+re-vendored. This directory is one of three exceptions, and it
 sits in `fork/` so that the difference is visible from the path.
 
 **Forked from** [`google-flights-mcp-server`](https://www.npmjs.com/package/google-flights-mcp-server)
@@ -261,6 +262,12 @@ the payload to establish what they name, and `"lie flat seat"` invented from an
 ordinal is the same failure as a baggage count invented from an absent flag. A
 caller that needs the number for a premium seat needs the airline's seat map;
 the tool description says so.
+
+## zod 4
+
+`package.json` declares `zod: ^4.6.6`, not upstream's `^3.25.76`: every zod 3
+is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches. No source changed. A
+validation error's text follows zod 4's wording. `HACKS.md` #194.
 
 ## Re-vendoring
 
