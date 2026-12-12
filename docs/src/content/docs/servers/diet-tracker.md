@@ -531,6 +531,30 @@ measurements. Below
   seven days' records with **Delete**. A save keeps its client id until it
   lands, so tapping Save again after a failure never records it twice; editing
   the number, unit or link first makes it a new reading.
+- **Progress** (`#progress`, `#progress/14`, `#progress/90`, `#progress/all`).
+  Three charts on one date axis, for 2 weeks, 1 month (the default), 3 months
+  or all. **Weight**: a dot per day weighed (the day's mean, as `get_body`
+  gives it) and the trailing **7-day average**, the mean of the daily weights
+  of that day and the six before it. A day with no weigh-in of its own still
+  has an average while its week has one, so the line runs through a skipped
+  morning and breaks only after a whole week with none; the first day's
+  average has its week behind it because the body read starts six days
+  early. Above it, the latest average and its change over the range.
+  **kcal per day** and **Protein per day**: a bar per logged day against the
+  goal in force that day, a dashed line that breaks where there was none, with
+  the average and how many days with a goal were within 10% of it (the rule
+  `get_log` uses for a macro, applied to kcal too). A day with nothing logged
+  is a gap, never a zero. Hovering, or touching and dragging on a phone, puts
+  a crosshair on a day and reads it out: the weigh-in and the average, or the
+  intake, the goal and the difference. Each range is two reads, ONE `get_log`
+  and ONE `get_body`, kept until a write lands. **All** reaches back as far as
+  one call does, 366 days, and starts at the first day with anything logged or
+  weighed. There is no weight goal: the server keeps none, so the weight chart
+  has no goal line. The charts are inline SVG drawn from `ui/pure.js`'s
+  `progressData` and `progressChart`, at the width they are shown at.
+  `https://<strad host>/apps/diet-tracker#progress/30` is a link a message can
+  carry: the console hands the hash to the app ([Apps in the console](/servers/apps/)),
+  behind the console's sign-in like the rest of the app.
 - **Trends** (`#trends`, `#trends/28`, `#trends/90`). A 7, 28 or 90-day toggle,
   each ONE `get_log` call for the days ending today, kept until a write lands.
   A line says how many days were logged and the streak, which can run back

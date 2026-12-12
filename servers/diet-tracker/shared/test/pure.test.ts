@@ -56,6 +56,9 @@ describe("routes", () => {
     ["library", { tab: "library", date: null, sheet: null }],
     ["library/goal", { tab: "library", date: null, sheet: { type: "goal" } }],
     ["trends", { tab: "trends", date: null, sheet: null, range: 7 }],
+    ["progress", { tab: "progress", date: null, sheet: null, range: 30 }],
+    ["progress/all", { tab: "progress", date: null, sheet: null, range: "all" }],
+    ["progress/90", { tab: "progress", date: null, sheet: null, range: 90 }],
   ];
   it.each(cases)("parses and rebuilds %j", (hash, route) => {
     expect(P.parseRoute(`#${hash}`)).toEqual(route);
@@ -503,3 +506,132 @@ describe("the body screen's pure pieces", () => {
     expect(P.parseLink("data:image/png;base64,AA").error).toMatch(/https/);
   });
 });
+
+describe("progress", () => {
+  const goal = { protein_g: 160, carbs_g: 220, fat_g: 75, alcohol_g: 14, kcal: 2293 };
+  const logDay = (date: string, logged: boolean, p = 0, kcal = 0, g: any = goal) => ({
+    date, logged, totals: { protein_g: p, carbs_g: 0, fat_g: 0, alcohol_g: 0, kcal }, goal: g,
+  });
+
+  it("routes to a range, a month by default, and refuses anything else", () => {
+    expect(P.parseRoute("#progress/14")).toMatchObject({ tab: "progress", range: 14 });
+    expect(P.parseRoute("#progress/7").range).toBe(30);
+    expect(P.parseRoute("#progress/<x>").range).toBe(30);
+    expect(P.buildRoute({ tab: "progress", range: 30 })).toBe("progress");
+    expect(P.buildRoute({ tab: "progress" })).toBe("progress");
+    expect(P.buildRoute({ tab: "progress", range: 14 })).toBe("progress/14");
+    expect(P.PROGRESS_RANGES.map(P.progressLabel)).toEqual(["2 weeks", "1 month", "3 months", "All"]);
+  });
+
+  it("reads the body log six days early for the first average, never past one call's reach", () => {
+    expect(P.progressRange("2026-11-30", 14)).toEqual({
+      log: { from: "2026-11-17", to: "2026-11-30" },
+      body: { from: "2026-11-11", to: "2026-11-30" },
+    });
+    const all = P.progressRange("2026-11-30", "all");
+    expect(all.log).toEqual({ from: "2025-11-30", to: "2026-11-30" });
+    expect(all.body).toEqual(all.log);
+    expect(P.dateSpan(all.log.from, all.log.to)).toHaveLength(366);
+  });
+
+  it("averages the DAILY weights of the trailing seven days, on every day its week has one", () => {
+    const ma = P.movingAverage([
+      { date: "2026-11-01", weight: 80 },
+      { date: "2026-11-03", weight: 82 },
+      { date: "2026-11-02", weight: null },
+      { date: "2026-11-07", weight: 81 },
+      { date: "2026-11-08", weight: 79 },
+    ], P.dateSpan("2026-11-01", "2026-11-16"));
+    expect(ma.filter((p: any) => p.weight !== null).map((p: any) => [p.date, p.average, p.count])).toEqual([
+      ["2026-11-01", 80, 1],
+      ["2026-11-03", 81, 2],
+      ["2026-11-07", 81, 3],
+      // Nov 1 has left the window (Nov 2–8).
+      ["2026-11-08", 80.7, 3],
+    ]);
+    // A day with no weigh-in of its own carries its week's average…
+    expect(ma.find((p: any) => p.date === "2026-11-05")).toEqual({ date: "2026-11-05", weight: null, average: 81, count: 2 });
+    // …until a whole week has none.
+    expect(ma.find((p: any) => p.date === "2026-11-14").average).toBe(79);
+    expect(ma.find((p: any) => p.date === "2026-11-15").average).toBeNull();
+  });
+
+  it("lines get_log and get_body up day by day, with gaps as null, never zero", () => {
+    const log = { from: "2026-11-28", to: "2026-11-30", days: [logDay("2026-11-28", true, 150, 2100), logDay("2026-11-29", false), logDay("2026-11-30", true, 170, 2400, null)] };
+    const body = { units: { weight: "lb" }, days: [{ date: "2026-11-24", weight: 182 }, { date: "2026-11-29", weight: 180 }] };
+    const d = P.progressData(log, body, 14);
+    expect(d.unit).toBe("lb");
+    expect(d.days).toEqual([
+      { date: "2026-11-28", weight: null, average: 182, kcal: 2100, protein: 150, kcalGoal: 2293, proteinGoal: 160 },
+      { date: "2026-11-29", weight: 180, average: 181, kcal: null, protein: null, kcalGoal: 2293, proteinGoal: 160 },
+      { date: "2026-11-30", weight: null, average: 181, kcal: 2400, protein: 170, kcalGoal: null, proteinGoal: null },
+    ]);
+    // Like for like: intake on the one judged day against that day's goal; within 10% on protein.
+    expect(d.stats.protein).toEqual({ logged: 2, judged: 1, within: 1, average: 160, averageOnJudged: 150, goal: 160 });
+    expect(d.stats.kcal.within).toBe(1);
+    expect(d.stats).toMatchObject({ days: 3, weighIns: 1, latestAverage: 181, latestDate: "2026-11-30", change: -1 });
+  });
+
+  it("starts 'all' at the first day with anything recorded", () => {
+    const days = P.dateSpan("2026-11-01", "2026-11-10").map((date: string) => logDay(date, date >= "2026-11-06", 100, 1500));
+    const log = { from: "2026-11-01", to: "2026-11-10", days };
+    expect(P.progressData(log, { days: [{ date: "2026-11-04", weight: 80 }] }, "all").from).toBe("2026-11-04");
+    expect(P.progressData(log, { days: [] }, "all").from).toBe("2026-11-06");
+    expect(P.progressData({ ...log, days: days.map((d: any) => ({ ...d, logged: false })) }, { days: [] }, "all").from).toBe("2026-11-01");
+  });
+
+  it("picks round ticks", () => {
+    expect(P.niceTicks(178.3, 184.9, 4)).toMatchObject({ min: 178, max: 186, step: 2, ticks: [178, 180, 182, 184, 186] });
+    expect(P.niceTicks(0, 2400, 4).ticks).toEqual([0, 1000, 2000, 3000]);
+    const flat = P.niceTicks(80, 80, 4);
+    expect(flat.max).toBeGreaterThan(flat.min);
+  });
+
+  it("lays every day in its own slot, on the same axis in all three charts", () => {
+    const log = { from: "2026-11-01", to: "2026-11-30", days: P.dateSpan("2026-11-01", "2026-11-30").map((date: string, i: number) => logDay(date, i % 4 !== 0, 140 + i, 2000 + i * 10)) };
+    const body = { units: { weight: "kg" }, days: P.dateSpan("2026-11-01", "2026-11-30").filter((_: string, i: number) => i % 2 === 0).map((date: string, i: number) => ({ date, weight: 82 - i * 0.1 })) };
+    const data = P.progressData(log, body, 30);
+    const w = P.progressChart(data.days, "weight", 560, 190);
+    const k = P.progressChart(data.days, "kcal", 560, 150);
+    expect(w.dots).toHaveLength(15);
+    expect(w.line.startsWith("M")).toBe(true);
+    expect(k.bars).toHaveLength(22);
+    expect(k.goalLines).toHaveLength(1);
+    expect(k.goalLines[0]).toMatchObject({ x1: k.plot.x, x2: round(k.plot.x + k.plot.w) });
+    // The same day sits at the same x in both charts.
+    const dayX = w.dots[1].x;
+    const bar = k.bars.find((b: any) => b.date === w.dots[1].date);
+    expect(bar.x + bar.w / 2).toBeCloseTo(dayX, 0);
+    // Bars stand on zero and stay in the plot.
+    for (const b of k.bars) expect(b.y + b.h).toBeCloseTo(k.plot.y + k.plot.h, 0);
+    expect(Math.min(...k.bars.map((b: any) => b.y))).toBeGreaterThanOrEqual(k.plot.y);
+    // The pointer maps back to the day under it, clamped at both ends.
+    expect(P.progressIndexAt(dayX, w, data.days.length)).toBe(2);
+    expect(P.progressIndexAt(-50, w, data.days.length)).toBe(0);
+    expect(P.progressIndexAt(9999, w, data.days.length)).toBe(29);
+  });
+
+  it("breaks the average line after a week with no weigh-in", () => {
+    const row = (date: string, average: number | null) => ({ date, weight: null, average, kcal: null, protein: null, kcalGoal: null, proteinGoal: null });
+    const c = P.progressChart([row("a", 80), row("b", 81), row("c", null), row("d", 82), row("e", 82)], "weight", 560, 190);
+    expect(c.line.match(/M/g)).toHaveLength(2);
+    expect(c.line.match(/L/g)).toHaveLength(2);
+  });
+
+  it("draws an empty range as an empty box, not NaN", () => {
+    const c = P.progressChart([{ date: "2026-11-30", weight: null, average: null, kcal: null, protein: null, kcalGoal: null, proteinGoal: null }], "weight", 560, 190);
+    expect(c.dots).toEqual([]);
+    expect(c.line).toBe("");
+    expect(c.ticks.every((t: any) => Number.isFinite(t.y))).toBe(true);
+  });
+
+  it("reads a day out", () => {
+    const day = { date: "2026-11-30", weight: 180.2, average: 181, kcal: 2412, protein: 151, kcalGoal: 2293, proteinGoal: 160 };
+    expect(P.progressTip(day, "weight", "lb")).toEqual({ title: "Mon Nov 30", lines: ["Weigh-in 180.2 lb", "7-day avg 181 lb"] });
+    expect(P.progressTip(day, "kcal", "lb").lines).toEqual(["2,412 kcal", "Goal 2,293 (+119)"]);
+    expect(P.progressTip(day, "protein", "lb").lines).toEqual(["151 g protein", "Goal 160 (\u22129)"]);
+    expect(P.progressTip({ ...day, kcal: null }, "kcal", "lb").lines).toEqual(["Nothing logged", "Goal 2,293"]);
+  });
+});
+
+const round = (n: number) => Math.round(n * 10) / 10;
