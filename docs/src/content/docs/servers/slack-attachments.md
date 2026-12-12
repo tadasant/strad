@@ -58,7 +58,9 @@ The bytes come one of two ways, exactly one per call:
   the artifact store. This is the one to reach for: the bytes never ride through
   the model's context as base64.
 - **`content_base64`** — the bytes themselves, for a small file or one no URL
-  reaches. A `data:image/png;base64,` prefix is accepted.
+  reaches. A `data:image/png;base64,` prefix is accepted. At most 3 MB of file:
+  core parses the `/mcp` request body with a 4 MB limit, and base64 is a third
+  larger than the bytes it carries.
 
 The fetch runs inside strad, next to core and every other mount, so it obeys the
 same rules as a webhook delivery: https only, every address the host resolves
@@ -68,7 +70,9 @@ link that has expired answers `403`, and the error says so.
 
 The file is held in memory for the one call and handed to Slack's external
 upload flow (`files.getUploadURLExternal`, then `files.completeUploadExternal`);
-nothing is written to disk. It needs the bot token's `files:write` scope, which
+nothing is written to disk. The permalink in the result comes from a
+`files.info` read afterwards, because the upload's own answer rarely carries
+one. It needs the bot token's `files:write` scope, which
 `slack_upload_snippet` already needed. `initial_comment` is a Slack message, so
 it is mrkdwn, and a construct that renders wrong comes back as a warning on the
 result.

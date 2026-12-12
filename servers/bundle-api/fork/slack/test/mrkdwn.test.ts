@@ -240,7 +240,7 @@ test('the fork renames and drops no upstream tool, and adds exactly the DM four,
   // Read from createRegisterTools rather than a hand-written list, so a tool
   // dropped from ALL_TOOLS in src/tools.ts fails here too. Every caller of the
   // published package addresses these names — upstream's nine are untouched, and
-  // the four the fork ADDS are the DM surface (test/dm.test.ts covers them), plus
+  // the eight the fork ADDS are the DM surface (test/dm.test.ts covers them), plus
   // slack_events_status, the MCP Events feed's state (test/events.test.ts), plus
   // slack_list_files and slack_scan_channel, the reads that reach past the first
   // page and into threads (test/history-files.test.ts), plus slack_upload_file,

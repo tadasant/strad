@@ -375,13 +375,20 @@ go into a thread with a caption.
 `test/upload-file.test.ts` pins it: the bytes Slack gets are the caller's, the
 thread, caption and alt text reach Slack's two calls, both-or-neither sources is
 refused before Slack is called, and the fetch refuses http, credentials, private
-literals, a hostname that resolves to loopback, a fourth redirect and an
-oversized body.
+and IPv4-mapped literals, a hostname that resolves to loopback, a redirect onto
+any of those, a fourth redirect, an oversized body and a server that never
+answers.
 
 **Why a URL as well as base64.** An agent that rendered a chart has it on its
 own disk; the cheap way across is to upload it to the artifact store and hand
 over the signed link, so the bytes never ride through the model's context as
-base64. Base64 stays for small files and for bytes no URL reaches.
+base64. Base64 stays for small files and for bytes no URL reaches, at most
+3 MB of them: core parses the `/mcp` body with a 4 MB limit, so the tool's own
+cap is set below it and its error points at `source_url`.
+
+`files.completeUploadExternal` rarely answers with a permalink, so the tool
+reads one with `files.info` (`files:read`, already held) and reports the upload
+as a success whether or not that read works.
 
 #### Scopes
 

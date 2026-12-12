@@ -75,8 +75,9 @@ export async function uploadFile(
     headers: {
       'Content-Type': 'application/octet-stream',
     },
-    // A copy typed over a plain ArrayBuffer, which is what fetch's BodyInit takes.
-    body: Uint8Array.from(bytes),
+    // A view over the same memory, not a copy. The cast is only TypeScript's:
+    // fetch's BodyInit is typed over ArrayBuffer and a Buffer over ArrayBufferLike.
+    body: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) as Uint8Array<ArrayBuffer>,
   });
 
   if (!uploadResponse.ok) {

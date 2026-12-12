@@ -2617,7 +2617,8 @@ It also adds `slack_events_status`, and `slack_list_files` and
 `slack_scan_channel`, which reach files and replies inside threads (#175), and
 `slack_upload_file`, which posts an image or other binary file inline from
 base64 or from an https URL it fetches behind the webhook transport's SSRF
-guard (public addresses only, 50 MB, held in memory for the one call).
+guard (public addresses only, 50 MB, held in memory for the one call;
+base64 is bounded by core's 4 MB `/mcp` body limit, about 3 MB of file).
 
 **Why.** Two other vendored trees carry the same divergence risk (#15, #19, #45),
 and the rule everywhere else is that fixes go upstream and get re-vendored. This

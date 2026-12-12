@@ -17,7 +17,8 @@ const PARAM_DESCRIPTIONS = {
   content_base64:
     'The file bytes, base64-encoded (standard or URL-safe alphabet; a ' +
     '"data:image/png;base64," prefix is accepted and stripped). For small files, or when ' +
-    'the bytes are not reachable by URL. Give exactly one of source_url and content_base64.',
+    'the bytes are not reachable by URL: at most 3 MB of file, because the request that ' +
+    'carries it is size-limited. Give exactly one of source_url and content_base64.',
   filename:
     'The filename Slack shows, with an extension — Slack picks the preview from it ' +
     '(e.g. "progress.png" renders inline as an image). Default: the last path segment of ' +
@@ -31,6 +32,13 @@ const PARAM_DESCRIPTIONS = {
 } as const;
 
 const BASE64 = /^[A-Za-z0-9+/_-]*={0,2}$/;
+
+/**
+ * Base64 arrives inside the `/mcp` request body, and core parses that body with
+ * a 4 MB limit (`express.json`), so roughly 3 MB of file is all that can arrive
+ * this way. Bounded here too, so a larger file fails with this tool's words.
+ */
+export const MAX_BASE64_FILE_BYTES = 3 * 1024 * 1024;
 
 export const UploadFileSchema = z
   .object({
@@ -53,7 +61,7 @@ Give the bytes ONE of two ways:
 - source_url: an https URL the server fetches (e.g. a signed artifact-store link). Prefer this: large base64 in a tool call is slow and costly.
 - content_base64: the bytes, base64-encoded, for small files or bytes not reachable by URL.
 
-Files up to ${MAX_FILE_BYTES / 1024 / 1024} MB.
+Files up to ${MAX_FILE_BYTES / 1024 / 1024} MB through source_url; at most ${MAX_BASE64_FILE_BYTES / 1024 / 1024} MB through content_base64, because the tool call that carries it is size-limited.
 
 The caption (initial_comment) is a Slack message, so it IS mrkdwn: "~" is strikethrough, bold is *one asterisk*, links are <https://example.com|text>. The file itself is uploaded verbatim.
 
@@ -111,8 +119,11 @@ export function decodeBase64(raw: string): Buffer {
   }
   // Node decodes both alphabets; padding is optional.
   const bytes = Buffer.from(body.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-  if (bytes.length > MAX_FILE_BYTES) {
-    throw new Error(`content_base64 decodes to ${bytes.length} bytes; the limit is ${MAX_FILE_BYTES}`);
+  if (bytes.length > MAX_BASE64_FILE_BYTES) {
+    throw new Error(
+      `content_base64 decodes to ${bytes.length} bytes; the limit is ${MAX_BASE64_FILE_BYTES}. ` +
+        'Upload the file somewhere reachable and pass source_url instead.'
+    );
   }
   return bytes;
 }
@@ -128,10 +139,10 @@ export function uploadFileTool(server: Server, clientFactory: ClientFactory, ctx
         channel_id: { type: 'string', description: PARAM_DESCRIPTIONS.channel_id },
         source_url: { type: 'string', description: PARAM_DESCRIPTIONS.source_url },
         content_base64: { type: 'string', description: PARAM_DESCRIPTIONS.content_base64 },
-        filename: { type: 'string', description: PARAM_DESCRIPTIONS.filename },
+        filename: { type: 'string', maxLength: 255, description: PARAM_DESCRIPTIONS.filename },
         title: { type: 'string', description: PARAM_DESCRIPTIONS.title },
         initial_comment: { type: 'string', description: PARAM_DESCRIPTIONS.initial_comment },
-        alt_text: { type: 'string', description: PARAM_DESCRIPTIONS.alt_text },
+        alt_text: { type: 'string', maxLength: 1000, description: PARAM_DESCRIPTIONS.alt_text },
         thread_ts: { type: 'string', description: PARAM_DESCRIPTIONS.thread_ts },
       },
       required: ['channel_id'],
@@ -153,7 +164,8 @@ export function uploadFileTool(server: Server, clientFactory: ClientFactory, ctx
         if (bytes.length === 0) throw new Error('the file is empty');
 
         const filename = parsed.filename ?? fallbackName;
-        const file = await clientFactory().uploadFile(bytes, {
+        const client = clientFactory();
+        let file = await client.uploadFile(bytes, {
           channelId: parsed.channel_id,
           filename,
           title: parsed.title,
@@ -161,6 +173,17 @@ export function uploadFileTool(server: Server, clientFactory: ClientFactory, ctx
           initialComment: parsed.initial_comment,
           altText: parsed.alt_text,
         });
+
+        // completeUploadExternal usually answers {id, title} and no permalink.
+        // files.info has it (files:read, already held); best effort — the
+        // upload has happened either way.
+        if (!file.permalink) {
+          try {
+            file = { ...file, ...(await client.getFileInfo(file.id)) };
+          } catch {
+            // Reported below as a missing permalink, never as a failed upload.
+          }
+        }
 
         const parts = [`File uploaded successfully!\n`, `Channel: ${parsed.channel_id}`];
         if (parsed.thread_ts) parts.push(`Thread: ${parsed.thread_ts}`);

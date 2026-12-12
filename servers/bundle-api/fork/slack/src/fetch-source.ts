@@ -79,8 +79,28 @@ function filenameOf(url: URL): string | undefined {
   } catch {
     return undefined;
   }
+  if (CONTROL.test(name)) return undefined;
   return /^[^/\\]{1,200}\.[A-Za-z0-9]{1,10}$/.test(name) ? name : undefined;
 }
+
+const TLS_CODES = /^(ERR_TLS_|ERR_SSL_|CERT_|UNABLE_TO_|DEPTH_ZERO|SELF_SIGNED|ERR_OSSL)/;
+
+/**
+ * A category, never Node's own text, like the webhook transport: the far end
+ * is a host the caller chose, and its failure detail is not ours to relay.
+ */
+function categorize(err: unknown): string {
+  const code = (err as { code?: unknown }).code;
+  if (typeof code !== 'string') return 'connection failed';
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'host not found';
+  if (code === 'ECONNREFUSED') return 'connection refused';
+  if (code === 'ETIMEDOUT') return 'timed out';
+  if (TLS_CODES.test(code)) return 'TLS error';
+  return 'connection failed';
+}
+
+/** Control characters never reach a Slack filename or a tool result. */
+const CONTROL = /[\x00-\x1f\x7f]/;
 
 function getOnce(url: URL, insecure: boolean, signal: AbortSignal): Promise<IncomingMessage> {
   const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
@@ -106,7 +126,7 @@ function getOnce(url: URL, insecure: boolean, signal: AbortSignal): Promise<Inco
       } else if (signal.aborted) {
         reject(new SourceFetchError('timed out fetching source_url'));
       } else {
-        reject(new SourceFetchError(`could not fetch source_url: ${err.message}`));
+        reject(new SourceFetchError(`could not fetch source_url: ${categorize(err)}`));
       }
     });
     req.end();
@@ -158,7 +178,9 @@ export async function fetchSource(
       const res = await getOnce(url, insecure, controller.signal);
       const status = res.statusCode ?? 0;
       if (status >= 300 && status < 400 && res.headers.location) {
-        res.resume();
+        // Destroy, not drain: nothing reads this body, and draining an endless
+        // one would outlive the timeout, which the `finally` below clears.
+        res.destroy();
         if (hop >= MAX_REDIRECTS) {
           throw new SourceFetchError(`source_url redirected more than ${MAX_REDIRECTS} times`);
         }
@@ -166,7 +188,9 @@ export async function fetchSource(
         continue;
       }
       if (status < 200 || status >= 300) {
-        res.resume();
+        // Destroy, not drain: nothing reads this body, and draining an endless
+        // one would outlive the timeout, which the `finally` below clears.
+        res.destroy();
         throw new SourceFetchError(
           `source_url answered HTTP ${status}` +
             (status === 403 ? ' — a signed URL that has expired or been altered answers this' : '')

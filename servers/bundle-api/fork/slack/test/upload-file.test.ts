@@ -139,6 +139,35 @@ describe('slack_upload_file handler', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('reads the permalink from files.info when the upload answer lacks it', async () => {
+    const client = {
+      async uploadFile() {
+        return { id: 'F9', title: 'x' };
+      },
+      async getFileInfo(id: string) {
+        return { id, name: 'progress.png', permalink: 'https://example.slack.com/files/U1/F9/p.png' };
+      },
+    } as unknown as ISlackClient;
+    const tool = uploadFileTool(null as never, () => client);
+    const text = textOf(await tool.handler({ channel_id: 'C1', content_base64: PNG.toString('base64') }));
+    expect(text).toContain('Permalink: https://example.slack.com/files/U1/F9/p.png');
+  });
+
+  it('a failed files.info still reports the upload as a success', async () => {
+    const client = {
+      async uploadFile() {
+        return { id: 'F9' };
+      },
+      async getFileInfo() {
+        throw new Error('missing_scope');
+      },
+    } as unknown as ISlackClient;
+    const tool = uploadFileTool(null as never, () => client);
+    const result = await tool.handler({ channel_id: 'C1', content_base64: PNG.toString('base64') });
+    expect(result.isError).toBeUndefined();
+    expect(textOf(result)).toContain('File ID: F9');
+  });
+
   it('lints the caption as mrkdwn, after the upload, without rewriting it', async () => {
     const { client, calls } = recordingClient();
     const tool = uploadFileTool(null as never, () => client);
@@ -164,6 +193,11 @@ describe('decodeBase64 / defaultFilename', () => {
   it('refuses what is not base64 rather than decoding garbage', () => {
     expect(() => decodeBase64('not base64!')).toThrow(/not valid base64/);
     expect(() => decodeBase64('abcde')).toThrow(/not valid base64/);
+  });
+
+  it('refuses more base64 than the gateway can carry, and points at source_url', () => {
+    const big = Buffer.alloc(3 * 1024 * 1024 + 1).toString('base64');
+    expect(() => decodeBase64(big)).toThrow(/pass source_url instead/);
   });
 
   it('names bytes by their magic number, then by content type', () => {
@@ -194,6 +228,10 @@ describe('fetchSource', () => {
     await expect(fetchSource('https://127.0.0.1/a.png')).rejects.toThrow(/not globally routable/);
     await expect(fetchSource('https://[::1]/a.png')).rejects.toThrow(/not globally routable/);
     await expect(fetchSource('https://169.254.169.254/x')).rejects.toThrow(/not globally routable/);
+    // IPv4-mapped IPv6, in both spellings, and a decimal IPv4 host.
+    await expect(fetchSource('https://[::ffff:127.0.0.1]/a')).rejects.toThrow(/not globally routable/);
+    await expect(fetchSource('https://[::ffff:7f00:1]/a')).rejects.toThrow(/not globally routable/);
+    await expect(fetchSource('https://2130706433/a')).rejects.toThrow(/not globally routable/);
   });
 
   it('refuses a hostname that resolves to a private address', async () => {
@@ -225,6 +263,54 @@ describe('fetchSource', () => {
     await expect(fetchSource(`${base}/4`, { insecureForTests: true })).rejects.toThrow(
       /redirected more than 3 times/
     );
+  });
+
+  it('re-checks every redirect target as if it were the first URL', async () => {
+    const base = await serve((req, res) => {
+      const to: Record<string, string> = {
+        '/creds': 'http://u:p@127.0.0.1/x',
+        '/ftp': 'ftp://example.com/x',
+      };
+      res.writeHead(302, { location: to[req.url!] ?? '/' });
+      res.end();
+    });
+    await expect(fetchSource(`${base}/creds`, { insecureForTests: true })).rejects.toThrow(
+      /must not carry credentials/
+    );
+    await expect(fetchSource(`${base}/ftp`, { insecureForTests: true })).rejects.toThrow(
+      /must be https/
+    );
+  });
+
+  it('a redirect status with no Location is a failure, not a loop', async () => {
+    const base = await serve((req, res) => {
+      res.writeHead(302);
+      res.end();
+    });
+    await expect(fetchSource(`${base}/a`, { insecureForTests: true })).rejects.toThrow(/HTTP 302/);
+  });
+
+  it('times out a server that never answers, and an endless error body does not hold it', async () => {
+    const base = await serve((req, res) => {
+      if (req.url === '/slow-error') {
+        res.writeHead(403);
+        res.write('x'); // and never end
+        return;
+      }
+      // never answer
+    });
+    await expect(fetchSource(`${base}/hang`, { insecureForTests: true, timeoutMs: 100 })).rejects.toThrow(
+      /timed out/
+    );
+    await expect(fetchSource(`${base}/slow-error`, { insecureForTests: true, timeoutMs: 5000 })).rejects.toThrow(
+      /HTTP 403/
+    );
+  });
+
+  it('drops a filename carrying control characters', async () => {
+    const base = await serve((req, res) => res.end(PNG));
+    const got = await fetchSource(`${base}/a%0Ab.png`, { insecureForTests: true });
+    expect(got.filename).toBeUndefined();
   });
 
   it('caps the body, by header and as it streams', async () => {

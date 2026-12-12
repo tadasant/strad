@@ -1913,6 +1913,8 @@ upstream's only upload is `slack_upload_snippet`, which takes a string. Its
 `source_url` is fetched from inside strad, so it goes through the webhook
 transport's SSRF guard: https only, public addresses only (re-checked on each
 of at most three redirects), and at most 50 MB, held in memory for the call.
+`content_base64` is bounded by core's 4 MB `/mcp` body limit instead, about
+3 MB of file.
 
 **Cost:** a fork has no upstream to diff against, so a re-vendor that pastes
 `experimental/slack/shared/src` over `fork/slack/src` reverts the fix and nothing
