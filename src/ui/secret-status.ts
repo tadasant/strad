@@ -4,7 +4,7 @@ import type { ServerConfig, StradConfig } from "../config/schema.ts";
 import type { SecretBag } from "../secrets/index.ts";
 import { refsIn } from "../secrets/provider/resolve.ts";
 import {
-  CORE_BOOT_ENV_KEYS,
+  coreBootKeysFor,
   REQUIRED_BOOT_ENV_KEYS,
 } from "../secrets/provider/hydrate.ts";
 import {
@@ -246,12 +246,12 @@ export function collectRequirements(config: StradConfig): SecretRequirement[] {
  * at a strad URL with the shared API token": without `STRAD_TOKENS` every /mcp
  * request is rejected and no amount of per-server READY means anything.
  */
-export function bootRequirements(): {
+export function bootRequirements(config: StradConfig): {
   name: string;
   required: boolean;
 }[] {
   const required = new Set<string>(REQUIRED_BOOT_ENV_KEYS);
-  return CORE_BOOT_ENV_KEYS.map((name) => ({
+  return coreBootKeysFor(config).map((name) => ({
     name,
     required: required.has(name),
   }));
@@ -1235,7 +1235,7 @@ export async function readSecretStatus(opts: {
   // The gateway's own boot keys travel the same path, so they are observed the
   // same way. They carry no `consoleEnv:` key and no bundle scope, so they are
   // plain `gateway`-delivery requirements.
-  const bootKeys = bootRequirements();
+  const bootKeys = bootRequirements(config);
   const bootObservations = await observe(
     bootKeys.map(({ name }) => ({
       name,

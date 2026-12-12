@@ -72,6 +72,14 @@ import type { SecretProvider } from "./types.ts";
  */
 
 /**
+ * The edge proxy's shared secret, for `gateway.originAuth`
+ * (src/http/origin-auth.ts). A core boot key, but one the deploy gates expect
+ * only from a config that declares the check: see `requiredSecretNames` in
+ * src/deploy/preflight.ts.
+ */
+export const ORIGIN_SECRET_ENV = "STRAD_ORIGIN_SECRET";
+
+/**
  * Keys the CORE gateway reads directly from `process.env`.
  *
  * If you add an env var that holds a credential and is read at boot, add it
@@ -87,7 +95,24 @@ export const CORE_BOOT_ENV_KEYS = [
   "STRAD_OAUTH_KEY",
   "OTEL_EXPORTER_OTLP_HEADERS",
   "SENTRY_DSN",
+  // `ORIGIN_SECRET_ENV`, above. Core-only: the edge sits in front of core.
+  ORIGIN_SECRET_ENV,
 ] as const;
+
+/**
+ * The core boot keys a deployment with this config actually reads: every one,
+ * less `ORIGIN_SECRET_ENV` when the config declares no `gateway.originAuth`.
+ * What the deploy gates expect and what the console's roster lists, so a
+ * deployment that never turned the check on is not shown a key it does not use.
+ * Hydration still asks for every key — an absent one costs nothing there.
+ */
+export function coreBootKeysFor(config: {
+  gateway: { originAuth?: unknown };
+}): string[] {
+  return CORE_BOOT_ENV_KEYS.filter(
+    (key) => key !== ORIGIN_SECRET_ENV || config.gateway.originAuth,
+  );
+}
 
 /**
  * The boot keys a deployment cannot function without.

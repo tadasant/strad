@@ -323,7 +323,9 @@ learn:
   ingress while the real hostname fails its TLS handshake — so nothing alerts.
   `render-spec` now always emits `domains`, defaulting it from
   `gateway.publicUrl`. Verify the custom domain still serves after any deploy. See
-  `HACKS.md` #18.
+  `HACKS.md` #18. The one deliberate omission is `gateway.attachDomain: false`,
+  for a gateway behind an edge proxy that owns the hostname; the render then
+  declares no domain and refuses `--domain`. See [DNS](/operate/dns/).
 - **Internal components use `internal_ports: [8080]` and must _omit_
   `http_port`.** `http_port` is what mints a public route; setting both is a hard
   API rejection. Omitting it is what keeps a bundle private.

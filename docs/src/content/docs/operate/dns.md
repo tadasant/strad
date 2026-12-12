@@ -45,6 +45,24 @@ flowchart LR
 
 The default region is `nyc`.
 
+## A gateway behind an edge proxy
+
+A gateway can instead sit behind a CDN or an edge Worker that owns the
+hostname. Then the custom domain belongs to the edge, not to App Platform, and
+the edge forwards to the app's `*.ondigitalocean.app` hostname. Three settings
+make that work:
+
+- `gateway.publicUrl` stays the public hostname. Every absolute URL strad
+  publishes (the OAuth issuer and redirect URIs, the protected-resource
+  document, console links, the MCP Apps `frame-src`) is built from it, not from
+  the request's `Host`, which the edge rewrites to the ingress name.
+- [`gateway.attachDomain: false`](/servers/interface/#gatewayattachdomain), so
+  the rendered spec stops declaring the domain. DigitalOcean asks that a domain
+  behind a CDN not stay on the app. The first deploy with it detaches the
+  domain, so it lands with the DNS cutover, not before.
+- [`gateway.originAuth`](/servers/interface/#gatewayoriginauth), so a request
+  sent straight to the ingress, skipping the edge, is counted and then refused.
+
 :::caution[The domain is why staging is archived and not deleted]
 Staging is [on demand](/operate/operations/#teardown-stagingyml--put-it-to-sleep),
 and the teardown archives the app rather than deleting it. Both halves of the

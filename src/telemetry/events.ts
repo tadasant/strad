@@ -836,6 +836,19 @@ export const NOT_EXPORTED: Readonly<Record<string, string>> = Object.freeze({
     "the event name the caller sent is its own bytes and is not recorded at " +
     "all. Client-driven, one per refused poll, so it would be the queue-" +
     "starvation shape too; the refusal itself is the caller's answer.",
+  "gateway.origin_auth_failed":
+    "A request without the edge's origin header, or with a wrong one " +
+    "(src/http/origin-auth.ts). Its fields are closed sets — `reason` is " +
+    "missing or mismatch, `mode` is log or enforce — but it is emitted before " +
+    "anything is authenticated, so anyone who can reach the platform's ingress " +
+    "produces one record per request: mcp.auth_failed's queue-starvation " +
+    "argument. strad.gateway.origin_auth counts the same thing by the same " +
+    "fields, in a channel with no queue to starve. The header's value is never " +
+    "in it.",
+  "gateway.origin_auth_unconfigured":
+    "Boot-time: gateway.originAuth is set in log mode and STRAD_ORIGIN_SECRET " +
+    "is not, so nothing is checked. Once per boot, on stdout, beside " +
+    "strad.boot_env which already names the absent key.",
   "mcp.auth_failed":
     "Its attributes are safe — `reason` is a closed set — but it is emitted " +
     "BEFORE authentication succeeds, so anyone who can reach /mcp produces one " +

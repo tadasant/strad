@@ -251,16 +251,51 @@ export function withBlankTarget(html: string): string {
  * race. The frame's window is the bridge's only identity, and a document that
  * navigated in (a `target="_self"` link, `location =`, a meta refresh) would
  * run its scripts before the host could notice the second load. Refusing every
- * other URL in the frame means no such document ever loads. The source is
- * scheme-less, so it inherits the page's scheme behind a TLS-terminating proxy;
- * a Host header that is not a plain host[:port] frames nothing.
+ * other URL in the frame means no such document ever loads.
+ *
+ * The frame's address is `gateway.publicUrl` when the deployment declares one,
+ * the way every other absolute URL strad publishes is. Behind an edge proxy
+ * that rewrites `Host` to the platform's own ingress name, the request's `Host`
+ * names a hostname the browser never loaded, and a policy built from it alone
+ * refuses the frame. The request's `Host` is listed BESIDE it, so the console
+ * still frames its apps when opened on another hostname (the ingress name, a
+ * local rig). Both are pinned to this one path, so neither widens what the
+ * frame may load. The `Host` source is scheme-less, so it inherits the page's
+ * scheme behind a TLS-terminating proxy; a Host header that is not a plain
+ * host[:port] contributes nothing, and with neither source the frame loads
+ * nothing.
  */
-export function hostCsp(req: Request, slug: string): string {
+export function hostCsp(
+  req: Request,
+  slug: string,
+  publicUrl?: string,
+): string {
+  const path = `${appHref(slug)}/frame`;
+  const sources: string[] = [];
+  const declared = publicOrigin(publicUrl);
+  if (declared) sources.push(`${declared}${path}`);
   const host = req.get("host") ?? "";
-  const frame = /^[a-z0-9.-]+(:\d{1,5})?$/i.test(host)
-    ? `${host}${appHref(slug)}/frame`
-    : "'none'";
+  if (
+    /^[a-z0-9.-]+(:\d{1,5})?$/i.test(host) &&
+    (!declared || new URL(declared).host.toLowerCase() !== host.toLowerCase())
+  ) {
+    sources.push(`${host}${path}`);
+  }
+  const frame = sources.length > 0 ? sources.join(" ") : "'none'";
   return `frame-ancestors 'none'; frame-src ${frame}`;
+}
+
+/** The declared public origin, or undefined when there is none to use. */
+function publicOrigin(publicUrl: string | undefined): string | undefined {
+  if (!publicUrl) return undefined;
+  try {
+    const url = new URL(publicUrl);
+    return url.protocol === "https:" || url.protocol === "http:"
+      ? url.origin
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function queryUri(req: Request): string | undefined {
@@ -355,7 +390,10 @@ export function mountApps(
           }
           res
             .set("Cache-Control", "no-store")
-            .set("Content-Security-Policy", hostCsp(req, server.slug))
+            .set(
+              "Content-Security-Policy",
+              hostCsp(req, server.slug, opts.config.gateway.publicUrl),
+            )
             .set("X-Frame-Options", "DENY");
           if (!sameOriginNavigation(req)) {
             // Arrived from another site: no tool runs until the human clicks,
