@@ -6,6 +6,7 @@ import {
 } from "../auth/console-tokens.ts";
 import { bearerToken } from "../auth/credential.ts";
 import { emailAllowed, emailAllowlist } from "../auth/email-allowlist.ts";
+import { event } from "../telemetry/events.ts";
 import { authenticateConsoleBypass, consoleDenial } from "../auth/dev.ts";
 import {
   googleProviderFromEnv,
@@ -960,6 +961,7 @@ function mountConsole(
       // No transaction cookie is a stale tab, a cross-origin forgery, or a login
       // begun more than ten minutes ago. None of them is a sign-in.
       if (!tx) {
+        event({ evt: "console.login_refused", reason: "unknown_state" });
         res.status(400).json({ error: "unknown_state" });
         return;
       }
@@ -967,6 +969,7 @@ function mountConsole(
       // signature proves the cookie is ours; this proves the callback is its
       // partner, which is the CSRF check.
       if (!stateMatches(String(req.query.state ?? ""), tx.state)) {
+        event({ evt: "console.login_refused", reason: "state_mismatch" });
         res.status(400).json({ error: "state_mismatch" });
         return;
       }
@@ -986,6 +989,7 @@ function mountConsole(
             identity.email,
           )
         ) {
+          event({ evt: "console.login_refused", reason: "not_allowlisted" });
           res.status(403).json({
             error: "forbidden",
             message: "this account is not on this gateway's sign-in allowlist",
@@ -1002,6 +1006,15 @@ function mountConsole(
         // Back to the page they asked for, as a human expects — not JSON.
         res.redirect(302, sanitizeNext(tx.next));
       } catch (err) {
+        // `google_refused` is Google's verdict on the account (outside the
+        // Workspace, no verified address, a bad ID token); `sign_in_failed`
+        // is anything else. The message is not logged: it can name the
+        // account.
+        event({
+          evt: "console.login_refused",
+          reason:
+            err instanceof AuthError ? "google_refused" : "sign_in_failed",
+        });
         const message =
           err instanceof AuthError ? err.message : "sign-in failed";
         res.status(403).json({ error: "forbidden", message });

@@ -387,7 +387,7 @@ function tripwire(record: ConsoleTokenRecord, state: string): void {
   });
 }
 
-/** A refusal of anything else. stdout only; see NOT_EXPORTED. */
+/** A refusal of anything else. Exported, throttled per reason; see EXPORTABLE. */
 function refused(reason: string): void {
   event({ evt: "console.token_login_refused", reason });
 }

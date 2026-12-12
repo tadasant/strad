@@ -1601,17 +1601,19 @@ staging app with it. That deploy would have gone green.
 
 strad ships its own structured events as OTLP logs, against a per-event field
 allowlist. It does not ship the stdout stream — that carries upstream-authored
-text, and the whole point is to keep it out of an external ingestor. Thirty-two
-event types are on the allowlist and seven are deliberately off it, each with its
+text, and the whole point is to keep it out of an external ingestor. Most event
+types are on the allowlist and the rest are deliberately off it, each with its
 reason written beside it in `NOT_EXPORTED`.
 
 Five consequences worth knowing before you go looking for something and do not
 find it:
 
-- **`mcp.auth_failed` is not exported.** It fires before authentication
-  succeeds, so anyone who can POST `/mcp` could fill the batch queue and evict
-  the signals that matter. `strad.mcp.auth_failures` counts the same thing by the
-  same `reason`; the per-request detail is on stderr only.
+- **An authentication failure exports once per reason per minute.**
+  `mcp.auth_failed` and the other four refusal events fire before
+  authentication succeeds, so anyone who can reach the route produces one per
+  request. They are throttled by reason, so the ingestor sees that someone is
+  trying, and `strad.mcp.auth_failures` counts how often. The source address is
+  on stderr only.
 - **A repeated fault is under-reported by up to a minute.** Every exportable
   event a client can drive is throttled to one record per slug per minute. The
   first occurrence always ships, and `strad.mcp.tool_surface` carries the same

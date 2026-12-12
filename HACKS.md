@@ -1618,17 +1618,20 @@ a flip.
 
 **What.** strad ships its own structured events as OTLP logs, against the
 per-event field allowlist in `src/telemetry/events.ts`. It does not ship the
-stdout stream. Thirty-two event types are on the list and seven are deliberately
+stdout stream. Most event types are on the list and the rest are deliberately
 off it, each with its reason beside it in `NOT_EXPORTED`; everything else strad
 writes — and every `console.log` in a vendored server — reaches the container
 console and stops there.
 
 **Why it matters.** Five consequences an operator will meet:
 
-- **`mcp.auth_failed` never reaches the ingestor.** It is emitted before
-  authentication succeeds, so anyone who can POST `/mcp` could fill the batch
-  queue and evict the signals that matter. `strad.mcp.auth_failures` counts the
-  same thing by the same `reason`; the per-request detail is on stderr only.
+- **An authentication failure exports once per reason per minute.**
+  `mcp.auth_failed` and the four other refusal events are emitted before
+  authentication succeeds, so anyone who can reach the route could otherwise
+  fill the batch queue and evict the signals that matter. They are throttled by
+  reason and export at INFO, so the ingestor sees that someone is trying without
+  a spray reading as a fault. `strad.mcp.auth_failures` counts how often; the
+  source address is on stderr only.
 - **A repeated fault is under-reported by up to a minute.** Every exportable
   event a client can drive is throttled to one record per slug per minute, for
   the same queue-starvation reason. The first occurrence always ships, and

@@ -2,7 +2,7 @@ import { sharedSecretProviders } from "../src/secrets/provider/index.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { metrics, trace } from "@opentelemetry/api";
-import { logs } from "@opentelemetry/api-logs";
+import { logs, SeverityNumber } from "@opentelemetry/api-logs";
 import {
   InMemoryLogRecordExporter,
   LoggerProvider,
@@ -245,12 +245,22 @@ beforeAll(async () => {
   // 2. A 401, driven with a canary TOKEN. The token is the most dangerous string
   //    in the whole system and it is the one an eager "log the auth header"
   //    change would expose first.
+  //    Sent several times, as a spray would be: the export is throttled per
+  //    reason, and the assertion below holds it to one record.
+  for (let i = 0; i < 5; i++) {
+    await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CANARY_TOKEN}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+  }
+  //    And one with no header at all: a different reason, so its own bucket.
   await fetch(`${baseUrl}/mcp`, {
     method: "POST",
-    headers: {
-      authorization: `Bearer ${CANARY_TOKEN}`,
-      "content-type": "application/json",
-    },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
   });
 
@@ -564,11 +574,26 @@ describe("telemetry exports the signals we actually need", () => {
     const records = logExporter.getFinishedLogRecords();
     expect(records.length).toBeGreaterThan(0);
 
-    // `mcp.auth_failed` is deliberately NOT exported, even though its fields are
-    // safe: it fires before authentication succeeds, so anyone who can POST
-    // /mcp could fill the batch queue and evict the signals that matter. The
-    // metric counts it instead, in a channel with no queue to starve.
-    expect(records.some((r) => r.body === "mcp.auth_failed")).toBe(false);
+    // `mcp.auth_failed` ships so "is anyone trying?" has an answer in the log
+    // channel, but THROTTLED per reason: it fires before authentication
+    // succeeds, so anyone who can POST /mcp could otherwise fill the batch
+    // queue and evict the signals that matter. Five identical failures above
+    // and one with no header: one record per reason. The per-request count
+    // stays on the metric.
+    const authFailed = records.filter((r) => r.body === "mcp.auth_failed");
+    expect(
+      authFailed.map((r) => r.attributes["reason"]).sort(),
+      "the per-reason throttle bucket collapsed, or stopped throttling",
+    ).toEqual(["malformed", "no_authorization_header"]);
+    for (const record of authFailed) {
+      // `reason` and nothing else: no address, no token, no header.
+      expect(Object.keys(record.attributes).sort()).toEqual([
+        "reason",
+        "strad.evt",
+      ]);
+      // A spray is somebody else's doing, not a fault: INFO, not ERROR.
+      expect(record.severityNumber).toBe(SeverityNumber.INFO);
+    }
     expect(allMetricNames()).toContain("strad.mcp.auth_failures");
 
     // The 424 for `beta`: a CONFIGURED slug, so it may be named.
