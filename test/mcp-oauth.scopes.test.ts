@@ -117,14 +117,17 @@ interface Gateway {
   close: () => Promise<void>;
 }
 
-async function gateway(extra = ""): Promise<Gateway> {
+async function gateway(
+  extra = "",
+  sharedGoogle?: FakeGoogleGrant,
+): Promise<Gateway> {
   const config = parseConfig(yaml(extra));
   const env = {
     NODE_ENV: "test",
     STRAD_OAUTH_KEY: KEY,
     STRAD_TOKENS: "[]",
   } as NodeJS.ProcessEnv;
-  const google = fakeGoogleGrant("tadasant.com");
+  const google = sharedGoogle ?? fakeGoogleGrant("tadasant.com");
   const registry = await Registry.build({
     config,
     secrets: sharedSecretProviders(new EnvSecretProvider({})),
@@ -1023,6 +1026,62 @@ describe("a pre-registered client on grant records", () => {
     });
     expect(after.status).toBe(400);
     expect(after.json.error).toBe("invalid_grant");
+  });
+});
+
+describe("a pre-registered client's stateless grant, when records come on", () => {
+  // The order production takes: the phone signs in as `strad-ios` while grant
+  // records are off, and records come on later with `legacyTokens: upgrade`.
+  const APP = "strad-ios";
+  const APP_CALLBACK = "com.tadasant.strad:/oauth/callback";
+  const CLIENTS = `    allowUnlistedClients: false
+    dynamicRegistration: false
+    clients:
+      - clientId: ${APP}
+        name: strad for iOS
+        redirectUris: ["${APP_CALLBACK}"]`;
+  let before: Gateway;
+  let after: Gateway;
+  beforeAll(async () => {
+    before = await gateway(CLIENTS);
+    after = await gateway(
+      `${CLIENTS}
+    grants:
+      enabled: true
+      store: memory
+      legacyTokens: upgrade`,
+      before.google,
+    );
+  });
+  afterAll(async () => {
+    await before.close();
+    await after.close();
+  });
+
+  it("upgrades on its next refresh, with no new sign-in", async () => {
+    const w = await walk(before, {
+      clientId: APP,
+      redirectUri: APP_CALLBACK,
+      tick: "all",
+    });
+    const { json: legacy } = await exchange(before, APP, w);
+    const up = await token(after, {
+      grant_type: "refresh_token",
+      refresh_token: legacy.refresh_token,
+      client_id: APP,
+    });
+    expect(up.status).toBe(200);
+    // A record-backed refresh token is a new one: the app stores it
+    // (`AuthSession` keeps whatever a refresh returns).
+    expect(up.json.refresh_token).not.toBe(legacy.refresh_token);
+    const next = await token(after, {
+      grant_type: "refresh_token",
+      refresh_token: up.json.refresh_token,
+      client_id: APP,
+    });
+    expect(next.status).toBe(200);
+    // It rotates, which only a record-backed grant does.
+    expect(next.json.refresh_token).not.toBe(up.json.refresh_token);
   });
 });
 

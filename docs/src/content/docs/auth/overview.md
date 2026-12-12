@@ -591,7 +591,9 @@ takes no
 with `redirectUris` is a config error. It is listed, so it connects with
 `allowUnlistedClients: false` and `dynamicRegistration: false` both set, which
 is the shape that closes the door entirely. strad's iOS app uses `strad-ios`
-when registration answers `404 registration_disabled`. With no entry carrying
+when registration answers `404 registration_disabled`. Its grants are an ordinary listed client's in every
+other way: with grant records on they rotate, and a grant it took while records
+were off converts on its next refresh under `legacyTokens: upgrade`. With no entry carrying
 `redirectUris`, nothing is pre-registered.
 
 The empty defaults change nothing about any grant: with no `clients` block every
