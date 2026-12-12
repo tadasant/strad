@@ -33,10 +33,12 @@ import { instruments } from "../telemetry/instruments.ts";
  *     poll it on the platform's own ingress, where no edge is in the path. It
  *     carries no credential and nothing a caller could act on.
  *   - `/_strad/…`. Core's own components (bundles, supplementary images) call
- *     these over the private network at `STRAD_CORE_URL`, which no edge is in
- *     front of either. Every one of them authenticates the caller with a
- *     derived internal token or a deposit token of its own, so the origin
- *     check would add nothing a caller there does not already have to prove.
+ *     most of these over the private network at `STRAD_CORE_URL`, which no
+ *     edge is in front of. Each route has its own authentication (a derived
+ *     internal token, or the deposit token strad-hostd presents over the
+ *     public URL) or is a public document (`/_strad/oauth/client/{slug}.json`,
+ *     fetched by authorization servers), so a request that skips the edge
+ *     still has to prove what it would have had to prove through it.
  *
  * The header's VALUE is never logged, counted or echoed. What is recorded is a
  * closed set: `reason` (missing | mismatch) and `mode` (log | enforce), the
@@ -53,8 +55,10 @@ export function originAuthExempt(path: string): boolean {
 }
 
 function secretFrom(env: NodeJS.ProcessEnv): string | undefined {
-  const value = env[ORIGIN_SECRET_ENV];
-  return value && value.trim() !== "" ? value : undefined;
+  // Trimmed: a value seeded with a trailing newline would otherwise refuse
+  // every request the edge sends.
+  const value = env[ORIGIN_SECRET_ENV]?.trim();
+  return value ? value : undefined;
 }
 
 /** Which mode a config and environment put the check in. */

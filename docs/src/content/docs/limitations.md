@@ -5855,6 +5855,8 @@ which core's own components call over the private network. Each `/_strad/`
 route already demands an internal or deposit token, so a direct request there
 still has to authenticate; it only skips what the edge would have done to it.
 
+Staging's deploy workflow passes `--domain` and probes `/mcp` on the ingress, so it is not ready for `gateway.attachDomain: false` or `enforce: true`; neither is set there.
+
 Turning `enforce` on with no `STRAD_ORIGIN_SECRET` stops the gateway booting, so
 the deploy fails and the previous release keeps serving.
 

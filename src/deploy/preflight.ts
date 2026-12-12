@@ -9,6 +9,7 @@ import {
 } from "./server-namespaces.ts";
 import {
   CORE_BOOT_ENV_KEYS,
+  coreBootKeysFor,
   ORIGIN_SECRET_ENV,
   REQUIRED_BOOT_ENV_KEYS,
 } from "../secrets/provider/hydrate.ts";
@@ -100,12 +101,7 @@ export interface PreflightResult {
  */
 export function requiredSecretNames(config: StradConfig): string[] {
   const names = new Set<string>(collectSecretRefs(config));
-  for (const key of CORE_BOOT_ENV_KEYS) {
-    // Read only by `gateway.originAuth`; a config without it never asks the
-    // store for it, so no gate should either.
-    if (key === ORIGIN_SECRET_ENV && !config.gateway.originAuth) continue;
-    names.add(key);
-  }
+  for (const key of coreBootKeysFor(config)) names.add(key);
   return [...names].sort();
 }
 

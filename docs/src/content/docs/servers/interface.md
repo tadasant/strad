@@ -1361,11 +1361,7 @@ never logged.
 | `enforce: true`  | set               | A request without the right header is refused with `403 {"error":"forbidden"}`.                                                     |
 | `enforce: true`  | absent            | **Refuses to boot**, so the deploy fails its health check and the previous release keeps serving.                                    |
 
-Two kinds of path are never checked. `/healthz`, because App Platform's health
-check and the deploy workflows' gates call it on the platform ingress, where no
-edge is in the path. And `/_strad/…`, because core's own components call those
-over the private network at `STRAD_CORE_URL`, and every one of them already
-authenticates the caller with a derived internal token or a deposit token.
+Two kinds of path are never checked. `/healthz`, because App Platform's health check and the deploy workflows' gates call it on the platform ingress, where no edge is in the path. And `/_strad/…`, because core's own components call most of those over the private network at `STRAD_CORE_URL`. Each `/_strad/` route has its own authentication (a derived internal token, or the deposit token strad-hostd presents) or is a public document (`/_strad/oauth/client/{slug}.json`), so a request that skips the edge still has to prove what it would have had to prove through it.
 `strad.gateway.origin_auth` counts every checked request by `outcome` (`ok`,
 `missing`, `mismatch`) and `mode`, which is the number to watch before turning
 `enforce` on. Core only: a bundle has no public ingress. See

@@ -1,4 +1,3 @@
-import { originAuthGuard } from "./origin-auth.ts";
 import express, { type Express } from "express";
 import {
   ConsoleTokenStore,
@@ -43,6 +42,7 @@ import {
 } from "../auth/mcp-oauth/index.ts";
 import type { DocumentFetcher } from "../auth/mcp-oauth/cimd.ts";
 import { advertisedScopes } from "../auth/mcp-oauth/policy.ts";
+import { originAuthGuard } from "./origin-auth.ts";
 import { mountMcpOAuth } from "./oauth.ts";
 import type { BlobStore } from "../state/store.ts";
 import {

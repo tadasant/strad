@@ -9843,6 +9843,8 @@ refusing every request, so a seeding mistake fails the deploy and the previous
 release keeps serving. Log mode with no secret checks nothing and says so once
 at boot.
 
+**Staging's deploy workflow is not ready for either switch.** `deploy-staging.yml` always passes `--domain`, which `render-spec` refuses beside `gateway.attachDomain: false`, and its gate POSTs `/mcp` on the ingress expecting a `401`, which `enforce: true` answers with a `403`. Neither is set on staging. Turning one on there means changing that workflow in the same PR.
+
 **Undo.** Telling a private-network request apart from an ingress one by
 something the platform sets and a caller cannot (a header App Platform's
 ingress adds), checked here, would let the `/_strad/` exemption narrow to the

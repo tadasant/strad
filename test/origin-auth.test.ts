@@ -17,6 +17,7 @@ import {
   sharedSecretProviders,
 } from "../src/secrets/provider/index.ts";
 import { hostCsp } from "../src/ui/apps.ts";
+import { bootRequirements } from "../src/ui/secret-status.ts";
 
 /**
  * `gateway.originAuth` (src/http/origin-auth.ts), and the one console header
@@ -154,6 +155,17 @@ describe("gateway.originAuth — config", () => {
     expect(originAuthBootNote(config(""), {})).toBeNull();
   });
 
+  it("lists STRAD_ORIGIN_SECRET among the gateway's boot keys only when the config declares the check", () => {
+    const names = (c: StradConfig) => bootRequirements(c).map((r) => r.name);
+    expect(names(config(""))).not.toContain("STRAD_ORIGIN_SECRET");
+    expect(names(config("  originAuth: {}"))).toContain("STRAD_ORIGIN_SECRET");
+    expect(
+      bootRequirements(config("  originAuth: {}")).find(
+        (r) => r.name === "STRAD_ORIGIN_SECRET",
+      )?.required,
+    ).toBe(false);
+  });
+
   it("exempts /healthz and the private-network /_strad/ routes only", () => {
     expect(originAuthExempt("/healthz")).toBe(true);
     expect(originAuthExempt("/_strad/params/x/Y")).toBe(true);
@@ -255,6 +267,41 @@ describe("gateway.originAuth — over HTTP", () => {
     expect(params.status).not.toBe(403);
   });
 
+  it("checks every spelling of a path that is not exactly an exempt one", async () => {
+    const base = await boot(config("  originAuth: { enforce: true }"), {
+      STRAD_ORIGIN_SECRET: SECRET,
+    });
+    captureEvents();
+    for (const path of [
+      "/%5Fstrad/presence",
+      "/_STRAD/presence",
+      "//_strad/presence",
+      "/healthz/",
+      "/HEALTHZ",
+      "/healthzx",
+    ]) {
+      const res = await fetch(`${base}${path}`);
+      expect([path, res.status]).toEqual([path, 403]);
+    }
+    for (const method of ["HEAD", "OPTIONS", "DELETE"]) {
+      const res = await fetch(`${base}/mcp`, { method });
+      expect([method, res.status]).toEqual([method, 403]);
+    }
+    expect((await fetch(`${base}/healthz?x=1`)).status).toBe(200);
+  });
+
+  it("compares against the trimmed secret, so a seeded trailing newline does not refuse the edge", async () => {
+    const base = await boot(config("  originAuth: { enforce: true }"), {
+      STRAD_ORIGIN_SECRET: `${SECRET}\n`,
+    });
+    captureEvents();
+    const res = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "x-strad-origin-auth": SECRET },
+    });
+    expect(res.status).toBe(401);
+  });
+
   it("honours a custom header name", async () => {
     const base = await boot(
       config("  originAuth: { header: x-edge-proof, enforce: true }"),
@@ -308,10 +355,30 @@ describe("hostCsp — the app host's frame-src", () => {
   const req = (host: string | undefined) =>
     ({ get: (h: string) => (h === "host" ? host : undefined) }) as Request;
 
-  it("names gateway.publicUrl's origin when it is set, whatever Host says", () => {
+  it("names gateway.publicUrl's origin when it is set, with the request Host beside it", () => {
     expect(
       hostCsp(
         req("strad-prod-xxxx.ondigitalocean.app"),
+        "shop",
+        "https://gateway.example.com",
+      ),
+    ).toBe(
+      "frame-ancestors 'none'; frame-src https://gateway.example.com/apps/shop/frame strad-prod-xxxx.ondigitalocean.app/apps/shop/frame",
+    );
+    // The same host twice is listed once.
+    expect(
+      hostCsp(
+        req("Gateway.example.com"),
+        "shop",
+        "https://gateway.example.com",
+      ),
+    ).toBe(
+      "frame-ancestors 'none'; frame-src https://gateway.example.com/apps/shop/frame",
+    );
+    // A Host that is not a plain host[:port] adds nothing beside publicUrl.
+    expect(
+      hostCsp(
+        req("evil.example; script-src *"),
         "shop",
         "https://gateway.example.com",
       ),
@@ -331,6 +398,10 @@ describe("hostCsp — the app host's frame-src", () => {
     );
     expect(hostCsp(req("evil.example; script-src *"), "shop")).toBe(
       "frame-ancestors 'none'; frame-src 'none'",
+    );
+    // A publicUrl that is not http(s) is ignored, not trusted.
+    expect(hostCsp(req("localhost:8080"), "shop", "ftp://x.example")).toBe(
+      "frame-ancestors 'none'; frame-src localhost:8080/apps/shop/frame",
     );
   });
 });

@@ -55,7 +55,8 @@ import type {
  *
  *   - `${NAME}` in a remote-http url/header or a builtin's options — resolved on
  *     the request path;
- *   - every `CORE_BOOT_ENV_KEYS` entry — hydrated at boot, all of them;
+ *   - every core boot key the config reads (`coreBootKeysFor`) — hydrated at
+ *     boot, all of them;
  *   - a `supplementary-image` server's `env:` — read from the store at RENDER
  *     time and baked onto that component.
  *
