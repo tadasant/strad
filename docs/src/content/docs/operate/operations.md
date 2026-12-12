@@ -1,6 +1,6 @@
 ---
 title: Operations & CI
-description: The GitHub Actions workflows that build, test, release, deploy, tear down, and seed secrets for strad — ci, release-image, deploy-staging, teardown-staging, secrets-sync, and secret-versions.
+description: The repository guards on main, and the GitHub Actions workflows that build, test, release, deploy, tear down, and seed secrets for strad — ci, release-image, deploy-staging, teardown-staging, secrets-sync, and secret-versions.
 sidebar:
   order: 2
 ---
@@ -9,6 +9,35 @@ strad's operations are a set of GitHub Actions workflows on GitHub-hosted
 runners.
 They enforce one premise: **the image is the deliverable**, so a PR that can't
 produce a bootable image is a failing PR.
+
+## The repository's own guards
+
+`main` is held by a repository ruleset, also named `main`: every change lands
+through a pull request, and nobody can force-push it or delete it. There is no
+bypass list, admins included. The ruleset requires no approving review and no
+status check. Merges are made by the merge gate under the same account that
+opened the PR, so a required review could never be given, and `ci.yml`'s jobs
+are path-filtered, so a required check would strand a PR whose paths skip it.
+CI is still what decides whether a PR is green. The ruleset only makes sure
+nothing reaches `main` around a PR.
+
+Secret scanning with push protection is on, so a push carrying a recognised
+credential is refused before it lands. Private vulnerability reporting is on:
+a security report goes through the repository's Security tab, not a public
+issue.
+
+Dependabot reads `.github/dependabot.yml`. It covers npm in every directory
+that holds a `package-lock.json` (each tree is its own image, so each is its
+own entry), the GitHub Actions in `.github/`, and the Dockerfiles' base
+images. Security updates open when an advisory lands. Version updates run
+monthly, grouped per directory (one PR for minor and patch bumps, one for
+majors). Base images stay on their major: Node is pinned at 22, and Go builds
+the pinned Messenger bridge. Playwright is ignored, security updates included,
+because its npm pin and the Playwright base image have to
+move together and Dependabot bumps them separately. A Playwright advisory is
+an alert, not a PR. A new tree under `servers/**` needs its directory added
+there, or Dependabot never reads its lockfile, and
+`test/dependabot.coverage.test.ts` fails until it is.
 
 ## `ci.yml` — the gate on every PR
 
