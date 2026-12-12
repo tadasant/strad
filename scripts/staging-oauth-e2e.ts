@@ -27,8 +27,11 @@
  *                            everything after it unattended: code exchange,
  *                            /mcp through `echo` and the 424 beside it,
  *                            refresh rotation and the reuse grace, single
- *                            access-token revocation, and a terminal step —
- *                            an explicit grant revocation (confidential) or a
+ *                            access-token revocation, token exchange
+ *                            (confidential: a child token, its refusals, and
+ *                            revoking it alone), and a terminal step — an
+ *                            explicit grant revocation that must also kill a
+ *                            child minted under it (confidential) or a
  *                            refresh-token replay that revokes the grant
  *                            (public). `--keep` stops before the terminal step
  *                            and writes the live tokens to <state>, so a
@@ -82,6 +85,8 @@ const JWKS_FILE = resolve(
   "docs/public/oauth-test-clients/staging-confidential.jwks.json",
 );
 const ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+const EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange";
+const ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
 
 type ClientKind = "confidential" | "public";
 
@@ -513,6 +518,11 @@ async function check(ctx: Ctx): Promise<boolean> {
     "a revocation endpoint is advertised",
     String(meta.revocation_endpoint),
   );
+  expect(
+    list("grant_types_supported").includes(EXCHANGE_GRANT),
+    "token exchange is advertised in grant_types_supported",
+    JSON.stringify(list("grant_types_supported")),
+  );
   const reg = await fetch(`${base}/oauth/register`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -654,6 +664,30 @@ interface Live {
   previousRefresh: string;
   rotatedAt: number;
   signedInAt: number;
+}
+
+/** RFC 8693: trade a live access token for a child access token. */
+async function exchange(
+  ctx: Ctx,
+  subject: string,
+  scope: string,
+  extra: Record<string, string> = {},
+  withAssertion = true,
+) {
+  return postForm(
+    ctx,
+    "/oauth/token",
+    {
+      grant_type: EXCHANGE_GRANT,
+      subject_token: subject,
+      subject_token_type: ACCESS_TOKEN_TYPE,
+      resource: ctx.resource,
+      scope,
+      label: `e2e-${randomBytes(3).toString("hex")}`,
+      ...extra,
+    },
+    withAssertion,
+  );
 }
 
 async function refresh(ctx: Ctx, token: string, withAssertion = true) {
@@ -806,6 +840,8 @@ async function run(ctx: Ctx): Promise<void> {
     alive.ok ? "" : alive.status,
   );
 
+  if (ctx.kind === "confidential") await exchangeStage(ctx, at3);
+
   const live: Live = {
     kind: ctx.kind,
     access: at3,
@@ -826,7 +862,108 @@ async function run(ctx: Ctx): Promise<void> {
   await terminal(ctx, live);
 }
 
+/**
+ * Token exchange (#537): a child narrower and shorter-lived than its parent,
+ * refused without an assertion or beyond the parent's slugs, and revocable
+ * on its own without touching the parent.
+ */
+async function exchangeStage(ctx: Ctx, parent: string): Promise<void> {
+  stage("token exchange: a child token");
+  const bare = await exchange(ctx, parent, "slug:echo", {}, false);
+  expect(
+    bare.status === 401 && bare.body.error === "invalid_client",
+    "an exchange without a client assertion is refused",
+    `status ${bare.status} ${String(bare.body.error)}`,
+  );
+  const beyond = await exchange(ctx, parent, "slug:echo slug:secrets");
+  expect(
+    beyond.status === 400 && beyond.body.error === "invalid_scope",
+    "a child beyond the parent's slugs is invalid_scope",
+    `status ${beyond.status} ${String(beyond.body.error)}`,
+  );
+  const none = await exchange(ctx, parent, "mcp");
+  expect(
+    none.status === 400 && none.body.error === "invalid_scope",
+    "an exchange that names no slug is invalid_scope",
+    `status ${none.status} ${String(none.body.error)}`,
+  );
+  const ex = await exchange(ctx, parent, "slug:echo", { expires_in: "120" });
+  const child = String(ex.body.access_token ?? "");
+  if (
+    !expect(
+      ex.status === 200 && child !== "",
+      "the exchange issues a child token",
+      `status ${ex.status} ${String(ex.body.error)} ${String(ex.body.error_description ?? "")}`,
+    )
+  ) {
+    return;
+  }
+  expect(
+    ex.body.issued_token_type === ACCESS_TOKEN_TYPE &&
+      ex.body.refresh_token === undefined,
+    "the child is an access token with no refresh token",
+    `${String(ex.body.issued_token_type)}, refresh ${short(String(ex.body.refresh_token ?? ""))}`,
+  );
+  expect(
+    ex.body.scope === "slug:echo" && Number(ex.body.expires_in) === 120,
+    "the child is slug:echo and lives the 120 s asked for",
+    `${String(ex.body.scope)}, ${String(ex.body.expires_in)} s`,
+  );
+  const used = await mcpEcho(ctx.args.base, child);
+  expect(
+    used.ok && used.tools.includes("echo__echo"),
+    "the child calls echo through /mcp",
+    used.ok ? JSON.stringify(used.tools) : used.status,
+  );
+  const other = await mcpStatus(ctx.args.base, child, "secrets");
+  expect(
+    other === 424,
+    "the child gets 424 for ?servers=secrets",
+    `status ${other}`,
+  );
+
+  stage("token exchange: revoking the child alone");
+  const rv = await postForm(ctx, "/oauth/revoke", {
+    token: child,
+    token_type_hint: "access_token",
+  });
+  expect(
+    rv.status === 200,
+    "revoking the child succeeds",
+    `status ${rv.status}`,
+  );
+  const dead = await mcpStatus(ctx.args.base, child, "echo");
+  expect(dead === 401, "the revoked child gets 401", `status ${dead}`);
+  const alive = await mcpEcho(ctx.args.base, parent);
+  expect(
+    alive.ok,
+    "the parent's access token still works",
+    alive.ok ? "" : alive.status,
+  );
+}
+
 async function terminal(ctx: Ctx, live: Live): Promise<void> {
+  // A child minted now, so its death below is the parent's doing and not
+  // its own expiry (a kept run may have slept through a redeploy).
+  let child = "";
+  if (ctx.kind === "confidential") {
+    stage("token exchange: a child under the grant about to be revoked");
+    const ex = await exchange(ctx, live.access, "slug:echo");
+    child = String(ex.body.access_token ?? "");
+    expect(
+      ex.status === 200 && child !== "",
+      "a second child is issued",
+      `status ${ex.status} ${String(ex.body.error)}`,
+    );
+    if (child !== "") {
+      const before = await mcpStatus(ctx.args.base, child, "echo");
+      expect(
+        before === 200,
+        "the second child works before the revocation",
+        `status ${before}`,
+      );
+    }
+  }
   if (ctx.kind === "confidential") {
     stage("grant revocation through /oauth/revoke");
     const bare = await postForm(
@@ -867,6 +1004,10 @@ async function terminal(ctx: Ctx, live: Live): Promise<void> {
   }
   const at = await mcpStatus(ctx.args.base, live.access, "echo");
   expect(at === 401, "the grant's access token now gets 401", `status ${at}`);
+  if (child !== "") {
+    const c = await mcpStatus(ctx.args.base, child, "echo");
+    expect(c === 401, "the child dies with its parent grant", `status ${c}`);
+  }
   const rt = await refresh(ctx, live.refresh);
   expect(
     rt.status === 400 && rt.body.error === "invalid_grant",

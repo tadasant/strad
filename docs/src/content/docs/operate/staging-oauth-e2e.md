@@ -24,6 +24,7 @@ feature, and closes it to everything except the test:
 | `clients:` — `staging-confidential`, `staging-public`          | each capped to `servers: [echo]`, 300 s access tokens, 1 h refresh tokens                   |
 | `privateKeyJwt: true`, the confidential client's `jwksUri` pin | RFC 7523 client authentication, keys taken from the pinned set only                         |
 | `advertiseSlugScopes: true`                                    | `scopes_supported` lists `slug:echo`                                                        |
+| the confidential client's `tokenExchange:`                     | RFC 8693 child tokens: 300 s, at most five live under one grant                             |
 | `grants.enabled: true`, `store: gcs`                           | grant records, rotation with replay detection, per-token revocation, `/tokens/grants`       |
 
 `test/staging-oauth-e2e.test.ts` checks that every policy in that block reaches
@@ -98,7 +99,7 @@ node --experimental-transform-types scripts/staging-oauth-e2e.ts check
 
 This checks both metadata documents: the issuer, `private_key_jwt` with ES256,
 client ID metadata documents, no registration endpoint, `slug:echo` as the only
-slug scope, a revocation endpoint. It checks that `/oauth/register` answers `404`
+slug scope, a revocation endpoint, token exchange in `grant_types_supported`. It checks that `/oauth/register` answers `404`
 and that the three client documents are served as JSON under their own URL. It
 also checks two authorize-time refusals: `slug:secrets` is `invalid_scope`, and
 the unlisted client gets `403`. Exit `2` means the authorization server isn't
@@ -119,16 +120,19 @@ terminal **within a minute** of clicking Allow, because a code lives 60 s. The
 callback's `iss` must name staging (RFC 9207). Everything after that runs
 unattended:
 
-| Step                | Asserts                                                                                                                                |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| code exchange       | refused without an assertion (`401 invalid_client`), then tokens with scope `slug:echo` and `expires_in` ≤ 300                         |
-| `/mcp`              | `?servers=echo` lists and calls `echo__echo`, `?servers=secrets` is `424`                                                              |
-| refresh             | the refresh token rotates, a refresh without an assertion is `401`, the previous token inside the 30 s grace still works               |
-| access-token revoke | the revoked token gets `401`, a sibling from the same grant still works                                                                |
-| grant revoke        | refused without an assertion, then the refresh token revokes the grant: its access token gets `401`, its refresh token `invalid_grant` |
+| Step                | Asserts                                                                                                                                                                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| code exchange       | refused without an assertion (`401 invalid_client`), then tokens with scope `slug:echo` and `expires_in` ≤ 300                                                                                                                           |
+| `/mcp`              | `?servers=echo` lists and calls `echo__echo`, `?servers=secrets` is `424`                                                                                                                                                                |
+| refresh             | the refresh token rotates, a refresh without an assertion is `401`, the previous token inside the 30 s grace still works                                                                                                                 |
+| access-token revoke | the revoked token gets `401`, a sibling from the same grant still works                                                                                                                                                                  |
+| token exchange      | refused without an assertion, beyond the parent's slugs (`slug:secrets`) or naming no slug (`invalid_scope`); then a child with no refresh token, scope `slug:echo`, the 120 s asked for, that calls `echo` and gets `424` for `secrets` |
+| child revoke        | the revoked child gets `401`, the parent's access token still works                                                                                                                                                                      |
+| grant revoke        | a second child is minted and shown to work first; a revoke without an assertion is refused, then the refresh token revokes the grant: its access token and the child get `401`, its refresh token `invalid_grant`                        |
 
-**4. Run the public client.** `run --client public` repeats steps 1 to 4 of that
-table, minus the assertions. It then ends differently: it waits out the grace and
+**4. Run the public client.** `run --client public` repeats the code exchange,
+`/mcp`, refresh and access-token revoke rows of that table, minus the assertions.
+A public client can't exchange. It then ends differently: it waits out the grace and
 presents the spent refresh token again. That replay must revoke the whole grant.
 
 **5. Durability across a restart (optional).** `run ... --keep <file>` stops
@@ -145,9 +149,8 @@ the revoked ones are marked revoked.
 
 ## What it does not cover
 
-- **Token exchange.** It isn't on `main` yet. When it lands, it adds a step after
-  the code exchange, a child grant under the test grant, and the check that
-  revoking the parent kills the child.
+- **The live-children cap.** Five is configured, and the run mints two. The
+  cap's refusal is covered by the unit suites, not here.
 - **A different Workspace.** The test signs in as a member. The `hd` refusal is
   covered by the unit suites with a fake Google, not here.
 - **A human-free run.** Every grant starts with a Google sign-in, and nothing in
