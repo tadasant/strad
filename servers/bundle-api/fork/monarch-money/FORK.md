@@ -1,7 +1,8 @@
 # monarch-money — a fork, not a vendor copy
 
-Everything under `servers/bundle-api/upstream/` is copied verbatim: fixes go
-upstream, then get re-vendored. This directory is one of three exceptions, and
+Everything under `servers/bundle-api/upstream/` is a vendor copy whose only
+deltas are listed in `../../README.md`: other fixes go upstream, then get
+re-vendored. This directory is one of three exceptions, and
 it sits in `fork/` so that the difference is visible from the path.
 
 **Forked from** `monarch-money-mcp-server-shared` v0.0.6, the `shared/` package

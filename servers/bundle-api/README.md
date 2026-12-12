@@ -38,7 +38,8 @@ one lands here as a new row, with a check that fails if a re-vendor reverts it.
 | Delta to `upstream/<slug>` | Why |
 |---|---|
 | all three `package.json`s: `zod` `^4.6.6`, not upstream's `^3.25.76` | every zod 3 is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches. `test/zod-floor.test.ts` at the repo root fails if a re-vendor reverts it (`HACKS.md` #194) |
-| `gcs/src/tools/put-object.ts`, `put-object-from-path.ts`: `z.record(z.string(), z.string())` | zod 4 requires the key schema; the accepted `metadata` is the same string-to-string map. `tsc` fails if a re-vendor reverts it |
+| `gcs/src/tools/put-object.ts`, `put-object-from-path.ts`: `z.record(z.string(), z.string())` | zod 4's types require the key schema; the accepted `metadata` is the same string-to-string map. `tsc` fails if a re-vendor reverts it |
+
 `remote/src/index.ts` reuses each one's `createMCPServer()` factory; **no tool
 logic is reimplemented**. It swaps stdio for an Express front door speaking
 `StreamableHTTPServerTransport` (`sessionIdGenerator: undefined`), mounting each

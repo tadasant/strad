@@ -92,8 +92,10 @@ injected downstream (tadasant-internal) as App Platform SECRET env vars.
   entrypoint, a README in its tree, and a test case.
 - `vendor/` — the upstream `shared/` factories, plus `@pulsemcp/mcp-elicitation`.
   Wired as npm workspaces.
-  - `vendor/google-docs-shared/` — vendored verbatim from
-    `github.com/pulsemcp/mcp-servers/experimental/google-docs`.
+  - `vendor/google-docs-shared/` — vendored from
+    `github.com/pulsemcp/mcp-servers/experimental/google-docs`, with one source
+    delta: `update_document`'s `requests` is `z.record(z.string(), z.unknown())`,
+    because zod 4's types require the key schema (`HACKS.md` #194).
   - `vendor/google-calendar-shared/` — a **patched vendor** of
     `experimental/google-calendar`: upstream `0ed34de` plus strad's deltas,
     among them the `GOOGLE_CALENDAR_AUTH_MODE=oauth` mode in `src/server.ts`,
@@ -113,8 +115,10 @@ injected downstream (tadasant-internal) as App Platform SECRET env vars.
     `test/gmail-attachments.test.ts` is the main one. Its `README.md` is
     the how-to for running it without strad.
   - The only other edits to vendored code are one dependency line (gmail's
-    elicitation dep → the vendored workspace) and a `types` field so the
-    entrypoint typechecks. `vendor/google-calendar-shared/README.md` and
+    elicitation dep → the vendored workspace), a `types` field so the
+    entrypoint typechecks, and every vendored `package.json`'s `zod` at
+    `^4.6.6` rather than upstream's `^3.25.76` (`HACKS.md` #194;
+    `test/zod-floor.test.ts` at the repo root fails if a re-vendor reverts it). `vendor/google-calendar-shared/README.md` and
     `vendor/google-docs-shared/README.md` are strad's, beside the copied `src/`
     rather than in it. Each of them, `vendor/gmail-shared/README.md` and
     `vendor/google-drive-shared/README.md` is the how-to for running that

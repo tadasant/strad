@@ -397,7 +397,7 @@ test("an unknown format key is refused by name rather than ignored", async () =>
     arguments: { spreadsheet_id: ID, formats: [{ range: "Summary!A1", format: { fill_color: "#fff" } }] },
   });
   assert.equal(result.isError, true);
-  assert.match(textOf(result), /formats\.0\.format: Unrecognized key\(s\) in object: 'fill_color'/);
+  assert.match(textOf(result), /formats\.0\.format: Unrecognized key: "fill_color"/);
   assert.deepEqual(calls, []);
 });
 

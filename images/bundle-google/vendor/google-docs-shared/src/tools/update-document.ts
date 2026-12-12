@@ -27,7 +27,7 @@ const PARAM_DESCRIPTIONS = {
 
 export const UpdateDocumentSchema = z.object({
   document_id: z.string().min(1).describe(PARAM_DESCRIPTIONS.document_id),
-  requests: z.array(z.record(z.unknown())).min(1).describe(PARAM_DESCRIPTIONS.requests),
+  requests: z.array(z.record(z.string(), z.unknown())).min(1).describe(PARAM_DESCRIPTIONS.requests),
   suggest: z.boolean().optional().describe(PARAM_DESCRIPTIONS.suggest),
 });
 
