@@ -1,0 +1,96 @@
+# Dependabot for strad. Each dependency tree here has its own lockfile and is
+# built by its own image (AGENTS.md), so npm lists every directory that holds
+# a package-lock.json. A tree added under servers/** needs a line here, or
+# Dependabot never reads its lockfile.
+#
+# Version updates run monthly and are grouped per directory, so a quiet month
+# is a handful of PRs rather than one per package. Security updates are not on
+# this schedule: GitHub opens those when an advisory lands, and they use the
+# same groups.
+#
+# Playwright is ignored everywhere. Its npm pin and the
+# mcr.microsoft.com/playwright base image tag have to move together (the
+# browser build ships in the image), and Dependabot bumps them separately.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories:
+      - "/"
+      - "/docs"
+      - "/hostd"
+      - "/images/bundle-google"
+      - "/servers/airtable"
+      - "/servers/aws-device-farm"
+      - "/servers/bill-spend"
+      - "/servers/bundle-api"
+      - "/servers/bundle/host"
+      - "/servers/diet-tracker"
+      - "/servers/digitalocean"
+      - "/servers/fetchpet"
+      - "/servers/flightaware"
+      - "/servers/glitchtip"
+      - "/servers/good-eggs"
+      - "/servers/grafana"
+      - "/servers/hatchbox"
+      - "/servers/hetzner"
+      - "/servers/icloud-photos"
+      - "/servers/image-tools"
+      - "/servers/liveoak"
+      - "/servers/messenger"
+      - "/servers/nutrition-facts"
+      - "/servers/onepassword"
+      - "/servers/pointsyeah"
+      - "/servers/postgres"
+      - "/servers/pulse-subregistry"
+      - "/servers/remote-filesystem"
+      - "/servers/secrets"
+      - "/servers/ssh"
+      - "/servers/strad-fetch"
+      - "/servers/telegram"
+      - "/servers/vendor-billing"
+      - "/servers/victorialogs"
+      - "/servers/whatsapp"
+      - "/servers/x-twitter"
+      - "/servers/yunmai"
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 10
+    ignore:
+      - dependency-name: playwright
+      - dependency-name: playwright-core
+      - dependency-name: "@playwright/*"
+    groups:
+      npm-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories:
+      - "/"
+      - "/images/bundle-google"
+      - "/servers/bundle"
+      - "/servers/bundle-api"
+      - "/servers/fetchpet"
+      - "/servers/good-eggs"
+      - "/servers/onepassword"
+      - "/servers/pointsyeah"
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: mcr.microsoft.com/playwright
+    groups:
+      docker:
+        patterns: ["*"]
