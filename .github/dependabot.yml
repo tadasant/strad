@@ -3,14 +3,18 @@
 # a package-lock.json. A tree added under servers/** needs a line here, or
 # Dependabot never reads its lockfile.
 #
-# Version updates run monthly and are grouped per directory, so a quiet month
-# is a handful of PRs rather than one per package. Security updates are not on
-# this schedule: GitHub opens those when an advisory lands, and they use the
-# same groups.
+# Version updates run monthly and are grouped per directory: one PR for a
+# tree's minor and patch bumps, one for its majors. Security updates are not on
+# this schedule: GitHub opens those when an advisory lands, and npm's are
+# grouped per directory too. test/dependabot.coverage.test.ts fails when a
+# lockfile directory is missing from the npm list.
 #
-# Playwright is ignored everywhere. Its npm pin and the
+# Playwright is ignored everywhere, for security updates as well, so a
+# Playwright advisory is an alert and not a PR. Its npm pin and the
 # mcr.microsoft.com/playwright base image tag have to move together (the
 # browser build ships in the image), and Dependabot bumps them separately.
+# Base images are held to their major: AGENTS.md pins Node 22, and the Go
+# toolchain builds the pinned mautrix-meta bridge.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -54,7 +58,7 @@ updates:
       - "/servers/yunmai"
     schedule:
       interval: monthly
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 5
     ignore:
       - dependency-name: playwright
       - dependency-name: playwright-core
@@ -63,6 +67,9 @@ updates:
       npm-minor-and-patch:
         applies-to: version-updates
         update-types: [minor, patch]
+      npm-major:
+        applies-to: version-updates
+        update-types: [major]
       npm-security:
         applies-to: security-updates
         patterns: ["*"]
@@ -90,7 +97,14 @@ updates:
     schedule:
       interval: monthly
     ignore:
+      # Both spellings: which one Dependabot matches for a registry-qualified
+      # image is not something this file can check.
+      - dependency-name: playwright
       - dependency-name: mcr.microsoft.com/playwright
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+      - dependency-name: golang
+        update-types: [version-update:semver-major]
     groups:
       docker:
         patterns: ["*"]
