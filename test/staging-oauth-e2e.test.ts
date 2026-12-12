@@ -74,6 +74,14 @@ describe("staging's /mcp authorization server", () => {
     expect(c?.jwksUri).toBe(`${DOCS}staging-confidential.jwks.json`);
   });
 
+  it("lets only the confidential client exchange, for short-lived children", () => {
+    const withExchange = oauth.clients.filter((c) => c.tokenExchange);
+    expect(withExchange.map((c) => c.clientId)).toEqual([
+      `${DOCS}staging-confidential.json`,
+    ]);
+    expect(withExchange[0]?.tokenExchange?.childTokenTtlSeconds).toBe(300);
+  });
+
   for (const name of ["confidential", "public", "unlisted"]) {
     it(`serves a ${name} test client document strad accepts`, () => {
       const id = `${DOCS}staging-${name}.json`;
