@@ -91,12 +91,12 @@ const PollEventsRequestSchema = z.object({
 
 const SubscribeRequestSchema = z.object({
   method: z.literal('events/subscribe'),
-  params: z.record(z.unknown()).optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
 });
 
 const UnsubscribeRequestSchema = z.object({
   method: z.literal('events/unsubscribe'),
-  params: z.record(z.unknown()).optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const MESSAGE_POSTED_DESCRIPTOR = {

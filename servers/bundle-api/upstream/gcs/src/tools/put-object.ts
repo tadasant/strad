@@ -16,7 +16,7 @@ export const PutObjectSchema = z.object({
   key: z.string().min(1).describe(PARAM_DESCRIPTIONS.key),
   content: z.string().describe(PARAM_DESCRIPTIONS.content),
   contentType: z.string().optional().describe(PARAM_DESCRIPTIONS.contentType),
-  metadata: z.record(z.string()).optional().describe(PARAM_DESCRIPTIONS.metadata),
+  metadata: z.record(z.string(), z.string()).optional().describe(PARAM_DESCRIPTIONS.metadata),
 });
 
 export function putObjectTool(_server: Server, clientFactory: GCSClientFactory) {

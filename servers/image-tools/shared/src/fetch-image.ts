@@ -6,7 +6,7 @@
  * private hop at connect time anyway, but this way a `file:` or `ftp:` hop is
  * refused with a sentence, and the hop count is ours to cap.
  */
-import sharp from "sharp";
+import sharp, { type Metadata } from "sharp";
 import { fetch, type Agent } from "undici";
 
 import type { Limits } from "./limits.js";
@@ -43,7 +43,7 @@ const REDIRECTS = new Set([301, 302, 303, 307, 308]);
  * compression; a HEIC photo is also `heif`, with HEVC, and sharp's prebuilt
  * libvips cannot decode that one, so it stays refused.
  */
-function formatName(meta: sharp.Metadata): string | undefined {
+function formatName(meta: Metadata): string | undefined {
   if (meta.format === "heif")
     return meta.compression === "av1" ? "avif" : "heic";
   return meta.format;
@@ -193,7 +193,7 @@ async function inspect(
   limits: Limits,
   label: string,
 ): Promise<FetchedImage> {
-  let meta: sharp.Metadata;
+  let meta: Metadata;
   try {
     meta = await sharp(bytes).metadata();
   } catch {

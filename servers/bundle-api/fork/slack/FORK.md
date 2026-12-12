@@ -401,6 +401,12 @@ scope: files:write`.
 All seventeen tools are read-only apart from upstream's five writes,
 `slack_send_dm` and `slack_upload_file`.
 
+## zod 4
+
+`package.json` declares `zod: ^4.6.6`, not upstream's `^3.25.76`: every zod 3
+is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches. `src/events/protocol.ts` names the key schema of its two `z.record`s, which zod 4 requires. A
+validation error's text follows zod 4's wording. `HACKS.md` #194.
+
 ## Re-vendoring
 
 There is no sync script and no drift test here, because the point of `fork/` is

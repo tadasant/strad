@@ -288,6 +288,12 @@ and did not clear it, so this fork fixes the existing
 (`getHoldingsByAccount`) is the piece such a tool would build on, if someone
 files for it.
 
+## zod 4
+
+`package.json` declares `zod: ^4.6.6`, not upstream's `^3.25.76`: every zod 3
+is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches. No source changed. A
+validation error's text follows zod 4's wording. `HACKS.md` #194.
+
 ## Undo
 
 Copy `monarch-money/shared/src` back over `fork/monarch-money/src`, `git mv

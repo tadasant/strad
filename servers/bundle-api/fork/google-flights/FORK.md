@@ -262,6 +262,12 @@ ordinal is the same failure as a baggage count invented from an absent flag. A
 caller that needs the number for a premium seat needs the airline's seat map;
 the tool description says so.
 
+## zod 4
+
+`package.json` declares `zod: ^4.6.6`, not upstream's `^3.25.76`: every zod 3
+is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches. No source changed. A
+validation error's text follows zod 4's wording. `HACKS.md` #194.
+
 ## Re-vendoring
 
 There is no sync script and no drift test here, because the point of `fork/` is

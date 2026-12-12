@@ -2026,6 +2026,7 @@ stdio server:
 | `telemetry.ts`                                | a browser launch and a Chromium crash are things only this process sees                                     |
 | `login.ts` and a retried login in `server.ts` | the login form Fetch serves today, and a failure the next tool call retries (#40, strad#28)                 |
 | `test/`                                       | both of the above, over a fake browser, with no Fetch account — `ci.yml`'s `servers (fetchpet)` leg runs it |
+| `shared/package.json`: `zod` `^4.6.6`         | every zod 3 is inside GHSA-mrhx-c7xc-m3w5 (#194)                                                            |
 
 **Why.** The selector fix could not wait on an upstream round trip: the mount was
 broken in prod. The shared-browser seam and the telemetry are strad-specific by
@@ -9912,13 +9913,35 @@ overrides `uuid` to `^11.1.1` (GHSA-w5hq-g745-h8pq) under
 `@google-cloud/storage` 7, whose fix is a major bump to 9. gaxios and
 teeny-request call only `v4`, which uuid 11 still exports to `require`.
 
-**Still open, same shape.** Other workspace members carry a zod 3 alert on their
-own `package.json`: `servers/{fetchpet,good-eggs,nutrition-facts,image-tools}/shared`
-(image-tools adds three `sharp` alerts), the three `servers/bundle-api/upstream/*`
-and the three `servers/bundle-api/fork/*`. None of them failed in the 2026-12-12
-bursts. Each is its own zod 3 → 4 migration. Until it lands, a security job
-scheduled in one of those directories fails and pages under the Dependabot
-headline.
+**Every other workspace member followed.** The merge of the six-tree fix paged
+four more times, at 20:06Z. Those jobs were scheduled for the merge commit from
+the alerts as they stood before GitHub re-scanned it, so they still named
+`servers/strad-fetch/shared` and `servers/x-twitter/*`, whose alerts closed five
+seconds earlier. They also named `servers/{image-tools,nutrition-facts}/shared`,
+which were still on zod 3. Every `package.json` under `servers/` that declares
+zod now declares `^4.6.6`. That covers image-tools, nutrition-facts, fetchpet and
+good-eggs `shared/`, the three `servers/bundle-api/upstream/*` (now PATCHED
+vendors) and the three `servers/bundle-api/fork/*`, and `test/zod-floor.test.ts`
+fails if any of them goes back. Two code changes came with it: zod 4 requires
+`z.record`'s key schema, in the slack fork's `events/protocol.ts` and in gcs's two
+put-object tools. image-tools also moved to sharp `^0.35.5` (three advisories),
+whose ESM types name `Metadata` as an export rather than `sharp.Metadata`. It also
+overrides `phin` to `^3.7.1` under `potrace` → `jimp` 0.14 (GHSA-x565-32qp-m3vf).
+phin 3 takes no callback, so jimp's load-from-URL path would never return.
+image-tools never reaches it, because `potrace.trace` is only ever handed a
+`Buffer` (`shared/src/trace/index.ts`). `servers/bundle-api` overrides `uuid` to
+`^11.1.1` under `@google-cloud/storage`, the same as remote-filesystem.
+
+**Not patched.** Two things are still open:
+
+- `glob` 7.2.3 (GHSA-c6wh-w8c3-cv3g, moderate) in `servers/{fetchpet,good-eggs}`.
+  It comes in through `puppeteer-extra-plugin-stealth` → `rimraf` 3. glob's fix
+  is 14.0.6, and rimraf 3 calls the callback API that glob 9 removed. npm's
+  offered fix is a downgrade of the stealth plugin. Both alerts are on the tree
+  ROOT's lockfile, so Dependabot's job for them runs where the lockfile is.
+- zod 3 in core (`package.json`) and `hostd/`. Neither is a workspace member, and
+  core's config schema is the product's contract, so that migration is its own
+  change.
 
 **What it costs.** A security job that can never succeed pages #alerts every
 time Dependabot re-runs it, and a push to `main` re-runs it. The page says

@@ -5897,15 +5897,20 @@ fails there, because the lockfile is at the workspace root. Each failed job
 pages #alerts as "Dependabot could not complete an update on `main`", one page
 per job, and Dependabot re-runs the jobs on every push to `main`.
 
-The six trees whose jobs failed are on zod 4 and patched dev dependencies. A
-validation error in them carries zod 4's wording rather than zod 3's.
-Their alerts are gone, so their jobs have nothing left to do. Other members still
-declare zod 3: `fetchpet`, `good-eggs`, `nutrition-facts` and `image-tools`
-`shared/`, and the six `servers/bundle-api` upstream and fork trees. Any of them
-can fail the same way until it is migrated.
+Every workspace member under `servers/` is on zod 4 and patched dev
+dependencies, and `test/zod-floor.test.ts` keeps them there. Their alerts are
+gone, so their jobs have nothing left to do. A validation error in them carries
+zod 4's wording rather than zod 3's. The merge that fixes an alert can still page
+once: Dependabot schedules that commit's jobs from the alerts as they stood
+before GitHub re-scans it.
 
-`onepassword/shared` and `pointsyeah/shared` are vendor copies with one strad
-delta each, the zod range. A re-vendor has to keep it, and their
-`test/vendor-deltas.test.ts` fails if it does not.
+Two advisories are still open, and neither is on a workspace member. `glob` 7 in
+fetchpet and good-eggs has no fix that `rimraf` 3 can run on. zod 3 in core and
+`hostd/` is a migration of its own.
+
+`onepassword/shared`, `pointsyeah/shared`, `fetchpet/shared` and the three
+`servers/bundle-api/upstream/*` are vendor copies that carry the zod range as a
+strad delta. A re-vendor has to keep it, and `test/zod-floor.test.ts` fails if
+it does not.
 
 See `HACKS.md` #194.

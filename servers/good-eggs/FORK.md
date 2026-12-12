@@ -820,6 +820,12 @@ reports a partial add (delta 13). The record is an undocumented payload field,
 like the rest of `storeData`. `search_for_grocery` is unchanged and still
 returns the page's "Next available day for delivery" text inside the name.
 
+## 15. zod 4
+
+`shared/package.json` declares `zod: ^4.6.6`, not upstream's `^3.25.76`: every
+zod 3 is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches. No source
+changed. A validation error's text follows zod 4's wording. `HACKS.md` #194.
+
 ## Deltas that predate this fork
 
 These were already in the tree when it was still a vendor copy, and are listed so

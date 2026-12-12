@@ -6,7 +6,7 @@
  */
 import { createRequire } from "node:module";
 
-import sharp from "sharp";
+import sharp, { type Metadata } from "sharp";
 
 interface PotraceOptions {
   threshold: number;
@@ -62,7 +62,7 @@ export interface TraceResult {
  * transparent background traces as its shape rather than as a solid square.
  */
 async function preprocess(input: Uint8Array, maxPixels: number) {
-  let meta: sharp.Metadata;
+  let meta: Metadata;
   try {
     meta = await sharp(input, { limitInputPixels: maxPixels }).metadata();
   } catch (err) {

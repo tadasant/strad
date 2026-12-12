@@ -19,7 +19,7 @@ export const PutObjectFromPathSchema = z.object({
   key: z.string().min(1).describe(PARAM_DESCRIPTIONS.key),
   sourcePath: z.string().min(1).describe(PARAM_DESCRIPTIONS.sourcePath),
   contentType: z.string().optional().describe(PARAM_DESCRIPTIONS.contentType),
-  metadata: z.record(z.string()).optional().describe(PARAM_DESCRIPTIONS.metadata),
+  metadata: z.record(z.string(), z.string()).optional().describe(PARAM_DESCRIPTIONS.metadata),
 });
 
 export function putObjectFromPathTool(_server: Server, clientFactory: GCSClientFactory) {

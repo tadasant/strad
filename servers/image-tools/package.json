@@ -10,5 +10,8 @@
   "scripts": {
     "build": "npm run build --workspace shared",
     "test": "npm run test --workspace shared"
+  },
+  "overrides": {
+    "phin": "^3.7.1"
   }
 }
