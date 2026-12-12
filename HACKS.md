@@ -9943,12 +9943,17 @@ reach `glob` 7.2.3 (GHSA-c6wh-w8c3-cv3g) through `puppeteer-extra-plugin-stealth
 No glob 7 is patched, so Dependabot answers `security_update_not_possible`. A
 grouped job that cannot patch one dependency fails as a whole: on 2026-12-12 the
 job across fifteen tree roots opened its PR for the rest and still paged. phin
-under image-tools' `jimp` (above) failed the same group the same way. Each of
-the three trees overrides `glob` to `^14.0.6`. rimraf 3 calls glob only to
-expand a pattern in the path it is given, and the plugin gives it a temporary
-profile directory. Each tree's `glob-override.test.ts` makes the plugin's own
-`rimraf(dir, { maxBusyTries: 4 }, cb)` call on the resolved glob and checks that
-the directory is gone and the callback fired.
+under image-tools' `jimp` (above) failed an earlier grouped job the same way.
+Each of the three trees overrides `glob` to `^14.0.6`. glob 14 is not what
+rimraf 3 was written against: `hasMagic` and `glob.sync` still work, but
+`require("glob")` is no longer callable, so rimraf 3's async pattern path throws
+an uncaught TypeError for a missing path containing `*`, `?` or `[…]`. The
+plugin never reaches it. It removes only the directory it made with
+`mkdtemp(os.tmpdir() + "/puppeteer_dev_profile-")`, whose suffix is
+alphanumeric, so `hasMagic` is false and glob is never called. A `TMPDIR` with
+a pattern character in it would change that. Each tree's
+`glob-override.test.ts` asserts the resolved glob, `hasMagic` on that path, and
+the plugin's own `rimraf(dir, { maxBusyTries: 4 }, cb)` call.
 
 **Still open, and patchable by Dependabot.** zod 3 in core (`package.json`) and
 `hostd/` is a direct dependency, so Dependabot can open the major bump itself;

@@ -5908,8 +5908,10 @@ before GitHub re-scans it.
 A security job that cannot patch ONE dependency fails as a whole, and one job
 covers many tree roots. `phin` under image-tools' `jimp` and `glob` under the
 stealth plugin's `rimraf` 3 (fetchpet, good-eggs, `bundle/host`) were pinned by a
-parent to a version with no fix. Each tree now overrides it, and a test drives
-the path the override changes. zod 3 in core and `hostd/` is a migration of its
+parent to a version with no fix. Each tree now overrides it. The glob override
+leaves one path broken that strad does not take. rimraf 3 can no longer expand a
+pattern, and the stealth plugin only ever removes a `mkdtemp` directory with no
+pattern characters in it, unless `TMPDIR` has one. zod 3 in core and `hostd/` is a migration of its
 own, which Dependabot can open as a direct-dependency bump.
 
 `onepassword/shared`, `pointsyeah/shared`, `fetchpet/shared`, the three
