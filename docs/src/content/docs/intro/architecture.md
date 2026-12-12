@@ -224,7 +224,12 @@ All four server kinds are unified behind a single `ServerAdapter` interface
 
 - **`HttpServerAdapter`** backs `remote-http`, `local-tunnel`,
   `supplementary-image`, **and** core→bundle builtin proxying — all of which are
-  Streamable HTTP under the hood.
+  Streamable HTTP under the hood. It follows an upstream's redirect only
+  within the same origin (at most five hops, and a POST only on a 307 or 308),
+  because the request it would re-send carries the slug's own headers,
+  credentials included. An upstream that redirects to another origin fails
+  the call with `Redirect to … not followed`. Point the slug's `url` at where
+  the server actually answers.
 - **`BuiltinServerAdapter`** runs a builtin module in-process.
 
 Adapters are built **once at boot** — they hold long-lived upstream connections.
