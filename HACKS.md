@@ -9937,19 +9937,30 @@ image-tools never reaches it, because `potrace.trace` is only ever handed a
 `Buffer` (`shared/src/trace/index.ts`). `servers/bundle-api` overrides `uuid` to
 `^11.1.1` under `@google-cloud/storage`, the same as remote-filesystem.
 
-**Not patched.** Two things are still open:
+**`glob` under the stealth plugin.** `servers/{fetchpet,good-eggs,bundle/host}`
+reach `glob` 7.2.3 (GHSA-c6wh-w8c3-cv3g) through `puppeteer-extra-plugin-stealth`
+→ `puppeteer-extra-plugin-user-data-dir` → `rimraf` 3, which asks for `glob ^7`.
+No glob 7 is patched, so Dependabot answers `security_update_not_possible`. A
+grouped job that cannot patch one dependency fails as a whole: on 2026-12-12 the
+job across fifteen tree roots opened its PR for the rest and still paged. phin
+under image-tools' `jimp` (above) failed an earlier grouped job the same way.
+Each of the three trees overrides `glob` to `^14.0.6`. glob 14 is not what
+rimraf 3 was written against: `hasMagic` and `glob.sync` still work, but
+`require("glob")` is no longer callable, so rimraf 3's async pattern path throws
+an uncaught TypeError for a missing path containing `*`, `?` or `[…]`. The
+plugin never reaches it. It removes only the directory it made with
+`mkdtemp(os.tmpdir() + "/puppeteer_dev_profile-")`, whose suffix is
+alphanumeric, so `hasMagic` is false and glob is never called. A `TMPDIR` with
+a pattern character in it would change that. Each tree's
+`glob-override.test.ts` asserts the resolved glob, `hasMagic` on that path, and
+the plugin's own `rimraf(dir, { maxBusyTries: 4 }, cb)` call.
 
-- `glob` 7.2.3 (GHSA-c6wh-w8c3-cv3g, moderate) in `servers/{fetchpet,good-eggs}`.
-  It comes in through `puppeteer-extra-plugin-stealth` → `rimraf` 3. glob's fix
-  is 14.0.6, and rimraf 3 calls the callback API that glob 9 removed. npm's
-  offered fix is a downgrade of the stealth plugin. Both alerts are on the tree
-  ROOT's lockfile, so Dependabot's job for them runs where the lockfile is.
-- zod 3 in core (`package.json`) and `hostd/`, and zod 4.4.3 in `docs/`. None of
-  them is a workspace member, so each alert sits on a lockfile Dependabot can
-  update. Core's config schema is the product's contract, so its migration is a
-  change of its own.
-- Vulnerable dev dependencies (vite, `@vitest/mocker`, source-map-js) in the
-  trees this entry does not name. Those alerts sit on each tree's ROOT lockfile.
+**Still open, and patchable by Dependabot.** zod 3 in core (`package.json`) and
+`hostd/` is a direct dependency, so Dependabot can open the major bump itself;
+core's config schema is the product's contract, so merging it is a change of its
+own. zod 4.4.3 and sharp in `docs/`, and vite, `@vitest/mocker` and source-map-js
+in the trees this entry does not name, are on each tree's root lockfile with a
+fix Dependabot makes on its own. Its grouped jobs open those PRs.
 
 **What it costs.** A security job that can never succeed pages #alerts every
 time Dependabot re-runs it, and a push to `main` re-runs it. The page says
