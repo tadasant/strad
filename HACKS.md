@@ -9849,3 +9849,23 @@ at boot.
 something the platform sets and a caller cannot (a header App Platform's
 ingress adds), checked here, would let the `/_strad/` exemption narrow to the
 private network.
+
+## 193. Removing an admin from `allowedEmails` does not revoke the tokens they minted
+
+`auth.google.allowedEmails` and `auth.mcpOAuth.allowedEmails`
+(`src/auth/email-allowlist.ts`) are re-read on every request, so a person taken
+off a list loses their console sessions and their `/mcp` OAuth grants at their
+next use after the deploy. What they left behind is untouched:
+
+- **Static tokens they minted at `/tokens`.** A static token is its own
+  principal (`system-token`), and its record does not say which human minted
+  it, so there is nothing to compare against the list.
+- **Their record-backed OAuth grants.** Each is refused at every refresh and
+  every `/mcp` call, but the record stays `active` on the grants page and the
+  Google refresh token inside it stays live at Google.
+
+**What it costs.** Narrowing the list after a seat account has minted a static
+token does not cut that token off. Someone has to revoke it at `/tokens`.
+
+**Undo.** Record the minting principal on each static token, and on boot revoke
+every token and grant record whose minter or holder is no longer admitted.

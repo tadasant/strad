@@ -44,6 +44,8 @@ export interface FakeGoogleGrant extends McpGoogleProvider {
   kill: (refreshToken: string) => void;
   /** Move an account out of the Workspace: every later refresh is refused. */
   moveOutOfWorkspace: (refreshToken: string) => void;
+  /** Rename an account inside the Workspace: later refreshes carry the new address. */
+  renameAccount: (refreshToken: string, email: string) => void;
 }
 
 export function fakeGoogleGrant(
@@ -124,6 +126,10 @@ export function fakeGoogleGrant(
     moveOutOfWorkspace: (refreshToken) => {
       const grant = grants.get(refreshToken);
       if (grant) grant.hd = "elsewhere.example";
+    },
+    renameAccount: (refreshToken, email) => {
+      const grant = grants.get(refreshToken);
+      if (grant) grant.email = email;
     },
   };
 

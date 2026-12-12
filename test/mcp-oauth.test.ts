@@ -72,6 +72,10 @@ auth:
   mcpOAuth:
     enabled: true
     hostedDomain: tadasant.com
+    # Spelled in a different case from the address Google returns, so every
+    # test in this file also proves the comparison is case-folded. The second
+    # address is the one the primitive-level tests below mint tokens for.
+    allowedEmails: [Tadas@Tadasant.com, t@tadasant.com]
     roles: [admin]
 roles:
   admin: { servers: ["*"] }
@@ -372,6 +376,173 @@ describe("the tadasant.com constraint", () => {
     expect(refused.status).toBe(400);
     expect(refused.json.error).toBe("invalid_grant");
     expect(refused.json.error_description).toContain("no longer a member");
+  });
+});
+
+describe("auth.mcpOAuth.allowedEmails", () => {
+  it("refuses a Workspace member who is not listed, in words, and hands Google's grant back", async () => {
+    const clientId = await newClient();
+    const { challenge } = pkce();
+    google.account = {
+      sub: "seat-account",
+      email: "seat@tadasant.com",
+      hd: "tadasant.com",
+    };
+    try {
+      const { consent } = await signIn(clientId, challenge);
+      expect(consent.status).toBe(403);
+      expect(consent.headers.get("content-type")).toContain("text/html");
+      const html = await consent.text();
+      expect(html).toContain("not allowed to connect");
+      expect(html).toContain("seat@tadasant.com");
+      expect(html).toContain("No token has been issued");
+      // The refresh token Google issued for the refused account is not left
+      // live at Google.
+      await vi.waitFor(() =>
+        expect(google.live()).not.toContain(google.lastRefreshToken),
+      );
+    } finally {
+      google.account = {
+        sub: "google-sub-1",
+        email: "tadas@tadasant.com",
+        hd: "tadasant.com",
+      };
+    }
+  });
+
+  it("re-checks it on refresh, against the address Google returns now", async () => {
+    const issued = await tokens();
+    google.renameAccount(google.lastRefreshToken, "renamed@tadasant.com");
+    const refused = await token({
+      grant_type: "refresh_token",
+      refresh_token: issued.refresh_token,
+      client_id: issued.client_id,
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.json.error).toBe("invalid_grant");
+    expect(refused.json.error_description).toContain(
+      "no longer admits that account",
+    );
+  });
+
+  it("re-checks it on every /mcp request, so a token already issued stops working", async () => {
+    const ORIGIN = "https://strad.example";
+    const env = { STRAD_OAUTH_KEY: KEY } as NodeJS.ProcessEnv;
+    const oauth = resolveMcpOAuth({
+      config: CONFIG,
+      env,
+      google,
+      log: () => {},
+    });
+    if (!oauth) throw new Error("no oauth");
+    const issued = mintAccessToken(oauth.keys.access, {
+      cid: "x",
+      aud: `${ORIGIN}/mcp`,
+      identity: { sub: "s", email: "tadas@tadasant.com", hd: "tadasant.com" },
+      ttlMs: 60_000,
+    });
+    const narrowed = {
+      ...oauth,
+      allowedEmails: new Set(["other@tadasant.com"]),
+    };
+    expect(await verifyAccessToken(issued, narrowed, `${ORIGIN}/mcp`)).toEqual({
+      ok: false,
+      reason: "oauth_email_not_allowed",
+    });
+    // Unset is no narrowing at all — what every deployment had before.
+    const open = { ...oauth, allowedEmails: null };
+    const verdict = await verifyAccessToken(issued, open, `${ORIGIN}/mcp`);
+    expect(verdict.ok && verdict.principal.label).toBe("tadas@tadasant.com");
+  });
+
+  it("re-checks it when consent is approved, against the approving process's config", async () => {
+    // An approval sealed by a process that admitted the account, approved by
+    // one whose config has since narrowed: a deploy landing inside the ten
+    // minutes between the callback and the click.
+    const narrowedYaml = YAML.replace(
+      "allowedEmails: [Tadas@Tadasant.com, t@tadasant.com]",
+      "allowedEmails: [t@tadasant.com]",
+    );
+    expect(narrowedYaml).not.toBe(YAML);
+    const narrowed = parseConfig(narrowedYaml);
+    const env = {
+      NODE_ENV: "test",
+      STRAD_OAUTH_KEY: KEY,
+      STRAD_TOKENS: "[]",
+    } as NodeJS.ProcessEnv;
+    const app = createApp({
+      config: narrowed,
+      registry: await Registry.build({
+        config: narrowed,
+        secrets: sharedSecretProviders(new EnvSecretProvider({})),
+        mode: "core",
+        env,
+      }),
+      tokenStore: tokenStoreFromConfig(narrowed, env),
+      mode: "core",
+      env,
+      mcpOAuthGoogle: google,
+    });
+    const other = await new Promise<Server>((resolve) => {
+      const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+    try {
+      const clientId = await newClient();
+      const { challenge } = pkce();
+      const { consent } = await signIn(clientId, challenge);
+      expect(consent.status).toBe(200);
+      const approval = /name="approval" value="([^"]+)"/.exec(
+        await consent.text(),
+      )?.[1];
+      const port = (other.address() as AddressInfo).port;
+      const approved = await fetch(`http://127.0.0.1:${port}/oauth/approve`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          approval: approval ?? "",
+          decision: "allow",
+        }),
+        redirect: "manual",
+      });
+      expect(approved.status).toBe(403);
+      expect(await approved.text()).toContain("not allowed to connect");
+      await vi.waitFor(() =>
+        expect(google.live()).not.toContain(google.lastRefreshToken),
+      );
+    } finally {
+      await new Promise<void>((r) => other.close(() => r()));
+    }
+  });
+
+  it("is not inherited from auth.google.allowedEmails", () => {
+    const cfg = parseConfig(`
+version: 1
+gateway: { name: strad, env: test }
+auth:
+  google: { enabled: true, hostedDomain: tadasant.com, allowedEmails: [t@tadasant.com] }
+  mcpOAuth: { enabled: true, roles: [admin] }
+roles:
+  admin: { servers: ["*"] }
+servers: []
+`);
+    const oauth = resolveMcpOAuth({
+      config: cfg,
+      env: { STRAD_OAUTH_KEY: KEY } as NodeJS.ProcessEnv,
+      google,
+      log: () => {},
+    });
+    expect(oauth?.allowedEmails).toBeNull();
+  });
+
+  it("refuses, at parse time, an address its door could never admit", () => {
+    expect(() =>
+      parseConfig(
+        YAML.replace(
+          "allowedEmails: [Tadas@Tadasant.com, t@tadasant.com]",
+          "allowedEmails: [t@tadasant.co]",
+        ),
+      ),
+    ).toThrow(/not an address in tadasant.com/);
   });
 });
 

@@ -1014,6 +1014,9 @@ auth:
     enabled: true
     # Optional: falls back to auth.google.hostedDomain.
     hostedDomain: tadasant.com
+    # Optional: the only accounts that may hold a grant. Not inherited from
+    # auth.google.allowedEmails.
+    allowedEmails: [you@tadasant.com]
     roles: [admin]
     accessTokenTtlSeconds: 3600
     # Optional: server-side grant records. Off is the stateless server.
@@ -1196,11 +1199,15 @@ there. Three things bound a session.
   cookie carries a verified identity (`sub`, `email`, `hd`, an optional `name`)
   plus `v`, `iat`, `authAt` and `exp` — no grant of any kind. Re-pointing
   `hostedDomain` invalidates every session already issued, on the next request.
-- Rotating the signing key invalidates every session at once. That is the
-  **only** way to revoke a session before its clocks run out, and it signs
-  everyone out, not just the cookie you are worried about. It is a secret
-  rotation rather than a deploy of new code. Revoking one session at a time needs
-  a server-side session store, which strad does not have (#46, #43).
+- `allowedEmails`, when set, is re-checked the same way: once the deploy that
+  takes an address off the list is live, that person's sessions end on their
+  next request.
+- Rotating the signing key invalidates every session at once and signs everyone
+  out, not just the cookie you are worried about. It is a secret rotation rather
+  than a deploy of new code. With an allowlist set, removing one address is the
+  way to end one **person's** sessions, by a config deploy. Revoking one
+  session at a time needs a server-side session store, which strad does not
+  have (#46, #43).
 
 The signing key is `CONSOLE_SESSION_SECRET` when set, and otherwise **derived**
 (HKDF-SHA256) from `GOOGLE_CLIENT_SECRET`, which is necessarily present whenever
@@ -1250,6 +1257,22 @@ console surface — `/ui/secrets` and the [secret roster](/operate/secrets/) on
 dev bypass's `consoleDevBypass.roles` works the same way. Treat `hostedDomain` as
 the console's authorization boundary, and keep the Workspace membership that
 clears it tight.
+
+When the Workspace holds more accounts than should reach the console (seat
+accounts for agents and tools, say), narrow it with `auth.google.allowedEmails`.
+It names the only accounts the console admits, compared case-insensitively. It
+is checked after `hd`, never instead of it, so a listed address still has to be
+a verified member of the Workspace. A member who is not listed is refused at
+the callback with a `403` and gets no cookie. Unset, every member is admitted.
+An empty list is refused when the config is parsed, because a console nobody can
+enter is a lockout, not a policy, and so is an address outside `hostedDomain`,
+which could never sign in. The match is on the account's primary address, so
+listing an alias never matches.
+
+Removing an address ends that person's console and their `/mcp` OAuth grants.
+It does not end the static tokens they minted at `/tokens` while they were
+admitted: those are the token's own principal, not theirs. Revoke them at
+`/tokens` by hand (`HACKS.md` #193).
 
 One decision reads those roles, and it is the one that issues MCP calls rather
 than rendering config: [the playground](#the-console-playground) resolves what it

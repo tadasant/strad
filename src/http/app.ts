@@ -5,6 +5,7 @@ import {
   TOKEN_SESSION_COOKIE,
 } from "../auth/console-tokens.ts";
 import { bearerToken } from "../auth/credential.ts";
+import { emailAllowed, emailAllowlist } from "../auth/email-allowlist.ts";
 import { authenticateConsoleBypass, consoleDenial } from "../auth/dev.ts";
 import {
   googleProviderFromEnv,
@@ -975,6 +976,22 @@ function mountConsole(
           String(req.query.code ?? ""),
           tx.verifier,
         );
+        // The Workspace test ran inside completeAuth. This is the narrower one,
+        // and it runs before a cookie exists: principalFromSession would refuse
+        // the session anyway, but a cookie that can never open anything is a
+        // sign-in that looks like it worked.
+        if (
+          !emailAllowed(
+            emailAllowlist(cfg.auth.google?.allowedEmails),
+            identity.email,
+          )
+        ) {
+          res.status(403).json({
+            error: "forbidden",
+            message: "this account is not on this gateway's sign-in allowlist",
+          });
+          return;
+        }
         issueSessionCookie(
           res,
           sessions.session,

@@ -1471,6 +1471,27 @@ it stops being one), and an `absoluteTtlSeconds` below `slidingTtlSeconds`. What
 the numbers trade, and why the defaults are these, is in
 [Auth](/auth/overview/#the-console-session).
 
+## `auth.google.allowedEmails`
+
+Optional. The only accounts the console admits.
+
+```yaml
+auth:
+  google:
+    enabled: true
+    hostedDomain: tadasant.com
+    allowedEmails: [you@tadasant.com]
+```
+
+`hostedDomain` admits every member of the Workspace. This narrows that to named
+accounts. It is checked after the `hd` test, never instead of it, and compared
+case-insensitively. It is checked at the callback, where an unlisted member gets
+a `403` and no cookie, and again on every request, so once the deploy that
+removes an address is live, that person's sessions end at their next click.
+Unset, every member is admitted. The parse refuses an empty list, because a
+console that admits nobody is a lockout, and an address outside the door's
+domain, because it could never sign in.
+
 ## `auth.mcpOAuth`
 
 strad's own OAuth 2.1 authorization server, in front of `/mcp`. It is what lets
@@ -1482,6 +1503,7 @@ auth:
   mcpOAuth:
     enabled: false # default
     hostedDomain: tadasant.com # optional; falls back to auth.google.hostedDomain
+    allowedEmails: [you@tadasant.com] # optional; unset admits the whole domain
     roles: [admin] # default []
     accessTokenTtlSeconds: 3600 # default; min 300, max 86400
     clients: [] # default; per-client ceilings, below
@@ -1516,6 +1538,17 @@ every refresh. Omitting it falls back to `auth.google.hostedDomain`, because the
 two doors of one deployment normally answer to one Workspace. Enabling the flow
 with **neither** declared is a hard error at `npm run config:check` — a flow with
 no domain to enforce admits the first Google account that arrives at it.
+
+`allowedEmails` narrows the domain to named accounts, the same way
+`auth.google.allowedEmails` does for the console. It is checked at authorization
+(an unlisted member gets a refusal page, no token, and strad hands Google's
+refresh token straight back), again when the consent screen is approved, at
+every refresh, and on every `/mcp` request, so once the deploy that removes an
+address is live, tokens already issued to it fail at their next use. It is
+deliberately **not** inherited from `auth.google.allowedEmails`: the console and
+`/mcp` are separate doors, and an agent's seat account may need the second
+without the first. Unset admits every member of the domain. An empty list is
+refused at parse time.
 
 `roles` is what a verified member holds at `/mcp`, and from there `?servers=`
 behaves exactly as it does for a static token. It is deliberately **not**
