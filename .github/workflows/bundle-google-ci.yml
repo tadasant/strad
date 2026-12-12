@@ -47,8 +47,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Install
@@ -84,7 +84,7 @@ jobs:
       BUNDLE_GOOGLE_IMAGE: strad-server-bundle-google:ci-${{ github.run_id }}-${{ github.run_attempt }}
       BUNDLE_GOOGLE_CONTAINER: bundle-google-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The builder is a shared name too. On a shared runner every job runs as the
       # same user, so `docker buildx create --use` writes ONE
       # `~/.docker/buildx/current`, and a build with no `--builder` resolves
@@ -92,7 +92,7 @@ jobs:
       # `graceful_stop` when that job's teardown removes it. `use: false` never
       # writes the pointer; the explicit `builder:` below never reads it.
       # HACKS.md #53.
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
         id: buildx
         with:
           use: false
