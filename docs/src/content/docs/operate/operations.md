@@ -1754,6 +1754,13 @@ staging's store holds, asserted against `bakedSecretNames()` — the same functi
 `render-spec` derives its demand from. An enabled entry naming anything else
 fails CI on the PR rather than the deploy after it.
 
+The guard checks the config against a list, not against the store, so a
+credential that leaves the store after its entry merged is invisible to it. That
+happened to `BILL_SPEND_API_TOKEN`: it was in staging's deploy environment in
+September and absent by December, and every staging deploy stopped at the
+render. `bill-spend-ro` and `bill-spend-rw` now carry `mayBeUnseeded:` for it
+and deploy `unconfigured` until it is seeded again.
+
 ## Health and console surface
 
 - **`/`** is the front door, and it is a **splash**: the gateway's name and
