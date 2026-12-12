@@ -21,6 +21,7 @@
   },
   "overrides": {
     "playwright": "1.61.1",
-    "playwright-core": "1.61.1"
+    "playwright-core": "1.61.1",
+    "@modelcontextprotocol/sdk": "^1.32.2"
   }
 }

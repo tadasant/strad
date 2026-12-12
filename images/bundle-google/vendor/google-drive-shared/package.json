@@ -9,7 +9,7 @@
     "build": "tsc"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "@napi-rs/canvas": "^1.2.1",
     "google-auth-library": "^10.5.0",
     "pdfjs-dist": "^6.5.438",

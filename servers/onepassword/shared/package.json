@@ -12,7 +12,7 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "@pulsemcp/mcp-elicitation": "*",
     "zod": "^3.25.76"
   },
