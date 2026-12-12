@@ -45,8 +45,8 @@ strad's own authorization server, the one in front of `/mcp`
 ([`/mcp` OAuth 2.1](/auth/overview/#mcp--oauth-21-interactive-clients)), and does
 what claude.ai's connector does:
 
-1. It **registers itself** (`POST /oauth/register`). Nothing is pre-configured on
-   the gateway. A gateway that has turned registration off
+1. It **registers itself** (`POST /oauth/register`), so a gateway with
+   registration on needs nothing configured for it. A gateway that has turned registration off
    (`dynamicRegistration: false`) answers `404 registration_disabled`, and the
    app then signs in as the pre-registered client `strad-ios` instead. That
    gateway must list it, with the app's redirect URI:
@@ -61,13 +61,19 @@ what claude.ai's connector does:
    ```
 
    A build of the app from before that fallback reports that the gateway runs
-   no sign-in for apps.
+   no sign-in for apps. A phone already signed in holds a self-registered
+   client id, so once the gateway also sets `allowUnlistedClients: false` its
+   next refresh is refused and it asks you to sign in once more, this time as
+   `strad-ios`. Turning `dynamicRegistration` off first, and
+   `allowUnlistedClients` only after the phone has signed in again, avoids
+   that.
 
 2. It opens `/oauth/authorize` in the **system sign-in sheet**. That sheet is a
    real browser, so Google signs you in there. Google refuses to inside an
    embedded web view.
 3. strad checks your Workspace domain and shows its **consent screen**: the client
-   (_strad for iOS_, self-registered or listed), your account, and the servers the
+   (_strad for iOS_, self-registered, or pre-registered by the gateway's
+   operator), your account, and the servers the
    connection would reach. Leave **All servers its roles reach, including ones
    added later** chosen to let the phone follow the roster, or pick **Only the
    servers ticked below** and untick any the phone should not reach. The screen

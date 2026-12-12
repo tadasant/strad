@@ -390,8 +390,12 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
               ? `The redirect_uri on this request is not one listed in the ` +
                 `client's metadata document at ${client.host}, or the document ` +
                 "lists several and the request named none."
-              : "The redirect_uri on this request is not one this client registered, " +
-                "or the client registered several and named none.",
+              : preRegistered
+                ? "The redirect_uri on this request is not one this gateway's " +
+                  "configuration lists for this client, or it lists several and " +
+                  "the request named none."
+                : "The redirect_uri on this request is not one this client registered, " +
+                  "or the client registered several and named none.",
           }),
         );
         return;
@@ -684,6 +688,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
           slugs: offered,
           narrowed: request.slugs !== undefined,
           ...(policy.name ? { configuredName: policy.name } : {}),
+          ...(policy.preRegistered ? { preRegistered: true } : {}),
           approval: oauth.keys.approval.seal(approval),
           action: APPROVE_PATH,
         }),

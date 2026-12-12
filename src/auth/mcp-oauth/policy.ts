@@ -50,6 +50,12 @@ export interface ClientPolicy {
    * document says. Only a listed client can have it.
    */
   requiresPrivateKeyJwt?: boolean;
+  /**
+   * The entry carries `redirectUris`: a pre-registered public client, whose
+   * id and redirect URIs are the operator's rather than a document's or a
+   * registration's.
+   */
+  preRegistered?: boolean;
   /** The config's pin for this client's keys. Wins over the document's. */
   jwksUri?: string;
   /**
@@ -151,6 +157,7 @@ export class ClientPolicies {
           ? { requiresPrivateKeyJwt: true }
           : {}),
         ...(entry.jwksUri ? { jwksUri: entry.jwksUri } : {}),
+        ...(entry.redirectUris ? { preRegistered: true } : {}),
         refreshTokenTtlMs:
           entry.refreshTokenTtlSeconds !== undefined
             ? entry.refreshTokenTtlSeconds * 1000

@@ -71,6 +71,12 @@ export interface ConsentPageOptions {
   narrowed?: boolean;
   /** The operator's name for a client listed in `auth.mcpOAuth.clients`. */
   configuredName?: string;
+  /**
+   * A pre-registered public client (`clients[]` with `redirectUris`): its id
+   * and redirect URIs are the operator's. Nothing vouches for WHO presents
+   * the id — it is a constant in the app — which the redirect warnings say.
+   */
+  preRegistered?: boolean;
   /** The encrypted pending-grant blob, posted back to `/oauth/approve`. */
   approval: string;
   /** Where the decision is posted. */
@@ -106,7 +112,9 @@ export function renderConsent(opts: ConsentPageOptions): string {
   const whoInline = opts.clientName ? who : "an MCP client";
   const identifiedBy = opts.clientHost
     ? `published by <code>${esc(opts.clientHost)}</code>`
-    : `self-registered — the name is the client's own claim`;
+    : opts.preRegistered
+      ? `pre-registered by this gateway's operator, with a fixed id any app can present`
+      : `self-registered — the name is the client's own claim`;
   const loopbackWarning = opts.loopbackRedirect
     ? `
   <p class="state-detail consent-warning">

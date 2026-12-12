@@ -1517,7 +1517,8 @@ pre-registered public client, which an entry declares by carrying
 `redirectUris` makes the entry a pre-registered PUBLIC client: no document is
 fetched, nothing registers, and an authorization request's `redirect_uri` must
 equal one of these exactly. Each must pass registration's rule (`https`,
-loopback `http`, or a reverse-domain private-use scheme). The `clientId` must be
+loopback `http` with its port matched exactly too, or a reverse-domain
+private-use scheme), and none may repeat. The `clientId` must be
 a plain id, not a URL, and the entry may not carry `tokenEndpointAuthMethod`,
 `jwksUri` or `tokenExchange`; `config:check` refuses each. See
 [Auth](/auth/overview/#pre-registered-public-clients).

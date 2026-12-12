@@ -183,12 +183,13 @@ public struct OAuthClient: Hashable, Sendable {
     /// `CFBundleURLTypes`: `ASWebAuthenticationSession` hands the callback straight back.
     public var redirectURI: String
     public var scope: String
-    /// A client id the server already knows (a built-in native client), in place of
-    /// registering. Nil registers afresh on every sign-in.
+    /// A client id to use INSTEAD of registering, always (Zimmer's built-in `strad-ios`).
+    /// Nil registers afresh on every sign-in.
     public var fixedClientID: String?
-    /// The id the server knows this client by when it has switched registration off
-    /// (answers `404 registration_disabled`). Registering stays the first choice, so a
-    /// server that still registers is unaffected; nil means no fallback.
+    /// A client id to fall back to only when registering is answered
+    /// `404 registration_disabled` — the id an operator pre-registers the app under.
+    /// Registering stays the first choice, so a server that still registers is
+    /// unaffected; nil means no fallback.
     public var preRegisteredClientID: String?
     public var noRegistrationMessage: String
     public var redirectRefusedMessage: String

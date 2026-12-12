@@ -887,6 +887,10 @@ describe("a pre-registered public client, with registration closed", () => {
     });
     expect(w.consent).toContain("strad for iOS");
     expect(w.consent).toContain("listed by this gateway");
+    expect(w.consent).toContain("pre-registered by this gateway");
+    expect(w.consent).not.toContain("self-registered");
+    // Nothing vouches for who presents a constant id: the app warning stays.
+    expect(w.consent).toContain("Any\n    app installed here");
     expect(`${w.landed?.protocol}${w.landed?.pathname}`).toBe(APP_CALLBACK);
     expect(w.landed?.searchParams.get("state")).toBe("s");
     const { status, json } = await exchange(g, APP, w);
@@ -926,7 +930,7 @@ describe("a pre-registered public client, with registration closed", () => {
       const w = await walk(g, { clientId: APP, redirectUri });
       expect(w.refused?.status).toBe(400);
       expect(await w.refused?.text()).toContain(
-        "not one this client registered",
+        "configuration lists for this client",
       );
     }
   });
@@ -959,21 +963,6 @@ describe("a pre-registered public client, with registration closed", () => {
     expect(json.error).toBe("invalid_client");
   });
 
-  it("revokes its own refresh token", async () => {
-    const w = await walk(g, {
-      clientId: APP,
-      redirectUri: APP_CALLBACK,
-      tick: "all",
-    });
-    const { json } = await exchange(g, APP, w);
-    const revoked = await fetch(`${g.base}/oauth/revoke`, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ token: json.refresh_token, client_id: APP }),
-    });
-    expect(revoked.status).toBe(200);
-  });
-
   it("leaves registration closed in the route and the metadata", async () => {
     expect((await register(g)).status).toBe(404);
     const as = (await (
@@ -981,6 +970,59 @@ describe("a pre-registered public client, with registration closed", () => {
     ).json()) as Record<string, unknown>;
     expect(as.registration_endpoint).toBe(undefined);
     expect(as.token_endpoint_auth_methods_supported).toEqual(["none"]);
+  });
+});
+
+describe("a pre-registered client on grant records", () => {
+  const APP = "strad-ios";
+  const APP_CALLBACK = "com.tadasant.strad:/oauth/callback";
+  let g: Gateway;
+  beforeAll(
+    async () =>
+      (g = await gateway(`    allowUnlistedClients: false
+    dynamicRegistration: false
+    clients:
+      - clientId: ${APP}
+        name: strad for iOS
+        redirectUris: ["${APP_CALLBACK}"]
+    grants:
+      enabled: true
+      store: memory`)),
+  );
+  afterAll(async () => g.close());
+
+  it("rotates its refresh token, and a revoked grant refreshes no more", async () => {
+    const w = await walk(g, {
+      clientId: APP,
+      redirectUri: APP_CALLBACK,
+      tick: "all",
+    });
+    const { status, json } = await exchange(g, APP, w);
+    expect(status).toBe(200);
+    expect(await mcp(g, json.access_token, "?servers=alpha")).toBe(200);
+    const rotated = await token(g, {
+      grant_type: "refresh_token",
+      refresh_token: json.refresh_token,
+      client_id: APP,
+    });
+    expect(rotated.status).toBe(200);
+    expect(rotated.json.refresh_token).not.toBe(json.refresh_token);
+    const revoked = await fetch(`${g.base}/oauth/revoke`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        token: rotated.json.refresh_token,
+        client_id: APP,
+      }),
+    });
+    expect(revoked.status).toBe(200);
+    const after = await token(g, {
+      grant_type: "refresh_token",
+      refresh_token: rotated.json.refresh_token,
+      client_id: APP,
+    });
+    expect(after.status).toBe(400);
+    expect(after.json.error).toBe("invalid_grant");
   });
 });
 
@@ -1059,6 +1101,11 @@ describe("the pieces", () => {
       bad(`${app}\n        tokenEndpointAuthMethod: private_key_jwt`),
     ).toThrow(/PUBLIC pre-registered client/);
     expect(bad(`${app}\n${app}`)).toThrow(/twice/);
+    expect(
+      bad(
+        `      - clientId: strad-ios\n        redirectUris: ["com.tadasant.strad:/cb", "com.tadasant.strad:/cb"]`,
+      ),
+    ).toThrow(/twice/);
     // Defaults: no entry carries redirectUris, so nothing is pre-registered.
     const open = new ClientPolicies(parseConfig(yaml()).auth.mcpOAuth);
     expect(open.preRegistered("strad-ios")).toBe(null);

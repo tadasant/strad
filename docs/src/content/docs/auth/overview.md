@@ -581,7 +581,12 @@ clients:
 The client sends `strad-ios` as its `client_id`. strad fetches nothing and
 registers nothing: the redirect URIs are the entry's, matched exactly, under
 registration's rules (`https`, loopback `http`, or a private-use scheme). It is
-a public client — PKCE, no secret — so the entry takes no
+a public client — PKCE, no secret — and the id is a constant in the app, so
+anything that can open a browser can present it; the exact redirect URI and
+PKCE are what keep the code with the app, and the consent screen says the code
+goes to an app on the device. A loopback `http` redirect matches exactly, port
+included, so it suits only a client that always listens on one port. The entry
+takes no
 `tokenEndpointAuthMethod`, `jwksUri` or `tokenExchange`, and a URL `clientId`
 with `redirectUris` is a config error. It is listed, so it connects with
 `allowUnlistedClients: false` and `dynamicRegistration: false` both set, which

@@ -2825,6 +2825,13 @@ export const StradConfig = z
           });
         }
         client.redirectUris.forEach((uri, j) => {
+          if (client.redirectUris?.indexOf(uri) !== j) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `auth.mcpOAuth.clients[${i}].redirectUris lists "${uri}" twice`,
+              path: [...at, "redirectUris", j],
+            });
+          }
           const problem = redirectUriProblem(uri);
           if (problem) {
             ctx.addIssue({
