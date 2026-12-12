@@ -56,7 +56,8 @@ Slack's DM flow is a two-call dance no agent should have to know. And it serves
 ingest, inert until `SLACK_APP_TOKEN` is seeded, buffers `message_posted` for
 `events/poll` and for the webhooks it POSTs, and
 `slack_events_status` reports its state. `slack_list_files` and
-`slack_scan_channel` reach files and replies inside threads. Sixteen tools,
+`slack_scan_channel` reach files and replies inside threads, and
+`slack_upload_file` posts an image or other binary file inline. Seventeen tools,
 ten of them read-only. Every delta, the recipient-naming rules and the OAuth scopes are in
 [`fork/slack/FORK.md`](fork/slack/FORK.md).
 

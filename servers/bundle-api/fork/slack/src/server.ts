@@ -12,6 +12,7 @@ import type { DownloadLinkConfig } from './tools/download-file.js';
 import type { OpenDmResult } from './slack-client/lib/open-dm.js';
 import type { SlackFileStream } from './slack-client/lib/download-file.js';
 import type { ListFilesOptions } from './slack-client/lib/list-files.js';
+import type { UploadFileOptions } from './slack-client/lib/upload-file.js';
 import type {
   Channel,
   DmList,
@@ -112,6 +113,12 @@ export interface ISlackClient {
    * of megabytes and this process must never hold one whole.
    */
   openFile(fileUrl: string): Promise<SlackFileStream>;
+
+  /**
+   * Upload bytes as a file to a conversation (an image, a PDF — any file),
+   * optionally into a thread and with a comment
+   */
+  uploadFile(bytes: Buffer, options: UploadFileOptions): Promise<SlackFile>;
 
   /**
    * Upload text content as a snippet/file to a channel
@@ -252,6 +259,11 @@ export class SlackClient implements ISlackClient {
   async openFile(fileUrl: string): Promise<SlackFileStream> {
     const { openFile } = await import('./slack-client/lib/download-file.js');
     return openFile(this.headers, fileUrl);
+  }
+
+  async uploadFile(bytes: Buffer, options: UploadFileOptions): Promise<SlackFile> {
+    const { uploadFile } = await import('./slack-client/lib/upload-file.js');
+    return uploadFile(this.baseUrl, this.headers, bytes, options);
   }
 
   async uploadSnippet(

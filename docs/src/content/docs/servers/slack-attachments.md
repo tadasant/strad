@@ -1,6 +1,6 @@
 ---
 title: Slack attachments
-description: How a caller reads a file attached to a Slack message through strad.
+description: How a caller reads a file attached to a Slack message through strad, and how it posts one.
 ---
 
 A file attached to a Slack message is the common case where a tool result is the
@@ -35,6 +35,43 @@ to present anyway.
 The link is **single-use and expires in fifteen minutes**. If it expires, has
 already been used, or the transfer dies partway, call the tool again; a fresh
 link costs one round trip and nothing else.
+
+## Posting a file
+
+The other direction is `slack_upload_file`: an image, a PDF or any other binary
+file into a channel or a DM, optionally as a thread reply with a caption. An
+image renders inline in the conversation.
+
+```
+slack_upload_file({
+  channel_id: "D0123456789",
+  thread_ts: "1797088549.649749",
+  source_url: "https://storage.googleapis.com/…/progress.png?X-Goog-Signature=…",
+  initial_comment: "*Daily check-in*",
+  alt_text: "Weight trend, last 14 days"
+})
+```
+
+The bytes come one of two ways, exactly one per call:
+
+- **`source_url`** — an https URL the mount fetches, such as a signed link from
+  the artifact store. This is the one to reach for: the bytes never ride through
+  the model's context as base64.
+- **`content_base64`** — the bytes themselves, for a small file or one no URL
+  reaches. A `data:image/png;base64,` prefix is accepted.
+
+The fetch runs inside strad, next to core and every other mount, so it obeys the
+same rules as a webhook delivery: https only, every address the host resolves
+to must be globally routable, the socket goes to the address that was checked,
+at most three redirects (each re-checked), at most 50 MB, 30 seconds. A signed
+link that has expired answers `403`, and the error says so.
+
+The file is held in memory for the one call and handed to Slack's external
+upload flow (`files.getUploadURLExternal`, then `files.completeUploadExternal`);
+nothing is written to disk. It needs the bot token's `files:write` scope, which
+`slack_upload_snippet` already needed. `initial_comment` is a Slack message, so
+it is mrkdwn, and a construct that renders wrong comes back as a warning on the
+result.
 
 ## Why strad mints the link rather than passing one through
 

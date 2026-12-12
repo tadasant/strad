@@ -80,7 +80,7 @@
 # call with an auth error naming no cause.
 #
 # The allow-lists below are derived from each upstream's own tool-group
-# definitions, so the counts stay honest: slack 10/16 · tailscale 7/15 ·
+# definitions, so the counts stay honest: slack 10/17 · tailscale 7/15 ·
 # monarch 10/24 · gmail 5/10/11 · google-docs 4/13/14 · google-calendar 4/7 ·
 # 1Password 5/9 · telegram 5/6 · bill-spend 4/5 · digitalocean 19/29 ·
 # hetzner 14/28.
@@ -413,13 +413,14 @@ servers:
     enabled: false
 
   # ---------------------------------------------------------------------------
-  # Slack — 16 tools full, 10 read-only. ONE container, ONE path, TWO slugs.
+  # Slack — 17 tools full, 10 read-only. ONE container, ONE path, TWO slugs.
   #
-  # Nine of the sixteen are upstream's; four are the fork's DM surface
+  # Nine of the seventeen are upstream's; four are the fork's DM surface
   # (`slack_send_dm`, `slack_get_dm`, `slack_get_dms`, `slack_find_user`), one is
-  # `slack_events_status`, and two reach past a channel's first page and into
+  # `slack_events_status`, two reach past a channel's first page and into
   # threads (`slack_list_files`, `slack_scan_channel` — `files:read` and the
-  # history scopes, both already held). The DM
+  # history scopes, both already held), and one, `slack_upload_file`, posts an
+  # image or other binary file inline (`files:write`, already held). The DM
   # four need OAuth scopes the channel tools never asked for — `im:write`,
   # `im:read` and `users:read`, plus `users:read.email` to address someone by
   # email and `mpim:read` for group DMs. A scope the installed token lacks fails

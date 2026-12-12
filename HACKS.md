@@ -2614,7 +2614,10 @@ is two calls (`conversations.open` for the `D…` channel, then the ordinary
 `chat.postMessage`) — which is a dance an agent should not have to know. The
 scopes those calls need are #59.
 It also adds `slack_events_status`, and `slack_list_files` and
-`slack_scan_channel`, which reach files and replies inside threads (#175).
+`slack_scan_channel`, which reach files and replies inside threads (#175), and
+`slack_upload_file`, which posts an image or other binary file inline from
+base64 or from an https URL it fetches behind the webhook transport's SSRF
+guard (public addresses only, 50 MB, held in memory for the one call).
 
 **Why.** Two other vendored trees carry the same divergence risk (#15, #19, #45),
 and the rule everywhere else is that fixes go upstream and get re-vendored. This
@@ -2633,7 +2636,7 @@ nothing to say so. What stands in for the drift test is
 `servers/bundle-api/fork/slack/test/mrkdwn.test.ts`, run by `ci.yml`'s
 `servers (bundle-api)` leg: it asserts that every write tool leads with the tilde rule,
 that none of them still says "Supports Slack markdown formatting", that the
-registered tool set is exactly the expected sixteen names, and that the bytes
+registered tool set is exactly the expected seventeen names, and that the bytes
 handed to `chat.postMessage` are the bytes the caller passed. `test/dm.test.ts`
 pins the DM tools' behaviour and asserts the read-only tier is exactly its ten
 names. A revert fails those. A revert that also deletes the tests does
