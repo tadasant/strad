@@ -1931,6 +1931,15 @@ const MAX_CONSOLE_SESSION_SECONDS = 30 * 24 * 60 * 60;
  *               prod — a single-use login token either one can mint for an
  *               automated actor.
  */
+/**
+ * A door's sign-in allowlist (`src/auth/email-allowlist.ts`). At least one
+ * address: an empty list would admit nobody, which is a lockout rather than a
+ * policy, so it is refused here instead of being honoured at the door.
+ */
+const EMAIL_ALLOWLIST = z
+  .array(z.string().trim().email().max(320))
+  .min(1, "an empty allowlist admits nobody; leave the field unset instead");
+
 const AuthConfig = z.object({
   google: z
     .object({
@@ -1941,7 +1950,14 @@ const AuthConfig = z.object({
        * email to `someone@tadasant.com`; only `hd` proves Workspace membership.
        */
       hostedDomain: z.string().min(1),
-      /** Roles granted to any verified member of `hostedDomain`. */
+      /**
+       * Optional: the only accounts the console admits. Checked after the `hd`
+       * test, at sign-in AND on every request, so removing an address ends that
+       * person's sessions at their next click. Unset, every verified member of
+       * `hostedDomain` is admitted, as before. `src/auth/email-allowlist.ts`.
+       */
+      allowedEmails: EMAIL_ALLOWLIST.optional(),
+      /** Roles granted to any admitted member of `hostedDomain`. */
       roles: z.array(Role).default([]),
       /**
        * How long a Google sign-in keeps the console open. Two clocks, both read
@@ -2049,6 +2065,19 @@ const AuthConfig = z.object({
        * first Google account to arrive.
        */
       hostedDomain: z.string().min(1).optional(),
+      /**
+       * Optional: the only accounts that may hold an `/mcp` grant. Checked
+       * after the domain test, at authorization, at every refresh, and on
+       * every `/mcp` request, so removing an address ends tokens already
+       * issued to it at their next use.
+       *
+       * Deliberately NOT defaulted from `auth.google.allowedEmails`, for the
+       * same reason `roles` is not: the console's door and `/mcp`'s are
+       * separate decisions, and agents' seat accounts may need the second
+       * without the first. Unset, every verified member of the domain is
+       * admitted, as before.
+       */
+      allowedEmails: EMAIL_ALLOWLIST.optional(),
       /**
        * Roles granted to a verified member of the domain.
        *

@@ -44,6 +44,7 @@ import {
   type GrantRecord,
 } from "../auth/mcp-oauth/grant-store.ts";
 import { HostedDomainRefused } from "../auth/mcp-oauth/google.ts";
+import { emailAllowed } from "../auth/email-allowlist.ts";
 import {
   ASSERTION_ALGORITHMS,
   assertionIssuer,
@@ -84,6 +85,7 @@ import { event } from "../telemetry/index.ts";
 import {
   renderAuthorizeError,
   renderConsent,
+  renderAllowlistRefusal,
   renderDomainRefusal,
 } from "../ui/oauth-consent.ts";
 import { asyncRoute, jsonFailure } from "./async-route.ts";
@@ -621,6 +623,25 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
             "strad could not complete the sign-in with Google.",
             request.state,
           ),
+        );
+        return;
+      }
+
+      // The narrower test, on the same verified identity: a member of the
+      // Workspace who is not on `auth.mcpOAuth.allowedEmails`. A page rather
+      // than a redirect, for the reason the domain refusal is one. Google has
+      // already handed strad a refresh token for this account, and nothing will
+      // ever use it, so it is handed back rather than left live at Google.
+      if (!emailAllowed(oauth.allowedEmails, grant.identity.email)) {
+        denied("email_not_allowed");
+        void oauth.google.revoke(grant.refreshToken).catch(() => false);
+        page(
+          res,
+          403,
+          renderAllowlistRefusal({
+            email: grant.identity.email,
+            ...(tx.clientName ? { clientName: tx.clientName } : {}),
+          }),
         );
         return;
       }
@@ -2211,6 +2232,19 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
         400,
         "invalid_grant",
         "this gateway no longer admits that Workspace.",
+      );
+      return null;
+    }
+    // Unlike the domain check above, this one is NOT belt and braces: the
+    // provider knows nothing of the allowlist, so this is the refresh-time
+    // half of it. An address removed from the list stops refreshing here.
+    if (!emailAllowed(oauth.allowedEmails, identity.email)) {
+      denied("email_not_allowed");
+      tokenError(
+        res,
+        400,
+        "invalid_grant",
+        "this gateway no longer admits that account.",
       );
       return null;
     }

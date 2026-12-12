@@ -1014,6 +1014,9 @@ auth:
     enabled: true
     # Optional: falls back to auth.google.hostedDomain.
     hostedDomain: tadasant.com
+    # Optional: the only accounts that may hold a grant. Not inherited from
+    # auth.google.allowedEmails.
+    allowedEmails: [you@tadasant.com]
     roles: [admin]
     accessTokenTtlSeconds: 3600
     # Optional: server-side grant records. Off is the stateless server.
@@ -1196,6 +1199,8 @@ there. Three things bound a session.
   cookie carries a verified identity (`sub`, `email`, `hd`, an optional `name`)
   plus `v`, `iat`, `authAt` and `exp` — no grant of any kind. Re-pointing
   `hostedDomain` invalidates every session already issued, on the next request.
+- `allowedEmails`, when set, is re-checked the same way: taking an address off
+  the list ends that person's sessions on their next request.
 - Rotating the signing key invalidates every session at once. That is the
   **only** way to revoke a session before its clocks run out, and it signs
   everyone out, not just the cookie you are worried about. It is a secret
@@ -1250,6 +1255,15 @@ console surface — `/ui/secrets` and the [secret roster](/operate/secrets/) on
 dev bypass's `consoleDevBypass.roles` works the same way. Treat `hostedDomain` as
 the console's authorization boundary, and keep the Workspace membership that
 clears it tight.
+
+When the Workspace holds more accounts than should reach the console (seat
+accounts for agents and tools, say), narrow it with `auth.google.allowedEmails`.
+It names the only accounts the console admits, compared case-insensitively. It
+is checked after `hd`, never instead of it, so a listed address still has to be
+a verified member of the Workspace. A member who is not listed is refused at
+the callback with a `403` and gets no cookie. Unset, every member is admitted.
+An empty list is refused when the config is parsed, because a console nobody can
+enter is a lockout, not a policy.
 
 One decision reads those roles, and it is the one that issues MCP calls rather
 than rendering config: [the playground](#the-console-playground) resolves what it

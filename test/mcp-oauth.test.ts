@@ -72,6 +72,10 @@ auth:
   mcpOAuth:
     enabled: true
     hostedDomain: tadasant.com
+    # Spelled in a different case from the address Google returns, so every
+    # test in this file also proves the comparison is case-folded. The second
+    # address is the one the primitive-level tests below mint tokens for.
+    allowedEmails: [Tadas@Tadasant.com, t@tadasant.com]
     roles: [admin]
 roles:
   admin: { servers: ["*"] }
@@ -372,6 +376,85 @@ describe("the tadasant.com constraint", () => {
     expect(refused.status).toBe(400);
     expect(refused.json.error).toBe("invalid_grant");
     expect(refused.json.error_description).toContain("no longer a member");
+  });
+});
+
+describe("auth.mcpOAuth.allowedEmails", () => {
+  it("refuses a Workspace member who is not listed, in words, and hands Google's grant back", async () => {
+    const clientId = await newClient();
+    const { challenge } = pkce();
+    google.account = {
+      sub: "seat-account",
+      email: "seat@tadasant.com",
+      hd: "tadasant.com",
+    };
+    try {
+      const { consent } = await signIn(clientId, challenge);
+      expect(consent.status).toBe(403);
+      expect(consent.headers.get("content-type")).toContain("text/html");
+      const html = await consent.text();
+      expect(html).toContain("not allowed to connect");
+      expect(html).toContain("seat@tadasant.com");
+      expect(html).toContain("No token has been issued");
+      // The refresh token Google issued for the refused account is not left
+      // live at Google.
+      await vi.waitFor(() =>
+        expect(google.live()).not.toContain(google.lastRefreshToken),
+      );
+    } finally {
+      google.account = {
+        sub: "google-sub-1",
+        email: "tadas@tadasant.com",
+        hd: "tadasant.com",
+      };
+    }
+  });
+
+  it("re-checks it on refresh, against the address Google returns now", async () => {
+    const issued = await tokens();
+    google.renameAccount(google.lastRefreshToken, "renamed@tadasant.com");
+    const refused = await token({
+      grant_type: "refresh_token",
+      refresh_token: issued.refresh_token,
+      client_id: issued.client_id,
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.json.error).toBe("invalid_grant");
+    expect(refused.json.error_description).toContain(
+      "no longer admits that account",
+    );
+  });
+
+  it("re-checks it on every /mcp request, so a token already issued stops working", async () => {
+    const ORIGIN = "https://strad.example";
+    const env = { STRAD_OAUTH_KEY: KEY } as NodeJS.ProcessEnv;
+    const oauth = resolveMcpOAuth({
+      config: CONFIG,
+      env,
+      google,
+      log: () => {},
+    });
+    if (!oauth) throw new Error("no oauth");
+    const issued = mintAccessToken(oauth.keys.access, {
+      cid: "x",
+      aud: `${ORIGIN}/mcp`,
+      identity: { sub: "s", email: "tadas@tadasant.com", hd: "tadasant.com" },
+      ttlMs: 60_000,
+    });
+    const narrowed = {
+      ...oauth,
+      allowedEmails: new Set(["other@tadasant.com"]),
+    };
+    expect(await verifyAccessToken(issued, narrowed, `${ORIGIN}/mcp`)).toEqual({
+      ok: false,
+      reason: "oauth_email_not_allowed",
+    });
+    // Unset is no narrowing at all — what every deployment had before.
+    const open = { ...oauth, allowedEmails: null };
+    const verdict = await verifyAccessToken(issued, open, `${ORIGIN}/mcp`);
+    expect(verdict.ok === false && verdict.reason).not.toBe(
+      "oauth_email_not_allowed",
+    );
   });
 });
 

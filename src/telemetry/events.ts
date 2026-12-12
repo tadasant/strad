@@ -336,14 +336,17 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      * domain check, a human pressing Deny, or a grant Google will no longer
      * refresh.
      *
-     * `reason` is one of four words this repo authors. It ships where
+     * `reason` is one of a closed set of words this repo authors at the
+     * `denied(...)` call sites in src/http/oauth.ts. It ships where
      * `mcp_oauth.refused` does not because producing one costs a real sign-in
      * at accounts.google.com — the queue-starvation argument that keeps every
      * pre-authentication refusal off this list cannot reach a route you have to
      * authenticate to Google to get to. And it is the record that matters: a
      * `wrong_domain` run is either a person using the wrong account or a
      * deployment pointed at the wrong Workspace, and neither is visible
-     * anywhere else.
+     * anywhere else. `email_not_allowed` is the same record for
+     * `auth.mcpOAuth.allowedEmails`: a member of the Workspace who is not one
+     * of the accounts the operator listed.
      */
     "mcp_oauth.denied": ["reason"],
     /**

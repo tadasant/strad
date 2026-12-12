@@ -145,6 +145,11 @@ auth:
   google:
     enabled: true
     hostedDomain: tadasant.com
+    # Optional: the only accounts the console admits, checked after `hd` at
+    # sign-in and again on every request, so removing an address ends that
+    # person's sessions at their next click. Unset admits every member of
+    # hostedDomain. An empty list is refused: it would admit nobody.
+    # allowedEmails: [you@tadasant.com]
     roles: [admin]
     # How long a sign-in keeps the console open. A session cookie lives
     # `slidingTtlSeconds`, and the console re-issues it once more than half of
@@ -194,6 +199,11 @@ auth:
     # every refresh. A config that enables the flow and declares neither is a
     # hard error — a flow with no domain to enforce admits whoever arrives.
     hostedDomain: tadasant.com
+    # Optional: the only accounts that may hold a grant, checked at
+    # authorization, at every refresh and on every /mcp request. NOT defaulted
+    # from auth.google.allowedEmails: the console's door and this one are
+    # separate decisions. Unset admits every member of the domain.
+    # allowedEmails: [you@tadasant.com]
     # NOT defaulted from auth.google.roles: that grant is the console's, and
     # inheriting it would mean this flag silently widened what /mcp hands out.
     # Empty is fail-closed — the flow completes and every ?servers= gets a 424.

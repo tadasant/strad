@@ -1,4 +1,5 @@
 import type { StradConfig } from "../../config/schema.ts";
+import { emailAllowed, emailAllowlist } from "../email-allowlist.ts";
 import type { Principal } from "../index.ts";
 import type { BlobStore } from "../../state/store.ts";
 import {
@@ -43,6 +44,12 @@ import { ClientPolicies, principalSlugs, type ClientPolicy } from "./policy.ts";
 export interface McpOAuth {
   /** The Workspace domain enforced on every authorization and every refresh. */
   hostedDomain: string;
+  /**
+   * `auth.mcpOAuth.allowedEmails`, or null when the door is not narrowed past
+   * the domain. Enforced on every authorization, every refresh and every
+   * verification, like `hostedDomain`.
+   */
+  allowedEmails: ReadonlySet<string> | null;
   /**
    * Per-client roles, slug allowlist and TTL, plus the two open-door flags
    * (`policy.ts`). The global `auth.mcpOAuth.roles` and TTL are its fallback,
@@ -219,6 +226,7 @@ export function resolveMcpOAuth(opts: ResolveMcpOAuthOptions): McpOAuth | null {
 
   return {
     hostedDomain,
+    allowedEmails: emailAllowlist(settings.allowedEmails),
     policies,
     keys,
     google,
@@ -266,6 +274,7 @@ export type AccessVerdict =
         | "oauth_expired_or_forged"
         | "oauth_audience_mismatch"
         | "oauth_domain_changed"
+        | "oauth_email_not_allowed"
         | "oauth_no_resource_identifier"
         | "oauth_client_not_allowed"
         | "oauth_legacy_refused"
@@ -348,6 +357,11 @@ export async function verifyAccessToken(
 
   if (payload.hd !== oauth.hostedDomain) {
     return { ok: false, reason: "oauth_domain_changed" };
+  }
+  // Per request, like the domain: an address taken off the list loses its
+  // tokens at their next use, not when they expire.
+  if (!emailAllowed(oauth.allowedEmails, payload.email)) {
+    return { ok: false, reason: "oauth_email_not_allowed" };
   }
 
   const policy = oauth.policies.forFingerprint(payload.cid);

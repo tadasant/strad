@@ -271,6 +271,40 @@ export function renderDomainRefusal(opts: {
 }
 
 /**
+ * The allowlist refusal: a member of the Workspace, but not one of the accounts
+ * `auth.mcpOAuth.allowedEmails` names. It names the account, because the likely
+ * cause is Google's chooser having picked the wrong one.
+ */
+export function renderAllowlistRefusal(opts: {
+  email: string;
+  clientName?: string;
+}): string {
+  const body = `
+<div class="state state-error">
+  <p class="state-title">This account is not allowed to connect</p>
+  <p class="state-sub">
+    You signed in as <strong>${esc(opts.email)}</strong>. This gateway admits
+    only the accounts its operator has listed, and that one is not among them.
+    No token has been issued${opts.clientName ? ` to ${esc(opts.clientName)}` : ""}.
+  </p>
+  <p class="state-sub">
+    If you have an account that is listed, start the connection again and pick
+    it at Google's account chooser.
+  </p>
+</div>`;
+
+  return layout({
+    title: "Not authorized",
+    body,
+    nav: false,
+    brandHref: "/",
+    brandSub: "authorize",
+    footLead: "strad · MCP authorization",
+    footNote: "OAuth 2.1 · authorization refused",
+  });
+}
+
+/**
  * Everything that goes wrong BEFORE strad is willing to redirect.
  *
  * An unreadable `client_id` or a `redirect_uri` that is not one the client

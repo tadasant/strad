@@ -5,6 +5,7 @@ import {
   type StradConfig,
 } from "../config/schema.ts";
 import { secretEquals } from "./credential.ts";
+import { emailAllowed, emailAllowlist } from "./email-allowlist.ts";
 import { Cipher } from "./mcp-oauth/keys.ts";
 import type { Principal } from "./index.ts";
 
@@ -275,6 +276,11 @@ export function principalFromSession(
   // The check that mattered at sign-in still has to hold. Re-pointing the
   // deployment at another Workspace must not leave the old one signed in.
   if (payload.hd !== google.hostedDomain) return null;
+  // And so does the allowlist, read from THIS config: taking an address off
+  // it ends that person's console at their next request, not at cookie expiry.
+  if (!emailAllowed(emailAllowlist(google.allowedEmails), payload.email)) {
+    return null;
+  }
   // The sealer checked `exp`, which is only the lifetime the cookie was minted
   // with. The cap and the window are the ones THIS config sets.
   const deadline = sessionDeadline(payload, sessionWindows(cfg));

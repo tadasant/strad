@@ -221,7 +221,44 @@ describe("principalFromSession", () => {
       principalFromSession({ ...base, hd: "evil.com" }, CONFIG),
     ).toBeNull();
   });
+
+  it("re-reads auth.google.allowedEmails on every request, case-folded", () => {
+    const listed = withAllowlist(["Tadas@Tadasant.com"]);
+    expect(principalFromSession(base, listed)?.label).toBe(
+      "tadas@tadasant.com",
+    );
+    // Taking the address off the list ends a session already issued.
+    const other = withAllowlist(["someone-else@tadasant.com"]);
+    expect(principalFromSession(base, other)).toBeNull();
+  });
+
+  it("admits every Workspace member when no allowlist is set", () => {
+    expect(
+      principalFromSession({ ...base, email: "seat@tadasant.com" }, CONFIG),
+    ).not.toBeNull();
+  });
+
+  it("refuses an empty allowlist at parse time rather than locking everyone out", () => {
+    expect(() => withAllowlist([])).toThrow(/empty allowlist/);
+  });
 });
+
+/** CONFIG with `auth.google.allowedEmails` set. */
+function withAllowlist(emails: string[]) {
+  return parseConfig(`
+version: 1
+gateway: { name: strad, env: test }
+auth:
+  google:
+    enabled: true
+    hostedDomain: tadasant.com
+    allowedEmails: ${JSON.stringify(emails)}
+    roles: [admin]
+roles:
+  admin: { servers: ["*"] }
+servers: []
+`);
+}
 
 describe("sanitizeNext", () => {
   it("keeps same-origin paths and refuses everything else", () => {
@@ -519,6 +556,55 @@ describe("the callback mints a session", () => {
       expect(setCookieFor(callback, "strad_console_session")).toBeUndefined();
     } finally {
       google.failWith = null;
+    }
+  });
+
+  it("issues nothing to a Workspace member the allowlist does not name", async () => {
+    const config = withAllowlist(["tadas@tadasant.com"]);
+    const [srv, url] = await listen(
+      createApp({
+        config,
+        registry: await Registry.build({
+          config,
+          secrets: sharedSecretProviders(new EnvSecretProvider({})),
+          mode: "core",
+          env: ENV,
+        }),
+        tokenStore: tokenStoreFromConfig(config, ENV),
+        mode: "core",
+        env: ENV,
+        googleProvider: google,
+      }),
+    );
+    const drive = async () => {
+      const begin = await fetch(`${url}/console/login?next=/ui`, {
+        redirect: "manual",
+      });
+      const state = new URL(
+        begin.headers.get("location") ?? "",
+      ).searchParams.get("state");
+      return fetch(
+        `${url}/console/oauth/callback?code=auth-code&state=${state}`,
+        { redirect: "manual", headers: { cookie: cookieJar(begin) } },
+      );
+    };
+    try {
+      google.identity = { ...IDENTITY, email: "seat@tadasant.com" };
+      const refused = await drive();
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({
+        error: "forbidden",
+        message: "this account is not on this gateway's sign-in allowlist",
+      });
+      expect(setCookieFor(refused, "strad_console_session")).toBeUndefined();
+
+      google.identity = IDENTITY;
+      const admitted = await drive();
+      expect(admitted.status).toBe(302);
+      expect(setCookieFor(admitted, "strad_console_session")).toBeTruthy();
+    } finally {
+      google.identity = IDENTITY;
+      srv.close();
     }
   });
 
