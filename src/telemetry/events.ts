@@ -332,8 +332,14 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      */
     "mcp_oauth.granted": ["grant", "client"],
     /**
-     * AUTHENTICATION FAILURES. Five events, one per door, so "is anyone trying
-     * to get in?" is answerable from the log channel and alertable on.
+     * AUTHENTICATION FAILURES. Five events across the doors, so "is anyone
+     * trying to get in?" is answerable from the log channel and alertable on.
+     * One refused request can produce two of them at `/oauth/token`: a failed
+     * client assertion is `mcp_oauth.refused` AND `mcp_oauth.token_refused`.
+     * They export at INFO, not ERROR, though `mcp.auth_failed` ends in
+     * `_failed`: a spray of bad bearers is somebody else's doing, not a
+     * fault in strad, and a `severity >= ERROR` view full of it would hide
+     * the faults that view exists for (see AUTH_FAILURES below).
      *
      *   mcp.auth_failed            — `/mcp` refused a bearer: missing, garbled,
      *                                unknown, revoked, expired, or an OAuth
@@ -380,11 +386,12 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      * refresh.
      *
      * `reason` is one of a closed set of words this repo authors at the
-     * `denied(...)` call sites in src/http/oauth.ts. It ships where
-     * unthrottled, where `mcp_oauth.refused` ships one record per reason per
-     * minute, because producing one costs a real sign-in at accounts.google.com
-     * — the queue-starvation argument that throttles every pre-authentication
-     * refusal cannot reach a route you have to authenticate to Google to get to. And it is the record that matters: a
+     * `denied(...)` call sites in src/http/oauth.ts. It ships unthrottled,
+     * where `mcp_oauth.refused` ships one record per reason per minute,
+     * because producing one costs a real sign-in at accounts.google.com: the
+     * queue-starvation argument that throttles every pre-authentication refusal
+     * cannot reach a route you have to authenticate to Google to get to. And
+     * it is the record that matters: a
      * `wrong_domain` run is either a person using the wrong account or a
      * deployment pointed at the wrong Workspace, and neither is visible
      * anywhere else. `email_not_allowed` is the same record for
@@ -406,9 +413,11 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
     /**
      * An RFC 8693 token exchange (`exchangeGrant` in src/http/oauth.ts),
      * issued or refused AFTER the client's `private_key_jwt` assertion
-     * verified — a refusal before that is `mcp_oauth.token_refused`, which is
-     * throttled, so producing one of these costs the client's private key and a
-     * live access token, and the volume argument does not reach it.
+     * verified. A refusal before that is `mcp_oauth.refused` (stage
+     * `exchange`), and every refusal, before or after, is also
+     * `mcp_oauth.token_refused`; both of those are throttled. Producing one of
+     * these costs the client's private key and a live access token, so the
+     * volume argument does not reach it.
      *
      * `outcome` is `issued` or `refused`; `reason` is a closed set the
      * handler wrote (`exchange`, `child_cap`, `scope_beyond`,
@@ -1000,15 +1009,22 @@ export function eventExportEnabled(): boolean {
  *
  * stdout is never throttled. It has no queue to starve.
  */
-const THROTTLED = new Set([
-  // The authentication failures (see their EXPORTABLE entry): anyone who can
-  // reach the route produces one per request. Bucketed by reason below, so
-  // each distinct reason still exports its first record of the minute.
+/**
+ * The authentication failures (see their EXPORTABLE entry). Anyone who can
+ * reach the route produces one per request, so all of them are THROTTLED,
+ * bucketed by their own closed-set fields rather than a slug, and they export
+ * at INFO whatever their name ends in.
+ */
+const AUTH_FAILURES: ReadonlySet<string> = new Set([
   "mcp.auth_failed",
   "mcp_oauth.refused",
   "mcp_oauth.token_refused",
   "console.login_refused",
   "console.token_login_refused",
+]);
+
+const THROTTLED = new Set([
+  ...AUTH_FAILURES,
   "mcp.list_tools_failed",
   "mcp.list_resources_failed",
   // Up to two per failing listing, and a client drives listings.
@@ -1107,10 +1123,12 @@ export function event(payload: Record<string, unknown>): void {
       payload.route ??
       (payload.jti !== undefined
         ? `${String(payload.jti)}:${String(payload.state)}`
-        : [payload.stage, payload.grant, payload.code, payload.reason]
-            .filter((v) => v !== undefined)
-            .map(String)
-            .join(":"));
+        : AUTH_FAILURES.has(evt)
+          ? [payload.stage, payload.grant, payload.code, payload.reason]
+              .filter((v) => v !== undefined)
+              .map(String)
+              .join(":")
+          : "");
     const key = `${evt}:${String(bucket)}`;
     const now = Date.now();
     const last = lastExported.get(key);
@@ -1125,7 +1143,10 @@ export function event(payload: Record<string, unknown>): void {
       // and `strad.readiness_failed` at INFO. `severity >= ERROR` is the first
       // filter any operator writes, and a fault invisible to it is a fault
       // nobody sees.
-      severityNumber: fault ? SeverityNumber.ERROR : SeverityNumber.INFO,
+      severityNumber:
+        fault && !AUTH_FAILURES.has(evt)
+          ? SeverityNumber.ERROR
+          : SeverityNumber.INFO,
       // The event name, not the message. A body is free text and free text is
       // how an upstream's words get in; there is nothing to put here that the
       // attributes do not already say in a queryable form.

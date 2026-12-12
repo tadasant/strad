@@ -2,7 +2,7 @@ import { sharedSecretProviders } from "../src/secrets/provider/index.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { metrics, trace } from "@opentelemetry/api";
-import { logs } from "@opentelemetry/api-logs";
+import { logs, SeverityNumber } from "@opentelemetry/api-logs";
 import {
   InMemoryLogRecordExporter,
   LoggerProvider,
@@ -257,6 +257,12 @@ beforeAll(async () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
   }
+  //    And one with no header at all: a different reason, so its own bucket.
+  await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
 
   // 3. A 424 fail-closed: a real token asking for a server it may not have.
   await fetch(`${baseUrl}/mcp?servers=beta`, {
@@ -571,15 +577,23 @@ describe("telemetry exports the signals we actually need", () => {
     // `mcp.auth_failed` ships so "is anyone trying?" has an answer in the log
     // channel, but THROTTLED per reason: it fires before authentication
     // succeeds, so anyone who can POST /mcp could otherwise fill the batch
-    // queue and evict the signals that matter. Five identical failures above,
-    // one record. The per-request count stays on the metric.
+    // queue and evict the signals that matter. Five identical failures above
+    // and one with no header: one record per reason. The per-request count
+    // stays on the metric.
     const authFailed = records.filter((r) => r.body === "mcp.auth_failed");
-    expect(authFailed, "the 401 exported no mcp.auth_failed").toHaveLength(1);
-    // `reason` and nothing else: no address, no token, no header.
-    expect(Object.keys(authFailed[0]!.attributes).sort()).toEqual([
-      "reason",
-      "strad.evt",
-    ]);
+    expect(
+      authFailed.map((r) => r.attributes["reason"]).sort(),
+      "the per-reason throttle bucket collapsed, or stopped throttling",
+    ).toEqual(["malformed", "no_authorization_header"]);
+    for (const record of authFailed) {
+      // `reason` and nothing else: no address, no token, no header.
+      expect(Object.keys(record.attributes).sort()).toEqual([
+        "reason",
+        "strad.evt",
+      ]);
+      // A spray is somebody else's doing, not a fault: INFO, not ERROR.
+      expect(record.severityNumber).toBe(SeverityNumber.INFO);
+    }
     expect(allMetricNames()).toContain("strad.mcp.auth_failures");
 
     // The 424 for `beta`: a CONFIGURED slug, so it may be named.

@@ -929,8 +929,13 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
         // Every refusal this route answered, whichever grant answered it.
         // `tokenError` leaves the code it sent on `res.locals`; both fields
         // are mapped onto words this file wrote before they are logged.
+        //
+        // `temporarily_unavailable` is strad failing, not a caller being
+        // refused (the grant store did not answer), and it already has its own
+        // event, `mcp_oauth.grant_store_unavailable`. Logged as a refusal it
+        // would trip an "is someone trying?" alert on an outage.
         const sent: unknown = res.locals[TOKEN_ERROR_LOCAL];
-        if (typeof sent === "string") {
+        if (typeof sent === "string" && sent !== "temporarily_unavailable") {
           log({
             evt: "mcp_oauth.token_refused",
             grant: grantLabel(grantType),
