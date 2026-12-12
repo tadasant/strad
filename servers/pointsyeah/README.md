@@ -11,16 +11,22 @@ network at `http://bundle-pointsyeah:8080/mcp`. Its 3 tools are namespaced
 
 ```
 servers/pointsyeah/
-  shared/    # VENDORED VERBATIM from pulsemcp/mcp-servers (the tool logic)
+  shared/    # PATCHED VENDOR of pulsemcp/mcp-servers (the tool logic; deltas below)
   remote/    # NEW: streamable-HTTP entrypoint over shared/ (this repo)
   Dockerfile # builds shared -> remote, ships Chromium via the Playwright base
 ```
 
-- **`shared/`** is copied unchanged from
-  [`pulsemcp/mcp-servers` `experimental/pointsyeah/shared`](https://github.com/pulsemcp/mcp-servers/tree/main/experimental/pointsyeah).
+- **`shared/`** is copied from
+  [`pulsemcp/mcp-servers` `experimental/pointsyeah/shared`](https://github.com/pulsemcp/mcp-servers/tree/main/experimental/pointsyeah),
+  with the deltas in the table below and nothing else.
   It holds the Cognito auth + award-search logic and the 3 tools
-  (`set_refresh_token`, `search_flights`, `get_search_history`). **Do not edit it
-  here** — fixes belong upstream, then re-vendor.
+  (`set_refresh_token`, `search_flights`, `get_search_history`). A change to it
+  lands here as a row in the table, with a test in `test/` that fails if a
+  re-vendor reverts it.
+
+  | Delta to `shared/` | Why |
+  |---|---|
+  | `package.json`: `zod` is `^4.6.6`, not upstream's `^3.25.76` | every zod 3 is inside GHSA-mrhx-c7xc-m3w5; the tool schemas accept the same inputs on zod 4. `test/vendor-deltas.test.ts` (`HACKS.md` #194) |
 - **`remote/`** is the only new logic: it swaps the upstream stdio transport for
   an Express + `StreamableHTTPServerTransport` front door, and injects a
   browser-reusing `PlaywrightSearchDeps` (see below). Nothing in `shared/` is
@@ -89,7 +95,7 @@ and how an HTTP failure becomes an error carrying its status code, which is what
 Two things about how it is arranged:
 
 - **The tests live in `test/` at the tree root, not in `shared/`.** `shared/` is
-  vendored verbatim and a re-vendor overwrites it, so a test file added there
+  a vendor copy and a re-vendor overwrites it, so a test file added there
   would be a merge conflict every time. From the tree root the suite imports the
   vendored TypeScript sources directly, and a re-vendor never touches it.
 - **Nothing in the suite reaches PointsYeah.** `fetch` is stubbed and the

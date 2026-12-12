@@ -7,7 +7,7 @@
  * is faked: nothing in this file starts a process, reaches the network, or reads
  * a credential. The token below is a placeholder and is not a 1Password token.
  *
- * Tests live at the TREE root rather than in `shared/`, which is a verbatim
+ * Tests live at the TREE root rather than in `shared/`, which is a patched
  * vendor copy of pulsemcp/mcp-servers (HACKS.md #15) — a test file added there
  * would be a merge conflict on every re-vendor. They import the vendored
  * TypeScript sources directly.

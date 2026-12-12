@@ -318,6 +318,17 @@ separate inHere server was started and dropped for this: the obstacle is the
 egress and the text-only pipeline, both of which live here, and a scanned PDF is
 not an inHere problem.
 
+## 13. zod 4
+
+**Upstream.** `shared/package.json` declares `zod: ^3.25.76`, and the two tools
+read a `ZodError`'s `.errors`.
+
+**Here.** `zod: ^4.6.6`, and `.issues`, which zod 4 keeps and zod 3 also had.
+An invalid call still gets `Invalid arguments: <path>: <message>` back. The `<message>` part is zod 4's wording: a missing `url` reads `Invalid input: expected string, received undefined` rather than zod 3's `Required`.
+
+**Why.** Every zod 3 is inside GHSA-mrhx-c7xc-m3w5 (`< 4.6.6`), and no zod 3
+release patches it. `HACKS.md` #194.
+
 ## Re-vendoring
 
 `npm test` in this tree is what stops a re-vendor from silently reverting any of

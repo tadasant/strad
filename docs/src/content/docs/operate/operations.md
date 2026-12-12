@@ -39,6 +39,20 @@ an alert, not a PR. A new tree under `servers/**` needs its directory added
 there, or Dependabot never reads its lockfile, and
 `test/dependabot.coverage.test.ts` fails until it is.
 
+`alert-ci-failure.yml` pages #alerts for every failed, timed-out or
+never-started run on `main`, and a Dependabot update job counts as one. GitHub
+reports each job as a run on `main` named
+`<ecosystem> in <dir> for <package> - Update #<n>`, with the path
+`dynamic/dependabot/…`. It still pages, under its own headline, "Dependabot
+could not complete an update on `main`". The page says a known vulnerability may
+still be unpatched, links the run and the open Dependabot alerts, and carries no
+commit line, because the commit at the head of `main` did not cause it. It is one
+page per failed job. The jobs of one burst share no state an alert could merge
+them on, so a burst is cut by fixing the advisory, never by dropping pages. A
+security update in a workspace member's directory always fails this way
+(`HACKS.md` #194). `test/alert-ci-failure.test.ts` runs the workflow's script
+for both headlines.
+
 ## `ci.yml` — the gate on every PR
 
 Runs on PRs and pushes to `main`. Eleven jobs, all `runs-on: ubuntu-latest` and
