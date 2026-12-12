@@ -99,7 +99,7 @@ node --experimental-transform-types scripts/staging-oauth-e2e.ts check
 
 This checks both metadata documents: the issuer, `private_key_jwt` with ES256,
 client ID metadata documents, no registration endpoint, `slug:echo` as the only
-slug scope, a revocation endpoint. It checks that `/oauth/register` answers `404`
+slug scope, a revocation endpoint, token exchange in `grant_types_supported`. It checks that `/oauth/register` answers `404`
 and that the three client documents are served as JSON under their own URL. It
 also checks two authorize-time refusals: `slug:secrets` is `invalid_scope`, and
 the unlisted client gets `403`. Exit `2` means the authorization server isn't
@@ -120,15 +120,15 @@ terminal **within a minute** of clicking Allow, because a code lives 60 s. The
 callback's `iss` must name staging (RFC 9207). Everything after that runs
 unattended:
 
-| Step                | Asserts                                                                                                                                                                                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| code exchange       | refused without an assertion (`401 invalid_client`), then tokens with scope `slug:echo` and `expires_in` ≤ 300                                                                                                                                   |
-| `/mcp`              | `?servers=echo` lists and calls `echo__echo`, `?servers=secrets` is `424`                                                                                                                                                                        |
-| refresh             | the refresh token rotates, a refresh without an assertion is `401`, the previous token inside the 30 s grace still works                                                                                                                         |
-| access-token revoke | the revoked token gets `401`, a sibling from the same grant still works                                                                                                                                                                          |
-| token exchange      | refused without an assertion, beyond the parent's slugs (`slug:secrets`) or naming no slug (`invalid_scope`); then a child with no refresh token, scope `slug:echo`, at most the 120 s asked for, that calls `echo` and gets `424` for `secrets` |
-| child revoke        | the revoked child gets `401`, the parent's access token still works                                                                                                                                                                              |
-| grant revoke        | a second child is minted first; a revoke without an assertion is refused, then the refresh token revokes the grant: its access token and the child get `401`, its refresh token `invalid_grant`                                                  |
+| Step                | Asserts                                                                                                                                                                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| code exchange       | refused without an assertion (`401 invalid_client`), then tokens with scope `slug:echo` and `expires_in` ≤ 300                                                                                                                           |
+| `/mcp`              | `?servers=echo` lists and calls `echo__echo`, `?servers=secrets` is `424`                                                                                                                                                                |
+| refresh             | the refresh token rotates, a refresh without an assertion is `401`, the previous token inside the 30 s grace still works                                                                                                                 |
+| access-token revoke | the revoked token gets `401`, a sibling from the same grant still works                                                                                                                                                                  |
+| token exchange      | refused without an assertion, beyond the parent's slugs (`slug:secrets`) or naming no slug (`invalid_scope`); then a child with no refresh token, scope `slug:echo`, the 120 s asked for, that calls `echo` and gets `424` for `secrets` |
+| child revoke        | the revoked child gets `401`, the parent's access token still works                                                                                                                                                                      |
+| grant revoke        | a second child is minted and shown to work first; a revoke without an assertion is refused, then the refresh token revokes the grant: its access token and the child get `401`, its refresh token `invalid_grant`                        |
 
 **4. Run the public client.** `run --client public` repeats the code exchange,
 `/mcp`, refresh and access-token revoke rows of that table, minus the assertions.

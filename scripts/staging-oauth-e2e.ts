@@ -905,8 +905,8 @@ async function exchangeStage(ctx: Ctx, parent: string): Promise<void> {
     `${String(ex.body.issued_token_type)}, refresh ${short(String(ex.body.refresh_token ?? ""))}`,
   );
   expect(
-    ex.body.scope === "slug:echo" && Number(ex.body.expires_in) <= 120,
-    "the child is slug:echo and lives at most the 120 s asked for",
+    ex.body.scope === "slug:echo" && Number(ex.body.expires_in) === 120,
+    "the child is slug:echo and lives the 120 s asked for",
     `${String(ex.body.scope)}, ${String(ex.body.expires_in)} s`,
   );
   const used = await mcpEcho(ctx.args.base, child);
@@ -955,6 +955,14 @@ async function terminal(ctx: Ctx, live: Live): Promise<void> {
       "a second child is issued",
       `status ${ex.status} ${String(ex.body.error)}`,
     );
+    if (child !== "") {
+      const before = await mcpStatus(ctx.args.base, child, "echo");
+      expect(
+        before === 200,
+        "the second child works before the revocation",
+        `status ${before}`,
+      );
+    }
   }
   if (ctx.kind === "confidential") {
     stage("grant revocation through /oauth/revoke");

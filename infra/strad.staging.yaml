@@ -160,7 +160,7 @@ auth:
         tokenEndpointAuthMethod: private_key_jwt
         jwksUri: https://docs.strad.tadasant.com/oauth-test-clients/staging-confidential.jwks.json
         # RFC 8693 child tokens, the step Zimmer's sessions take. Five minutes
-        # and five at a time: the rehearsal mints two and revokes both.
+        # and five at a time: the rehearsal mints two: one revoked on its own, one ended with its grant.
         tokenExchange:
           childTokenTtlSeconds: 300
           maxLiveChildren: 5
