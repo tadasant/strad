@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config/load.ts";
-import { preflightSecrets } from "../src/deploy/preflight.ts";
+import {
+  preflightSecrets,
+  requiredSecretNames,
+} from "../src/deploy/preflight.ts";
 import {
   referencingSlugs,
   unusedWaivers,
@@ -293,6 +296,30 @@ describe("preflightSecrets", () => {
     const result = await preflightSecrets(fake.store, parseConfig(UNWAIVED));
     expect(result.missing).toEqual(["APIFY_TOKEN"]);
     expect(result.waived).toEqual([]);
+  });
+
+  it("asks for STRAD_ORIGIN_SECRET only from a config that declares gateway.originAuth", async () => {
+    const fake = await storeWithout();
+    const plain = parseConfig(WAIVED);
+    expect(requiredSecretNames(plain)).not.toContain("STRAD_ORIGIN_SECRET");
+    const withCheck = (enforce: boolean) =>
+      parseConfig(
+        WAIVED.replace(
+          /^gateway:\n/m,
+          `gateway:\n  originAuth: { enforce: ${enforce} }\n`,
+        ),
+      );
+    expect(requiredSecretNames(withCheck(false))).toContain(
+      "STRAD_ORIGIN_SECRET",
+    );
+    // Logging only: absent is fine, the gateway checks nothing and says so.
+    expect(
+      (await preflightSecrets(fake.store, withCheck(false))).missing,
+    ).toEqual([]);
+    // Enforcing: absent would refuse to boot, so the deploy gate says so first.
+    expect(
+      (await preflightSecrets(fake.store, withCheck(true))).missing,
+    ).toEqual(["STRAD_ORIGIN_SECRET"]);
   });
 
   it("reports a waived name that IS seeded as present, not waived", async () => {

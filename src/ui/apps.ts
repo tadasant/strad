@@ -251,16 +251,43 @@ export function withBlankTarget(html: string): string {
  * race. The frame's window is the bridge's only identity, and a document that
  * navigated in (a `target="_self"` link, `location =`, a meta refresh) would
  * run its scripts before the host could notice the second load. Refusing every
- * other URL in the frame means no such document ever loads. The source is
- * scheme-less, so it inherits the page's scheme behind a TLS-terminating proxy;
- * a Host header that is not a plain host[:port] frames nothing.
+ * other URL in the frame means no such document ever loads.
+ *
+ * The frame's address is `gateway.publicUrl` when the deployment declares one,
+ * the way every other absolute URL strad publishes is. Behind an edge proxy
+ * that rewrites `Host` to the platform's own ingress name, the request's `Host`
+ * names a hostname the browser never loaded, and a policy built from it
+ * refuses the frame. Without a `publicUrl` the source falls back to the
+ * request's `Host`, scheme-less so it inherits the page's scheme behind a
+ * TLS-terminating proxy; a Host header that is not a plain host[:port] frames
+ * nothing.
  */
-export function hostCsp(req: Request, slug: string): string {
+export function hostCsp(
+  req: Request,
+  slug: string,
+  publicUrl?: string,
+): string {
+  const declared = publicOrigin(publicUrl);
   const host = req.get("host") ?? "";
-  const frame = /^[a-z0-9.-]+(:\d{1,5})?$/i.test(host)
-    ? `${host}${appHref(slug)}/frame`
-    : "'none'";
+  const frame = declared
+    ? `${declared}${appHref(slug)}/frame`
+    : /^[a-z0-9.-]+(:\d{1,5})?$/i.test(host)
+      ? `${host}${appHref(slug)}/frame`
+      : "'none'";
   return `frame-ancestors 'none'; frame-src ${frame}`;
+}
+
+/** The declared public origin, or undefined when there is none to use. */
+function publicOrigin(publicUrl: string | undefined): string | undefined {
+  if (!publicUrl) return undefined;
+  try {
+    const url = new URL(publicUrl);
+    return url.protocol === "https:" || url.protocol === "http:"
+      ? url.origin
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function queryUri(req: Request): string | undefined {
@@ -355,7 +382,10 @@ export function mountApps(
           }
           res
             .set("Cache-Control", "no-store")
-            .set("Content-Security-Policy", hostCsp(req, server.slug))
+            .set(
+              "Content-Security-Policy",
+              hostCsp(req, server.slug, opts.config.gateway.publicUrl),
+            )
             .set("X-Frame-Options", "DENY");
           if (!sameOriginNavigation(req)) {
             // Arrived from another site: no tool runs until the human clicks,

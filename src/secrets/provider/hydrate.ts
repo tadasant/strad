@@ -72,6 +72,14 @@ import type { SecretProvider } from "./types.ts";
  */
 
 /**
+ * The edge proxy's shared secret, for `gateway.originAuth`
+ * (src/http/origin-auth.ts). A core boot key, but one the deploy gates expect
+ * only from a config that declares the check: see `requiredSecretNames` in
+ * src/deploy/preflight.ts.
+ */
+export const ORIGIN_SECRET_ENV = "STRAD_ORIGIN_SECRET";
+
+/**
  * Keys the CORE gateway reads directly from `process.env`.
  *
  * If you add an env var that holds a credential and is read at boot, add it
@@ -87,6 +95,8 @@ export const CORE_BOOT_ENV_KEYS = [
   "STRAD_OAUTH_KEY",
   "OTEL_EXPORTER_OTLP_HEADERS",
   "SENTRY_DSN",
+  // `ORIGIN_SECRET_ENV`, above. Core-only: the edge sits in front of core.
+  ORIGIN_SECRET_ENV,
 ] as const;
 
 /**

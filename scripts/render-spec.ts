@@ -371,6 +371,11 @@ if (storeBacked) {
   // token and dynamic client registration, and leaves console sessions signed
   // in. See src/auth/mcp-oauth/keys.ts.
   secret("STRAD_OAUTH_KEY");
+  // The edge proxy's shared secret, checked by `gateway.originAuth`
+  // (src/http/origin-auth.ts). Required when the config enforces the check —
+  // the gateway would refuse to boot without it — optional otherwise; a config
+  // that only logs checks nothing without it.
+  secret("STRAD_ORIGIN_SECRET", config.gateway.originAuth?.enforce === true);
 }
 
 // --- telemetry (OTLP) -------------------------------------------------------
@@ -1045,11 +1050,30 @@ for (const key of ["ALLOW_DEV_AUTH", "ALLOW_DEV_AUTH_IN_PRODUCTION"]) {
 // So the domain must be on EVERY render, not only the ones that remember to
 // pass --domain. Default it from the config's own gateway.publicUrl — the host
 // this deployment already declares it is served at — and let --domain override.
+//
+// `gateway.attachDomain: false` is the one deliberate exception: a gateway
+// behind a CDN or edge proxy that owns the hostname. The platform must not hold
+// a domain whose DNS points at the edge, so the render declares none, and the
+// app answers on its *.ondigitalocean.app ingress only. A --domain flag on such
+// a config is a contradiction and fails the render.
 function resolveDomains() {
   const flagged = values.domain?.map((d) => ({
     domain: d,
     type: "PRIMARY" as const,
   }));
+  if (!config.gateway.attachDomain) {
+    if (flagged?.length) {
+      console.error(
+        "::error::--domain was passed for a config with gateway.attachDomain: " +
+          "false. Drop one of them.",
+      );
+      process.exit(1);
+    }
+    console.error(
+      "[render-spec] gateway.attachDomain is false; declaring no custom domain.",
+    );
+    return undefined;
+  }
   if (flagged?.length) return flagged;
 
   let host: string | undefined;

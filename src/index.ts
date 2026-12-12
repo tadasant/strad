@@ -15,6 +15,10 @@ import { ReloadableGateway, type GatewayInstance } from "./gateway/reload.ts";
 import { createServer } from "node:http";
 import { createApp } from "./http/app.ts";
 import { createParameterWriteBack } from "./http/params.ts";
+import {
+  originAuthBootNote,
+  originAuthBootProblem,
+} from "./http/origin-auth.ts";
 import { loadSecrets } from "./secrets/index.ts";
 import { resolverFromEnv } from "./secrets/parameters/index.ts";
 import {
@@ -144,6 +148,17 @@ async function main(): Promise<void> {
         `${bootEnv.attempts} attempt(s): ${bootEnv.requiredFailed.join(", ")}. ` +
         "Refusing to start a gateway that would answer /healthz and serve nothing.",
     );
+  }
+
+  // `gateway.originAuth` with enforcement on and no secret to compare against
+  // would refuse every request but `/healthz` — healthy and useless, the same
+  // shape as the check above, and failed the same way. Log mode without the
+  // secret checks nothing, and says so once. See src/http/origin-auth.ts.
+  if (mode === "core") {
+    const problem = originAuthBootProblem(config, env);
+    if (problem) throw new Error(problem);
+    const note = originAuthBootNote(config, env);
+    if (note) event(note);
   }
 
   // Telemetry starts before the registry connects to anything and before we

@@ -58,6 +58,13 @@ interface GatewayInstruments {
 
   /** 401s, by reason. A spike means a client is misconfigured, not that we're slow. */
   authFailures: Counter;
+  /**
+   * Every request `gateway.originAuth` looked at, by `outcome` (`ok`,
+   * `missing`, `mismatch`) and `mode` (`log`, `enforce`). The cutover signal:
+   * `ok` rising and `missing` falling to the direct probes is the edge doing
+   * its job. See src/http/origin-auth.ts.
+   */
+  originAuth: Counter;
   /** 424 fail-closed: the client asked for a server it may not have. */
   unavailable: Counter;
   /**
@@ -151,6 +158,10 @@ export function instruments(): GatewayInstruments {
     }),
     authFailures: meter.createCounter("strad.mcp.auth_failures", {
       description: "401s at /mcp, by reason",
+    }),
+    originAuth: meter.createCounter("strad.gateway.origin_auth", {
+      description:
+        "Requests checked for the edge proxy's origin header, by outcome and mode",
     }),
     unavailable: meter.createCounter("strad.mcp.unavailable", {
       description:

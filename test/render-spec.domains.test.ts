@@ -34,12 +34,13 @@ servers:
 function render(
   args: string[],
   image = "ghcr.io/tadasant/strad:0.1.38",
+  config = CONFIG,
 ): {
   domains?: { domain: string; type?: string }[];
 } {
   const dir = mkdtempSync(join(tmpdir(), "strad-domains-"));
   const cfg = join(dir, "cfg.yaml");
-  writeFileSync(cfg, CONFIG);
+  writeFileSync(cfg, config);
   const out = execFileSync(
     process.execPath,
     [
@@ -112,6 +113,27 @@ describe("render-spec domains", () => {
     expect(render(["--domain", "other.tadasant.com"]).domains).toEqual([
       { domain: "other.tadasant.com", type: "PRIMARY" },
     ]);
+  });
+
+  // Behind a CDN or edge proxy that owns the hostname, the platform must not
+  // hold the domain at all: its DNS points at the edge, not at the app.
+  const BEHIND_EDGE = CONFIG.replace(
+    "  publicUrl:",
+    "  attachDomain: false\n  publicUrl:",
+  );
+
+  it("declares no custom domain when gateway.attachDomain is false", () => {
+    expect(render([], undefined, BEHIND_EDGE).domains).toBeUndefined();
+  });
+
+  it("refuses --domain on a config with gateway.attachDomain: false", () => {
+    let stderr = "";
+    try {
+      render(["--domain", "other.tadasant.com"], undefined, BEHIND_EDGE);
+    } catch (err) {
+      stderr = String((err as { stderr?: Buffer | string }).stderr ?? err);
+    }
+    expect(stderr).toMatch(/gateway\.attachDomain: false/);
   });
 
   it("emits a BARE spec, not a { spec } envelope (doctl rejects the envelope)", () => {

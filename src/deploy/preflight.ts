@@ -9,6 +9,7 @@ import {
 } from "./server-namespaces.ts";
 import {
   CORE_BOOT_ENV_KEYS,
+  ORIGIN_SECRET_ENV,
   REQUIRED_BOOT_ENV_KEYS,
 } from "../secrets/provider/hydrate.ts";
 import { waivedNames } from "./unseeded.ts";
@@ -99,7 +100,12 @@ export interface PreflightResult {
  */
 export function requiredSecretNames(config: StradConfig): string[] {
   const names = new Set<string>(collectSecretRefs(config));
-  for (const key of CORE_BOOT_ENV_KEYS) names.add(key);
+  for (const key of CORE_BOOT_ENV_KEYS) {
+    // Read only by `gateway.originAuth`; a config without it never asks the
+    // store for it, so no gate should either.
+    if (key === ORIGIN_SECRET_ENV && !config.gateway.originAuth) continue;
+    names.add(key);
+  }
   return [...names].sort();
 }
 
@@ -318,6 +324,11 @@ export async function preflightSecrets(
   };
 
   const optional = new Set(opts.optional ?? OPTIONAL_BOOT_ENV_KEYS);
+  // Enforcing the origin check without its secret refuses to boot
+  // (src/http/origin-auth.ts). Failing here says why before the deploy starts.
+  if (!opts.optional && config.gateway.originAuth?.enforce) {
+    optional.delete(ORIGIN_SECRET_ENV);
+  }
   const waivers = waivedNames(config);
   const present: string[] = [];
   const perServer: string[] = [];

@@ -5845,3 +5845,17 @@ for up to fifteen minutes before it reports the failure.
   code is recorded from here on (`strad.param_render_refused`).
 
 See `HACKS.md` #191.
+
+### 192. The origin check covers the public surface, and not `/healthz` or `/_strad/`
+
+[`gateway.originAuth`](/servers/interface/#gatewayoriginauth) refuses a request
+that skipped the edge proxy in front of the gateway. It does not check
+`/healthz`, which the platform's health check calls directly, or `/_strad/…`,
+which core's own components call over the private network. Each `/_strad/`
+route already demands an internal or deposit token, so a direct request there
+still has to authenticate; it only skips what the edge would have done to it.
+
+Turning `enforce` on with no `STRAD_ORIGIN_SECRET` stops the gateway booting, so
+the deploy fails and the previous release keeps serving.
+
+See `HACKS.md` #192.

@@ -9816,3 +9816,34 @@ which drops the process's whole reading of the store.
 **Undo.** Nothing to undo while Parameter Manager can refuse a healthy
 parameter. If `strad.param_render_refused` shows why it does, and that cause can
 be avoided, drop the last good value and keep the retry and the backoff.
+
+## 192. The origin check covers the public surface, and not `/healthz` or `/_strad/`
+
+`gateway.originAuth` (`src/http/origin-auth.ts`) refuses a request that did not
+come through the edge proxy, by a shared-secret header the edge adds. Two kinds
+of path skip it:
+
+- **`/healthz`**, because App Platform's health check and the deploy
+  workflows' gates call it on the platform ingress, where no edge is in the
+  path. It carries no credential and nothing a caller could act on.
+- **`/_strad/…`**, because core's own components call those routes over the
+  private network at `STRAD_CORE_URL`, where no edge is in the path either.
+  Every one of them authenticates its caller with a derived internal token or a
+  deposit token, so a request that reaches them on the ingress directly still
+  has to prove that. What it skips is whatever the edge would have done to it
+  (a WAF rule, a rate limit). `/_strad/oauth/client/{slug}.json` is in the same
+  prefix, and is a public document anyway.
+
+**What it costs.** An attacker who finds the ingress hostname can reach those
+paths without passing the edge. They cannot authenticate there without a
+credential they would need through the edge too.
+
+**Also.** Enforcement with no `STRAD_ORIGIN_SECRET` refuses to boot rather than
+refusing every request, so a seeding mistake fails the deploy and the previous
+release keeps serving. Log mode with no secret checks nothing and says so once
+at boot.
+
+**Undo.** Telling a private-network request apart from an ingress one by
+something the platform sets and a caller cannot (a header App Platform's
+ingress adds), checked here, would let the `/_strad/` exemption narrow to the
+private network.

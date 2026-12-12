@@ -1,3 +1,4 @@
+import { originAuthGuard } from "./origin-auth.ts";
 import express, { type Express } from "express";
 import {
   ConsoleTokenStore,
@@ -265,6 +266,13 @@ export function createApp(opts: AppOptions): Express {
 
   app.disable("x-powered-by");
   app.set("trust proxy", true);
+  // Ahead of every route: a request the edge never saw is refused (or, in log
+  // mode, counted) before anything answers it. Core only — a bundle has no
+  // public ingress. Null, and nothing installed, without `gateway.originAuth`.
+  // See src/http/origin-auth.ts.
+  const originGuard =
+    opts.mode === "core" ? originAuthGuard(opts.config, env) : null;
+  if (originGuard) app.use(originGuard);
   // Its own answer rather than `jsonFailure`'s default, because this route
   // RELAYS the upstream's message on purpose: the caller is a supplementary
   // container's client, the proxied hop is strad's own private network, and "why

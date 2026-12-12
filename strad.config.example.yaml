@@ -123,6 +123,22 @@ gateway:
   elicitation:
     allowedUrlPrefixes: [] # e.g. [https://zimmer.tadasant.com/api/v1/elicitations/session/]
 
+  # Behind an edge proxy (a CDN, a Cloudflare Worker) that owns publicUrl's
+  # hostname. Both are optional and change nothing until set.
+  #
+  # originAuth: the edge adds `header` carrying the core boot key
+  # STRAD_ORIGIN_SECRET; a request without it skipped the edge. enforce: false
+  # counts and logs those (strad.gateway.origin_auth), enforce: true refuses them
+  # with a 403. /healthz and /_strad/ are never checked. Enforcing with no secret
+  # refuses to boot.
+  # originAuth:
+  #   header: x-strad-origin-auth
+  #   enforce: false
+  #
+  # attachDomain: false stops render-spec declaring publicUrl's host as the App
+  # Platform custom domain — the edge holds it, and the platform must not.
+  attachDomain: true
+
 auth:
   # Humans. Verified against the Google Workspace `hd` claim — NOT the email
   # suffix, which a personal account can spell however it likes.

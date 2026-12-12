@@ -62,9 +62,12 @@ the frame could hold has the same opaque origin, so the window is the only
 identity. Three layers keep a second document out:
 
 - The host page's own CSP is `frame-ancestors 'none'; frame-src
-  <host>/apps/<slug>/frame`. Nothing may frame the host, and the frame may load
+  <origin>/apps/<slug>/frame`. Nothing may frame the host, and the frame may load
   exactly that one path, so a link, a `location =` or a meta refresh to anywhere
-  else is refused before any of its script runs.
+  else is refused before any of its script runs. `<origin>` is
+  `gateway.publicUrl` when it is set, and the request's `Host` only when it is
+  not, so an edge proxy that rewrites `Host` to the platform's ingress name does
+  not break the frame.
 - The served page gets `<base target="_blank">`, which sends plain links out as
   new tabs.
 - If the frame loads a second document anyway (its own frame route again), the

@@ -2507,6 +2507,31 @@ const ElicitationConfig = z
   })
   .default({ allowedUrlPrefixes: [] });
 
+/**
+ * An opt-in check that a request came through the edge proxy in front of the
+ * gateway, rather than straight to the platform's own ingress.
+ *
+ * The edge adds `header`, carrying the value of the core boot key
+ * `STRAD_ORIGIN_SECRET`, and strips any copy a client sent. Absent, nothing is
+ * checked. With `enforce: false` a request without a matching header is served
+ * and counted (`strad.gateway.origin_auth`), so a cutover can be watched before
+ * it is enforced; with `enforce: true` it is refused with a 403. `/healthz` and
+ * the `/_strad/` routes core's own components call over the private network are
+ * never checked. See src/http/origin-auth.ts.
+ */
+const OriginAuthConfig = z.object({
+  /** The request header the edge sets. An `x-` name; matched case-insensitively. */
+  header: z
+    .string()
+    .regex(
+      /^x-[a-z0-9-]+$/i,
+      "gateway.originAuth.header must be an x- header name (letters, digits, hyphens)",
+    )
+    .default("x-strad-origin-auth"),
+  /** Refuse a request without the header (403). False counts and logs only. */
+  enforce: z.boolean().default(false),
+});
+
 // ---------------------------------------------------------------------------
 // Root
 // ---------------------------------------------------------------------------
@@ -2525,8 +2550,17 @@ export const StradConfig = z
         secrets: SecretsConfig,
         configStore: ConfigStoreConfig,
         elicitation: ElicitationConfig,
+        originAuth: OriginAuthConfig.optional(),
+        /**
+         * Whether the rendered App Platform spec declares the `publicUrl` host
+         * as the app's custom domain. False for a gateway behind a CDN or edge
+         * proxy that owns the hostname: the platform must not hold a domain
+         * whose DNS points somewhere else. See scripts/render-spec.ts.
+         */
+        attachDomain: z.boolean().default(true),
       })
       .default({
+        attachDomain: true,
         name: "strad",
         env: "dev",
         secrets: {},

@@ -1338,6 +1338,53 @@ use it. If an edge in front of the approval URL wants strad's credential, the
 slug declares it in `confirmationHeaders:`. The whole
 mechanism is [Confirming a tool before it acts](/servers/confirmations/).
 
+## `gateway.originAuth`
+
+```yaml
+gateway:
+  originAuth:
+    header: x-strad-origin-auth # the default
+    enforce: false # the default: count and log, refuse nothing
+```
+
+An opt-in check that a request came through the edge proxy in front of the
+gateway (a CDN, a Cloudflare Worker), not straight to the platform's own
+ingress. The edge adds `header` carrying the core boot key `STRAD_ORIGIN_SECRET`
+and strips any copy a client sent. The value is compared in constant time and
+never logged.
+
+| `originAuth` | `STRAD_ORIGIN_SECRET` | What happens                                                                                                                        |
+| ------------ | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| absent       | either                | Nothing is checked. Behaviour is exactly what it is without the field.                                                               |
+| `enforce: false` | set               | **Log mode.** Every request is served. One without the right header is counted and logged (`gateway.origin_auth_failed`).          |
+| `enforce: false` | absent            | Nothing is checked, and boot logs `gateway.origin_auth_unconfigured` once.                                                           |
+| `enforce: true`  | set               | A request without the right header is refused with `403 {"error":"forbidden"}`.                                                     |
+| `enforce: true`  | absent            | **Refuses to boot**, so the deploy fails its health check and the previous release keeps serving.                                    |
+
+Two kinds of path are never checked. `/healthz`, because App Platform's health
+check and the deploy workflows' gates call it on the platform ingress, where no
+edge is in the path. And `/_strad/…`, because core's own components call those
+over the private network at `STRAD_CORE_URL`, and every one of them already
+authenticates the caller with a derived internal token or a deposit token.
+`strad.gateway.origin_auth` counts every checked request by `outcome` (`ok`,
+`missing`, `mismatch`) and `mode`, which is the number to watch before turning
+`enforce` on. Core only: a bundle has no public ingress. See
+[Limitations #192](/limitations/#192-the-origin-check-covers-the-public-surface-and-not-healthz-or-_strad).
+
+## `gateway.attachDomain`
+
+```yaml
+gateway:
+  attachDomain: false # default true
+```
+
+Whether `render-spec` declares the `gateway.publicUrl` host as the app's custom
+domain. Leave it on for a gateway App Platform serves directly. Turn it off for
+one behind a CDN or edge proxy that owns the hostname: the platform must not
+hold a domain whose DNS points somewhere else. With it off the spec has no
+`domains`, which **detaches** a domain the app holds, and `--domain` is a
+render error. See [DNS](/operate/dns/).
+
 ## `auth.staticTokens`
 
 The credential agents present to `/mcp`.
