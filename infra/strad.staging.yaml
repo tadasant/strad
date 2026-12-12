@@ -1471,6 +1471,10 @@ servers:
     env:
       BILL_SPEND_API_TOKEN: "${BILL_SPEND_API_TOKEN}"
       BILL_ENVIRONMENT: sandbox
+    # Waived: staging's sandbox token is no longer in the deploy environment,
+    # and an unseeded name fails the WHOLE render. The slug deploys
+    # unconfigured until the token is seeded and staging redeployed.
+    mayBeUnseeded: [BILL_SPEND_API_TOKEN]
     tools:
       allow:
         - list_coding_fields
@@ -1493,6 +1497,10 @@ servers:
     env:
       BILL_SPEND_API_TOKEN: "${BILL_SPEND_API_TOKEN}"
       BILL_ENVIRONMENT: sandbox
+    # Waived: staging's sandbox token is no longer in the deploy environment,
+    # and an unseeded name fails the WHOLE render. The slug deploys
+    # unconfigured until the token is seeded and staging redeployed.
+    mayBeUnseeded: [BILL_SPEND_API_TOKEN]
     # No `tools:` — all five, set_transaction_coding included.
 
   # ---------------------------------------------------------------------------

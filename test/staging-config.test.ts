@@ -72,7 +72,6 @@ const IMAGE = "ghcr.io/tadasant/strad-bundle:latest";
  * is the right one when it should be visible and waiting.
  */
 const PROVISIONED_STATICS = [
-  "BILL_SPEND_API_TOKEN",
   "FETCHPET_PASSWORD",
   "FETCHPET_USERNAME",
   "GCAL_IMPERSONATE_EMAIL",
