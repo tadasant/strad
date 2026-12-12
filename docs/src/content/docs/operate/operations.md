@@ -33,7 +33,7 @@ images. Security updates open when an advisory lands. Version updates run
 monthly, grouped per directory (one PR for minor and patch bumps, one for
 majors). Base images stay on their major: Node is pinned at 22, and Go builds
 the pinned Messenger bridge. Playwright is ignored, security updates included,
-because its npm pin and its `mcr.microsoft.com/playwright` base image have to
+because its npm pin and the Playwright base image have to
 move together and Dependabot bumps them separately. A Playwright advisory is
 an alert, not a PR. A new tree under `servers/**` needs its directory added
 there, or Dependabot never reads its lockfile, and
