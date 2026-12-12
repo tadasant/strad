@@ -5905,9 +5905,12 @@ zod 4's wording rather than zod 3's. The merge that fixes an alert can still pag
 once: Dependabot schedules that commit's jobs from the alerts as they stood
 before GitHub re-scans it.
 
-Other advisories are still open, and each one is on a tree's root lockfile, not
-on a workspace member. `glob` 7 in fetchpet and good-eggs has no fix that
-`rimraf` 3 can run on. zod 3 in core and `hostd/` is a migration of its own.
+A security job that cannot patch ONE dependency fails as a whole, and one job
+covers many tree roots. `phin` under image-tools' `jimp` and `glob` under the
+stealth plugin's `rimraf` 3 (fetchpet, good-eggs, `bundle/host`) were pinned by a
+parent to a version with no fix. Each tree now overrides it, and a test drives
+the path the override changes. zod 3 in core and `hostd/` is a migration of its
+own, which Dependabot can open as a direct-dependency bump.
 
 `onepassword/shared`, `pointsyeah/shared`, `fetchpet/shared`, the three
 `servers/bundle-api/upstream/*` and bundle-google's vendored Google trees are
