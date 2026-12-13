@@ -7514,7 +7514,8 @@ a tool that never returns the value. Design: Zimmer session 27977.
   click produced. A token without digits, one split across elements, or one
   rendered in a canvas or a closed shadow root is missed. A page that adds a
   second such string at the same moment makes the call keep nothing. A value
-  only placed on the clipboard is not captured at all.
+  the page hands out only through its Copy button is taken by
+  `capture_copy`, below.
 - **`capture_download` watches a folder, not Chrome.** It takes the first new
   settled file in `custody.downloadsDir` (`~/Downloads`). A Chrome set to ask
   where to save, or a download that lands elsewhere, times out. Another file
@@ -7547,9 +7548,25 @@ a tool that never returns the value. Design: Zimmer session 27977.
   is running. Bounded by the custody grant: its end blanks the tainted tabs and
   drops the handles. A tab that cannot be blanked stays tainted until a custody
   grant releases it.
-- **The clipboard is not cleared.** A provider whose "Copy" button was the
-  click leaves the value on the clipboard. The filter keeps watching for it
-  until the custody grant ends, but a read after that is not caught.
+- **The clipboard is not cleared by `click_and_capture`.** A provider whose
+  "Copy" button was that click leaves the value on the clipboard. The filter
+  keeps watching for it until the custody grant ends, but a read after that is
+  not caught. Use `capture_copy` for a Copy button.
+- **`capture_copy` traps the page's clipboard API; it does not watch the
+  clipboard.** It patches `Clipboard.prototype.writeText` and `write` and
+  `Document.prototype.execCommand` in the top document for the length of the
+  call, and records only what is copied after a trusted click on the named
+  element. Deliberately so: reading the system clipboard would put the owner's
+  unrelated clipboard into hostd's memory, which is the exfiltration this tool
+  must not be. What it misses: a page that kept its own reference to
+  `writeText` from before the trap (the copy goes to the real clipboard; the
+  call keeps nothing and overwrites the clipboard with an empty string, best
+  effort, and says whether that worked), a copy made through an iframe's own
+  clipboard API (the trap is only in the top document, and `copy_selector`
+  only reaches it too), and a copy made by browser UI rather
+  than page script. Verified against headless Chrome on Linux for all three
+  copy routes; not yet run on the owner's Mac or through the extension
+  route.
 - **Masked and truncated are recognised, not proven.** A diff capture skips a
   value with an ellipsis or mask characters, and the vault refuses one, so a
   key list's `sk-…abc...xyz` preview is never vaulted and never arms the

@@ -388,6 +388,11 @@ any tool: the point of the copy is that the value never reaches a transcript.
 `evaluate_script` can click too, but it does not turn on focus emulation, so a
 background tab refuses the write.
 
+To DEPOSIT such a secret into strad, do not use this route: the shell is
+refused while custody holds anything. Use custody's
+[`capture_copy`](/servers/hostd-custody/), which clicks the Copy button itself
+and takes the value into a handle before it reaches the clipboard.
+
 A page that carries a password manager's overlay works the same way. Chrome
 will not let an extension debug a tab that holds another extension's frame, so
 the bridge takes those frames out of the page while it is attached and puts

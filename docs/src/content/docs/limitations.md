@@ -4603,8 +4603,9 @@ What that leaves:
 
 - **Capture can miss.** Without `capture_selector` it takes the one new string
   of 16 or more characters, with letters and digits and no spaces, that the
-  click produced. A token with no digits, one split across elements, one drawn
-  in a canvas, or one only put on the clipboard is not found. If two such
+  click produced. A token with no digits, one split across elements, or one drawn
+  in a canvas is not found. A key handed out only through a Copy button is
+  `capture_copy`'s job. If two such
   strings appear at once, nothing is kept and their selectors are returned.
 - **`capture_download` watches the Downloads folder**, not Chrome. A Chrome set
   to ask where to save times out, and an unrelated file arriving in the same
@@ -4667,8 +4668,16 @@ What that leaves:
   mints an ed25519 key in the daemon and keeps the private half behind a
   handle. Its bytes pass through JavaScript strings that cannot be zeroed, as a
   captured value's match forms do. Only ed25519, and only unencrypted.
-- **The clipboard is not cleared.** A value put there by a "Copy" button is
-  filtered only until the custody grant ends.
+- **The clipboard is not cleared by `click_and_capture`.** A value put there
+  by a "Copy" button is filtered only until the custody grant ends. Use
+  `capture_copy` for a Copy button: the value never reaches the clipboard.
+- **`capture_copy` traps the page's clipboard calls, in the top document
+  only.** It never reads the system clipboard, by design, so a page that kept
+  its own reference to `writeText` from before the trap copies past it. That
+  call keeps nothing and overwrites the clipboard with an empty string, best
+  effort, saying whether it could. A Copy button inside an iframe cannot be
+  named, and a copy made through an iframe's clipboard API is not trapped. Tested on headless Chrome on Linux; not yet on the owner's Mac or
+  through the extension route.
 - **Masked and truncated are recognised, not proven.** A diff capture skips a
   value with an ellipsis or mask characters and the vault refuses one, but a
   provider that truncates a key with no marker shows a plain, shorter string.

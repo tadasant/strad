@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -28,7 +29,14 @@ import {
   type CaptureChoice,
   chooseCapture,
 } from "./capture-choice.js";
-import { elementValue, SNAPSHOT_CANDIDATES } from "./page-scripts.js";
+import {
+  armCopyTrap,
+  CLEAR_CLIPBOARD,
+  disarmCopyTrap,
+  elementValue,
+  readCopyTrap,
+  SNAPSHOT_CANDIDATES,
+} from "./page-scripts.js";
 import { shapeOf, type Vault } from "./vault.js";
 
 const P = {
@@ -76,6 +84,71 @@ function notClicked(reason: "no-match" | "hidden", selector: string): string {
   return reason === "hidden"
     ? `${HIDDEN_TAB_CLICK} Nothing was captured.`
     : `No element matches ${JSON.stringify(selector)}. Nothing was clicked or captured.`;
+}
+
+/**
+ * Overwrite the clipboard with nothing through the page, under focus
+ * emulation for that one write: a background tab's document is not focused,
+ * and Chrome refuses it a clipboard write otherwise. True when it was written.
+ */
+async function clearClipboard(
+  s: BrowserSession,
+  tabId: string,
+): Promise<boolean> {
+  const emulating = await s
+    .send(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true })
+    .then(
+      () => true,
+      () => false,
+    );
+  try {
+    // An isolated world: the page's own patches to the clipboard API are not
+    // in it. A route that cannot make one falls back to the page's world.
+    const contextId = await s
+      .send<{ frameTree: { frame: { id: string } } }>(
+        tabId,
+        "Page.getFrameTree",
+      )
+      .then((t) =>
+        s.send<{ executionContextId: number }>(
+          tabId,
+          "Page.createIsolatedWorld",
+          { frameId: t.frameTree.frame.id, worldName: "strad-custody-clear" },
+        ),
+      )
+      .then(
+        (w) => w.executionContextId,
+        () => undefined,
+      );
+    if (contextId === undefined)
+      return (
+        (await s
+          .evaluate<boolean>(tabId, CLEAR_CLIPBOARD)
+          .catch(() => false)) === true
+      );
+    const res = await s
+      .send<{ result: { value?: unknown } }>(tabId, "Runtime.evaluate", {
+        expression: CLEAR_CLIPBOARD,
+        contextId,
+        awaitPromise: true,
+        returnByValue: true,
+        userGesture: true,
+      })
+      .catch(() => undefined);
+    return res?.result.value === true;
+  } finally {
+    if (emulating)
+      await s
+        .send(tabId, "Emulation.setFocusEmulationEnabled", { enabled: false })
+        .catch(() => {});
+  }
+}
+
+/** What a refusal says about the clearing write `clearClipboard` made. */
+function clearedNote(cleared: boolean): string {
+  return cleared
+    ? "The clipboard was cleared (overwritten with an empty string), in case the page wrote to it some way the trap cannot see."
+    : "The clipboard could NOT be cleared (the page would not let it be written): if the page may have copied the key, clear the clipboard on the Mac before you release the tab.";
 }
 
 /** Where Chrome saves downloads. */
@@ -240,7 +313,7 @@ The tab is TAINTED from the start of this call: until you release_tab it (or end
 
 How the value is found:
 - capture_selector given: that element's value (an input's value, a copy button's data-clipboard-text, else its text), once it is non-empty and has changed.
-- omitted: the ONE credential-shaped string (16+ characters, letters and digits, no spaces) that was not on the page before the click, read from text, input and textarea values and copy buttons, once the page has held still for a second. A masked preview (an ellipsis or mask characters, e.g. a key list's "sk-…abc...xyz" row) is never kept. If several values appear — even one inside another, like a key and a snippet quoting it — nothing is kept and their selectors are returned: call again with no click_selector and one of them as capture_selector. If only a masked preview appears, nothing is kept and you are told so.
+- omitted: the ONE credential-shaped string (16+ characters, letters and digits, no spaces) that was not on the page before the click, read from text, input and textarea values and copy buttons, once the page has held still for a second. A masked preview (an ellipsis or mask characters, e.g. a key list's "sk-…abc...xyz" row) is never kept. If several values appear — even one inside another, like a key and a snippet quoting it — nothing is kept and their selectors are returned: call again with no click_selector and one of them as capture_selector. If only a masked preview appears, nothing is kept and you are told so: when the page's Copy button is the only route to the full value, use capture_copy.
 - A value that was already on the page before the click is never kept, and neither is a masked one.
 
 **Returns:** {"handle":"h_3kd9…","shape":{"length":73,"kind":"token","prefix":"sk-or-v1-"},"expires_at":"…","tab_tainted":true}
@@ -402,7 +475,7 @@ shape.kind is "token", "json", "pem" or "text". prefix is the longest known one.
             JSON.stringify(
               {
                 captured: false,
-                reason: `Only a MASKED display of a key appeared (${choice.candidates.length} value(s) with an ellipsis or mask characters) within ${a.wait_seconds}s — the provider's preview, not the key. Nothing was kept. The full key is somewhere this diff cannot read, or not shown yet: find the element that holds it (a read-only input, a code block, a copy button's data-clipboard-text) and call click_and_capture again with NO click_selector and that capture_selector, or click a reveal button first.`,
+                reason: `Only a MASKED display of a key appeared (${choice.candidates.length} value(s) with an ellipsis or mask characters) within ${a.wait_seconds}s — the provider's preview, not the key. Nothing was kept. The full key is somewhere this diff cannot read, or not shown yet: find the element that holds it (a read-only input, a code block, a copy button's data-clipboard-text) and call click_and_capture again with NO click_selector and that capture_selector, or click a reveal button first. If the page gives the full key ONLY through a Copy button, call capture_copy with that button's selector instead.`,
                 masked: choice.candidates
                   .slice(0, 5)
                   .map((c) => ({ shape: shapeOf(c.token) })),
@@ -431,7 +504,7 @@ shape.kind is "token", "json", "pem" or "text". prefix is the longest known one.
             JSON.stringify(
               {
                 captured: false,
-                reason: `${JSON.stringify(a.capture_selector)} holds a MASKED display of a key (an ellipsis or mask characters), not the key. Nothing was kept. Point capture_selector at the element that holds the full value — a read-only input, a code block, a copy button's data-clipboard-text — or click its reveal button first.`,
+                reason: `${JSON.stringify(a.capture_selector)} holds a MASKED display of a key (an ellipsis or mask characters), not the key. Nothing was kept. Point capture_selector at the element that holds the full value — a read-only input, a code block, a copy button's data-clipboard-text — or click its reveal button first. If the page gives the full key ONLY through a Copy button, call capture_copy with that button's selector instead.`,
                 shape,
                 tab_tainted: true,
               },
@@ -457,6 +530,212 @@ shape.kind is "token", "json", "pem" or "text". prefix is the longest known one.
           tab_tainted: true,
         });
       } finally {
+        done();
+      }
+    },
+  });
+
+  const captureCopy = defineTool({
+    name: "capture_copy",
+    description: `Click a page's COPY button and capture what it copies, for a provider that shows only a masked preview of a new key and gives the full value through "Copy" alone. The value goes into a handle on this machine; you get the handle and its shape, never the value. It never reaches the Mac's clipboard either.
+
+Custody arms a trap in the page just before its own click: the page's calls to navigator.clipboard.writeText, navigator.clipboard.write (text/plain) and document.execCommand("copy") are recorded instead of written, and only a copy made AFTER a trusted click that reached copy_selector counts. The system clipboard is never read, so whatever was on it before is never taken; after a capture it is left as it was. When a copy may have gone past the trap (the page copied nothing the trap saw, or navigated away), the clipboard is overwritten with an empty string instead, and the result says whether that worked. The tab is tainted as with click_and_capture.
+
+Refuses, keeping nothing, when: the click did not reach the element (something covers it, e.g. a password manager's overlay), the page copied nothing, it copied several different values, or what it copied is a masked preview. A refusal says what to try next.
+
+**Returns:** {"handle":"h_3kd9…","shape":{"length":73,"kind":"token","prefix":"sk-or-v1-"},"expires_at":"…","tab_tainted":true,"clipboard":"untouched"}
+Check length and prefix against what the provider issues before you deposit.
+
+**Use cases:**
+- A provider's "key created" dialog that shows "sk-or-v1-abc…xyz" and a Copy button, and no element holding the full key
+- Any credential a page hands out only through its Copy button`,
+    schema: z.object({
+      tab_id: z.string().min(1),
+      copy_selector: z.string().min(1),
+      wait_seconds: z.number().int().min(1).max(60).default(10),
+      label: z.string().max(120).optional(),
+    }),
+    inputSchema: {
+      type: "object",
+      properties: {
+        tab_id: { type: "string", description: P.tab_id },
+        copy_selector: {
+          type: "string",
+          description:
+            'A CSS selector for the page\'s own Copy button for the credential, e.g. "[role=dialog] button[aria-label=\\"Copy\\"]". Use the browser server\'s read_page elements view to find it; do not click it there.',
+        },
+        wait_seconds: {
+          type: "integer",
+          description:
+            "How long to wait for the page to copy after the click. Default 10.",
+          default: 10,
+        },
+        label: { type: "string", description: P.label },
+      },
+      required: ["tab_id", "copy_selector"],
+    },
+    annotations: {
+      title: "Capture what a Copy button copies",
+      readOnlyHint: false,
+      destructiveHint: true,
+      openWorldHint: true,
+    },
+    summarize: (a) => `capture_copy: click ${a.copy_selector}`,
+    handler: async (a, { grant }) => {
+      const blocked = busy();
+      if (blocked)
+        return text(`Not now: ${blocked}. Nothing was clicked.`, true);
+      const s = sessionFor(grant);
+      const wasTainted = vault.isTainted(a.tab_id);
+      const done = vault.beginCapture();
+      vault.taint(a.tab_id, grant.id);
+      const key = randomBytes(12).toString("hex");
+      let armed = false;
+      // Always attempted once armed: a no-op when the page already lost it.
+      const disarm = async () => {
+        if (!armed) return;
+        armed = false;
+        await s.evaluate(a.tab_id, disarmCopyTrap(key)).catch(() => undefined);
+      };
+      // Disarmed first, so a fallback to the page's world is not swallowed.
+      const clear = async () => {
+        await disarm();
+        return clearClipboard(s, a.tab_id);
+      };
+      try {
+        const arm = await s.evaluate<string>(
+          a.tab_id,
+          armCopyTrap(key, a.copy_selector),
+        );
+        if (arm !== "armed") {
+          if (!wasTainted) vault.untaint(a.tab_id);
+          return text(
+            arm === "no-match"
+              ? notClicked("no-match", a.copy_selector)
+              : "Another capture_copy is running on this tab. Nothing was clicked or captured.",
+            true,
+          );
+        }
+        armed = true;
+        const clicked = await clickSelector(s, a.tab_id, a.copy_selector);
+        if (!clicked.clicked) {
+          if (!wasTainted) vault.untaint(a.tab_id);
+          return text(notClicked(clicked.reason, a.copy_selector), true);
+        }
+
+        type Seen = {
+          clicked: boolean;
+          offTarget: number;
+          early: number;
+          copies: string[];
+        };
+        const deadline = Date.now() + a.wait_seconds * 1000;
+        const settleMs = Math.min(500, (a.wait_seconds * 1000) / 4);
+        let seen: Seen | null = null;
+        let gone = false;
+        let count = 0;
+        let since = 0;
+        while (Date.now() < deadline) {
+          await sleep(POLL_MS);
+          // A failed read (a route hiccup, a page mid-navigation) is not an
+          // answer: poll again. Only the trap's own absence means it is gone.
+          const read = await s
+            .evaluate<Seen | null>(a.tab_id, readCopyTrap(key))
+            .then(
+              (v) => ({ ok: true as const, v }),
+              () => ({ ok: false as const }),
+            );
+          if (!read.ok) continue;
+          seen = read.v;
+          if (!seen) {
+            gone = true;
+            break;
+          }
+          if (seen.copies.length !== count) {
+            count = seen.copies.length;
+            since = Date.now();
+            continue;
+          }
+          if (count > 0 && Date.now() - since >= settleMs) break;
+        }
+
+        if (gone || !seen) {
+          const cleared = await clear();
+          return text(
+            gone
+              ? `The page navigated or reloaded after the click on ${JSON.stringify(a.copy_selector)}, and what it copied went with it. Nothing was kept. ${clearedNote(cleared)} Call capture_copy again on the page the key is shown on. The tab stays tainted: release_tab it before reading it again.`
+              : `The page could not be read after the click on ${JSON.stringify(a.copy_selector)} within ${a.wait_seconds}s. Nothing was kept. ${clearedNote(cleared)} The tab stays tainted: release_tab it before reading it again.`,
+            true,
+          );
+        }
+        if (!seen.clicked) {
+          return text(
+            `The click on ${JSON.stringify(a.copy_selector)} did not reach that element: something on top of it took the click${seen.offTarget ? " (a password manager's overlay, a cookie banner, a modal backdrop)" : ""}. Nothing was copied or kept. Close what covers it (the browser server can click its dismiss button), or bring the tab to the front with activate_tab and ask the owner to close it, then call capture_copy again. The tab stays tainted: release_tab it before reading it again.`,
+            true,
+          );
+        }
+        const distinct = [...new Set(seen.copies.map((c) => c.trim()))].filter(
+          (c) => c !== "",
+        );
+        if (distinct.length === 0) {
+          // The trap saw nothing. A page that kept its own reference to the
+          // clipboard API could still have written past it, so the clipboard
+          // is overwritten with nothing rather than left possibly holding a
+          // secret for the shell to read once the hold lifts.
+          const cleared = await clear();
+          return text(
+            `The click reached ${JSON.stringify(a.copy_selector)}, but the page copied nothing through the clipboard API within ${a.wait_seconds}s${seen.early ? ` (it tried to copy ${seen.early} time(s) BEFORE the click reached the element; those were not kept)` : ""}. Nothing was kept. ${clearedNote(cleared)} Check copy_selector names the credential's own Copy button, try a longer wait_seconds, or, if the page reveals the full key some other way, use click_and_capture. The tab stays tainted: release_tab it before reading it again.`,
+            true,
+          );
+        }
+        if (distinct.length > 1)
+          return text(
+            JSON.stringify(
+              {
+                captured: false,
+                reason: `The page copied ${distinct.length} different values after one click, so which one is the credential is a guess. Nothing was kept, and the trap kept them all off the clipboard.`,
+                copies: distinct
+                  .slice(0, 5)
+                  .map((c) => ({ shape: shapeOf(c) })),
+                tab_tainted: true,
+              },
+              null,
+              2,
+            ),
+            true,
+          );
+        const value = distinct[0]!;
+        const shape = shapeOf(value);
+        if (shape.looks_masked)
+          return text(
+            JSON.stringify(
+              {
+                captured: false,
+                reason: `The Copy button copied a MASKED display of a key (an ellipsis or mask characters), not the key. Nothing was kept. Look for a reveal control or a different Copy button for the full value.`,
+                shape,
+                tab_tainted: true,
+              },
+              null,
+              2,
+            ),
+            true,
+          );
+        const source = `copy ${await origin(s, a.tab_id)}`;
+        if (grant.signal.aborted)
+          return text(
+            "The grant ended during the capture. Nothing was kept.",
+            true,
+          );
+        const held = vault.hold(grant.id, value, { label: a.label, source });
+        return json({
+          handle: held.handle,
+          shape: held.shape,
+          expires_at: new Date(held.expiresAt).toISOString(),
+          tab_tainted: true,
+          clipboard: "untouched",
+        });
+      } finally {
+        await disarm();
         done();
       }
     },
@@ -969,6 +1248,7 @@ A store deposit also returns "store", and on a replace "replaced":true and, for 
     tools: [
       listTabs,
       clickAndCapture,
+      captureCopy,
       captureDownload,
       releaseTab,
       generateKeypair,
