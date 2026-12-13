@@ -184,12 +184,26 @@ them.
 Only the parameters that failed are rendered again. The rest of the namespace
 keeps what it read.
 
+**A name that was there gets a second look.** A write drops the process's
+reading, so the first read after it is a cold one. If that read comes back
+without a name this provider has already served, the name is read once more
+before the server's listing fails. That happens once per disappearance, not once
+per request: a name that was really deleted misses from then on without
+re-reading. A read that another write superseded before it could answer is read
+again in the same way. A name that was never served is not retried, so an
+unseeded `${REF}` still fails at once and still pages (strad#654).
+
 **A replaced value does not come back.** The parameter's version cannot be
 trusted to say a secret was rotated: its envelope points at `versions/latest`,
 so a rotation leaves the version where it was. So the last good value is dropped
 when a write to that parameter is announced (the console, the write-back, the
 `secrets` MCP server, **Re-read the store**), when the version changes, when the
-parameter is gone, and on a `401`, `403` or `404`. After a `403` nobody
+parameter is gone, and on a `401`, `403` or `404`. A single write names the one parameter it touched, and
+every other parameter keeps its last good value. That covers a token mint or
+revoke, a custody deposit, a console create, rotate or delete, and the
+write-back. **Re-read the store**, `refresh_gateway`, a bulk create and the
+boot hydration retry name nothing, so they drop every parameter's last good
+value. After a `403` nobody
 announced, a server already running on the value keeps it until the fifteen
 minutes are up, because one refusal can be a glitch too. A change made in Google Cloud
 directly announces nothing. A secret rotated, destroyed or cut off from its
@@ -214,7 +228,8 @@ has aged past the TTL and something asks, when a write goes through the console
 or the parameter write-back route, when the console's **Re-read the store**
 button is pressed or the `secrets` MCP server's `refresh_gateway` tool is called
 (which its write tools do for you), or when a `${NAME}` the reading does not
-hold is asked for (at most once per `negativeTtlSeconds`).
+hold is asked for (at most once per `negativeTtlSeconds`, or once when the
+name is one it has served before).
 
 That is the whole cost model, and it is why the defaults are a day and an hour
 rather than a minute and ten seconds. Parameter Manager bills every

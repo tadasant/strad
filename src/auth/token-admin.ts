@@ -271,8 +271,13 @@ async function mutate<T>(
   }
 
   // The gateway reads through the resolver's snapshot; this is what makes a
-  // revocation land NOW rather than within gateway.secrets.ttlSeconds.
-  opts.secretProvider?.invalidate();
+  // revocation land NOW rather than within gateway.secrets.ttlSeconds. The
+  // whole snapshot is still dropped, so the next read re-enumerates the store
+  // and re-renders this parameter with nothing to fall back on — a revoked
+  // token is never served from memory. Naming the path is what keeps every
+  // OTHER parameter's last good value, so a mint does not cost an unrelated
+  // slug its fallback on the cold read that follows (#654).
+  opts.secretProvider?.invalidate({ written: [path] });
 
   return { ok: true, ...applied.result };
 }

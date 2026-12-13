@@ -32,6 +32,7 @@ import {
   type ParameterResolver,
   type ParameterStore,
 } from "../secrets/parameters/index.ts";
+import type { StoreWrite } from "../secrets/parameters/types.ts";
 import { DeadlineError } from "../util/deadline.ts";
 import { errorSummary, errorText } from "../util/error-text.ts";
 import { event } from "../telemetry/index.ts";
@@ -740,11 +741,15 @@ type SecretAction =
  * again, one click after the console flashed that it worked.
  *
  * Called for the three actions that change the store's answer, and for the
- * explicit `refresh` action. `note` does not: it writes metadata neither reads.
+ * explicit `refresh` action. A single-parameter action (create, rotate, delete)
+ * names the path it wrote, so every OTHER parameter keeps the last good value a
+ * failing re-render may fall back on (#654). The bulk create, the connector's
+ * upstream write and `refresh` name nothing: a bulk line that timed out may have
+ * landed anywhere in the plan, and `refresh` is a human asking for everything. `note` does not: it writes metadata neither reads.
  * `reveal` writes nothing at all.
  */
-function forgetStoreReading(opts: ConsoleUiOptions): void {
-  opts.secretProvider?.invalidate();
+function forgetStoreReading(opts: ConsoleUiOptions, write?: StoreWrite): void {
+  opts.secretProvider?.invalidate(write);
   forgetDeploymentDiagnosis({ env: opts.env, store: opts.diagnosticStore });
 }
 
@@ -1200,7 +1205,7 @@ async function handleSecretAction(
           });
           return;
         }
-        forgetStoreReading(opts);
+        forgetStoreReading(opts, { written: [fullPath] });
         await renderSecretsPage(res, view, store_, opts, {
           signedInAs,
           namespace,
@@ -1239,7 +1244,7 @@ async function handleSecretAction(
         }
         assertWellFormed(path);
         await store.rotate(path, value);
-        forgetStoreReading(opts);
+        forgetStoreReading(opts, { written: [path] });
         await renderSecretsPage(res, view, store_, opts, {
           signedInAs,
           namespace,
@@ -1314,7 +1319,7 @@ async function handleSecretAction(
       case "delete": {
         assertWellFormed(path);
         await store.destroy(path);
-        forgetStoreReading(opts);
+        forgetStoreReading(opts, { written: [path] });
         await renderSecretsPage(res, view, store_, opts, {
           signedInAs,
           namespace,

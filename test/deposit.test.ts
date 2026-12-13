@@ -268,6 +268,8 @@ const VALUE = "lin_api_FAKEVALUEnotARealToken0123456789abcdef";
 let server: Server;
 let baseUrl: string;
 let invalidations = 0;
+/** What each invalidation said it wrote; `undefined` is "everything". */
+const invalidatedWrites: Array<readonly string[] | undefined> = [];
 let registry: Registry;
 
 beforeAll(async () => {
@@ -287,8 +289,9 @@ beforeAll(async () => {
   const providers = sharedSecretProviders({
     name: keys.name,
     get: (name: string) => keys.get(name),
-    invalidate: () => {
+    invalidate: (write?: { written: readonly string[] }) => {
       invalidations += 1;
+      invalidatedWrites.push(write?.written);
     },
   });
   const env: NodeJS.ProcessEnv = {
@@ -366,8 +369,11 @@ describe("a deposit by a declared caller", () => {
     expect(await fake.store.reveal(path)).toBe(VALUE);
     const [meta] = (await fake.store.list(path)).filter((p) => p.path === path);
     expect(meta?.note).toBe("deposited by custody-test-mbp");
-    // And core dropped its reading, so a `${NAME}` sees it now.
+    // And core dropped its reading, so a `${NAME}` sees it now — naming the
+    // one parameter it wrote, so every other slug keeps the last good value a
+    // failing re-render falls back on (#654).
     expect(invalidations).toBeGreaterThan(before);
+    expect(invalidatedWrites.slice(before)).toEqual([[path]]);
   });
 
   it("grants the console read on an oauthRefresh: server's client, and on nothing else", async () => {
