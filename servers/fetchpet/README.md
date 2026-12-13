@@ -32,6 +32,7 @@ servers/fetchpet/
   | `telemetry.ts`                                           | a browser launch and a Chromium crash are the two things an operator needs, and only this process sees them |
   | `login.ts` + a retried login (`server.ts`)               | see below                                                                                                   |
   | `openAuthenticated()`, `isLoginUrl()`                    | a session Fetch expires after boot is signed back into; see "A session that expires" below                 |
+  | `attachments.ts`, the `*_base64` / `*_url` parameters, `*_path` off by default | a remote caller can attach an invoice, and none can read the bundle's disk; see "Attachments" below |
   | `test/`                                                  | the two above, over a fake browser, with no Fetch account                                                   |
   | `package.json`: `zod` `^4.6.6`, not upstream's `^3.25.76` | every zod 3 is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches (`HACKS.md` #194); `test/zod-floor.test.ts` at the repo root fails if a re-vendor reverts it |
 
@@ -88,6 +89,43 @@ prepared again. And the check looks for the login form, not for a signed-in
 page: an interstitial that is neither a `/login` URL nor a visible password
 field (a new verification step, say) would still be read as the page itself.
 
+## Attachments
+
+Fetch's upload field reads a file, and a caller behind strad is on another
+machine: a path from its disk names nothing here, and fails with `ENOENT`.
+`prepare_claim_to_submit` takes each attachment in exactly one of these forms:
+
+| Form                                                              | Limit                                | Use it when                                                    |
+| ----------------------------------------------------------------- | ------------------------------------ | -------------------------------------------------------------- |
+| `invoice_file_url` / `medical_records_url`                        | 15 MB, 30 s end to end, https only   | the file can be uploaded somewhere first (a signed link works) |
+| `invoice_file_base64` + `invoice_file_name`, and the records pair | 2.5 MB decoded                       | the file is small and on the caller's machine                  |
+| `invoice_file_path` / `medical_records_path`                      | refused unless opted in (see below)  | the server runs locally, and the path is on its disk           |
+
+The inline cap comes from core's 4 MB request-body limit, after base64's 4/3
+and the JSON envelope. A URL is fetched from the bundle container, which sits
+on App Platform's private network, so the fetch is guarded. Every hop must be
+https. No host may be or resolve to a private, loopback, link-local (cloud
+metadata), CGNAT, multicast or reserved address, and the resolved address is
+checked at connect time, so a name that resolves inward is refused rather than
+raced. At most three redirects are followed, each re-checked, and the whole
+download has one deadline. There is no host allowlist: the address rules are
+what keep the fetch off the private network. An error names the host only,
+never the path or query, because share links carry their secret in either.
+
+Inline and URL files never touch disk. Each reaches the upload field as an
+in-memory payload (name, MIME type, bytes), so nothing can be deleted before
+Fetch's page reads it. The summary shows the file name.
+
+The path form is refused unless the process sets `FETCHPET_ALLOW_LOCAL_PATHS=true`.
+Inside the bundle, a path would let a caller entitled only to `fetchpet` upload
+any file the container can read to Fetch, `/proc/self/environ` included, and
+that file carries other mounts' credentials. A local run that wants paths sets
+the variable.
+
+The URL guard's address tables are a third copy, after strad-fetch's and
+image-tools'. They are not a vendored seam, so a change to one belongs in all
+three.
+
 ## Browser lifecycle (proven on App Platform gVisor)
 
 `chromium.launch()` costs ~1s every time with no cold-start to warm away, so the
@@ -108,6 +146,7 @@ rendering).
 | `HEADLESS`             | no       | forced to `true` in-container                               |
 | `TIMEOUT`              | no       | Playwright operation timeout ms (shared default `30000`)    |
 | `FETCHPET_DOWNLOAD_DIR`| no       | download dir (default `/tmp/fetchpet-downloads`)            |
+| `FETCHPET_ALLOW_LOCAL_PATHS` | no | `true` lets `*_path` attachments read this process's disk. Unset in the bundle |
 
 `FETCHPET_USERNAME` / `FETCHPET_PASSWORD` are **credentials**; the rest are
 optional capability/config. strad injects the credentials as SECRET env vars

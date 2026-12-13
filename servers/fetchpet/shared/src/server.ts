@@ -7,6 +7,7 @@ import {
   fillLoginField,
   isLoginUrl,
 } from './login.js';
+import { attachmentLabel, type AttachmentFile } from './attachments.js';
 import type {
   FetchPetConfig,
   Claim,
@@ -41,8 +42,8 @@ export interface IFetchPetClient {
     invoiceAmount: string,
     providerName: string,
     claimDescription: string,
-    invoiceFilePath?: string,
-    medicalRecordsPath?: string
+    invoiceFile?: AttachmentFile,
+    medicalRecordsFile?: AttachmentFile
   ): Promise<ClaimSubmissionData>;
 
   /**
@@ -541,8 +542,8 @@ export class FetchPetClient implements IFetchPetClient {
     invoiceAmount: string,
     providerName: string,
     claimDescription: string,
-    invoiceFilePath?: string,
-    medicalRecordsPath?: string
+    invoiceFile?: AttachmentFile,
+    medicalRecordsFile?: AttachmentFile
   ): Promise<ClaimSubmissionData> {
     const validationErrors: string[] = [];
 
@@ -569,8 +570,8 @@ export class FetchPetClient implements IFetchPetClient {
         invoiceAmount,
         providerName,
         claimDescription,
-        invoiceFilePath,
-        medicalRecordsPath,
+        invoiceFile,
+        medicalRecordsFile,
         validationErrors
       );
     }
@@ -686,10 +687,12 @@ export class FetchPetClient implements IFetchPetClient {
     }
 
     // 4. Handle invoice file upload
-    if (invoiceFilePath) {
+    if (invoiceFile) {
       const invoiceUpload = await page.$('input[type="file"]');
       if (invoiceUpload) {
-        await invoiceUpload.setInputFiles(invoiceFilePath);
+        // A payload's bytes go to the browser with the call itself; nothing on
+        // disk has to outlive it.
+        await invoiceUpload.setInputFiles(invoiceFile);
 
         // After uploading, an "Upload an invoice" dialog may appear asking for
         // invoice date and amount. Wait for the dialog to appear rather than
@@ -823,10 +826,10 @@ export class FetchPetClient implements IFetchPetClient {
     }
 
     // 5. Handle medical records upload (optional)
-    if (medicalRecordsPath) {
+    if (medicalRecordsFile) {
       const uploadInputs = await page.$$('input[type="file"]');
       if (uploadInputs.length > 1) {
-        await uploadInputs[1].setInputFiles(medicalRecordsPath);
+        await uploadInputs[1].setInputFiles(medicalRecordsFile);
         await page.waitForTimeout(1000);
       }
     }
@@ -853,8 +856,8 @@ export class FetchPetClient implements IFetchPetClient {
       invoiceAmount,
       providerName,
       claimDescription,
-      invoiceFilePath,
-      medicalRecordsPath,
+      invoiceFile,
+      medicalRecordsFile,
       validationErrors
     );
   }
@@ -865,10 +868,12 @@ export class FetchPetClient implements IFetchPetClient {
     invoiceAmount: string,
     providerName: string,
     claimDescription: string,
-    invoiceFilePath: string | undefined,
-    medicalRecordsPath: string | undefined,
+    invoiceFile: AttachmentFile | undefined,
+    medicalRecordsFile: AttachmentFile | undefined,
     validationErrors: string[]
   ): ClaimSubmissionData {
+    const invoiceLabel = attachmentLabel(invoiceFile);
+    const medicalRecordsLabel = attachmentLabel(medicalRecordsFile);
     // Generate confirmation token
     const confirmationToken = randomBytes(16).toString('hex');
 
@@ -878,8 +883,8 @@ export class FetchPetClient implements IFetchPetClient {
       invoiceAmount,
       providerName,
       claimDescription,
-      invoiceFile: invoiceFilePath,
-      medicalRecordsFile: medicalRecordsPath,
+      invoiceFile: invoiceLabel,
+      medicalRecordsFile: medicalRecordsLabel,
       isReadyToSubmit: validationErrors.length === 0,
       validationErrors,
       confirmationMessage:
@@ -894,8 +899,8 @@ Claim Details:
 - Amount: ${invoiceAmount}
 - Provider: ${providerName}
 - Description: ${claimDescription}
-${invoiceFilePath ? `- Invoice File: ${invoiceFilePath}` : ''}
-${medicalRecordsPath ? `- Medical Records: ${medicalRecordsPath}` : ''}
+${invoiceLabel ? `- Invoice File: ${invoiceLabel}` : ''}
+${medicalRecordsLabel ? `- Medical Records: ${medicalRecordsLabel}` : ''}
 
 The user MUST explicitly confirm they want to submit this claim before calling submit_claim.`
           : `Cannot submit claim due to validation errors:\n${validationErrors.join('\n')}`,
