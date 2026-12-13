@@ -416,6 +416,26 @@ describe("revoke", () => {
   });
 });
 
+describe("what a write tells the runtime providers (#654)", () => {
+  it("a mint and a revoke each name the roster they wrote, and nothing else", async () => {
+    const writes: Array<readonly string[] | undefined> = [];
+    const invalidate = providers.invalidate;
+    providers.invalidate = (write) => {
+      writes.push(write?.written);
+      invalidate(write);
+    };
+    const token = plaintextIn(
+      await (await post("/tokens/mint", { label: "a", roles: "admin" })).text(),
+    );
+    const pubid = (await stored())[0]!.pubid;
+    expect((await post("/tokens/revoke", { pubid })).status).toBe(200);
+    // Named, so every OTHER slug keeps its last good value through the cold
+    // read that follows — and the revocation still lands on the next request.
+    expect(writes).toEqual([[TOKENS_PATH], [TOKENS_PATH]]);
+    expect((await mcp(token)).status).toBe(401);
+  });
+});
+
 describe("forget", () => {
   it("refuses to forget an ACTIVE record — that would be a revoke with no trail", async () => {
     const token = plaintextIn(

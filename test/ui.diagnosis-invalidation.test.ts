@@ -84,7 +84,11 @@ afterAll(() => {
 });
 
 /** The console, wired to a fake store for writes and a counting one for reads. */
-async function boot(): Promise<{ url: string; passes: () => number }> {
+async function boot(): Promise<{
+  url: string;
+  passes: () => number;
+  writes: Array<readonly string[] | undefined>;
+}> {
   const fake = createFakeGcp();
   await fake.store.create({
     path: `${NS}ALPHA_TOKEN`,
@@ -93,6 +97,8 @@ async function boot(): Promise<{ url: string; passes: () => number }> {
   });
 
   let passes = 0;
+  /** What each runtime-provider invalidate named; `undefined` is everything. */
+  const writes: Array<readonly string[] | undefined> = [];
   const counting = {
     list: async (namespace: string) => {
       passes += 1;
@@ -126,6 +132,11 @@ async function boot(): Promise<{ url: string; passes: () => number }> {
     secrets: SECRETS,
     parametersStore: () => fake.store,
     diagnosticStore: counting,
+    secretProvider: sharedSecretProviders({
+      name: "recording",
+      get: async () => null,
+      invalidate: (write) => writes.push(write?.written),
+    }),
   });
   const server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, () => resolve(s));
@@ -133,7 +144,11 @@ async function boot(): Promise<{ url: string; passes: () => number }> {
   servers.push(server);
   const addr = server.address();
   if (typeof addr === "string" || !addr) throw new Error("no port");
-  return { url: `http://127.0.0.1:${addr.port}`, passes: () => passes };
+  return {
+    url: `http://127.0.0.1:${addr.port}`,
+    passes: () => passes,
+    writes,
+  };
 }
 
 const index = async (url: string): Promise<void> => {
@@ -215,5 +230,33 @@ describe("a console write drops the cached store diagnosis", () => {
 
     await index(url);
     expect(passes()).toBe(1);
+  });
+});
+
+describe("a console write tells the runtime providers which parameter it wrote (#654)", () => {
+  it("create, rotate and delete each name their one path; refresh names nothing", async () => {
+    const { url, writes } = await boot();
+    const create = await post(url, "create", {
+      variable: "BETA_TOKEN",
+      value: "another-value",
+      secret: "on",
+    });
+    expect(create.status).toBe(200);
+    const rotate = await post(url, "rotate", {
+      path: `${NS}ALPHA_TOKEN`,
+      value: "a-new-value",
+    });
+    expect(rotate.status).toBe(200);
+    const del = await post(url, "delete", { path: `${NS}BETA_TOKEN` });
+    expect(del.status).toBe(200);
+    expect(writes).toEqual([
+      [`${NS}BETA_TOKEN`],
+      [`${NS}ALPHA_TOKEN`],
+      [`${NS}BETA_TOKEN`],
+    ]);
+    // "Re-read the store" is a human asking for everything.
+    expect((await post(url, "refresh", {})).status).toBeLessThan(400);
+    expect(writes.at(-1)).toBeUndefined();
+    expect(writes).toHaveLength(4);
   });
 });

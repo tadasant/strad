@@ -561,3 +561,37 @@ describe("what a refusal records", () => {
     expect(err!.message).not.toContain(LEAK);
   });
 });
+
+describe("a write elsewhere keeps this slug's last good value (#654)", () => {
+  // A console token mint, a custody deposit, a console create/rotate/delete:
+  // each writes ONE parameter and names it. What it must not do is cost an
+  // unrelated slug the value its next render falls back on — that is what took
+  // `imessage-tadas-mbp` to `SecretNotFoundError` four seconds after a mint.
+  const TOKENS_PATH = `/strad/${ENV}/gateway/static/STRAD_TOKENS`;
+
+  it("a write naming its path, then a failing cold re-render: the slug is served its last good value", async () => {
+    const h = await harness();
+    expect(await h.get()).toBe("good-token");
+    h.refuse(Infinity, { status: 503, code: "UNAVAILABLE" });
+    h.providers.invalidate({ written: [TOKENS_PATH] });
+    expect(await h.get()).toBe("good-token");
+  });
+
+  it("the parameter the write names is NOT served from memory: a revocation lands", async () => {
+    // The token roster's side of the same call: a mint or revoke names it, so
+    // a failing re-render of it serves nothing rather than the old roster.
+    const h = await harness();
+    expect(await h.get()).toBe("good-token");
+    h.refuse(Infinity, { status: 503, code: "UNAVAILABLE" });
+    h.providers.invalidate({ written: [PATH] });
+    await expect(h.get()).rejects.toThrow(/could not be rendered/);
+  });
+
+  it("the unnamed invalidate the write paths used to make is what dropped it", async () => {
+    const h = await harness();
+    expect(await h.get()).toBe("good-token");
+    h.refuse(Infinity, { status: 503, code: "UNAVAILABLE" });
+    h.providers.invalidate();
+    await expect(h.get()).rejects.toThrow(/could not be rendered/);
+  });
+});

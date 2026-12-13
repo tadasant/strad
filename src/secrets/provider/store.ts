@@ -58,6 +58,13 @@ import type { SecretProvider } from "./types.ts";
  *   re-read the store once per request — and skipped outright when the
  *   snapshot is younger than that, because a name the store did not hold a
  *   moment ago is not going to be found by asking again.
+ * - **A name that WAS there** and is missing from the reading just taken gets
+ *   one more read before it is reported absent, whatever the snapshot's age —
+ *   as does any name when the read was superseded by a write before it could
+ *   answer. A write drops the snapshot, and the cold read after it is the one
+ *   most likely to come back short; reporting that as `SecretNotFoundError` pages
+ *   for a credential nobody touched (#654). A name this provider has never
+ *   served is not retried, so an unseeded `${REF}` stays loud.
  *
  * ## Failure posture
  *
@@ -100,6 +107,14 @@ export class StoreSecretProvider implements SecretProvider {
   private readonly negativeTtlMs: number;
   private readonly now: () => number;
   private lastMissRefreshAt = -Infinity;
+  /**
+   * Names this provider has answered with a usable value, and not missed
+   * since. Names only — never a value. What makes a miss on one of them
+   * suspect rather than the store's answer; see `get`.
+   */
+  private readonly served = new Set<string>();
+  /** The suspect-miss re-read in flight, if any. See `get`. */
+  private suspectRead: Promise<void> | undefined;
 
   constructor(
     private readonly resolver: ParameterResolver,
@@ -134,7 +149,51 @@ export class StoreSecretProvider implements SecretProvider {
     // take whole namespaces at once; this is the same rule for the reader that
     // takes one name at a time.
     const hit = values[name];
-    if (hit !== undefined && isUsableValue(hit)) return hit;
+    if (hit !== undefined && isUsableValue(hit)) {
+      this.served.add(name);
+      return hit;
+    }
+
+    // A SUSPECT MISS gets one more read before it is reported (#654).
+    //
+    // Two misses are not the store's answer about the name:
+    //
+    //   - this provider holds no committed reading, because the read `get`
+    //     waited on was superseded by a write landing while it was in flight
+    //     (`NamespaceView.get` answers `{}` then). Read the namespace again
+    //     from the resolver's snapshot; nothing needs to be dropped for that.
+    //     Only a burst of writes racing two reads in a row gets here, and it
+    //     costs any name one more slice of the snapshot, never an enumeration.
+    //   - the name was served by this provider before, and the reading just
+    //     taken does not have it. That is the shape right after a write drops
+    //     the store's snapshot: a cold re-enumeration that comes back without
+    //     one parameter. Drop the snapshot and take a second look. This holds
+    //     on the per-server layer too, whose `negativeTtlMs: Infinity` means it
+    //     never chases a name it has NOT served: a served one that vanishes is
+    //     not the normal per-server miss.
+    //
+    // The re-read is SHARED. Every `get` that misses while one is in flight
+    // waits on it rather than starting its own, so concurrent requests racing
+    // one short read all get the second look, and a reading short by several
+    // names costs one extra read, not one per name.
+    //
+    // A name this provider has never served, read from a committed reading, is
+    // not suspect, and misses exactly as before (or joins a re-read already in
+    // flight, which costs nothing) — so an unseeded `${REF}` still fails loudly.
+    // The re-read for a served name is paid once per disappearance: a name the
+    // re-read did not find leaves `served`, and only a hit puts it back, so a
+    // name that was really deleted misses on every later read without
+    // re-reading the store.
+    const unanswered = !this.view.holds(this.namespace);
+    if (this.suspectRead || unanswered || this.served.has(name)) {
+      await (this.suspectRead ??= this.rereadSuspect(!unanswered));
+      const again = this.view.peek(this.namespace)?.[name];
+      if (again !== undefined && isUsableValue(again)) {
+        this.served.add(name);
+        return again;
+      }
+      this.served.delete(name);
+    }
 
     // A MISS. The snapshot may simply predate the secret being added, which is
     // the case this whole class exists to serve. Ask the resolver to drop it
@@ -160,10 +219,26 @@ export class StoreSecretProvider implements SecretProvider {
       this.resolver.forget?.({ written: [] });
       await this.view.refresh(this.namespace);
       const retry = this.view.peek(this.namespace)?.[name];
-      if (retry !== undefined && isUsableValue(retry)) return retry;
+      if (retry !== undefined && isUsableValue(retry)) {
+        this.served.add(name);
+        return retry;
+      }
     }
 
     return null;
+  }
+
+  /** The one suspect-miss re-read in flight, shared by every miss waiting on it. */
+  private rereadSuspect(dropSnapshot: boolean): Promise<void> {
+    const run = (async () => {
+      // A re-read, not a write: nothing is known to have changed, so a value
+      // that fails to re-render may still be answered from its last good one.
+      if (dropSnapshot) this.resolver.forget?.({ written: [] });
+      await this.view.refresh(this.namespace);
+    })().finally(() => {
+      if (this.suspectRead === run) this.suspectRead = undefined;
+    });
+    return run;
   }
 
   invalidate(write?: StoreWrite): void {

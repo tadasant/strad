@@ -276,6 +276,15 @@ export class NamespaceView {
     });
   }
 
+  /**
+   * Whether `key` holds a committed reading. False before the first read, after
+   * an `invalidate`, and when the read `get` waited on was superseded — in each
+   * of which `get` answers `{}` without the store having said anything.
+   */
+  holds(key: string): boolean {
+    return this.held(key);
+  }
+
   /** True when a value is held and usable (i.e. a get would not be empty). */
   private held(key: string): boolean {
     const entry = this.entries.get(key);

@@ -294,7 +294,9 @@ async function create(
     // connector's own client is the one secret the console must read back.
     consoleReadable: isConnectorClientPath(grantAuthority(opts), path),
   });
-  opts.secretProvider?.invalidate();
+  // The one parameter this deposit wrote. Every other parameter keeps the last
+  // good value a failing re-render may fall back on (#654).
+  opts.secretProvider?.invalidate({ written: [path] });
   forgetDeploymentDiagnosis({
     env: opts.env,
     store: opts.diagnosticStore,
