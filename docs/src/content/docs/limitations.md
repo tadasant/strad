@@ -1846,9 +1846,9 @@ the upstream stdio server cannot know about: the shared-browser seam
 telemetry, and — in `fetchpet` — login selectors that match the form Fetch serves
 today, a login that retries instead of caching its first failure, a
 session that Fetch expired being signed back into rather than read as an empty
-account, and claim attachments taken inline or from a guarded https URL rather
-than only as a path on the bundle's own disk, which no remote caller has
-(good-eggs,
+account, and claim attachments taken inline or from a guarded https URL, with
+the path form refused unless a local run opts in, since inside the bundle it
+would upload any file the container can read (good-eggs,
 which is a fork rather than a vendor copy, carries the same retry; see #10). Each tree's
 README lists its deltas. The debt is real: a re-vendor is a merge, not a copy.
 

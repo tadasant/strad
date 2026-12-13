@@ -47,8 +47,8 @@ machine, so a path on your own disk will not work:
 - invoice_file_base64 + invoice_file_name: the file's bytes inline (up to ${MB(MAX_INLINE_BYTES)}
   decoded, because the gateway caps a request body at 4 MB). The name sets the
   extension Fetch sees, e.g. "invoice.pdf".
-- invoice_file_path: a file already on the fetchpet server's own disk. Only
-  useful when you run this server locally.
+- invoice_file_path: a file on the fetchpet server's own disk. Refused unless
+  the server was started with FETCHPET_ALLOW_LOCAL_PATHS=true (a local run).
 Medical records (optional) take the same three forms: medical_records_url,
 medical_records_base64 + medical_records_name, or medical_records_path.`;
 
@@ -184,7 +184,7 @@ export function createRegisterTools(
           invoice_file_path: {
             type: 'string',
             description:
-              "A path on the fetchpet SERVER's disk — not yours. Only for a locally run server.",
+              "A path on the fetchpet SERVER's disk — not yours. Refused unless the server sets FETCHPET_ALLOW_LOCAL_PATHS=true.",
           },
           medical_records_url: {
             type: 'string',
@@ -201,7 +201,7 @@ export function createRegisterTools(
           medical_records_path: {
             type: 'string',
             description:
-              "A path on the fetchpet SERVER's disk — not yours. Only for a locally run server.",
+              "A path on the fetchpet SERVER's disk — not yours. Refused unless the server sets FETCHPET_ALLOW_LOCAL_PATHS=true.",
           },
         },
         required: [
@@ -213,7 +213,6 @@ export function createRegisterTools(
         ],
       },
       handler: async (args: unknown) => {
-        let cleanup = () => {};
         try {
           const validated = PrepareClaimSchema.parse(args);
           // Attachments are fetched and checked BEFORE the browser is touched,
@@ -231,9 +230,8 @@ export function createRegisterTools(
               url: validated.medical_records_url,
               name: validated.medical_records_name,
             },
-            attachmentGet
+            { get: attachmentGet }
           );
-          cleanup = attachments.cleanup;
           const fetchPetClient = await getClient();
           const result = await fetchPetClient.prepareClaimToSubmit(
             validated.pet_name,
@@ -241,25 +239,9 @@ export function createRegisterTools(
             validated.invoice_amount,
             validated.provider_name,
             validated.claim_description,
-            attachments.invoicePath,
-            attachments.medicalRecordsPath
+            attachments.invoice,
+            attachments.medicalRecords
           );
-          // The upload field read the files when they were set; a temp path in
-          // the summary means nothing to the caller, so show the file name.
-          const shown = (text: string) => {
-            let out = text;
-            if (attachments.invoicePath && attachments.invoiceName) {
-              out = out.split(attachments.invoicePath).join(attachments.invoiceName);
-            }
-            if (attachments.medicalRecordsPath && attachments.medicalRecordsName) {
-              out = out
-                .split(attachments.medicalRecordsPath)
-                .join(attachments.medicalRecordsName);
-            }
-            return out;
-          };
-          result.confirmationMessage = shown(result.confirmationMessage);
-          result.validationErrors = result.validationErrors.map(shown);
 
           if (!result.isReadyToSubmit) {
             return {
@@ -293,8 +275,6 @@ export function createRegisterTools(
             ],
             isError: true,
           };
-        } finally {
-          cleanup();
         }
       },
     },

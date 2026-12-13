@@ -48,6 +48,10 @@ export {
   downloadAttachment,
   resolveAttachments,
   safeFileName,
+  localPathsAllowed,
+  attachmentLabel,
+  type AttachmentFile,
+  type FilePayload,
   type AttachmentGet,
   type AttachmentResponse,
 } from './attachments.js';

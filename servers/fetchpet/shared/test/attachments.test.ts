@@ -1,14 +1,12 @@
 // Attachments a remote caller can supply to prepare_claim_to_submit.
 //
-// The tool used to take only a path on the fetchpet server's own disk, and a
-// Zimmer session — on another machine — got `ENOENT … stat '<its own path>'`.
-// These pin the two forms that work from anywhere (inline base64, an https URL)
-// and the guard on the URL form, with a fake transport and a fake DNS: no
-// network, no Fetch account.
+// A caller behind strad is on another machine, so a path from its disk names
+// nothing on this server (`ENOENT … stat '<its own path>'`). These pin the two
+// forms that work from anywhere (inline base64, an https URL), the guard on the
+// URL form, and the local-path form being off by default — with a fake
+// transport and a fake DNS: no network, no Fetch account.
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
-import { basename } from 'node:path';
 import { CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import {
   AttachmentError,
@@ -20,6 +18,7 @@ import {
   createRegisterTools,
   decodeInline,
   downloadAttachment,
+  localPathsAllowed,
   resolveAttachments,
   safeFileName,
 } from '../src/index.js';
@@ -29,7 +28,7 @@ const PDF = Buffer.from('%PDF-1.4\n% a tiny invoice\n%%EOF\n');
 /** A fake transport: a map of URL -> response. */
 function fakeGet(routes) {
   const seen = [];
-  const get = async (url) => {
+  const get = async (url, _signal) => {
     seen.push(url.toString());
     const route = routes[url.toString()];
     if (!route) return { statusCode: 404, headers: {}, body: [], destroy() {} };
@@ -112,6 +111,29 @@ test('the guarded lookup refuses a name that resolves inward, even beside a publ
   const ok = await call(lookupWith([{ address: '93.184.216.34', family: 4 }]));
   assert.equal(ok.err, null);
   assert.equal(ok.address, '93.184.216.34');
+
+  // Happy Eyeballs asks with `all: true` and gets the whole list back.
+  const all = await new Promise((resolve) =>
+    lookupWith([
+      { address: '93.184.216.34', family: 4 },
+      { address: '2606:2800:220:1::1', family: 6 },
+    ])('files.example.com', { all: true }, (err, list) => resolve({ err, list }))
+  );
+  assert.equal(all.err, null);
+  assert.equal(all.list.length, 2);
+});
+
+test('odd spellings of inward addresses are normalised and refused', () => {
+  for (const raw of [
+    'https://0x7f.1/a.pdf',
+    'https://2130706433/a.pdf',
+    'https://0177.0.0.1/a.pdf',
+    'https://[::ffff:127.0.0.1]/a.pdf',
+    'https://[64:ff9b::a9fe:a9fe]/a.pdf',
+    'https://[2002:7f00:1::]/a.pdf',
+  ]) {
+    assert.throws(() => assertFetchableUrl(raw), AttachmentError, raw);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -166,11 +188,45 @@ test('an over-size download is refused, declared or not', async () => {
   await assert.rejects(downloadAttachment('https://a.example.com/big', undeclared), /over the/);
 });
 
-test('a non-200 answer is an error that does not echo the query string', async () => {
+test('a non-200 answer is an error that echoes neither the path nor the query', async () => {
   const get = fakeGet({});
-  await assert.rejects(downloadAttachment('https://a.example.com/x.pdf?token=SECRET', get), (e) => {
-    assert.match(e.message, /HTTP 404/);
-    assert.doesNotMatch(e.message, /SECRET/);
+  await assert.rejects(
+    downloadAttachment('https://a.example.com/s/PATHSECRET/x.pdf?token=SECRET', get),
+    (e) => {
+      assert.match(e.message, /a\.example\.com answered HTTP 404/);
+      assert.doesNotMatch(e.message, /SECRET/);
+      return true;
+    }
+  );
+});
+
+test('a download that drips past the deadline is cut off, whatever the socket does', async () => {
+  const drip = async (_url, signal) => ({
+    statusCode: 200,
+    headers: {},
+    body: (async function* () {
+      for (;;) {
+        yield Buffer.from('x');
+        await new Promise((r) => setTimeout(r, 20));
+        if (signal.aborted) throw signal.reason;
+      }
+    })(),
+    destroy() {},
+  });
+  await assert.rejects(downloadAttachment('https://a.example.com/slow.pdf', drip, 100), (e) => {
+    assert.ok(e instanceof AttachmentError);
+    assert.match(e.message, /did not finish within/);
+    return true;
+  });
+});
+
+test('an unreadable redirect location is an attachment error, not a crash', async () => {
+  const get = fakeGet({
+    'https://a.example.com/x': { status: 302, headers: { location: 'https://[bad' } },
+  });
+  await assert.rejects(downloadAttachment('https://a.example.com/x', get), (e) => {
+    assert.ok(e instanceof AttachmentError);
+    assert.match(e.message, /unreadable location/);
     return true;
   });
 });
@@ -186,6 +242,8 @@ test('inline base64 decodes in standard, url-safe and data: forms', () => {
   assert.deepEqual(decodeInline(`data:application/pdf;base64,${b64}`), PDF);
   assert.throws(() => decodeInline('not base64 !!'), /not valid base64/);
   assert.throws(() => decodeInline(''), /empty/);
+  assert.throws(() => decodeInline('ab+_'), /not valid base64/, 'mixed alphabets');
+  assert.throws(() => decodeInline('abcde'), /not valid base64/, 'length 1 mod 4');
 });
 
 test('inline bytes over the gateway-sized cap are refused, pointing at the URL form', () => {
@@ -198,32 +256,36 @@ test('file names lose their directories and gain the extension the bytes carry',
   assert.equal(safeFileName('C:\\\\Users\\\\me\\\\inv.pdf', PDF, 'invoice'), 'inv.pdf');
   assert.equal(safeFileName(undefined, PDF, 'invoice'), 'invoice.pdf');
   assert.equal(safeFileName('scan.jpeg', PDF, 'invoice'), 'scan.jpeg');
+  assert.equal(safeFileName('inv\u202Efdp.exe', PDF, 'invoice'), 'invfdp.exe', 'bidi override stripped');
+  assert.equal(safeFileName('.pdf', PDF, 'invoice'), 'invoice.pdf');
+  const long = safeFileName('\u{1F600}'.repeat(200) + '.pdf', PDF, 'invoice');
+  assert.ok(Buffer.byteLength(long) <= 200, 'capped in UTF-8 bytes');
+  assert.ok(long.endsWith('.pdf'), 'the extension survives the cap');
 });
 
 // ---------------------------------------------------------------------------
 // Resolution, and the tool
 // ---------------------------------------------------------------------------
 
-test('resolveAttachments writes inline and URL files to a private dir and cleans it up', async () => {
+test('resolveAttachments turns inline and URL files into in-memory payloads', async () => {
   const get = fakeGet({ 'https://a.example.com/records.pdf': { body: PDF } });
   const resolved = await resolveAttachments(
     { base64: PDF.toString('base64'), name: 'inv1.pdf' },
     { url: 'https://a.example.com/records.pdf' },
-    get
+    { get }
   );
-  assert.equal(basename(resolved.invoicePath), 'inv1.pdf');
-  assert.deepEqual(readFileSync(resolved.invoicePath), PDF);
-  assert.equal(resolved.medicalRecordsName, 'records.pdf');
-  assert.deepEqual(readFileSync(resolved.medicalRecordsPath), PDF);
-  resolved.cleanup();
-  assert.equal(existsSync(resolved.invoicePath), false);
-  assert.equal(existsSync(resolved.medicalRecordsPath), false);
+  assert.deepEqual(resolved.invoice, { name: 'inv1.pdf', mimeType: 'application/pdf', buffer: PDF });
+  assert.deepEqual(resolved.medicalRecords, {
+    name: 'records.pdf',
+    mimeType: 'application/pdf',
+    buffer: PDF,
+  });
 });
 
 test('two sources for one attachment, or a bare name, are refused by parameter name', async () => {
   await assert.rejects(
-    resolveAttachments({ path: '/tmp/a.pdf', url: 'https://a.example.com/a.pdf' }, {}),
-    /exactly one of invoice_file_path, invoice_file_base64 or invoice_file_url/
+    resolveAttachments({ base64: 'JVBERi0=', url: 'https://a.example.com/a.pdf' }, {}),
+    /exactly one of invoice_file_url, invoice_file_base64 or invoice_file_path/
   );
   await assert.rejects(
     resolveAttachments({}, { name: 'records.pdf' }),
@@ -231,11 +293,23 @@ test('two sources for one attachment, or a bare name, are refused by parameter n
   );
 });
 
-test('a path is passed through untouched, for the standalone image', async () => {
-  const resolved = await resolveAttachments({ path: '/srv/invoice.pdf' }, {});
-  assert.equal(resolved.invoicePath, '/srv/invoice.pdf');
-  assert.equal(resolved.medicalRecordsPath, undefined);
-  resolved.cleanup();
+test('a local path is refused unless the server opts in, and names the forms to use', async () => {
+  assert.equal(localPathsAllowed({}), false);
+  assert.equal(localPathsAllowed({ FETCHPET_ALLOW_LOCAL_PATHS: 'true' }), true);
+
+  // Inside the bundle a path would reach /proc/self/environ: other mounts' credentials.
+  await assert.rejects(
+    resolveAttachments({ path: '/proc/self/environ' }, {}, { allowLocalPaths: false }),
+    (e) => {
+      assert.ok(e instanceof AttachmentError);
+      assert.match(e.message, /invoice_file_url .* or invoice_file_base64 \+ invoice_file_name/);
+      return true;
+    }
+  );
+
+  const resolved = await resolveAttachments({ path: '/srv/invoice.pdf' }, {}, { allowLocalPaths: true });
+  assert.equal(resolved.invoice, '/srv/invoice.pdf');
+  assert.equal(resolved.medicalRecords, undefined);
 });
 
 class FakeServer {
@@ -250,23 +324,20 @@ class FakeServer {
   }
 }
 
-/** A client that records what prepare received and reads the file at that moment. */
+/** A client that records what prepare received. */
 function recordingClient() {
   const calls = [];
   return {
     calls,
     client: {
       async initialize() {},
-      async prepareClaimToSubmit(pet, date, amount, provider, desc, invoicePath, recordsPath) {
-        calls.push({
-          invoicePath,
-          recordsPath,
-          invoiceBytes: invoicePath ? readFileSync(invoicePath) : undefined,
-        });
+      async prepareClaimToSubmit(pet, date, amount, provider, desc, invoice, records) {
+        calls.push({ invoice, records });
+        const label = typeof invoice === 'string' ? invoice : invoice?.name;
         return {
           isReadyToSubmit: true,
           validationErrors: [],
-          confirmationMessage: `Ready.\n- Invoice File: ${invoicePath}`,
+          confirmationMessage: `Ready.\n- Invoice File: ${label}`,
         };
       },
     },
@@ -297,10 +368,10 @@ test('prepare_claim_to_submit takes an inline invoice, uploads it, and shows its
     },
   });
   assert.equal(result.isError, undefined, result.content[0].text);
-  assert.deepEqual(calls[0].invoiceBytes, PDF, 'the bytes were on disk when the form was filled');
+  // In memory: the browser gets the bytes with the call, and nothing on disk
+  // can be gone by the time Fetch's page reads the file.
+  assert.deepEqual(calls[0].invoice, { name: 'inv1.pdf', mimeType: 'application/pdf', buffer: PDF });
   assert.match(result.content[0].text, /Invoice File: inv1\.pdf/);
-  assert.doesNotMatch(result.content[0].text, /fetchpet-attach-/, 'no temp path in the summary');
-  assert.equal(existsSync(calls[0].invoicePath), false, 'the temp file is gone afterwards');
 });
 
 test('prepare_claim_to_submit takes an https invoice URL', async () => {
@@ -314,7 +385,7 @@ test('prepare_claim_to_submit takes an https invoice URL', async () => {
     },
   });
   assert.equal(result.isError, undefined, result.content[0].text);
-  assert.deepEqual(calls[0].invoiceBytes, PDF);
+  assert.deepEqual(calls[0].invoice.buffer, PDF);
   assert.match(result.content[0].text, /Invoice File: inv1\.pdf/);
 });
 

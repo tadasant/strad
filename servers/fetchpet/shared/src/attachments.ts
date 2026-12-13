@@ -1,46 +1,46 @@
 /**
- * Claim attachments a REMOTE caller can actually supply.
+ * Claim attachments a REMOTE caller can supply.
  *
- * Fetch's upload field takes a file on THIS process's disk, and the tool's
- * original `*_path` parameters asked the caller for exactly that. Behind strad
- * the caller is never on this disk: an agent that downloaded an invoice has it
- * on its own machine, and `prepare_claim_to_submit` answered
- * `ENOENT: no such file or directory, stat '<the agent's path>'`.
- *
- * So an attachment arrives one of three ways, and this module turns each into
- * a file in a private temp directory that the upload code can use unchanged:
+ * Fetch's upload field reads a file, and the caller of this server is never on
+ * this server's disk: behind strad it is an agent on another machine, and a
+ * path from ITS disk names nothing here (`ENOENT … stat '<its path>'`). So an
+ * attachment arrives as bytes, one of two ways, and reaches the upload field as
+ * an in-memory payload — no temp file, so nothing can be deleted before the
+ * browser reads it:
  *
  *  - `base64` + `name` — the bytes inline. Bounded by core's request-body limit
  *    (`express.json({ limit: "4mb" })` in strad's `src/http/app.ts`), so a
  *    decoded file is capped at `MAX_INLINE_BYTES`, comfortably inside it once
  *    base64 and the JSON envelope are paid for.
- *  - `url` — an https URL this server downloads, capped at `MAX_URL_BYTES`.
- *    That fetch runs from the bundle container that hosts every other mount,
- *    so it is guarded: https only, every hop; no address in a private,
- *    loopback, link-local (cloud metadata), CGNAT, multicast or reserved
- *    block — checked on the literal host AND on every DNS answer, at connect
- *    time, so a name that resolves inward is refused rather than raced; at
- *    most `MAX_REDIRECTS` redirects, each re-checked. No host allowlist: the
- *    address rules are what stop a request reaching inward, and a signed
- *    artifact-store link, a vet portal's download link and a public bucket are
- *    all legitimate sources.
- *  - `path` — a file already on this disk. Kept for the standalone image and
- *    local runs, where it is true.
+ *  - `url` — an https URL this server downloads, capped at `MAX_URL_BYTES` and
+ *    `URL_TIMEOUT_MS` end to end. That fetch runs from the bundle container
+ *    that hosts every other mount, so it is guarded: https only, every hop; no
+ *    address in a private, loopback, link-local (cloud metadata), CGNAT,
+ *    multicast or reserved block — checked on the literal host AND on every
+ *    DNS answer, at connect time, so a name that resolves inward is refused
+ *    rather than raced; at most `MAX_REDIRECTS` redirects, each re-checked. No
+ *    host allowlist: the address rules are what stop a request reaching
+ *    inward, and a signed artifact-store link, a vet portal's download link
+ *    and a public bucket are all legitimate sources.
+ *
+ * A `path` on this server's own disk is the third form, and it is OFF unless
+ * `FETCHPET_ALLOW_LOCAL_PATHS=true`: inside the bundle, a path would let a
+ * caller entitled only to fetchpet upload any file the container can read —
+ * `/proc/self/environ` included, which carries other mounts' credentials — to
+ * Fetch. A local run that wants it sets the variable.
  *
  * The address tables are DERIVED FROM strad's image-tools guard
  * (servers/image-tools/shared/src/url-guard.ts), which derives them from
- * strad-fetch's and carries the full reasoning. No message here echoes a URL's
- * query string: the inputs are often signed links, and the signature is the
- * credential.
+ * strad-fetch's and carries the full reasoning. A third copy, not a vendored
+ * seam: a change to one guard's tables belongs in all three. No message here
+ * echoes a URL's path or query: share links carry their secret in either.
  */
 
 import { isIP, type LookupFunction } from 'node:net';
 import dns from 'node:dns';
 import https from 'node:https';
 import type { IncomingMessage } from 'node:http';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, extname, join } from 'node:path';
+import { basename, extname } from 'node:path';
 
 /** Inline bytes, decoded. Core refuses a body over 4 MB; base64 costs 4/3. */
 export const MAX_INLINE_BYTES = 2.5 * 1024 * 1024;
@@ -279,16 +279,17 @@ export interface AttachmentResponse {
   destroy(): void;
 }
 
-export type AttachmentGet = (url: URL) => Promise<AttachmentResponse>;
+/** One GET, no redirect following of its own, aborted by `signal`. */
+export type AttachmentGet = (url: URL, signal: AbortSignal) => Promise<AttachmentResponse>;
 
 const guardedAgent = new https.Agent({ lookup: createGuardedLookup(), keepAlive: false });
 
-/** One guarded GET, with no redirect following of its own. */
-export const httpsGet: AttachmentGet = (url) =>
+/** One guarded GET over the agent whose lookup refuses inward addresses. */
+export const httpsGet: AttachmentGet = (url, signal) =>
   new Promise((resolve, reject) => {
     const request = https.get(
       url,
-      { agent: guardedAgent, timeout: URL_TIMEOUT_MS, headers: { accept: '*/*' } },
+      { agent: guardedAgent, signal, headers: { accept: '*/*' } },
       (response: IncomingMessage) =>
         resolve({
           statusCode: response.statusCode ?? 0,
@@ -297,31 +298,40 @@ export const httpsGet: AttachmentGet = (url) =>
           destroy: () => response.destroy(),
         })
     );
-    request.on('timeout', () =>
-      request.destroy(new AttachmentError('attachment url did not answer in time'))
-    );
     request.on('error', reject);
   });
 
-/** Where a URL points, without its query string. */
+/** Where a URL points, for a message: the host only. */
 function describe(url: URL): string {
-  return `${url.protocol}//${url.host}${url.pathname}`;
+  return url.host;
 }
 
-/** Download an attachment URL: guarded, redirect-checked and size-bounded. */
+/**
+ * Download an attachment URL: guarded, redirect-checked, size-bounded, and
+ * bounded in TIME end to end — a per-socket idle timer would let a server that
+ * drips one byte a minute hold the call open indefinitely.
+ */
 export async function downloadAttachment(
   raw: string,
-  get: AttachmentGet = httpsGet
+  get: AttachmentGet = httpsGet,
+  timeoutMs: number = URL_TIMEOUT_MS
 ): Promise<{ bytes: Buffer; name?: string }> {
+  const signal = AbortSignal.timeout(timeoutMs);
   let url = assertFetchableUrl(raw);
+  const fail = (error: unknown): never => {
+    if (error instanceof AttachmentError) throw error;
+    if (signal.aborted) {
+      throw new AttachmentError(`${describe(url)} did not finish within ${timeoutMs / 1000}s`);
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    throw new AttachmentError(`could not fetch from ${describe(url)}: ${message}`);
+  };
   for (let hop = 0; ; hop++) {
     let response: AttachmentResponse;
     try {
-      response = await get(url);
+      response = await get(url, signal);
     } catch (error) {
-      if (error instanceof AttachmentError) throw error;
-      const message = error instanceof Error ? error.message : String(error);
-      throw new AttachmentError(`could not fetch ${describe(url)}: ${message}`);
+      return fail(error);
     }
     const { statusCode, headers } = response;
     if (statusCode >= 300 && statusCode < 400 && headers.location) {
@@ -329,7 +339,13 @@ export async function downloadAttachment(
       if (hop >= MAX_REDIRECTS) {
         throw new AttachmentError(`attachment url redirected more than ${MAX_REDIRECTS} times`);
       }
-      url = assertFetchableUrl(new URL(String(headers.location), url).toString());
+      let next: string;
+      try {
+        next = new URL(String(headers.location), url).toString();
+      } catch {
+        throw new AttachmentError(`${describe(url)} redirected to an unreadable location`);
+      }
+      url = assertFetchableUrl(next);
       continue;
     }
     if (statusCode !== 200) {
@@ -345,17 +361,23 @@ export async function downloadAttachment(
     }
     const chunks: Buffer[] = [];
     let total = 0;
-    for await (const chunk of response.body) {
-      total += chunk.length;
-      if (total > MAX_URL_BYTES) {
-        response.destroy();
-        throw new AttachmentError(`attachment is over the ${MAX_URL_BYTES}-byte limit`);
+    try {
+      for await (const chunk of response.body) {
+        if (signal.aborted) throw signal.reason;
+        total += chunk.length;
+        if (total > MAX_URL_BYTES) {
+          response.destroy();
+          throw new AttachmentError(`attachment is over the ${MAX_URL_BYTES}-byte limit`);
+        }
+        chunks.push(chunk);
       }
-      chunks.push(chunk);
+    } catch (error) {
+      response.destroy();
+      return fail(error);
     }
     if (total === 0) throw new AttachmentError(`${describe(url)} returned an empty body`);
     return {
-      bytes: Buffer.concat(chunks),
+      bytes: Buffer.concat(chunks, total),
       name: nameFromDisposition(headers['content-disposition']) ?? nameFromPath(url),
     };
   }
@@ -377,8 +399,12 @@ function nameFromDisposition(header: string | string[] | undefined): string | un
 }
 
 function nameFromPath(url: URL): string | undefined {
-  const last = basename(decodeURIComponent(url.pathname));
-  return last && last !== '/' ? last : undefined;
+  try {
+    const last = basename(decodeURIComponent(url.pathname));
+    return last && last !== '/' ? last : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -389,7 +415,9 @@ function nameFromPath(url: URL): string | undefined {
 export function decodeInline(base64: string): Buffer {
   const body = base64.replace(/^data:[^,]*;base64,/i, '').replace(/\s+/g, '');
   if (body.length === 0) throw new AttachmentError('attachment base64 is empty');
-  if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(body)) {
+  const standard = /^[A-Za-z0-9+/]*={0,2}$/.test(body);
+  const urlSafe = /^[A-Za-z0-9_-]*={0,2}$/.test(body);
+  if ((!standard && !urlSafe) || body.replace(/=+$/, '').length % 4 === 1) {
     throw new AttachmentError('attachment base64 is not valid base64');
   }
   // A cheap upper bound before decoding anything.
@@ -398,7 +426,7 @@ export function decodeInline(base64: string): Buffer {
       `inline attachment is over the ${MAX_INLINE_BYTES}-byte limit; pass an https url instead`
     );
   }
-  const bytes = Buffer.from(body.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+  const bytes = Buffer.from(body, urlSafe && !standard ? 'base64url' : 'base64');
   if (bytes.length === 0) throw new AttachmentError('attachment base64 decoded to nothing');
   if (bytes.length > MAX_INLINE_BYTES) {
     throw new AttachmentError(
@@ -412,6 +440,17 @@ export function decodeInline(base64: string): Buffer {
 // Naming
 // ---------------------------------------------------------------------------
 
+const MIME_BY_EXTENSION: Record<string, string> = {
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.heic': 'image/heic',
+  '.gif': 'image/gif',
+  '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
+};
+
 /** The extension the bytes say they are, when they say. */
 function sniffExtension(bytes: Buffer): string | undefined {
   if (bytes.subarray(0, 5).toString('latin1') === '%PDF-') return '.pdf';
@@ -420,18 +459,47 @@ function sniffExtension(bytes: Buffer): string | undefined {
   return undefined;
 }
 
+const MAX_NAME_BYTES = 200;
+
 /**
- * A safe file name: no directories, no control characters, and an extension
- * Fetch's upload field can read — the caller's, else the one the bytes carry.
+ * A safe file name: no directories, no control or format characters (a bidi
+ * override would disguise the extension), at most `MAX_NAME_BYTES` of UTF-8,
+ * and an extension Fetch's upload field can read — the caller's, else the one
+ * the bytes carry.
  */
-export function safeFileName(requested: string | undefined, bytes: Buffer, fallback: string): string {
+export function safeFileName(
+  requested: string | undefined,
+  bytes: Buffer,
+  fallback: string
+): string {
   let name = basename((requested ?? '').replace(/\\/g, '/'))
-    .replace(/[\u0000-\u001f\u007f/]/g, '')
-    .trim()
-    .slice(0, 120);
+    .replace(/[\p{Cc}\p{Cf}/]/gu, '')
+    .trim();
+  while (Buffer.byteLength(name, 'utf8') > MAX_NAME_BYTES) {
+    const ext = extname(name);
+    const stem = name.slice(0, name.length - ext.length);
+    name = Array.from(stem).slice(0, -1).join('') + ext;
+  }
   if (!name || name === '.' || name === '..') name = fallback;
+  if (name.startsWith('.') && !extname(name)) name = fallback + name;
   if (!extname(name)) name += sniffExtension(bytes) ?? '';
   return name;
+}
+
+/** The upload payload Playwright's `setInputFiles` takes in memory. */
+export interface FilePayload {
+  name: string;
+  mimeType: string;
+  buffer: Buffer;
+}
+
+/** What the upload field is given: a payload, or (opted in) a local path. */
+export type AttachmentFile = string | FilePayload;
+
+/** The name to show for an attachment, never a buffer. */
+export function attachmentLabel(file: AttachmentFile | undefined): string | undefined {
+  if (file === undefined) return undefined;
+  return typeof file === 'string' ? file : file.name;
 }
 
 // ---------------------------------------------------------------------------
@@ -460,36 +528,33 @@ export const MEDICAL_RECORDS_PARAMS: AttachmentParamNames = {
   name: 'medical_records_name',
 };
 
-/** Files written for one call, removed together when it is done. */
-export interface ResolvedAttachments {
-  invoicePath?: string;
-  medicalRecordsPath?: string;
-  /** Display names, so a summary never shows a temp path. */
-  invoiceName?: string;
-  medicalRecordsName?: string;
-  cleanup(): void;
+/** Is the local-path form enabled on this process? */
+export function localPathsAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.FETCHPET_ALLOW_LOCAL_PATHS === 'true';
+}
+
+export interface ResolveOptions {
+  get?: AttachmentGet;
+  allowLocalPaths?: boolean;
 }
 
 /**
- * Turn each attachment into a file on this disk. Throws `AttachmentError` for a
- * conflict, a refused URL, a bad encoding or an over-size file — before the
- * browser is touched.
+ * Turn each attachment into what the upload field takes. Throws
+ * `AttachmentError` for a conflict, a refused URL or path, a bad encoding or an
+ * over-size file — before the browser is touched.
  */
 export async function resolveAttachments(
   invoice: AttachmentInput,
   medicalRecords: AttachmentInput,
-  get: AttachmentGet = httpsGet
-): Promise<ResolvedAttachments> {
-  let dir: string | null = null;
-  const cleanup = () => {
-    if (dir) rmSync(dir, { recursive: true, force: true });
-    dir = null;
-  };
+  options: ResolveOptions = {}
+): Promise<{ invoice?: AttachmentFile; medicalRecords?: AttachmentFile }> {
+  const get = options.get ?? httpsGet;
+  const allowLocalPaths = options.allowLocalPaths ?? localPathsAllowed();
   const resolveOne = async (
     input: AttachmentInput,
     params: AttachmentParamNames,
     fallback: string
-  ): Promise<{ path?: string; name?: string }> => {
+  ): Promise<AttachmentFile | undefined> => {
     const sources = [input.path, input.base64, input.url].filter(
       (v) => v !== undefined && v !== ''
     );
@@ -499,14 +564,21 @@ export async function resolveAttachments(
           `${params.name} was given without ${params.base64} or ${params.url}`
         );
       }
-      return {};
+      return undefined;
     }
     if (sources.length > 1) {
       throw new AttachmentError(
-        `give exactly one of ${params.path}, ${params.base64} or ${params.url}`
+        `give exactly one of ${params.url}, ${params.base64} or ${params.path}`
       );
     }
-    if (input.path) return { path: input.path, name: basename(input.path) };
+    if (input.path) {
+      if (!allowLocalPaths) {
+        throw new AttachmentError(
+          `${params.path} names a file on the fetchpet server's own disk, which this server does not read. Send the file as ${params.url} (an https link) or ${params.base64} + ${params.name}.`
+        );
+      }
+      return input.path;
+    }
 
     let bytes: Buffer;
     let suggested = input.name;
@@ -518,27 +590,13 @@ export async function resolveAttachments(
       suggested = input.name ?? downloaded.name;
     }
     const name = safeFileName(suggested, bytes, fallback);
-    if (!dir) dir = mkdtempSync(join(tmpdir(), 'fetchpet-attach-'));
-    // One subdirectory per attachment, so two with the same name cannot collide
-    // and the upload still carries the name the caller chose.
-    const own = mkdtempSync(join(dir, `${fallback}-`));
-    const path = join(own, name);
-    writeFileSync(path, bytes, { mode: 0o600 });
-    return { path, name };
+    const mimeType =
+      MIME_BY_EXTENSION[extname(name).toLowerCase()] ?? 'application/octet-stream';
+    return { name, mimeType, buffer: bytes };
   };
 
-  try {
-    const inv = await resolveOne(invoice, INVOICE_PARAMS, 'invoice');
-    const med = await resolveOne(medicalRecords, MEDICAL_RECORDS_PARAMS, 'medical-records');
-    return {
-      invoicePath: inv.path,
-      invoiceName: inv.name,
-      medicalRecordsPath: med.path,
-      medicalRecordsName: med.name,
-      cleanup,
-    };
-  } catch (error) {
-    cleanup();
-    throw error;
-  }
+  return {
+    invoice: await resolveOne(invoice, INVOICE_PARAMS, 'invoice'),
+    medicalRecords: await resolveOne(medicalRecords, MEDICAL_RECORDS_PARAMS, 'medical-records'),
+  };
 }
