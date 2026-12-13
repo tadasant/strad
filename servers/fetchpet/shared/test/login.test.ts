@@ -27,6 +27,10 @@ import {
   PASSWORD_FIELD_SELECTOR,
   fillLoginField,
   isLoginUrl,
+  describeLoginPage,
+  failedRequestRecorder,
+  loginBackoffMs,
+  LOGIN_BACKOFF_MAX_MS,
   FetchPetClient,
   createMCPServer,
   setSharedBrowserProvider,
@@ -609,6 +613,203 @@ test('concurrent calls on a lapsed session share one re-sign-in', async () => {
     const results = await Promise.all([getClaims(server), getClaims(server)]);
     for (const r of results) assert.equal(r.isError, undefined);
     assert.equal(page.filled.length, 4, 'one re-sign-in, not one per call');
+  } finally {
+    await created.cleanup();
+    setSharedBrowserProvider(null);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A login form that never appears says what appeared instead, and repeated
+// sign-in failures back off rather than hammering Fetch
+//
+// 2026-12-13 19:22Z: after a deploy, every boot login timed out waiting for the
+// email field — "Timeout 30000ms exceeded" and nothing else — while the same
+// page rendered the form for a browser on another network. Each failing tool
+// call was a fresh sign-in at Fetch.
+// ---------------------------------------------------------------------------
+
+test('describeLoginPage names the URL without its query, the title, the text and failed requests', async () => {
+  const page = {
+    url: () => 'https://my.fetchpet.com/login?redirect=https%3A%2F%2Fsecret',
+    title: async () => 'Just a moment...',
+    evaluate: async () => 'Checking   your browser\n before accessing my.fetchpet.com. ' + 'x'.repeat(500),
+  };
+  const line = await describeLoginPage(page, ['403 api.fetchpet.com/v1/config']);
+  assert.match(line, /^at https:\/\/my\.fetchpet\.com\/login; /);
+  assert.doesNotMatch(line, /redirect|secret/);
+  assert.match(line, /title "Just a moment\.\.\."/);
+  assert.match(line, /showing "Checking your browser before accessing my\.fetchpet\.com\. x+"/);
+  assert.ok(line.length < 500, 'the text is capped');
+  assert.match(line, /failed requests: 403 api\.fetchpet\.com\/v1\/config$/);
+});
+
+test('describeLoginPage survives a page that cannot answer', async () => {
+  const page = {
+    url: () => 'not a url',
+    title: async () => {
+      throw new Error('closed');
+    },
+    evaluate: async () => {
+      throw new Error('closed');
+    },
+  };
+  assert.equal(await describeLoginPage(page), 'at an unreadable URL; page did not answer');
+});
+
+test('the failed-request recorder keeps Fetch\'s own 4xx/5xx, as host and path', () => {
+  const { failed, onResponse, onRequestFailed } = failedRequestRecorder();
+  const res = (status, url) => ({ status: () => status, url: () => url });
+  onResponse(res(200, 'https://api.fetchpet.com/ok'));
+  onResponse(res(403, 'https://api.fetchpet.com/v1/session?token=SECRET'));
+  onResponse(res(429, 'https://my.fetchpet.com/login'));
+  onResponse(res(500, 'https://api2.branch.io/v1/pageview'));
+  onResponse(res(403, 'https://evilfetchpet.com/x'));
+  // A request with no response at all: Fetch's as host and path, anyone else's as host only.
+  onRequestFailed({ url: () => 'https://api.fetchpet.com/v1/config?k=SECRET' });
+  onRequestFailed({ url: () => 'https://challenges.example.com/turnstile/v0/api.js?x=1' });
+  onRequestFailed({ url: () => 'data:text/plain,hi' });
+  assert.deepEqual(failed, [
+    '403 api.fetchpet.com/v1/session',
+    '429 my.fetchpet.com/login',
+    'ERR api.fetchpet.com/v1/config',
+    'ERR challenges.example.com',
+  ]);
+});
+
+test('describeLoginPage scrubs the credentials a two-step page can echo back', async () => {
+  const page = {
+    url: () => 'https://my.fetchpet.com/login',
+    title: async () => 'Log in',
+    evaluate: async () => 'Enter the password for agent@example.com (not hunter2?)',
+  };
+  const line = await describeLoginPage(page, [], ['agent@example.com', 'hunter2']);
+  assert.doesNotMatch(line, /agent@example\.com|hunter2/);
+  assert.match(line, /password for \[redacted\] \(not \[redacted\]\?\)/);
+});
+
+test('describeLoginPage cannot hang on a page whose scripts never answer', async () => {
+  const never = () => new Promise(() => {});
+  const page = { url: () => 'https://my.fetchpet.com/login', title: never, evaluate: never };
+  const started = Date.now();
+  const line = await describeLoginPage(page, [], [], 30);
+  assert.ok(Date.now() - started < 1000, 'bounded by the probe timeout');
+  assert.equal(line, 'at https://my.fetchpet.com/login; page did not answer');
+});
+
+test('a boot login whose form never appears reports what Fetch served', async () => {
+  const form = { elements: [] }; // the page renders, the form does not
+  const { created, server } = await bootFetchpet(form);
+  try {
+    created.startBackgroundLogin(() => {});
+    const result = await getClaims(server);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /Fetch's email field did not appear \(.*Timeout/);
+    assert.match(result.content[0].text, /Fetch served: at https:\/\/my\.fetchpet\.com\/login/);
+    assert.doesNotMatch(result.content[0].text, /hunter2|agent@example\.com/, 'no credential');
+  } finally {
+    await created.cleanup();
+    setSharedBrowserProvider(null);
+  }
+});
+
+test('the backoff lets one retry through, then doubles to a cap', () => {
+  assert.equal(loginBackoffMs(1), 0);
+  assert.equal(loginBackoffMs(2), 60_000);
+  assert.equal(loginBackoffMs(3), 120_000);
+  assert.equal(loginBackoffMs(4), 240_000);
+  assert.equal(loginBackoffMs(20), LOGIN_BACKOFF_MAX_MS);
+});
+
+/** bootFetchpet, with a clock the test controls. */
+async function bootWithClock(form, clock) {
+  process.env.FETCHPET_USERNAME = 'agent@example.com';
+  process.env.FETCHPET_PASSWORD = 'hunter2';
+  process.env.TIMEOUT = '300';
+  process.env.FETCHPET_DOWNLOAD_DIR = mkdtempSync(join(tmpdir(), 'fetchpet-test-'));
+  const browser = new FakeBrowser(form);
+  setSharedBrowserProvider(async () => browser);
+  const created = createMCPServer({ version: 'test', now: () => clock.t });
+  const server = new FakeServer();
+  await created.registerHandlers(server);
+  return { created, server, browser };
+}
+
+test('repeated sign-in failures stop reaching Fetch until the backoff has passed', async () => {
+  const clock = { t: 1_000_000 };
+  const form = { elements: [] };
+  const { created, server, browser } = await bootWithClock(form, clock);
+  try {
+    created.startBackgroundLogin(() => {});
+    await getClaims(server); // failure 1, at boot
+    const second = await getClaims(server); // retried at once: failure 2
+    assert.equal(second.isError, true);
+    assert.equal(browser.contextsOpened, 2);
+
+    // Inside the minute: no sign-in at all, and the caller is told when to come back.
+    clock.t += 30_000;
+    const held = await getClaims(server);
+    assert.equal(held.isError, true);
+    assert.match(held.content[0].text, /2 sign-in failures in a row; the next attempt is allowed in 30s/);
+    assert.equal(browser.contextsOpened, 2, 'no new sign-in inside the backoff');
+
+    // After it, a real attempt — and a fixed form logs in and resets the count.
+    clock.t += 31_000;
+    form.elements = LIVE_LOGIN_FORM;
+    const recovered = await getClaims(server);
+    assert.equal(recovered.isError, undefined);
+    assert.equal(browser.contextsOpened, 3);
+  } finally {
+    await created.cleanup();
+    setSharedBrowserProvider(null);
+  }
+});
+
+test('a failed re-sign-in retires the client, so the next calls back off too', async () => {
+  const clock = { t: 1_000_000 };
+  const form = { elements: LIVE_LOGIN_FORM };
+  const { created, server, browser } = await bootWithClock(form, clock);
+  try {
+    created.startBackgroundLogin(() => {});
+    assert.equal((await getClaims(server)).isError, undefined);
+    const page = browser.pages[0];
+
+    page.signedIn = false; // the session lapses
+    form.rejectSignIn = true; // and Fetch refuses the sign-in
+    assert.equal((await getClaims(server)).isError, true); // re-sign-in fails: failure 1
+    assert.equal((await getClaims(server)).isError, true); // fresh boot-style attempt: failure 2
+    const opened = browser.contextsOpened;
+
+    const held = await getClaims(server);
+    assert.match(held.content[0].text, /the next attempt is allowed in \d+s/);
+    assert.equal(browser.contextsOpened, opened, 'held, not re-attempted');
+  } finally {
+    await created.cleanup();
+    setSharedBrowserProvider(null);
+  }
+});
+
+test('a sign-in that reports success but does not stick counts as a failure, and backs off', async () => {
+  const clock = { t: 1_000_000 };
+  // `loginOnly`: the sign-in navigates away from the form but leaves no session.
+  const form = { elements: LIVE_LOGIN_FORM };
+  const { created, server, browser } = await bootWithClock(form, clock);
+  const failures = [];
+  try {
+    created.startBackgroundLogin((error) => failures.push(error.message));
+    assert.equal((await getClaims(server)).isError, undefined);
+    browser.pages[0].signedIn = false;
+    form.loginOnly = true;
+
+    const first = await getClaims(server);
+    assert.match(first.content[0].text, /even after a fresh sign-in/);
+    assert.equal(failures.length, 1, 'reported, so the mount is marked degraded');
+
+    await getClaims(server); // retried at once from a fresh client: failure 2
+    const opened = browser.contextsOpened;
+    const held = await getClaims(server);
+    assert.match(held.content[0].text, /the next attempt is allowed in \d+s/);
+    assert.equal(browser.contextsOpened, opened, 'no sign-in while held');
   } finally {
     await created.cleanup();
     setSharedBrowserProvider(null);

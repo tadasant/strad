@@ -3,6 +3,9 @@ export {
   createMCPServer,
   FetchPetClient,
   setSharedBrowserProvider,
+  loginBackoffMs,
+  LOGIN_BACKOFF_BASE_MS,
+  LOGIN_BACKOFF_MAX_MS,
   type SharedBrowserProvider,
   type IFetchPetClient,
   type ClientFactory,
@@ -17,6 +20,8 @@ export {
   PASSWORD_FIELD_SELECTOR,
   fillLoginField,
   isLoginUrl,
+  describeLoginPage,
+  failedRequestRecorder,
   type LoginPage,
   type LoginLocator,
 } from './login.js';
