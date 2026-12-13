@@ -1673,9 +1673,9 @@ and `zimmer: [zimmer-secrets, secrets, echo]`, the role Zimmer's own sessions
 hold. `google.enabled` is `false` (it flips true when OAuth creds land), and
 `consoleDevBypass.enabled` is `true`. `mcpOAuth` is **on**, with every opt-in
 feature, and can reach `echo` and nothing else: global roles `echo-only`,
-unlisted clients refused, no dynamic registration, and two listed throwaway test
-clients capped to `echo`, the confidential one allowed 300 s child tokens through
-token exchange. It still doesn't run until
+unlisted clients refused, no dynamic registration, and three listed clients
+capped to `echo`: two throwaway test clients, the confidential one allowed 300 s
+child tokens through token exchange, and Zimmer staging, allowed the same. It still doesn't run until
 `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` are seeded (and the OAuth client lists
 `https://staging.strad.tadasant.com/oauth/callback/google`). Until then it
 publishes no metadata, says why at boot, and `/mcp` keeps accepting static tokens.

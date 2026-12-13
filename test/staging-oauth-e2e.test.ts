@@ -30,6 +30,7 @@ const config = parseConfig(
 );
 const oauth = config.auth.mcpOAuth;
 const DOCS = "https://docs.strad.tadasant.com/oauth-test-clients/";
+const ZIMMER = "https://zimmer-staging-edge.tadasant.com/oauth-client/";
 
 function doc(name: string): unknown {
   return JSON.parse(
@@ -49,12 +50,13 @@ describe("staging's /mcp authorization server", () => {
     expect(oauth.grants.store).toBe("gcs");
   });
 
-  it("admits only the listed test clients", () => {
+  it("admits only the listed clients: the two test clients and Zimmer staging", () => {
     expect(oauth.allowUnlistedClients).toBe(false);
     expect(oauth.dynamicRegistration).toBe(false);
     expect(oauth.clients.map((c) => c.clientId).sort()).toEqual([
       `${DOCS}staging-confidential.json`,
       `${DOCS}staging-public.json`,
+      `${ZIMMER}metadata.json`,
     ]);
   });
 
@@ -74,12 +76,34 @@ describe("staging's /mcp authorization server", () => {
     expect(c?.jwksUri).toBe(`${DOCS}staging-confidential.jwks.json`);
   });
 
-  it("lets only the confidential client exchange, for short-lived children", () => {
+  it("pins Zimmer staging to private_key_jwt and its own key set", () => {
+    const c = oauth.clients.find(
+      (x) => x.clientId === `${ZIMMER}metadata.json`,
+    );
+    expect(c?.tokenEndpointAuthMethod).toBe("private_key_jwt");
+    expect(c?.jwksUri).toBe(`${ZIMMER}jwks.json`);
+    expect(c?.roles).toEqual(["echo-only"]);
+    expect(c?.servers).toEqual(["echo"]);
+    const policy = new ClientPolicies(oauth).forClient(
+      `${ZIMMER}metadata.json`,
+    );
+    expect(policy?.accessTokenTtlMs).toBe(3_600_000);
+    expect(policy?.refreshTokenTtlMs).toBe(86_400_000);
+  });
+
+  it("lets only the confidential clients exchange, for short-lived, capped children", () => {
     const withExchange = oauth.clients.filter((c) => c.tokenExchange);
-    expect(withExchange.map((c) => c.clientId)).toEqual([
+    expect(withExchange.map((c) => c.clientId).sort()).toEqual([
       `${DOCS}staging-confidential.json`,
+      `${ZIMMER}metadata.json`,
     ]);
-    expect(withExchange[0]?.tokenExchange?.childTokenTtlSeconds).toBe(300);
+    for (const c of withExchange) {
+      expect(c.tokenEndpointAuthMethod).toBe("private_key_jwt");
+      expect(c.tokenExchange).toEqual({
+        childTokenTtlSeconds: 300,
+        maxLiveChildren: 5,
+      });
+    }
   });
 
   for (const name of ["confidential", "public", "unlisted"]) {
