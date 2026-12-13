@@ -124,6 +124,13 @@ export class FetchPetClient implements IFetchPetClient {
    */
   onSessionSignIn: ((error: Error | null) => void) | null = null;
 
+  /**
+   * Told each time a portal page loads signed in. This, not a sign-in that
+   * reports success, is what resets the sign-in backoff: Fetch can accept the
+   * form and still answer every page with it.
+   */
+  onPortalReached: (() => void) | null = null;
+
   // Store pending claim data for submission confirmation
   private pendingClaimData: ClaimSubmissionData | null = null;
   private pendingConfirmationToken: string | null = null;
@@ -141,7 +148,11 @@ export class FetchPetClient implements IFetchPetClient {
 
   private async ensureBrowser(): Promise<import('playwright').Page> {
     if (!this.page) {
-      throw new Error('Browser not initialized. Call initialize() first.');
+      // Also what a call holding a client that was retired mid-call sees: a
+      // failed re-sign-in closes the client so the next call backs off.
+      throw new Error(
+        'The Fetch session is not open (not yet signed in, or closed after a failed sign-in) — retry the call'
+      );
     }
     return this.page;
   }
@@ -385,6 +396,7 @@ export class FetchPetClient implements IFetchPetClient {
     // API call is the likeliest reason the form never renders.
     const recorder = failedRequestRecorder();
     page.on('response', recorder.onResponse);
+    page.on('requestfailed', recorder.onRequestFailed);
     try {
       // Navigate to login page
       await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
@@ -393,6 +405,7 @@ export class FetchPetClient implements IFetchPetClient {
       // Fill in login credentials. Fetch Pet is a React app, so the form may not
       // be in the DOM yet — both fields are found with a WAITING locator over a
       // union of every shape the field has carried. See login.ts.
+      let field = 'email';
       try {
         await fillLoginField(
           page,
@@ -400,6 +413,7 @@ export class FetchPetClient implements IFetchPetClient {
           this.config.username,
           this.config.timeout
         );
+        field = 'password';
         await fillLoginField(
           page,
           PASSWORD_FIELD_SELECTOR,
@@ -407,13 +421,17 @@ export class FetchPetClient implements IFetchPetClient {
           this.config.timeout
         );
       } catch (error) {
-        // Say what was on screen instead of the form. See describeLoginPage.
+        // Say what was on screen instead of the field. See describeLoginPage.
         const first = (error instanceof Error ? error.message : String(error)).split('\n')[0];
-        const seen = await describeLoginPage(page, recorder.failed);
-        throw new Error(`Fetch's login form did not appear (${first}) — Fetch served: ${seen}`);
+        const seen = await describeLoginPage(page, recorder.failed, [
+          this.config.username,
+          this.config.password,
+        ]);
+        throw new Error(`Fetch's ${field} field did not appear (${first}) — Fetch served: ${seen}`);
       }
     } finally {
       page.off('response', recorder.onResponse);
+      page.off('requestfailed', recorder.onRequestFailed);
     }
 
     // Click sign in button, then wait for post-login indicators.
@@ -511,11 +529,19 @@ export class FetchPetClient implements IFetchPetClient {
         .waitForSelector(`${readySelector}, ${PASSWORD_FIELD_SELECTOR}`, { timeout: timeoutMs })
         .catch(() => {});
       await page.waitForTimeout(2000);
-      if (!(await this.isOnLoginForm(page))) return page;
+      if (!(await this.isOnLoginForm(page))) {
+        this.onPortalReached?.();
+        return page;
+      }
       if (attempt > 0) {
-        throw new Error(
+        // The sign-in reported success but did not stick. That is a failure
+        // for the backoff too: left as a success, every call would sign in
+        // again with nothing to slow it down.
+        const failure = new Error(
           `Fetch Pet answered ${path} with its login page even after a fresh sign-in`
         );
+        this.onSessionSignIn?.(failure);
+        throw failure;
       }
       await this.reSignIn();
     }
@@ -1676,6 +1702,10 @@ export function createMCPServer(options: CreateMCPServerOptions) {
       return Promise.reject(failure);
     }
 
+    // Declared before the callback below reads it, so no refactor of when the
+    // callback fires can meet it uninitialised.
+    let attempt: Promise<IFetchPetClient> | null = null;
+
     // A session Fetch drops later is signed back into by the client itself;
     // its outcome reports through the same door as this attempt's. A failed
     // re-sign-in also retires the client, so the next call comes back through
@@ -1689,20 +1719,18 @@ export function createMCPServer(options: CreateMCPServerOptions) {
           if (activeClient === client) activeClient = null;
           void client.close().catch(() => {});
           onLoginFailed?.(error);
-        } else {
-          noteSuccess();
-          if (lastLoginError) {
-            lastLoginError = null;
-            onLoginRecovered?.();
-          }
+        } else if (lastLoginError) {
+          lastLoginError = null;
+          onLoginRecovered?.();
         }
       };
+      // Only a page actually read signed in resets the backoff.
+      client.onPortalReached = noteSuccess;
     }
 
-    const attempt = client
+    attempt = client
       .initialize()
       .then(() => {
-        noteSuccess();
         if (lastLoginError) {
           lastLoginError = null;
           onLoginRecovered?.();

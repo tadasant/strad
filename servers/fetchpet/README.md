@@ -31,6 +31,7 @@ servers/fetchpet/
   | `setSharedBrowserProvider()` (`server.ts`)               | one Chromium for three browser servers; this one opens a context on it instead of launching its own         |
   | `telemetry.ts`                                           | a browser launch and a Chromium crash are the two things an operator needs, and only this process sees them |
   | `login.ts` + a retried login (`server.ts`)               | see below                                                                                                   |
+  | `describeLoginPage()`, the sign-in backoff (`server.ts`, `login.ts`) | a login that fails says what Fetch served, and repeated failures stop reaching Fetch; see "Login" above |
   | `openAuthenticated()`, `isLoginUrl()`                    | a session Fetch expires after boot is signed back into; see "A session that expires" below                 |
   | `attachments.ts`, the `*_base64` / `*_url` parameters, `*_path` off by default | a remote caller can attach an invoice, and none can read the bundle's disk; see "Attachments" below |
   | `test/`                                                  | the two above, over a fake browser, with no Fetch account                                                   |
@@ -61,21 +62,27 @@ Retries **back off**. The first failure is retried by the very next call, so a
 container that lost one race at boot costs nobody a wait. After that each failure
 in a row doubles a quiet period, from one minute up to fifteen, and a call inside
 it fails at once with the last error and the seconds until the next attempt is
-allowed. A failed re-sign-in (below) counts too, and retires the client, so the
-next call comes back through the same backoff. Without it, every tool call
+allowed. A failed re-sign-in (below) counts too, and so does one that Fetch
+accepts but that leaves its pages still showing the login form; either retires
+the client, so the next call comes back through the same backoff, and a call
+still holding the retired client is told to retry. Only a portal page actually
+read signed in resets the count — a sign-in that reports success is not proof. Without it, every tool call
 against a failing login is a fresh sign-in at Fetch, and a run of agent retries
 looks, from Fetch's side, like the credential stuffing its bot defences exist to
 stop. The cost, stated: a login that starts working again can wait up to fifteen
 minutes for the next attempt, or a redeploy.
 
-When the login form never appears, the error says **what appeared instead**: the
-URL without its query, the page title, the start of its visible text, and any
-request to a `fetchpet.com` host that failed while the page loaded, as host and
-path. A bare `Timeout 30000ms exceeded` cannot tell a bot check from a
-maintenance page from a changed form, and the bundle's stdout, where a debug
-screenshot would go, reaches nobody. Nothing in that description is a
-credential: the form was never filled, and visible text never carries an input's
-value.
+When a login field never appears, the error names the field and says **what
+appeared instead**: the URL without its query, the page title, the start of its
+visible text, and the requests that failed while the page loaded — a
+`fetchpet.com` 4xx/5xx or a request that got no response at all as host and
+path, anyone else's unanswered request as host only. A bare
+`Timeout 30000ms exceeded` cannot tell a bot check from a maintenance page from
+a changed form, and the bundle's stdout, where a debug screenshot would go,
+reaches nobody. Each probe of the page is bounded at three seconds, so a page
+whose scripts spin cannot hold the sign-in open. The account's email and
+password are scrubbed from the description: when the email step succeeded and
+the password step did not, a two-step page can render the typed email as text.
 
 ## A session that expires
 
