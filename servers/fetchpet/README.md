@@ -31,7 +31,7 @@ servers/fetchpet/
   | `setSharedBrowserProvider()` (`server.ts`)               | one Chromium for three browser servers; this one opens a context on it instead of launching its own         |
   | `telemetry.ts`                                           | a browser launch and a Chromium crash are the two things an operator needs, and only this process sees them |
   | `login.ts` + a retried login (`server.ts`)               | see below                                                                                                   |
-  | `openAuthenticated()` + `isLoginUrl()` (`server.ts`, `login.ts`) | a session Fetch expires after boot is signed back into; see "A session that expires" below            |
+  | `openAuthenticated()`, `isLoginUrl()`                    | a session Fetch expires after boot is signed back into; see "A session that expires" below                 |
   | `test/`                                                  | the two above, over a fake browser, with no Fetch account                                                   |
   | `package.json`: `zod` `^4.6.6`, not upstream's `^3.25.76` | every zod 3 is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches (`HACKS.md` #194); `test/zod-floor.test.ts` at the repo root fails if a re-vendor reverts it |
 
@@ -76,6 +76,17 @@ the login form (a `/login` URL, or a password field on screen), it signs in
 again on the same context and loads the page once more. If Fetch still answers
 with its login form after a fresh sign-in, the call fails with an error that
 says so. It never returns an empty result in that case.
+
+Concurrent calls that find the session gone share one re-sign-in. Its outcome
+reaches the host through the same callbacks as the boot login, so a re-sign-in
+that fails marks the mount `degraded` and one that works clears the mark.
+
+Two gaps remain. `submit_claim` does not re-sign-in. It acts on the modal
+`prepare_claim_to_submit` left open, and a sign-in would close that modal, so a
+session that lapses between the two fails the submit and the claim has to be
+prepared again. And the check looks for the login form, not for a signed-in
+page: an interstitial that is neither a `/login` URL nor a visible password
+field (a new verification step, say) would still be read as the page itself.
 
 ## Browser lifecycle (proven on App Platform gVisor)
 

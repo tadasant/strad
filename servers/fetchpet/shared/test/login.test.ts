@@ -141,6 +141,9 @@ class FakeLocator {
       await sleep(2);
     }
   }
+  async isVisible() {
+    return this.page.query(this.selector).length > 0;
+  }
   async fill(value) {
     const el = this.page.query(this.selector)[0];
     if (!el) throw new Error(`fill: no element matches ${this.selector}`);
@@ -162,9 +165,14 @@ class FakePage {
     this.gotos = [];
     this.closed = false;
   }
-  /** The login form is only on screen while the page is on Fetch's login URL. */
+  /**
+   * The login form is on screen while the page is on Fetch's login URL — or,
+   * with `form.formInPlace`, on any page while signed out: a portal that renders
+   * its sign-in form without changing the URL.
+   */
   query(selector) {
-    if (!isLoginUrl(this.currentUrl)) return [];
+    const inPlace = this.form.formInPlace && !this.signedIn;
+    if (!isLoginUrl(this.currentUrl) && !inPlace) return [];
     return this.form.elements.filter((el) => matches(selector, el));
   }
   setDefaultTimeout() {}
@@ -191,7 +199,7 @@ class FakePage {
    */
   async goto(url) {
     this.gotos.push(new URL(url).pathname);
-    if (!this.signedIn) {
+    if (!this.signedIn && !this.form.formInPlace) {
       this.currentUrl = `https://my.fetchpet.com/login?redirect=${encodeURIComponent(url)}`;
     } else {
       this.currentUrl = url;
@@ -204,9 +212,11 @@ class FakePage {
   /**
    * Stands in for the post-sign-in navigation. `form.loginOnly` is a sign-in
    * that navigates away from the form and leaves no session behind — the shape
-   * a new verification step would have.
+   * a new verification step would have. `form.rejectSignIn` is a sign-in Fetch
+   * refuses: the page stays on the login form.
    */
   async waitForFunction() {
+    if (this.form.rejectSignIn) return;
     this.signedIn = !this.form.loginOnly;
     this.currentUrl = 'https://my.fetchpet.com/';
   }
@@ -517,11 +527,88 @@ test('get_claim_details signs back in rather than reporting a claim missing', as
     page.signedIn = false;
     page.gotos = [];
 
-    await server.call(CallToolRequestSchema, {
+    const result = await server.call(CallToolRequestSchema, {
       params: { name: 'get_claim_details', arguments: { claim_id: '006000001' } },
     });
     assert.deepEqual(page.gotos.slice(0, 3), ['/claims/closed', '/', '/claims/closed']);
     assert.equal(page.signedIn, true);
+    assert.equal(page.filled.length, 4, 'signed in at boot, and again on the lapsed session');
+    // Whatever the fake page yields past this point, it was read signed in.
+    assert.doesNotMatch(result.content[0].text, /Login failed|login page/);
+  } finally {
+    await created.cleanup();
+    setSharedBrowserProvider(null);
+  }
+});
+
+test('a sign-in form rendered in place, at the portal URL, is also signed back into', async () => {
+  const form = { elements: LIVE_LOGIN_FORM };
+  const { created, server, browser } = await bootFetchpet(form);
+
+  try {
+    created.startBackgroundLogin(() => {});
+    await getClaims(server);
+    const page = browser.pages[0];
+
+    form.formInPlace = true; // the URL stays /claims/active; the form is on screen
+    page.signedIn = false;
+    page.gotos = [];
+
+    const later = await getClaims(server);
+    assert.equal(later.isError, undefined);
+    assert.equal(page.filled.length, 4);
+    assert.deepEqual(page.gotos, ['/claims/active', '/', '/claims/active', '/claims/closed']);
+  } finally {
+    await created.cleanup();
+    setSharedBrowserProvider(null);
+  }
+});
+
+test('a re-sign-in that fails marks the mount degraded, and one that works clears it', async () => {
+  const form = { elements: LIVE_LOGIN_FORM };
+  const { created, server, browser } = await bootFetchpet(form);
+  const failures = [];
+  const recoveries = [];
+
+  try {
+    created.startBackgroundLogin(
+      (error) => failures.push(error.message),
+      () => recoveries.push('recovered')
+    );
+    await getClaims(server);
+    const page = browser.pages[0];
+
+    // The session lapses and Fetch refuses the sign-in (a changed password, say).
+    page.signedIn = false;
+    form.rejectSignIn = true;
+    const failed = await getClaims(server);
+    assert.equal(failed.isError, true);
+    assert.match(failed.content[0].text, /Login failed/);
+    assert.equal(failures.length, 1, 'the host hears about it, as it does for the boot login');
+
+    form.rejectSignIn = false;
+    const recovered = await getClaims(server);
+    assert.equal(recovered.isError, undefined);
+    assert.equal(recoveries.length, 1, 'and is told when it clears');
+  } finally {
+    await created.cleanup();
+    setSharedBrowserProvider(null);
+  }
+});
+
+test('concurrent calls on a lapsed session share one re-sign-in', async () => {
+  const form = { elements: LIVE_LOGIN_FORM };
+  const { created, server, browser } = await bootFetchpet(form);
+
+  try {
+    created.startBackgroundLogin(() => {});
+    await getClaims(server);
+    const page = browser.pages[0];
+    page.signedIn = false;
+
+    const results = await Promise.all([getClaims(server), getClaims(server)]);
+    for (const r of results) assert.equal(r.isError, undefined);
+    assert.equal(page.filled.length, 4, 'one re-sign-in, not one per call');
   } finally {
     await created.cleanup();
     setSharedBrowserProvider(null);

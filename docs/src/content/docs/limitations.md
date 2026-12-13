@@ -167,8 +167,9 @@ authenticated call returned `Login failed: page.waitForURL: Timeout 30000ms
 exceeded`. A third shape is quieter still: on 2026-12-13 `fetchpet`'s boot login
 had succeeded and Fetch later expired the session, so every page was the login
 form and the tools answered `No claims found` instead of an error. Nothing was
-degraded, because the login had not failed. The mount now signs back in when a
-page bounces to the login form, and fails the call when that does not help.
+degraded, because the login had not failed. The mount signs back in when a page
+bounces to the login form, reports a re-sign-in that fails as `degraded`, and
+fails the call rather than answering empty.
 
 That second blind spot is **reported, not gated**. The bundle's `/healthz` carries a
 per-mount `degraded` string for exactly this, and core reads it on the monitor's

@@ -111,6 +111,15 @@ export class FetchPetClient implements IFetchPetClient {
   /** False when the browser came from a host (see SharedBrowserProvider): we
    *  close our context on teardown, never someone else's browser. */
   private ownsBrowser = true;
+  /** The re-sign-in in flight, shared by every call that found the session gone. */
+  private signingIn: Promise<void> | null = null;
+
+  /**
+   * Told about every re-sign-in after the boot login: `null` when it worked, the
+   * error when it did not. `createMCPServer` wires this to the same failed and
+   * recovered callbacks the boot login reports through.
+   */
+  onSessionSignIn: ((error: Error | null) => void) | null = null;
 
   // Store pending claim data for submission confirmation
   private pendingClaimData: ClaimSubmissionData | null = null;
@@ -407,8 +416,9 @@ export class FetchPetClient implements IFetchPetClient {
       .waitForFunction(
         () => {
           const url = window.location.href;
-          // Check URL no longer contains 'login'
-          if (!url.includes('login')) return true;
+          // Off the sign-in page (the same pathname rule as isLoginUrl)
+          const path = new URL(url).pathname.toLowerCase();
+          if (!/^\/(login|signin|sign-in|log-in)(\/|$)/.test(path)) return true;
           // Also check for dashboard elements (sidebar nav links)
           if (document.querySelector('a[href="/claims"], a[href="/home"]')) return true;
           return false;
@@ -428,7 +438,7 @@ export class FetchPetClient implements IFetchPetClient {
 
     // Verify login was successful by checking URL or presence of dashboard elements
     const currentUrl = page.url();
-    if (currentUrl.includes('login') || currentUrl.includes('signin')) {
+    if (isLoginUrl(currentUrl)) {
       // Save debug screenshot for troubleshooting
       await page
         .screenshot({ path: join(this.config.downloadDir, `login-debug-${Date.now()}.png`) })
@@ -444,7 +454,6 @@ export class FetchPetClient implements IFetchPetClient {
       }
       throw new Error('Login failed - still on login page. Check your credentials.');
     }
-
   }
 
   /**
@@ -453,13 +462,19 @@ export class FetchPetClient implements IFetchPetClient {
    * The login at boot is held for the life of the process, and Fetch's session
    * is not. Once it expires, every portal URL redirects to
    * `/login?redirect=…`, and a scrape that does not check reads the login form
-   * as an account with no claims and no "Submit a claim" button — which is how
-   * this server answered for a whole morning while reporting itself healthy.
+   * as an account with no claims and no "Submit a claim" button, while the
+   * mount reports itself healthy.
    *
    * So: wait for either the page's own content or the login form, whichever
    * renders first. On the login form, sign in and load the page once more. If
    * Fetch still answers with its login form after a fresh sign-in, throw —
    * an error the caller sees beats an empty result it believes.
+   *
+   * A re-sign-in is reported through `onSessionSignIn`, so the host's degraded
+   * mark covers it the way it covers the boot login. `submitClaim` does not come
+   * through here: it acts on the modal `prepareClaimToSubmit` left open, and a
+   * sign-in would close it, so a session that lapses between the two fails the
+   * submit and the claim has to be prepared again.
    */
   private async openAuthenticated(
     path: string,
@@ -479,14 +494,45 @@ export class FetchPetClient implements IFetchPetClient {
           `Fetch Pet answered ${path} with its login page even after a fresh sign-in`
         );
       }
-      await this.signIn();
+      await this.reSignIn();
     }
   }
 
-  /** The URL says login, or the password field is on screen: we are signed out. */
+  /**
+   * One re-sign-in at a time. Tool calls share this page, and two of them that
+   * both find the session gone must not both fill and submit the form on it.
+   */
+  private async reSignIn(): Promise<void> {
+    if (!this.signingIn) {
+      this.signingIn = this.signIn()
+        .then(
+          () => this.onSessionSignIn?.(null),
+          (error: unknown) => {
+            const failure = error instanceof Error ? error : new Error(String(error));
+            this.onSessionSignIn?.(failure);
+            throw failure;
+          }
+        )
+        .finally(() => {
+          this.signingIn = null;
+        });
+    }
+    await this.signingIn;
+  }
+
+  /**
+   * The URL says login, or a password field is VISIBLE: we are signed out. A
+   * hidden password input elsewhere in the app must not send a signed-in page
+   * through a sign-in that would wait out its whole timeout on a form that is
+   * not there.
+   */
   private async isOnLoginForm(page: import('playwright').Page): Promise<boolean> {
     if (isLoginUrl(page.url())) return true;
-    return (await page.$(PASSWORD_FIELD_SELECTOR)) !== null;
+    return page
+      .locator(PASSWORD_FIELD_SELECTOR)
+      .first()
+      .isVisible()
+      .catch(() => false);
   }
 
   async prepareClaimToSubmit(
@@ -1225,7 +1271,10 @@ The user MUST explicitly confirm they want to submit this claim before calling s
 
     if (isHistoryClaim) {
       // For history claims, navigate to history tab and click the matching "Details" button
-      await this.openAuthenticated('/claims/closed', '.claims-coverage-container, .claim-number-closed');
+      await this.openAuthenticated(
+        '/claims/closed',
+        '.claims-coverage-container, .claim-number-closed'
+      );
 
       // Find the claim row matching this ID and click its Details button
       const claimNumber = `#${claimId}`;
@@ -1565,6 +1614,20 @@ export function createMCPServer(options: CreateMCPServerOptions) {
       const failure = remember(error);
       onLoginFailed?.(failure);
       return Promise.reject(failure);
+    }
+
+    // A session Fetch drops later is signed back into by the client itself;
+    // its outcome reports through the same door as this attempt's.
+    if (client instanceof FetchPetClient) {
+      client.onSessionSignIn = (error) => {
+        if (error) {
+          lastLoginError = error;
+          onLoginFailed?.(error);
+        } else if (lastLoginError) {
+          lastLoginError = null;
+          onLoginRecovered?.();
+        }
+      };
     }
 
     const attempt = client
