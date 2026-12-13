@@ -16,6 +16,7 @@ export {
   EMAIL_FIELD_SELECTOR,
   PASSWORD_FIELD_SELECTOR,
   fillLoginField,
+  isLoginUrl,
   type LoginPage,
   type LoginLocator,
 } from './login.js';

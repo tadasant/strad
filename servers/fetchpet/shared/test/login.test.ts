@@ -26,6 +26,7 @@ import {
   EMAIL_FIELD_SELECTOR,
   PASSWORD_FIELD_SELECTOR,
   fillLoginField,
+  isLoginUrl,
   FetchPetClient,
   createMCPServer,
   setSharedBrowserProvider,
@@ -151,13 +152,19 @@ class FakePage {
   constructor(form) {
     this.form = form; // a live reference; tests re-render by assigning .elements
     this.currentUrl = 'https://my.fetchpet.com/login';
+    // Cookies are per context, so a session is per page: a fresh context starts
+    // signed out, and a test expires one by setting this back to false.
+    this.signedIn = false;
     this.filled = [];
     this.waited = [];
     this.probed = [];
     this.clicked = [];
+    this.gotos = [];
     this.closed = false;
   }
+  /** The login form is only on screen while the page is on Fetch's login URL. */
   query(selector) {
+    if (!isLoginUrl(this.currentUrl)) return [];
     return this.form.elements.filter((el) => matches(selector, el));
   }
   setDefaultTimeout() {}
@@ -178,15 +185,29 @@ class FakePage {
   async $$() {
     return [];
   }
+  /**
+   * What Fetch does: a signed-out request for any portal page lands on
+   * `/login?redirect=…`.
+   */
   async goto(url) {
-    this.currentUrl = url;
+    this.gotos.push(new URL(url).pathname);
+    if (!this.signedIn) {
+      this.currentUrl = `https://my.fetchpet.com/login?redirect=${encodeURIComponent(url)}`;
+    } else {
+      this.currentUrl = url;
+    }
   }
   async waitForTimeout() {}
   async waitForSelector() {
     return null;
   }
-  /** Stands in for the post-sign-in navigation. */
+  /**
+   * Stands in for the post-sign-in navigation. `form.loginOnly` is a sign-in
+   * that navigates away from the form and leaves no session behind — the shape
+   * a new verification step would have.
+   */
   async waitForFunction() {
+    this.signedIn = !this.form.loginOnly;
     this.currentUrl = 'https://my.fetchpet.com/';
   }
   async evaluate() {
@@ -409,6 +430,98 @@ test('concurrent tool calls share one login attempt', async () => {
     ]);
     for (const result of [a, b, c]) assert.equal(result.isError, undefined);
     assert.equal(browser.contextsOpened, 1, 'one login, not one per call');
+  } finally {
+    await created.cleanup();
+    setSharedBrowserProvider(null);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A session Fetch dropped after boot is signed back into, not read as "empty"
+//
+// 2026-12-13: the boot login had succeeded hours earlier and the mount was not
+// degraded, but Fetch had expired the session. Every portal page answered with
+// the login form, so get_claims said "No claims found", get_claim_details could
+// not find a claim the account has, and prepare_claim_to_submit could not find
+// the "Submit a claim" button.
+// ---------------------------------------------------------------------------
+
+test('isLoginUrl knows Fetch\'s login redirect and nothing else', () => {
+  assert.equal(
+    isLoginUrl('https://my.fetchpet.com/login?redirect=https%3A%2F%2Fmy.fetchpet.com%2Fclaims%2Factive'),
+    true
+  );
+  assert.equal(isLoginUrl('https://my.fetchpet.com/login'), true);
+  assert.equal(isLoginUrl('https://my.fetchpet.com/signin'), true);
+  assert.equal(isLoginUrl('https://my.fetchpet.com/claims/active'), false);
+  // A redirect PARAMETER naming the login page is not the login page.
+  assert.equal(isLoginUrl('https://my.fetchpet.com/home?from=login'), false);
+  assert.equal(isLoginUrl('https://my.fetchpet.com/'), false);
+  assert.equal(isLoginUrl('not a url'), false);
+});
+
+test('an expired session is signed back into before the claims are read', async () => {
+  const form = { elements: LIVE_LOGIN_FORM };
+  const { created, server, browser } = await bootFetchpet(form);
+
+  try {
+    created.startBackgroundLogin(() => {});
+    const first = await getClaims(server);
+    assert.equal(first.isError, undefined);
+    const page = browser.pages[0];
+    assert.equal(page.filled.length, 2, 'one sign-in at boot');
+
+    // Hours later, Fetch drops the session. The process still holds the client.
+    page.signedIn = false;
+    page.gotos = [];
+
+    const later = await getClaims(server);
+    assert.equal(later.isError, undefined);
+    assert.equal(page.filled.length, 4, 'the expired session was signed back into');
+    assert.deepEqual(
+      page.gotos,
+      ['/claims/active', '/', '/claims/active', '/claims/closed'],
+      'the page that bounced to the login form is loaded again after the sign-in'
+    );
+    assert.equal(browser.contextsOpened, 1, 'on the same context: no new login attempt');
+  } finally {
+    await created.cleanup();
+    setSharedBrowserProvider(null);
+  }
+});
+
+test('a portal that keeps answering with its login form is an error, never "no claims"', async () => {
+  const form = { elements: LIVE_LOGIN_FORM, loginOnly: true };
+  const { created, server } = await bootFetchpet(form);
+
+  try {
+    created.startBackgroundLogin(() => {});
+    const result = await getClaims(server);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /login page even after a fresh sign-in/);
+    assert.doesNotMatch(result.content[0].text, /No claims found/);
+  } finally {
+    await created.cleanup();
+    setSharedBrowserProvider(null);
+  }
+});
+
+test('get_claim_details signs back in rather than reporting a claim missing', async () => {
+  const form = { elements: LIVE_LOGIN_FORM };
+  const { created, server, browser } = await bootFetchpet(form);
+
+  try {
+    created.startBackgroundLogin(() => {});
+    await getClaims(server);
+    const page = browser.pages[0];
+    page.signedIn = false;
+    page.gotos = [];
+
+    await server.call(CallToolRequestSchema, {
+      params: { name: 'get_claim_details', arguments: { claim_id: '006000001' } },
+    });
+    assert.deepEqual(page.gotos.slice(0, 3), ['/claims/closed', '/', '/claims/closed']);
+    assert.equal(page.signedIn, true);
   } finally {
     await created.cleanup();
     setSharedBrowserProvider(null);
