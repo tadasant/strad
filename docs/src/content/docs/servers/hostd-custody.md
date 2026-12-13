@@ -43,6 +43,7 @@ strad.
 | ------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `list_tabs`         | The owner's tabs, each marked `tainted` or not. A tainted tab's title and URL are hidden.                                                                    |
 | `click_and_capture` | Taints the tab, clicks, and captures the value that appears. Returns a handle and a shape.                         |
+| `capture_copy`      | Clicks a page's Copy button and captures what the page copies, before it reaches the clipboard. Returns a handle and a shape. |
 | `capture_download`  | Clicks a download, reads the new file from the Downloads folder into a handle, and deletes the file.               |
 | `release_tab`       | Navigates a tainted tab to `about:blank` and lifts its taint.                                                      |
 | `generate_keypair`  | Generates an ed25519 SSH keypair. Holds the private key as a handle; returns the public key and its fingerprint.  |
@@ -113,6 +114,73 @@ still for a second. Then:
 In both modes a value that was already on the page before the click, or a
 masked one, is refused rather than held. Navigation to the provider's page is
 the browser server's job, as before.
+
+### A key the page hands out only through its Copy button
+
+Some providers show a new key once, as a masked preview (`sk-or-v1-abc…xyz`),
+next to a Copy button. The full value is in the page's JavaScript and nowhere
+in the document, so neither `click_and_capture` mode can read it; its masked
+refusal says to use `capture_copy` instead:
+
+```text
+capture_copy(tab_id, copy_selector: "[role=dialog] button[aria-label=Copy]")
+→ {"handle":"h_…","shape":{"length":73,"kind":"token","prefix":"sk-or-v1-"},
+   "tab_tainted":true,"clipboard":"untouched"}
+```
+
+custody taints the tab, then arms a **copy trap** in the page just before its
+own click. The trap replaces the three ways a page copies text —
+`navigator.clipboard.writeText`, `navigator.clipboard.write` with a
+`text/plain` item, and `document.execCommand("copy")`, whose page `copy`
+listeners run against a private `DataTransfer` — with versions that record the
+text and write nothing. The page's promise resolves and its "Copied!" shows.
+The value goes from the page to this process, into a handle, and nowhere else.
+The trap is taken out again before the call returns.
+
+What binds the capture to the click:
+
+- **The system clipboard is never read.** Not before, not after. Whatever the
+  owner had on it is never in hostd's memory, so it cannot be held, deposited
+  or returned, and it is still there afterwards: the clipboard is left
+  untouched, not restored, because a restore would mean reading it.
+- **Only a copy after a trusted press on the named element counts.** The trap
+  listens for `pointerdown`, `mousedown` and `click` in the capture phase and
+  requires `isTrusted` and the element in the event's path (the element as
+  armed, or as the selector finds it at that moment, so a button the page
+  re-rendered still counts). A copy the page makes before that, or after a
+  click that landed on something covering the element, is swallowed and not
+  recorded. This guards against confusion, not against a hostile page: the
+  trap runs in the page's own world, so the page can read or forge its state.
+  That gains the page nothing it did not have, because the value is the
+  page's own and only goes into a handle.
+- **Exactly one value.** No copy: nothing is kept. Two different copies from
+  one click: nothing is kept, and their shapes are returned. A masked copy:
+  refused, as everywhere else in custody. The vault's own length and mask
+  checks still apply, and the held value arms the egress filter like any
+  other.
+
+When it refuses, it says what to try next: an element covered by an overlay
+(a password manager's, a cookie banner) names that, and to close it or bring
+the tab forward; a missing element says nothing was clicked; a page that
+copied nothing says to check the selector, wait longer, or use
+`click_and_capture` if the key is revealed some other way. A page that took
+its own reference to `writeText` before the trap was armed copies past it,
+straight to the real clipboard, and the trap sees nothing. For that case,
+"copied nothing", and a page that navigated away after the click, also
+overwrite the clipboard with an empty string, from an isolated world (so a page
+that patched `writeText` cannot fake it) and under focus emulation, and the
+result says whether that worked.
+The shell is refused for the whole call, so nothing reads the clipboard in
+between.
+
+Why this is not an exfiltration route: the tool is on the custody server only
+(not browser, shell or computer-use), it clicks one element the caller names in
+one tab, it takes only what that page's script hands the clipboard API after
+that click, and the value goes only into a handle, which can only be deposited
+to a destination strad declares. A page could make its Copy button copy
+anything, but it could equally display anything: a page's own text is what
+every capture trusts. Pointing it at another Copy button on the same page
+captures that value into custody, the same as `capture_selector` would.
 
 ### Generating a key instead of capturing one
 
