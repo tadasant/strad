@@ -173,6 +173,48 @@ describe("a write's invalidate, then a cold read that comes back short (#654)", 
   });
 });
 
+describe("the suspect re-read is shared", () => {
+  it("concurrent requests racing one short read ALL get the second look", async () => {
+    const s = store({ ...SLUG_VALUES });
+    const p = provider(s);
+    await resolveRefsAsync(SLUG_HEADERS, p);
+    p.invalidate({ written: [`${NS}STRAD_TOKENS`] });
+    s.shortBy(1, "IMESSAGE_MCP_API_KEY");
+    // A `tools/list`, a reachability probe and another request, all at once.
+    const results = await Promise.all([
+      resolveRefsAsync(SLUG_HEADERS, p),
+      resolveRefsAsync(SLUG_HEADERS, p),
+      p.get("IMESSAGE_MCP_API_KEY"),
+    ]);
+    expect(results).toEqual([
+      "id.access:cf-secret:mcp-key",
+      "id.access:cf-secret:mcp-key",
+      "mcp-key",
+    ]);
+    // The first read, the short one, and ONE shared re-read.
+    expect(s.reads()).toBe(3);
+  });
+
+  it("a reading short by several names costs one re-read and one forget, not one each", async () => {
+    const s = store({ ...SLUG_VALUES });
+    const p = provider(s);
+    await resolveRefsAsync(SLUG_HEADERS, p);
+    p.invalidate({ written: [`${NS}STRAD_TOKENS`] });
+    const forgetsBefore = s.forgets.length;
+    s.shortBy(
+      1,
+      "IMESSAGE_CF_ACCESS_CLIENT_ID",
+      "IMESSAGE_CF_ACCESS_CLIENT_SECRET",
+      "IMESSAGE_MCP_API_KEY",
+    );
+    expect(await resolveRefsAsync(SLUG_HEADERS, p)).toBe(
+      "id.access:cf-secret:mcp-key",
+    );
+    expect(s.reads()).toBe(3);
+    expect(s.forgets.slice(forgetsBefore)).toEqual([{ written: [] }]);
+  });
+});
+
 describe("a genuinely missing name still fails loudly", () => {
   it("an unseeded ref throws SecretNotFoundError and costs no extra read", async () => {
     const s = store({ ...SLUG_VALUES });

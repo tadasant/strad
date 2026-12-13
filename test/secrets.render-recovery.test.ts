@@ -577,6 +577,16 @@ describe("a write elsewhere keeps this slug's last good value (#654)", () => {
     expect(await h.get()).toBe("good-token");
   });
 
+  it("the parameter the write names is NOT served from memory: a revocation lands", async () => {
+    // The token roster's side of the same call: a mint or revoke names it, so
+    // a failing re-render of it serves nothing rather than the old roster.
+    const h = await harness();
+    expect(await h.get()).toBe("good-token");
+    h.refuse(Infinity, { status: 503, code: "UNAVAILABLE" });
+    h.providers.invalidate({ written: [PATH] });
+    await expect(h.get()).rejects.toThrow(/could not be rendered/);
+  });
+
   it("the unnamed invalidate the write paths used to make is what dropped it", async () => {
     const h = await harness();
     expect(await h.get()).toBe("good-token");

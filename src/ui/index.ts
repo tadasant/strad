@@ -745,7 +745,8 @@ type SecretAction =
  * names the path it wrote, so every OTHER parameter keeps the last good value a
  * failing re-render may fall back on (#654). The bulk create, the connector's
  * upstream write and `refresh` name nothing: a bulk line that timed out may have
- * landed anywhere in the plan, and `refresh` is a human asking for everything. `note` does not: it writes metadata neither reads.
+ * landed anywhere in the plan, and `refresh` is a human asking for everything.
+ * `note` does not invalidate: it writes metadata neither reads.
  * `reveal` writes nothing at all.
  */
 function forgetStoreReading(opts: ConsoleUiOptions, write?: StoreWrite): void {
