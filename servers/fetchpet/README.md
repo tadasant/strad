@@ -49,17 +49,33 @@ they are used with a WAITING locator — a non-waiting `page.$` probe returns nu
 whenever the React tree has not rendered yet, which on a contended container is
 most boots.
 
-A failed login is **retried on the next tool call**. It is not cached for the life
-of the process: the failed attempt closes its browser context, and the next caller
-starts a fresh one. Concurrent callers share one attempt. Inside the bundle, the
-host marks the mount `degraded` on a failure and clears the mark when an attempt
-succeeds. The standalone container takes the other option the factory offers —
-one server per process has nothing to serve without a login, so `remote/` exits
-and lets App Platform restart it.
+A failed login is **retried**, not cached for the life of the process: the failed
+attempt closes its browser context, and a later caller starts a fresh one.
+Concurrent callers share one attempt. Inside the bundle, the host marks the mount
+`degraded` on a failure and clears the mark when an attempt succeeds. The
+standalone container takes the other option the factory offers — one server per
+process has nothing to serve without a login, so `remote/` exits and lets App
+Platform restart it.
 
-The cost, stated: while the login is broken, a tool call pays a whole login
-attempt — up to `TIMEOUT` — before it fails, where it used to fail instantly on
-the remembered error. That is the trade for not needing a redeploy to recover.
+Retries **back off**. The first failure is retried by the very next call, so a
+container that lost one race at boot costs nobody a wait. After that each failure
+in a row doubles a quiet period, from one minute up to fifteen, and a call inside
+it fails at once with the last error and the seconds until the next attempt is
+allowed. A failed re-sign-in (below) counts too, and retires the client, so the
+next call comes back through the same backoff. Without it, every tool call
+against a failing login is a fresh sign-in at Fetch, and a run of agent retries
+looks, from Fetch's side, like the credential stuffing its bot defences exist to
+stop. The cost, stated: a login that starts working again can wait up to fifteen
+minutes for the next attempt, or a redeploy.
+
+When the login form never appears, the error says **what appeared instead**: the
+URL without its query, the page title, the start of its visible text, and any
+request to a `fetchpet.com` host that failed while the page loaded, as host and
+path. A bare `Timeout 30000ms exceeded` cannot tell a bot check from a
+maintenance page from a changed form, and the bundle's stdout, where a debug
+screenshot would go, reaches nobody. Nothing in that description is a
+credential: the form was never filled, and visible text never carries an input's
+value.
 
 ## A session that expires
 

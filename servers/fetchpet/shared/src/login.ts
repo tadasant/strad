@@ -74,3 +74,81 @@ export function isLoginUrl(url: string): boolean {
   }
   return /^\/(login|signin|sign-in|log-in)(\/|$)/.test(pathname);
 }
+
+/** The slice of Playwright's `Page` a failed-login description reads. */
+export interface DescribablePage {
+  url(): string;
+  title(): Promise<string>;
+  evaluate<R>(fn: () => R): Promise<R>;
+}
+
+/**
+ * What Fetch served when the login form did not appear, in one line: the URL
+ * WITHOUT its query, the title, the start of the visible text, and the requests
+ * to Fetch's own hosts that failed while the page loaded.
+ *
+ * "Timeout waiting for the email field" says only that something else was on
+ * screen. Whether that something is a bot check, a maintenance page, an error
+ * banner or a changed form is the whole diagnosis, and the bundle's stdout —
+ * where a screenshot path would go — reaches nobody. So the answer travels in
+ * the error the caller sees. Nothing here is a credential: the form had not
+ * been filled, and visible text never includes an input's value.
+ */
+export async function describeLoginPage(
+  page: DescribablePage,
+  failedRequests: string[] = []
+): Promise<string> {
+  const parts: string[] = [];
+  try {
+    const url = new URL(page.url());
+    parts.push(`at ${url.origin}${url.pathname}`);
+  } catch {
+    parts.push('at an unreadable URL');
+  }
+  try {
+    const title = (await page.title()).trim();
+    if (title) parts.push(`title "${title.slice(0, 80)}"`);
+  } catch {
+    // a page that cannot answer has nothing to add
+  }
+  try {
+    const text = await page.evaluate(() => document.body?.innerText ?? '');
+    const flat = String(text).replace(/\s+/g, ' ').trim();
+    parts.push(flat ? `showing "${flat.slice(0, 240)}"` : 'showing no text');
+  } catch {
+    // as above
+  }
+  if (failedRequests.length > 0) {
+    parts.push(`failed requests: ${failedRequests.slice(0, 6).join(', ')}`);
+  }
+  return parts.join('; ');
+}
+
+/** The response slice `failedRequestRecorder` reads. */
+export interface ObservedResponse {
+  status(): number;
+  url(): string;
+}
+
+/**
+ * Collect the failed responses (status >= 400) from Fetch's own hosts, as
+ * `403 api.fetchpet.com/path` — host and path, never a query string.
+ */
+export function failedRequestRecorder(): {
+  failed: string[];
+  onResponse: (response: ObservedResponse) => void;
+} {
+  const failed: string[] = [];
+  const onResponse = (response: ObservedResponse) => {
+    try {
+      const status = response.status();
+      if (status < 400 || failed.length >= 12) return;
+      const url = new URL(response.url());
+      if (!/(^|\.)fetchpet\.com$/i.test(url.hostname)) return;
+      failed.push(`${status} ${url.hostname}${url.pathname}`);
+    } catch {
+      // an unreadable response is not evidence of anything
+    }
+  };
+  return { failed, onResponse };
+}

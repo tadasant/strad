@@ -6,6 +6,8 @@ import {
   PASSWORD_FIELD_SELECTOR,
   fillLoginField,
   isLoginUrl,
+  describeLoginPage,
+  failedRequestRecorder,
 } from './login.js';
 import { attachmentLabel, type AttachmentFile } from './attachments.js';
 import type {
@@ -379,20 +381,40 @@ export class FetchPetClient implements IFetchPetClient {
    */
   private async signIn(): Promise<void> {
     const page = await this.ensureBrowser();
-    // Navigate to login page
-    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(3000);
+    // Fetch's own requests that fail while the login page loads — a blocked
+    // API call is the likeliest reason the form never renders.
+    const recorder = failedRequestRecorder();
+    page.on('response', recorder.onResponse);
+    try {
+      // Navigate to login page
+      await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(3000);
 
-    // Fill in login credentials. Fetch Pet is a React app, so the form may not
-    // be in the DOM yet — both fields are found with a WAITING locator over a
-    // union of every shape the field has carried. See login.ts.
-    await fillLoginField(page, EMAIL_FIELD_SELECTOR, this.config.username, this.config.timeout);
-    await fillLoginField(
-      page,
-      PASSWORD_FIELD_SELECTOR,
-      this.config.password,
-      this.config.timeout
-    );
+      // Fill in login credentials. Fetch Pet is a React app, so the form may not
+      // be in the DOM yet — both fields are found with a WAITING locator over a
+      // union of every shape the field has carried. See login.ts.
+      try {
+        await fillLoginField(
+          page,
+          EMAIL_FIELD_SELECTOR,
+          this.config.username,
+          this.config.timeout
+        );
+        await fillLoginField(
+          page,
+          PASSWORD_FIELD_SELECTOR,
+          this.config.password,
+          this.config.timeout
+        );
+      } catch (error) {
+        // Say what was on screen instead of the form. See describeLoginPage.
+        const first = (error instanceof Error ? error.message : String(error)).split('\n')[0];
+        const seen = await describeLoginPage(page, recorder.failed);
+        throw new Error(`Fetch's login form did not appear (${first}) — Fetch served: ${seen}`);
+      }
+    } finally {
+      page.off('response', recorder.onResponse);
+    }
 
     // Click sign in button, then wait for post-login indicators.
     // We avoid Promise.all([waitForURL, click]) because waitForURL with the default
@@ -1541,6 +1563,25 @@ export type LoginRecoveredCallback = () => void;
 
 export interface CreateMCPServerOptions {
   version: string;
+  /** The clock the sign-in backoff reads. Tests inject one. */
+  now?: () => number;
+}
+
+/**
+ * Sign-in backoff. The first failure is retried by the very next call — a
+ * container that lost one race at boot should not make anyone wait — but each
+ * failure after that doubles the quiet period, from one minute to fifteen.
+ * Without it every tool call against a failing login is a fresh sign-in at
+ * Fetch, and a run of agent retries reads, from Fetch's side, exactly like
+ * the credential stuffing its bot defences exist to stop.
+ */
+export const LOGIN_BACKOFF_BASE_MS = 60_000;
+export const LOGIN_BACKOFF_MAX_MS = 15 * 60_000;
+
+/** How long to wait before the next sign-in after `failures` in a row. */
+export function loginBackoffMs(failures: number): number {
+  if (failures <= 1) return 0;
+  return Math.min(LOGIN_BACKOFF_BASE_MS * 2 ** (failures - 2), LOGIN_BACKOFF_MAX_MS);
 }
 
 export function createMCPServer(options: CreateMCPServerOptions) {
@@ -1566,6 +1607,19 @@ export function createMCPServer(options: CreateMCPServerOptions) {
   let lastLoginError: Error | null = null;
   let onLoginFailed: LoginFailedCallback | null = null;
   let onLoginRecovered: LoginRecoveredCallback | null = null;
+  const now = options.now ?? Date.now;
+  // Sign-in failures in a row, boot and re-sign-in alike, and when the next
+  // attempt may run. See loginBackoffMs.
+  let consecutiveFailures = 0;
+  let nextAttemptAt = 0;
+  const noteFailure = () => {
+    consecutiveFailures += 1;
+    nextAttemptAt = now() + loginBackoffMs(consecutiveFailures);
+  };
+  const noteSuccess = () => {
+    consecutiveFailures = 0;
+    nextAttemptAt = 0;
+  };
 
   /**
    * Create the client instance (but don't initialize/login yet)
@@ -1617,20 +1671,30 @@ export function createMCPServer(options: CreateMCPServerOptions) {
       client = createClient();
     } catch (error) {
       const failure = remember(error);
+      noteFailure();
       onLoginFailed?.(failure);
       return Promise.reject(failure);
     }
 
     // A session Fetch drops later is signed back into by the client itself;
-    // its outcome reports through the same door as this attempt's.
+    // its outcome reports through the same door as this attempt's. A failed
+    // re-sign-in also retires the client, so the next call comes back through
+    // attemptLogin and the backoff, instead of re-signing-in on every call.
     if (client instanceof FetchPetClient) {
       client.onSessionSignIn = (error) => {
         if (error) {
           lastLoginError = error;
+          noteFailure();
+          if (loginAttempt === attempt) loginAttempt = null;
+          if (activeClient === client) activeClient = null;
+          void client.close().catch(() => {});
           onLoginFailed?.(error);
-        } else if (lastLoginError) {
-          lastLoginError = null;
-          onLoginRecovered?.();
+        } else {
+          noteSuccess();
+          if (lastLoginError) {
+            lastLoginError = null;
+            onLoginRecovered?.();
+          }
         }
       };
     }
@@ -1638,6 +1702,7 @@ export function createMCPServer(options: CreateMCPServerOptions) {
     const attempt = client
       .initialize()
       .then(() => {
+        noteSuccess();
         if (lastLoginError) {
           lastLoginError = null;
           onLoginRecovered?.();
@@ -1646,6 +1711,7 @@ export function createMCPServer(options: CreateMCPServerOptions) {
       })
       .catch(async (error: unknown) => {
         const failure = remember(error);
+        noteFailure();
         loginAttempt = null;
         if (activeClient === client) {
           activeClient = null;
@@ -1696,6 +1762,13 @@ export function createMCPServer(options: CreateMCPServerOptions) {
    * from disabling this server until the container is redeployed.
    */
   const getReadyClient = async (): Promise<IFetchPetClient> => {
+    if (!loginAttempt && lastLoginError && now() < nextAttemptAt) {
+      // Inside the backoff: answer with the last failure, and touch nothing.
+      const wait = Math.ceil((nextAttemptAt - now()) / 1000);
+      throw new Error(
+        `Login failed: ${lastLoginError.message} (${consecutiveFailures} sign-in failures in a row; the next attempt is allowed in ${wait}s — retry after that)`
+      );
+    }
     try {
       return await (loginAttempt ?? attemptLogin());
     } catch (error) {
@@ -1724,6 +1797,7 @@ export function createMCPServer(options: CreateMCPServerOptions) {
     // Reset login state
     loginAttempt = null;
     lastLoginError = null;
+    noteSuccess();
   };
 
   return { server, registerHandlers, cleanup, startBackgroundLogin };
