@@ -2,6 +2,15 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { ClientFactory, IFetchPetClient } from './server.js';
 import { PrepareClaimSchema, SubmitClaimSchema, GetClaimDetailsSchema } from './types.js';
+import {
+  AttachmentError,
+  MAX_INLINE_BYTES,
+  MAX_URL_BYTES,
+  resolveAttachments,
+  type AttachmentGet,
+} from './attachments.js';
+
+const MB = (bytes: number) => `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB`;
 
 // =============================================================================
 // TOOL DESCRIPTIONS
@@ -29,9 +38,19 @@ Required parameters:
 - provider_name: Name of the vet clinic/provider
 - claim_description: Brief description of the treatment
 
-Optional parameters:
-- invoice_file_path: Path to invoice PDF to upload
-- medical_records_path: Path to medical records to upload`;
+Attachments. Fetch requires an invoice for the claim to be ready to submit.
+Give each file in exactly ONE of these forms. This server does not run on your
+machine, so a path on your own disk will not work:
+- invoice_file_url: an https URL the server downloads (up to ${MB(MAX_URL_BYTES)}). Best for
+  any file you can upload somewhere first, e.g. a signed artifact-store link.
+  Private, loopback and cloud-metadata addresses are refused, and so is plain http.
+- invoice_file_base64 + invoice_file_name: the file's bytes inline (up to ${MB(MAX_INLINE_BYTES)}
+  decoded, because the gateway caps a request body at 4 MB). The name sets the
+  extension Fetch sees, e.g. "invoice.pdf".
+- invoice_file_path: a file already on the fetchpet server's own disk. Only
+  useful when you run this server locally.
+Medical records (optional) take the same three forms: medical_records_url,
+medical_records_base64 + medical_records_name, or medical_records_path.`;
 
 const SUBMIT_CLAIM_DESCRIPTION = `Submit a prepared claim on Fetch Pet.
 
@@ -95,7 +114,9 @@ export type GetReadyClientFn = () => Promise<IFetchPetClient>;
 
 export function createRegisterTools(
   clientFactory: ClientFactory,
-  getReadyClient?: GetReadyClientFn
+  getReadyClient?: GetReadyClientFn,
+  /** The attachment downloader. Injected by tests; the guarded https GET otherwise. */
+  attachmentGet?: AttachmentGet
 ) {
   // Create a single client instance that persists across calls
   let client: IFetchPetClient | null = null;
@@ -147,13 +168,40 @@ export function createRegisterTools(
             type: 'string',
             description: 'Brief description of the treatment or reason for claim',
           },
+          invoice_file_url: {
+            type: 'string',
+            description: `An https URL the server downloads the invoice from (up to ${MB(MAX_URL_BYTES)}). Use this or invoice_file_base64.`,
+          },
+          invoice_file_base64: {
+            type: 'string',
+            description: `The invoice file's bytes, base64 (up to ${MB(MAX_INLINE_BYTES)} decoded). Pair with invoice_file_name.`,
+          },
+          invoice_file_name: {
+            type: 'string',
+            description:
+              'File name for an inline or URL invoice, e.g. "invoice.pdf". Defaults to the URL\'s name, or one inferred from the bytes.',
+          },
           invoice_file_path: {
             type: 'string',
-            description: 'Optional path to the invoice file to upload',
+            description:
+              "A path on the fetchpet SERVER's disk — not yours. Only for a locally run server.",
+          },
+          medical_records_url: {
+            type: 'string',
+            description: `An https URL the server downloads the medical records from (up to ${MB(MAX_URL_BYTES)}).`,
+          },
+          medical_records_base64: {
+            type: 'string',
+            description: `The medical records file's bytes, base64 (up to ${MB(MAX_INLINE_BYTES)} decoded). Pair with medical_records_name.`,
+          },
+          medical_records_name: {
+            type: 'string',
+            description: 'File name for inline or URL medical records.',
           },
           medical_records_path: {
             type: 'string',
-            description: 'Optional path to medical records file to upload',
+            description:
+              "A path on the fetchpet SERVER's disk — not yours. Only for a locally run server.",
           },
         },
         required: [
@@ -165,8 +213,27 @@ export function createRegisterTools(
         ],
       },
       handler: async (args: unknown) => {
+        let cleanup = () => {};
         try {
           const validated = PrepareClaimSchema.parse(args);
+          // Attachments are fetched and checked BEFORE the browser is touched,
+          // so a bad URL or an over-size file costs no form-filling.
+          const attachments = await resolveAttachments(
+            {
+              path: validated.invoice_file_path,
+              base64: validated.invoice_file_base64,
+              url: validated.invoice_file_url,
+              name: validated.invoice_file_name,
+            },
+            {
+              path: validated.medical_records_path,
+              base64: validated.medical_records_base64,
+              url: validated.medical_records_url,
+              name: validated.medical_records_name,
+            },
+            attachmentGet
+          );
+          cleanup = attachments.cleanup;
           const fetchPetClient = await getClient();
           const result = await fetchPetClient.prepareClaimToSubmit(
             validated.pet_name,
@@ -174,9 +241,25 @@ export function createRegisterTools(
             validated.invoice_amount,
             validated.provider_name,
             validated.claim_description,
-            validated.invoice_file_path,
-            validated.medical_records_path
+            attachments.invoicePath,
+            attachments.medicalRecordsPath
           );
+          // The upload field read the files when they were set; a temp path in
+          // the summary means nothing to the caller, so show the file name.
+          const shown = (text: string) => {
+            let out = text;
+            if (attachments.invoicePath && attachments.invoiceName) {
+              out = out.split(attachments.invoicePath).join(attachments.invoiceName);
+            }
+            if (attachments.medicalRecordsPath && attachments.medicalRecordsName) {
+              out = out
+                .split(attachments.medicalRecordsPath)
+                .join(attachments.medicalRecordsName);
+            }
+            return out;
+          };
+          result.confirmationMessage = shown(result.confirmationMessage);
+          result.validationErrors = result.validationErrors.map(shown);
 
           if (!result.isReadyToSubmit) {
             return {
@@ -199,15 +282,19 @@ export function createRegisterTools(
             ],
           };
         } catch (error) {
+          const prefix =
+            error instanceof AttachmentError ? 'Attachment refused' : 'Error preparing claim';
           return {
             content: [
               {
                 type: 'text',
-                text: `Error preparing claim: ${error instanceof Error ? error.message : String(error)}`,
+                text: `${prefix}: ${error instanceof Error ? error.message : String(error)}`,
               },
             ],
             isError: true,
           };
+        } finally {
+          cleanup();
         }
       },
     },

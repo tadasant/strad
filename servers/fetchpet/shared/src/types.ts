@@ -83,11 +83,26 @@ export const PrepareClaimSchema = z.object({
   invoice_amount: z.string().describe('Total amount of the invoice (e.g., "$150.00" or "150.00")'),
   provider_name: z.string().describe('Name of the veterinary provider/clinic'),
   claim_description: z.string().describe('Brief description of the treatment or reason for claim'),
-  invoice_file_path: z.string().optional().describe('Optional path to the invoice file to upload'),
+  invoice_file_path: z
+    .string()
+    .optional()
+    .describe('Path to the invoice file on the fetchpet server\'s own disk'),
+  invoice_file_base64: z.string().optional().describe('The invoice file\'s bytes, base64'),
+  invoice_file_url: z.string().optional().describe('An https URL the server downloads the invoice from'),
+  invoice_file_name: z.string().optional().describe('File name for an inline or URL invoice'),
   medical_records_path: z
     .string()
     .optional()
-    .describe('Optional path to medical records file to upload'),
+    .describe('Path to the medical records file on the fetchpet server\'s own disk'),
+  medical_records_base64: z.string().optional().describe('The medical records file\'s bytes, base64'),
+  medical_records_url: z
+    .string()
+    .optional()
+    .describe('An https URL the server downloads the medical records from'),
+  medical_records_name: z
+    .string()
+    .optional()
+    .describe('File name for inline or URL medical records'),
 });
 
 export const SubmitClaimSchema = z.object({

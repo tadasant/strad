@@ -1844,9 +1844,11 @@ The copies have since taken strad-local edits, and every one of them is a thing
 the upstream stdio server cannot know about: the shared-browser seam
 (`setSharedBrowserProvider`) that gives three servers one Chromium, browser
 telemetry, and — in `fetchpet` — login selectors that match the form Fetch serves
-today, a login that retries instead of caching its first failure, and a
+today, a login that retries instead of caching its first failure, a
 session that Fetch expired being signed back into rather than read as an empty
-account (good-eggs,
+account, and claim attachments taken inline or from a guarded https URL rather
+than only as a path on the bundle's own disk, which no remote caller has
+(good-eggs,
 which is a fork rather than a vendor copy, carries the same retry; see #10). Each tree's
 README lists its deltas. The debt is real: a re-vendor is a merge, not a copy.
 

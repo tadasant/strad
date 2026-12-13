@@ -35,3 +35,19 @@ export type {
 
 // Logging exports (re-exported for convenience)
 export { logServerStart, logError, logWarning, logDebug } from './logging.js';
+
+// Attachments a remote caller can supply: inline bytes or a guarded https URL.
+export {
+  AttachmentError,
+  MAX_INLINE_BYTES,
+  MAX_URL_BYTES,
+  assertFetchableUrl,
+  blockedAddressReason,
+  createGuardedLookup,
+  decodeInline,
+  downloadAttachment,
+  resolveAttachments,
+  safeFileName,
+  type AttachmentGet,
+  type AttachmentResponse,
+} from './attachments.js';

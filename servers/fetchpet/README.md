@@ -32,6 +32,7 @@ servers/fetchpet/
   | `telemetry.ts`                                           | a browser launch and a Chromium crash are the two things an operator needs, and only this process sees them |
   | `login.ts` + a retried login (`server.ts`)               | see below                                                                                                   |
   | `openAuthenticated()`, `isLoginUrl()`                    | a session Fetch expires after boot is signed back into; see "A session that expires" below                 |
+  | `attachments.ts`, the `*_base64` / `*_url` parameters    | a remote caller can attach an invoice; see "Attachments" below                                              |
   | `test/`                                                  | the two above, over a fake browser, with no Fetch account                                                   |
   | `package.json`: `zod` `^4.6.6`, not upstream's `^3.25.76` | every zod 3 is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches (`HACKS.md` #194); `test/zod-floor.test.ts` at the repo root fails if a re-vendor reverts it |
 
@@ -87,6 +88,35 @@ session that lapses between the two fails the submit and the claim has to be
 prepared again. And the check looks for the login form, not for a signed-in
 page: an interstitial that is neither a `/login` URL nor a visible password
 field (a new verification step, say) would still be read as the page itself.
+
+## Attachments
+
+Fetch's upload field takes a file on this process's disk, and upstream's
+`invoice_file_path` / `medical_records_path` ask the caller for one. Behind strad
+the caller is on another machine, so a path from its disk fails with `ENOENT`.
+`prepare_claim_to_submit` takes each attachment in exactly one of three forms:
+
+| Form                                            | Limit                            | Use it when                                                    |
+| ----------------------------------------------- | -------------------------------- | -------------------------------------------------------------- |
+| `invoice_file_url` / `medical_records_url`      | 15 MB, https only                | the file can be uploaded somewhere first (a signed link works) |
+| `invoice_file_base64` + `invoice_file_name`, …  | 2.5 MB decoded                   | the file is small and on the caller's machine                  |
+| `invoice_file_path` / `medical_records_path`    | none                             | the server runs locally, and the path is on its disk           |
+
+The inline cap comes from core's 4 MB request-body limit, after base64's 4/3
+and the JSON envelope. A URL is fetched from the bundle container, which sits
+on App Platform's private network, so the fetch is guarded. Every hop must be
+https. No host may be or resolve to a private, loopback, link-local (cloud
+metadata), CGNAT, multicast or reserved address, and the resolved address is
+checked at connect time, so a name that resolves inward is refused rather than
+raced. At most three redirects are followed, each re-checked. There is no host
+allowlist: the address rules are what keep the fetch off the private network.
+No error echoes a URL's query string, because a signed link's signature is its
+credential.
+
+Every attachment is resolved before the browser is touched, written to a
+private temp directory under the name the caller gave (or the one the response
+or the bytes imply), and deleted when the call returns. The upload field has
+already read the file by then, and `submit_claim` never reads it again.
 
 ## Browser lifecycle (proven on App Platform gVisor)
 
