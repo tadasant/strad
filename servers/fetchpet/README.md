@@ -31,6 +31,7 @@ servers/fetchpet/
   | `setSharedBrowserProvider()` (`server.ts`)               | one Chromium for three browser servers; this one opens a context on it instead of launching its own         |
   | `telemetry.ts`                                           | a browser launch and a Chromium crash are the two things an operator needs, and only this process sees them |
   | `login.ts` + a retried login (`server.ts`)               | see below                                                                                                   |
+  | `openAuthenticated()`, `isLoginUrl()`                    | a session Fetch expires after boot is signed back into; see "A session that expires" below                 |
   | `test/`                                                  | the two above, over a fake browser, with no Fetch account                                                   |
   | `package.json`: `zod` `^4.6.6`, not upstream's `^3.25.76` | every zod 3 is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches (`HACKS.md` #194); `test/zod-floor.test.ts` at the repo root fails if a re-vendor reverts it |
 
@@ -58,6 +59,34 @@ and lets App Platform restart it.
 The cost, stated: while the login is broken, a tool call pays a whole login
 attempt — up to `TIMEOUT` — before it fails, where it used to fail instantly on
 the remembered error. That is the trade for not needing a redeploy to recover.
+
+## A session that expires
+
+The login above runs once, and the process holds the signed-in page for as long
+as it lives. Fetch's session does not last that long. Once it lapses, every
+portal URL answers with `/login?redirect=…`. Nothing errors and the mount is not
+degraded, but a scrape that does not check reads the login form as an account
+with no claims. On 2026-12-13 that is how `get_claims` answered `No claims
+found`, `get_claim_details` could not find a claim the account has, and
+`prepare_claim_to_submit` could not find the "Submit a claim" button.
+
+So every tool loads its page through `openAuthenticated()`. It waits for the
+page's own content or the login form, whichever renders first. If it lands on
+the login form (a `/login` URL, or a password field on screen), it signs in
+again on the same context and loads the page once more. If Fetch still answers
+with its login form after a fresh sign-in, the call fails with an error that
+says so. It never returns an empty result in that case.
+
+Concurrent calls that find the session gone share one re-sign-in. Its outcome
+reaches the host through the same callbacks as the boot login, so a re-sign-in
+that fails marks the mount `degraded` and one that works clears the mark.
+
+Two gaps remain. `submit_claim` does not re-sign-in. It acts on the modal
+`prepare_claim_to_submit` left open, and a sign-in would close that modal, so a
+session that lapses between the two fails the submit and the claim has to be
+prepared again. And the check looks for the login form, not for a signed-in
+page: an interstitial that is neither a `/login` URL nor a visible password
+field (a new verification step, say) would still be read as the page itself.
 
 ## Browser lifecycle (proven on App Platform gVisor)
 

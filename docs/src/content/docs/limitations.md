@@ -164,7 +164,12 @@ symptom was a `WARN` line on stdout, a stream that
 [reaches nobody](/operate/telemetry/#logs--strads-own-events-and-only-those). It
 happened again, in prod, on 2026-08-28: `good-eggs` listed its tools while every
 authenticated call returned `Login failed: page.waitForURL: Timeout 30000ms
-exceeded`.
+exceeded`. A third shape is quieter still: on 2026-12-13 `fetchpet`'s boot login
+had succeeded and Fetch later expired the session, so every page was the login
+form and the tools answered `No claims found` instead of an error. Nothing was
+degraded, because the login had not failed. The mount signs back in when a page
+bounces to the login form, reports a re-sign-in that fails as `degraded`, and
+fails the call rather than answering empty.
 
 That second blind spot is **reported, not gated**. The bundle's `/healthz` carries a
 per-mount `degraded` string for exactly this, and core reads it on the monitor's
@@ -1839,7 +1844,9 @@ The copies have since taken strad-local edits, and every one of them is a thing
 the upstream stdio server cannot know about: the shared-browser seam
 (`setSharedBrowserProvider`) that gives three servers one Chromium, browser
 telemetry, and — in `fetchpet` — login selectors that match the form Fetch serves
-today plus a login that retries instead of caching its first failure (good-eggs,
+today, a login that retries instead of caching its first failure, and a
+session that Fetch expired being signed back into rather than read as an empty
+account (good-eggs,
 which is a fork rather than a vendor copy, carries the same retry; see #10). Each tree's
 README lists its deltas. The debt is real: a re-vendor is a merge, not a copy.
 

@@ -1,7 +1,12 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { createRegisterTools } from './tools.js';
 import { withBrowserTelemetry } from './telemetry.js';
-import { EMAIL_FIELD_SELECTOR, PASSWORD_FIELD_SELECTOR, fillLoginField } from './login.js';
+import {
+  EMAIL_FIELD_SELECTOR,
+  PASSWORD_FIELD_SELECTOR,
+  fillLoginField,
+  isLoginUrl,
+} from './login.js';
 import type {
   FetchPetConfig,
   Claim,
@@ -106,6 +111,15 @@ export class FetchPetClient implements IFetchPetClient {
   /** False when the browser came from a host (see SharedBrowserProvider): we
    *  close our context on teardown, never someone else's browser. */
   private ownsBrowser = true;
+  /** The re-sign-in in flight, shared by every call that found the session gone. */
+  private signingIn: Promise<void> | null = null;
+
+  /**
+   * Told about every re-sign-in after the boot login: `null` when it worked, the
+   * error when it did not. `createMCPServer` wires this to the same failed and
+   * recovered callbacks the boot login reports through.
+   */
+  onSessionSignIn: ((error: Error | null) => void) | null = null;
 
   // Store pending claim data for submission confirmation
   private pendingClaimData: ClaimSubmissionData | null = null;
@@ -351,16 +365,29 @@ export class FetchPetClient implements IFetchPetClient {
     this.page = await this.context.newPage();
     this.page.setDefaultTimeout(this.config.timeout);
 
+    await this.signIn();
+
+    this.isInitialized = true;
+  }
+
+  /**
+   * Sign in on our page: load the portal, fill the form, and confirm we left it.
+   *
+   * Called once by `initialize()`, and again by `openAuthenticated()` whenever
+   * Fetch has dropped the session and answers a portal page with its login form.
+   */
+  private async signIn(): Promise<void> {
+    const page = await this.ensureBrowser();
     // Navigate to login page
-    await this.page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
-    await this.page.waitForTimeout(3000);
+    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(3000);
 
     // Fill in login credentials. Fetch Pet is a React app, so the form may not
     // be in the DOM yet — both fields are found with a WAITING locator over a
     // union of every shape the field has carried. See login.ts.
-    await fillLoginField(this.page, EMAIL_FIELD_SELECTOR, this.config.username, this.config.timeout);
+    await fillLoginField(page, EMAIL_FIELD_SELECTOR, this.config.username, this.config.timeout);
     await fillLoginField(
-      this.page,
+      page,
       PASSWORD_FIELD_SELECTOR,
       this.config.password,
       this.config.timeout
@@ -373,24 +400,25 @@ export class FetchPetClient implements IFetchPetClient {
     // Note: Splitting click() and waitForFunction() is safe here because Playwright's
     // waitForFunction() survives page navigations by re-evaluating in new execution contexts,
     // unlike waitForURL('load') which depends on the load event firing.
-    const signInButton = await this.page.$(
+    const signInButton = await page.$(
       'button[type="submit"], button:has-text("Sign In"), button:has-text("Log In"), button:has-text("Login")'
     );
     if (signInButton) {
       await signInButton.click();
     } else {
-      await this.page.click('button:has-text("Sign"), button:has-text("Log")');
+      await page.click('button:has-text("Sign"), button:has-text("Log")');
     }
 
     // Wait for either: URL changes away from login, or dashboard nav appears.
     // On timeout, fall through to the login verification below which provides
     // a more specific error message.
-    await this.page
+    await page
       .waitForFunction(
         () => {
           const url = window.location.href;
-          // Check URL no longer contains 'login'
-          if (!url.includes('login')) return true;
+          // Off the sign-in page (the same pathname rule as isLoginUrl)
+          const path = new URL(url).pathname.toLowerCase();
+          if (!/^\/(login|signin|sign-in|log-in)(\/|$)/.test(path)) return true;
           // Also check for dashboard elements (sidebar nav links)
           if (document.querySelector('a[href="/claims"], a[href="/home"]')) return true;
           return false;
@@ -406,18 +434,18 @@ export class FetchPetClient implements IFetchPetClient {
       });
 
     // Wait for SPA to settle after redirect
-    await this.page.waitForTimeout(3000);
+    await page.waitForTimeout(3000);
 
     // Verify login was successful by checking URL or presence of dashboard elements
-    const currentUrl = this.page.url();
-    if (currentUrl.includes('login') || currentUrl.includes('signin')) {
+    const currentUrl = page.url();
+    if (isLoginUrl(currentUrl)) {
       // Save debug screenshot for troubleshooting
-      await this.page
+      await page
         .screenshot({ path: join(this.config.downloadDir, `login-debug-${Date.now()}.png`) })
         .catch(() => {});
 
       // Check for specific login error messages (not generic error classes which may have false positives)
-      const errorMsg = await this.page.$('.error-text, [role="alert"]');
+      const errorMsg = await page.$('.error-text, [role="alert"]');
       if (errorMsg) {
         const errorText = (await errorMsg.textContent())?.trim();
         if (errorText) {
@@ -426,8 +454,85 @@ export class FetchPetClient implements IFetchPetClient {
       }
       throw new Error('Login failed - still on login page. Check your credentials.');
     }
+  }
 
-    this.isInitialized = true;
+  /**
+   * Load a portal page, signing in again first if Fetch has dropped our session.
+   *
+   * The login at boot is held for the life of the process, and Fetch's session
+   * is not. Once it expires, every portal URL redirects to
+   * `/login?redirect=…`, and a scrape that does not check reads the login form
+   * as an account with no claims and no "Submit a claim" button, while the
+   * mount reports itself healthy.
+   *
+   * So: wait for either the page's own content or the login form, whichever
+   * renders first. On the login form, sign in and load the page once more. If
+   * Fetch still answers with its login form after a fresh sign-in, throw —
+   * an error the caller sees beats an empty result it believes.
+   *
+   * A re-sign-in is reported through `onSessionSignIn`, so the host's degraded
+   * mark covers it the way it covers the boot login. `submitClaim` does not come
+   * through here: it acts on the modal `prepareClaimToSubmit` left open, and a
+   * sign-in would close it, so a session that lapses between the two fails the
+   * submit and the claim has to be prepared again.
+   */
+  private async openAuthenticated(
+    path: string,
+    readySelector: string,
+    timeoutMs = 10000
+  ): Promise<import('playwright').Page> {
+    const page = await this.ensureBrowser();
+    for (let attempt = 0; ; attempt++) {
+      await page.goto(`${BASE_URL}${path}`, { waitUntil: 'domcontentloaded' });
+      await page
+        .waitForSelector(`${readySelector}, ${PASSWORD_FIELD_SELECTOR}`, { timeout: timeoutMs })
+        .catch(() => {});
+      await page.waitForTimeout(2000);
+      if (!(await this.isOnLoginForm(page))) return page;
+      if (attempt > 0) {
+        throw new Error(
+          `Fetch Pet answered ${path} with its login page even after a fresh sign-in`
+        );
+      }
+      await this.reSignIn();
+    }
+  }
+
+  /**
+   * One re-sign-in at a time. Tool calls share this page, and two of them that
+   * both find the session gone must not both fill and submit the form on it.
+   */
+  private async reSignIn(): Promise<void> {
+    if (!this.signingIn) {
+      this.signingIn = this.signIn()
+        .then(
+          () => this.onSessionSignIn?.(null),
+          (error: unknown) => {
+            const failure = error instanceof Error ? error : new Error(String(error));
+            this.onSessionSignIn?.(failure);
+            throw failure;
+          }
+        )
+        .finally(() => {
+          this.signingIn = null;
+        });
+    }
+    await this.signingIn;
+  }
+
+  /**
+   * The URL says login, or a password field is VISIBLE: we are signed out. A
+   * hidden password input elsewhere in the app must not send a signed-in page
+   * through a sign-in that would wait out its whole timeout on a form that is
+   * not there.
+   */
+  private async isOnLoginForm(page: import('playwright').Page): Promise<boolean> {
+    if (isLoginUrl(page.url())) return true;
+    return page
+      .locator(PASSWORD_FIELD_SELECTOR)
+      .first()
+      .isVisible()
+      .catch(() => false);
   }
 
   async prepareClaimToSubmit(
@@ -439,18 +544,14 @@ export class FetchPetClient implements IFetchPetClient {
     invoiceFilePath?: string,
     medicalRecordsPath?: string
   ): Promise<ClaimSubmissionData> {
-    const page = await this.ensureBrowser();
     const validationErrors: string[] = [];
 
-    // Navigate to claims page and click "Submit a claim" button
-    await page.goto(`${BASE_URL}/claims/active`, { waitUntil: 'domcontentloaded' });
-    // Wait for the page to render (claim cards or the submit button)
-    await page
-      .waitForSelector('.claim-card-data-list, button:has-text("Submit a claim"), .filled-btn', {
-        timeout: 10000,
-      })
-      .catch(() => {});
-    await page.waitForTimeout(2000);
+    // Navigate to claims page and click "Submit a claim" button. Wait for the
+    // page to render (claim cards or the submit button) — signed in.
+    const page = await this.openAuthenticated(
+      '/claims/active',
+      '.claim-card-data-list, button:has-text("Submit a claim"), .filled-btn'
+    );
 
     // Look for "Submit a claim" button to open the modal (it's a teal/filled button)
     const submitClaimButton = await page.$(
@@ -1008,27 +1109,22 @@ The user MUST explicitly confirm they want to submit this claim before calling s
   }
 
   async getClaims(): Promise<Claim[]> {
-    const page = await this.ensureBrowser();
     const allClaims: Claim[] = [];
 
     // 1. Get active claims from the Active tab
-    await page.goto(`${BASE_URL}/claims/active`, { waitUntil: 'domcontentloaded' });
-    await page
-      .waitForSelector('.claim-card-data-list, .no-claims, .claims-empty', { timeout: 10000 })
-      .catch(() => {});
-    await page.waitForTimeout(2000);
+    const page = await this.openAuthenticated(
+      '/claims/active',
+      '.claim-card-data-list, .no-claims, .claims-empty'
+    );
 
     const activeClaims = await this.extractClaimsFromPage(page, 'pending');
     allClaims.push(...activeClaims);
 
     // 2. Get historical claims from the History tab
-    await page.goto(`${BASE_URL}/claims/closed`, { waitUntil: 'domcontentloaded' });
-    await page
-      .waitForSelector('.claims-coverage-container, .claim-number-closed, .no-claims', {
-        timeout: 10000,
-      })
-      .catch(() => {});
-    await page.waitForTimeout(2000);
+    await this.openAuthenticated(
+      '/claims/closed',
+      '.claims-coverage-container, .claim-number-closed, .no-claims'
+    );
 
     // Click "View all" to expand beyond the default 3 most recent claims per pet
     const viewAllLinks = await page.$$('.view-all-label .cursor-pointer, .view-all-label span');
@@ -1175,11 +1271,10 @@ The user MUST explicitly confirm they want to submit this claim before calling s
 
     if (isHistoryClaim) {
       // For history claims, navigate to history tab and click the matching "Details" button
-      await page.goto(`${BASE_URL}/claims/closed`, { waitUntil: 'domcontentloaded' });
-      await page
-        .waitForSelector('.claims-coverage-container, .claim-number-closed', { timeout: 10000 })
-        .catch(() => {});
-      await page.waitForTimeout(2000);
+      await this.openAuthenticated(
+        '/claims/closed',
+        '.claims-coverage-container, .claim-number-closed'
+      );
 
       // Find the claim row matching this ID and click its Details button
       const claimNumber = `#${claimId}`;
@@ -1214,9 +1309,7 @@ The user MUST explicitly confirm they want to submit this claim before calling s
       await page.waitForTimeout(1000);
     } else {
       // For active claims, navigate to active tab and click "See summary"
-      await page.goto(`${BASE_URL}/claims/active`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('.claim-card-data-list', { timeout: 10000 }).catch(() => {});
-      await page.waitForTimeout(2000);
+      await this.openAuthenticated('/claims/active', '.claim-card-data-list');
 
       let foundModal = false;
 
@@ -1521,6 +1614,20 @@ export function createMCPServer(options: CreateMCPServerOptions) {
       const failure = remember(error);
       onLoginFailed?.(failure);
       return Promise.reject(failure);
+    }
+
+    // A session Fetch drops later is signed back into by the client itself;
+    // its outcome reports through the same door as this attempt's.
+    if (client instanceof FetchPetClient) {
+      client.onSessionSignIn = (error) => {
+        if (error) {
+          lastLoginError = error;
+          onLoginFailed?.(error);
+        } else if (lastLoginError) {
+          lastLoginError = null;
+          onLoginRecovered?.();
+        }
+      };
     }
 
     const attempt = client

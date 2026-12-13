@@ -55,3 +55,22 @@ export async function fillLoginField(
   await field.waitFor({ state: 'visible', timeout: timeoutMs });
   await field.fill(value);
 }
+
+/**
+ * Is this URL Fetch's sign-in page?
+ *
+ * A signed-out request for any portal page lands here: Fetch answers
+ * `/claims/active` with `/login?redirect=…/claims/active`. That redirect is how a
+ * session that EXPIRED shows up — the login at boot succeeded, hours later every
+ * page is the login form, and a scrape that does not look at the URL reads the
+ * form as "no claims" and "no Submit a claim button".
+ */
+export function isLoginUrl(url: string): boolean {
+  let pathname: string;
+  try {
+    pathname = new URL(url).pathname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return /^\/(login|signin|sign-in|log-in)(\/|$)/.test(pathname);
+}
