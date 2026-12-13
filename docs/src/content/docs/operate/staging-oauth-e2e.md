@@ -20,11 +20,11 @@ feature, and closes it to everything except the test:
 | Setting                                                        | Why                                                                                         |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `roles: [echo-only]`                                           | staging shares production's third-party accounts, so a grant reaches `echo` and only `echo` |
-| `allowUnlistedClients: false`, `dynamicRegistration: false`    | no client but the two below can complete a grant                                            |
-| `clients:` — `staging-confidential`, `staging-public`          | each capped to `servers: [echo]`, 300 s access tokens, 1 h refresh tokens                   |
+| `allowUnlistedClients: false`, `dynamicRegistration: false`    | no client but the three below can complete a grant                                          |
+| `clients:` — `staging-confidential`, `staging-public`, Zimmer  | each capped to `servers: [echo]`; the test clients get 300 s access, 1 h refresh tokens     |
 | `privateKeyJwt: true`, the confidential client's `jwksUri` pin | RFC 7523 client authentication, keys taken from the pinned set only                         |
 | `advertiseSlugScopes: true`                                    | `scopes_supported` lists `slug:echo`                                                        |
-| the confidential client's `tokenExchange:`                     | RFC 8693 child tokens: 300 s, at most five live under one grant                             |
+| the confidential clients' `tokenExchange:`                     | RFC 8693 child tokens: 300 s, at most five live under one grant                             |
 | `grants.enabled: true`, `store: gcs`                           | grant records, rotation with replay detection, per-token revocation, `/tokens/grants`       |
 
 `test/staging-oauth-e2e.test.ts` checks that every policy in that block reaches
@@ -45,6 +45,15 @@ The two clients are client ID metadata documents served by this docs site, from
 Each one lists `http://127.0.0.1:53682/callback` and `:53683/callback` as its
 redirect URIs, so a code only ever goes back to the machine running the test.
 A change to them reaches strad once the docs site deploys from `main`.
+
+The third listed client is Zimmer's staging deployment, the rehearsal's real
+consumer: `https://zimmer-staging-edge.tadasant.com/oauth-client/metadata.json`,
+`private_key_jwt`, its keys pinned to `jwks.json` beside it, `echo` only, and
+token exchange on the same terms as the confidential test client. Zimmer
+staging serves both documents itself. While they don't answer `200`, a sign-in
+for that client stops at `/oauth/authorize` with "This client's metadata
+document could not be used", and nothing else changes: neither URL is fetched
+at boot, and the other clients never touch them.
 
 ## Enabled before its secrets, and still healthy
 
