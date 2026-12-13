@@ -15,7 +15,7 @@ and asserts what each step should return.
 ## What staging is configured to do
 
 `infra/strad.staging.yaml` turns the authorization server on with every opt-in
-feature, and closes it to everything except the test:
+feature, and closes it to everything except the test clients and Zimmer staging:
 
 | Setting                                                        | Why                                                                                         |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -31,7 +31,7 @@ feature, and closes it to everything except the test:
 `echo` and nothing else, and that each committed client document is one strad
 accepts.
 
-The two clients are client ID metadata documents served by this docs site, from
+The two test clients are client ID metadata documents served by this docs site, from
 `docs/public/oauth-test-clients/`:
 
 - `https://docs.strad.tadasant.com/oauth-test-clients/staging-confidential.json`,
@@ -50,10 +50,17 @@ The third listed client is Zimmer's staging deployment, the rehearsal's real
 consumer: `https://zimmer-staging-edge.tadasant.com/oauth-client/metadata.json`,
 `private_key_jwt`, its keys pinned to `jwks.json` beside it, `echo` only, and
 token exchange on the same terms as the confidential test client. Zimmer
-staging serves both documents itself. While they don't answer `200`, a sign-in
-for that client stops at `/oauth/authorize` with "This client's metadata
-document could not be used", and nothing else changes: neither URL is fetched
-at boot, and the other clients never touch them.
+staging serves both documents itself, and neither URL is fetched at boot.
+While the metadata document doesn't answer `200`, a sign-in for that client
+stops at `/oauth/authorize` with "This client's metadata document could not be
+used". While the key set doesn't, the code exchange at `/oauth/token` is
+refused ("the jwks_uri answered N, not 200"). The other clients never touch
+either URL. It sets no lifetimes, so it gets a 3600 s access token and the
+grant store's 86400 s refresh token. Five live children of 300 s each means one
+grant carries at most five concurrent sessions, fewer while a renewal overlaps
+an old child; the sixth exchange is a `400` (`invalid_request`, "this grant
+already holds 5 live child tokens"). A rehearsal of the cap: mint five, see the
+sixth refused, revoke one, see the next succeed.
 
 ## Enabled before its secrets, and still healthy
 

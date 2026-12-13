@@ -84,6 +84,11 @@ describe("staging's /mcp authorization server", () => {
     expect(c?.jwksUri).toBe(`${ZIMMER}jwks.json`);
     expect(c?.roles).toEqual(["echo-only"]);
     expect(c?.servers).toEqual(["echo"]);
+    const policy = new ClientPolicies(oauth).forClient(
+      `${ZIMMER}metadata.json`,
+    );
+    expect(policy?.accessTokenTtlMs).toBe(3_600_000);
+    expect(policy?.refreshTokenTtlMs).toBe(86_400_000);
   });
 
   it("lets only the confidential clients exchange, for short-lived, capped children", () => {

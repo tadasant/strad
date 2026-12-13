@@ -174,11 +174,15 @@ auth:
       # Zimmer's STAGING deployment, the rehearsal's real consumer: a
       # confidential client whose grant is exchanged for one short-lived child
       # token per agent session. Its document and keys are served by Zimmer
-      # staging itself; until they answer 200, a sign-in for this client is
-      # refused at /oauth/authorize ("could not be used") and nothing else
-      # changes — no URL here is fetched at boot. Same ceiling as the test
-      # clients: `echo`, and nothing else. At five live children the sixth
-      # exchange is a 400 until one is revoked or expires.
+      # staging itself, and no URL here is fetched at boot. Until the document
+      # answers 200, a sign-in for this client is refused at /oauth/authorize
+      # ("could not be used"); until the key set does, its code exchange is
+      # refused at /oauth/token. Nothing else changes. Same ceiling as the
+      # test clients: `echo`, and nothing else. No TTLs here, so it gets the
+      # global 3600 s access and the grant store's 86400 s refresh token.
+      # Five live children per grant, 300 s each: a sixth exchange is a 400
+      # until one is revoked or expires, so one grant carries at most five
+      # concurrent sessions, fewer while a renewal overlaps an old child.
       - clientId: https://zimmer-staging-edge.tadasant.com/oauth-client/metadata.json
         name: Zimmer staging
         roles: [echo-only]
