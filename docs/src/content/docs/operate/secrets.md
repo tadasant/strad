@@ -1133,6 +1133,40 @@ absent — the console writes and re-lists in the same breath. Every write throu
 store drops its roster regardless, so the reuse cannot outlive a change made through
 it.
 
+### One unreadable parameter fails its own namespace, not the store
+
+An enumeration reads a version of every parameter, so one read refused out of a
+hundred is a roster with a hole in it. The hole's namespace is inside the
+envelope nobody could read. Its **id** is not. The id is the fold of the path
+(`parameterId`), and a path under a namespace folds to an id that starts with
+the namespace's own fold (`idMayBeUnder`). So `list()` and `resolve()` throw
+the unreadable parameter's own error for every namespace it **may** be under,
+and for none it cannot be under. A parameter this process has read before is
+also judged by the path its envelope gave, so a parameter written under an id
+that is not its path's fold still fails the namespace it is in.
+
+The parameter that cannot be read still fails loudly where it belongs: its own
+slug's instance read, its own `${NAME}`, and the console page for its
+namespace, which lists it as unreadable. What it no longer fails is everyone
+else. On 2026-12-14 (strad#662), a burst of custody deposits of new parameters
+made core re-enumerate the store once per deposit. One read in one of those
+enumerations failed, and the system-token store (an `/mcp` 500) and two SSH
+instances failed their reads with it, though nothing had written to any of
+them.
+
+"May be under" over-reports, and the common case is a slug and its suffixed
+sibling. The fold writes `/` and `-` alike, so `foo-rw/static/V` and
+`foo/rw/static/V` are one id, and an unreadable parameter of `foo-rw` also
+fails `foo`. A sibling without the dash, such as `foobar`, does not. That is the
+safe direction to be wrong in.
+
+Every enumeration that ends with a hole also records
+`strad.store_parameters_unreadable` at Info, with how many parameters, the
+first one's `id`, its `status` and its `store_status`. That covers both failures
+that leave no `strad.store_read_retry` behind: a `429` or `5xx` that used up its
+retry budget, and a failure that was not an HTTP answer at all. The error's
+summary goes to stdout.
+
 ## Is the namespace complete? (store-check)
 
 The preflight above is a **deploy gate**, and it is scoped like one. It checks the

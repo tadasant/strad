@@ -28,6 +28,7 @@ import {
   MANAGED_BY_LABEL,
   MANAGED_BY_STRAD,
   parameterId,
+  idMayBeUnder,
   secretRef,
   SECRET_VALUE_ENCODING,
   variableOf,
@@ -850,6 +851,23 @@ export function createGcpParameterStore(
         roster.unreadable.push({ id, error: err });
       }
     });
+    // Info, not a fault: what it costs is decided per namespace (`listFrom`),
+    // and the read that fails says so there. This is the CAUSE, which
+    // otherwise reaches only stderr at whichever call site it fails. On a
+    // spliced re-read (`patched`) it counts only the parameters re-read.
+    const [first] = roster.unreadable;
+    if (first) {
+      const status = statusOf(first.error);
+      const storeStatus = apiStatusOf(first.error);
+      event({
+        evt: "strad.store_parameters_unreadable",
+        count: roster.unreadable.length,
+        ...(status !== undefined ? { status } : {}),
+        ...(storeStatus ? { store_status: storeStatus } : {}),
+        id: first.id,
+        error: errorSummary(first.error),
+      });
+    }
     return roster;
   }
 
@@ -1013,17 +1031,38 @@ export function createGcpParameterStore(
   }
 
   /**
-   * The STRICT slice: any parameter the enumeration could not read fails it,
-   * with that parameter's own error. An unreadable parameter's namespace is
-   * inside the envelope nobody could read, so there is no telling whether it
-   * belongs to this one — and the resolver must not start a child without it.
+   * Whether an unreadable parameter may be one under `namespace`.
+   *
+   * Its path is inside the envelope nobody could read, but its ID is the fold
+   * of that path, and a path under the namespace folds to an id that starts
+   * with the namespace's own fold (`idMayBeUnder`). So an id that does not
+   * is somebody else's — unless this process has read that parameter before
+   * and its path says otherwise, which is a parameter written under an id that
+   * is not its path's fold, and is answered as the path says.
+   */
+  function mayHold(namespace: string, id: string): boolean {
+    if (idMayBeUnder(namespace, id)) return true;
+    const known = envelopes.get(id)?.read.envelope.path;
+    return known !== undefined && known.startsWith(namespace);
+  }
+
+  /**
+   * The STRICT slice: any parameter the enumeration could not read that may
+   * belong to this namespace fails it, with that parameter's own error — the
+   * resolver must not start a child without a parameter it may need.
+   *
+   * A parameter that CANNOT belong to it does not: one throttled read of
+   * somebody else's parameter is not a reason to fail the system-token store
+   * and every instance's credentials with it (strad#662). That parameter
+   * still fails its own namespace, which is where it pages.
    */
   async function listFrom(
     roster: Promise<Roster>,
     namespace: string,
   ): Promise<ParameterMeta[]> {
     const { entries, unreadable } = await roster;
-    if (unreadable[0]) throw unreadable[0].error;
+    const mine = unreadable.find((u) => mayHold(namespace, u.id));
+    if (mine) throw mine.error;
     return slice(entries, namespace);
   }
 
@@ -1035,24 +1074,18 @@ export function createGcpParameterStore(
    * The console's listing: the slice, plus the parameters that could not be
    * read and plausibly belong to it.
    *
-   * "Plausibly" is by id. The id is a fold of the path (`parameterId`), so a
-   * parameter under this namespace has an id that starts with the namespace's
-   * own fold. That can over-report a sibling namespace that folds alike; it
-   * cannot under-report one under this namespace, which is the direction that
-   * matters for a page claiming to be the whole list.
+   * "Plausibly" is `mayHold`, the same rule the strict read applies. That can
+   * over-report a sibling namespace that folds alike; it cannot under-report
+   * one under this namespace, which is the direction that matters for a page
+   * claiming to be the whole list.
    */
   async function listDetailed(namespace: string): Promise<ParameterListing> {
     const snap = snapshot();
     const { entries, unreadable } = await snap.roster;
-    // A namespace that folds to nothing — `/`, say — folds to the `p-` the id
-    // rule prefixes onto an id that does not start with a letter, which would
-    // match almost nothing. Every parameter is under such a namespace.
-    const fold = parameterId(namespace).slice(0, 54);
-    const prefix = fold === "p-" ? "" : fold;
     return {
       parameters: slice(entries, namespace),
       unreadable: unreadable
-        .filter((u) => u.id.startsWith(prefix))
+        .filter((u) => mayHold(namespace, u.id))
         .map((u) => ({ id: u.id, error: u.error }))
         .sort((a, b) => a.id.localeCompare(b.id)),
       readAt: snap.at,

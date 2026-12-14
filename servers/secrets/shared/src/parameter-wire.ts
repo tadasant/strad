@@ -252,17 +252,64 @@ export function decodeStoredValue(
  * and the resolver would each address a different resource.
  */
 export function parameterId(path: string): string {
-  let id = path
-    .replace(/^\/+/, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+  let id = foldPath(path);
   if (!/^[a-z]/.test(id)) id = `p-${id}`;
   if (id.length > 63) {
     const hash = createHash("sha256").update(path).digest("hex").slice(0, 8);
     id = `${id.slice(0, 54).replace(/-+$/, "")}-${hash}`;
   }
   return id;
+}
+
+/** Steps 1–4 of `parameterId`'s fold: everything before the `p-` and the cut. */
+function foldPath(path: string): string {
+  return path
+    .replace(/^\/+/, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * What EVERY parameter id under `namespace` starts with: `""` when the fold
+ * says nothing (a namespace with no letter or digit in it, `/` say).
+ *
+ * The fold of a path under a namespace starts with the namespace's own fold,
+ * and the `p-` rule and the cut at 54 characters are applied to both the same
+ * way, so an id that does not start with this cannot be the id of a path under
+ * the namespace. It CAN start with it and still be outside: `/a/b-c/` and
+ * `/a/b/c/` fold alike. That is the direction that is safe to be wrong in for
+ * every caller, which only ever uses this to rule a parameter OUT.
+ */
+export function parameterIdPrefix(namespace: string): string {
+  let id = foldPath(namespace);
+  if (id === "") return "";
+  if (!/^[a-z]/.test(id)) id = `p-${id}`;
+  return id.slice(0, 54).replace(/-+$/, "");
+}
+
+/**
+ * Whether `id` may be the id of a path under `namespace` — `false` only when
+ * it cannot be.
+ *
+ * A namespace that ends at a boundary (`/strad/prod/mcp/foo/`) also rules out
+ * a sibling that extends its last segment WITHOUT one (`foobar`): under it,
+ * the fold continues with a `-`, or stops (a variable named `_` folds to
+ * nothing). A sibling that extends it WITH one (`foo-rw`) cannot be ruled out:
+ * the fold writes `/` and `-` alike, so `foo-rw/static/V` and
+ * `foo/rw/static/V` are one id.
+ * That holds only while the prefix is the namespace's WHOLE fold, so not once
+ * the 54-character cut has taken part of it.
+ */
+export function idMayBeUnder(namespace: string, id: string): boolean {
+  const prefix = parameterIdPrefix(namespace);
+  const bounded =
+    prefix !== "" &&
+    prefix.length < 53 &&
+    /[^a-z0-9]$/.test(namespace.toLowerCase());
+  return bounded
+    ? id === prefix || id.startsWith(`${prefix}-`)
+    : id.startsWith(prefix);
 }
 
 /**

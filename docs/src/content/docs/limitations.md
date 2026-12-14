@@ -1024,7 +1024,17 @@ so a re-read lists every parameter's versions but only fetches the ones that
 moved: a cold read costs 2P requests, a warm one P, and neither bills a
 `GetParameterVersion` for a parameter that did not change. A parameter whose
 read fails no longer fails the console's listing: the page shows the rest and
-names the one it could not read. The resolver's strict read still fails on it.
+names the one it could not read. The resolver's strict read still fails on it,
+but only for a namespace the parameter's id says it may be under ([how that is
+decided](/operate/secrets/#one-unreadable-parameter-fails-its-own-namespace-not-the-store)).
+One gap is left. A labelled parameter whose id is NOT its path's fold, and
+that this process has never read, is judged by that id alone. While it cannot be
+read, its own namespace resolves without it. No strad writer creates one. Zimmer
+writes into the same stores with its own implementation of the fold
+(`app/services/parameter_store/write_client.rb` in tadasant/zimmer), so this
+rests on that implementation matching `parameterId`, and nothing tests the two
+against each other. A parameter without the `managed-by` label is never
+enumerated at all.
 
 What is still true: a single read of the store costs P, and nothing bounds P.
 The real fix for that is to put the namespace on a parameter label so the
