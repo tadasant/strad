@@ -14,7 +14,8 @@ breaking changes are expected to be rare. Treat the wire as able to change.
 | Pinned on            | 2026-11-19                                                                                               |
 | Delivery modes built | poll (`events/list`, `events/poll`) and webhook (`events/subscribe`, `events/unsubscribe`)               |
 | Not built            | push (`events/stream`), `notifications/events/list_changed`, `server/discover`                           |
-| Published copy       | `modelcontextprotocol/ext-events` `specification/beta/events/events.mdx` @ `537c03d`                     |
+| Published copy       | `modelcontextprotocol/ext-events` `specification/beta/events/events.mdx`                                 |
+| Published copy built | `537c03d0815f422ce2b347651185164d53abbd32` (2026-12-11), tracked beside the SEP pin above                |
 | Re-checked           | 2026-12-14: SEP on `main` unchanged at `bbc31f8`; `ext-events` at `537c03d` adds optional `title`        |
 
 Before changing anything under MCP Events, compare this commit with the SEP

@@ -276,7 +276,7 @@ describe("message_received", () => {
       events: { name: string; title: string; delivery: string[] }[];
     };
     expect(listed.events.map((e) => [e.name, e.title, e.delivery])).toEqual([
-      ["message_received", "Email received", ["poll", "webhook"]],
+      ["message_received", "Gmail message received", ["poll", "webhook"]],
     ]);
   });
 
