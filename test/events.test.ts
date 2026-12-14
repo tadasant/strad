@@ -106,6 +106,7 @@ function upstream(kind: "feed" | "quiet" | "unset", seen: Seen) {
             ? [
                 {
                   name: "message_posted",
+                  title: "Message posted",
                   description: "a message",
                   delivery: ["poll"],
                   inputSchema: { type: "object", properties: {} },
@@ -308,8 +309,14 @@ describe("events/list", () => {
   it("is the union over the selection, slug-prefixed like tools", async () => {
     const c = await client();
     const res = await c.request({ method: "events/list", params: {} }, Loose);
-    const events = res.events as { name: string; delivery: string[] }[];
+    const events = res.events as {
+      name: string;
+      title?: string;
+      delivery: string[];
+    }[];
     expect(events.map((e) => e.name)).toEqual(["feed__message_posted"]);
+    // `title` is display text, not an identifier: it passes through unprefixed.
+    expect(events[0]!.title).toBe("Message posted");
     expect(events[0]!.delivery).toEqual(["poll"]);
     expect(res.nextCursor).toBeUndefined();
     await c.close();

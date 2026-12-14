@@ -1040,10 +1040,12 @@ describe('events over MCP', () => {
     const list = await client.request({ method: 'events/list', params: {} }, Loose);
     const [descriptor] = list.events as {
       name: string;
+      title: string;
       delivery: string[];
       inputSchema: { properties: Record<string, unknown> };
     }[];
     expect(descriptor!.name).toBe('message_posted');
+    expect(descriptor!.title).toBe('Slack message posted');
     expect(descriptor!.delivery).toEqual(['poll', 'webhook']);
     expect(Object.keys(descriptor!.inputSchema.properties).sort()).toEqual([
       'addressed_to_bot',

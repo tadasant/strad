@@ -101,6 +101,7 @@ const UnsubscribeRequestSchema = z.object({
 
 export const MESSAGE_POSTED_DESCRIPTOR = {
   name: MESSAGE_POSTED,
+  title: 'Slack message posted',
   description:
     'A message was posted in a channel, private channel or direct message this Slack bot is a ' +
     "member of. Edits, deletions, joins and other system subtypes are not events; the bot's own " +

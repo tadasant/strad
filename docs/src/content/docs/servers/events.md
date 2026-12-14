@@ -44,6 +44,10 @@ Three things, all on the ordinary `/mcp` endpoint:
 - **`events/list`** `{cursor?}` returns `{events: [...]}`, the union over the
   selected slugs. Each name is prefixed `<slug>__`, like a tool:
   `slack-zimmer__message_posted`. There is one page and no `nextCursor`.
+  strad's three event types carry a `title` for display (`Slack message
+  posted`, `Gmail message received`, `WhatsApp message received`). Core passes
+  an upstream's `title` through unprefixed, and a client that gets none
+  displays `name`.
 - **`events/poll`** `{name, arguments, cursor, maxEvents?, maxAgeMs?}` returns
   `{events, cursor, truncated, hasMore, nextPollMs}`. Core strips the prefix,
   forwards the poll to that slug's upstream, and prefixes the names in the

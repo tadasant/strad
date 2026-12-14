@@ -117,10 +117,11 @@ test("switched on: the extension is advertised and events/list describes message
   const listed = (await mcp.request(
     { method: "events/list", params: {} } as never,
     ResultSchema.passthrough(),
-  )) as unknown as { events: { name: string; delivery: string[]; inputSchema: any }[] };
+  )) as unknown as { events: { name: string; title: string; delivery: string[]; inputSchema: any }[] };
   assert.equal(listed.events.length, 1);
   const d = listed.events[0]!;
   assert.equal(d.name, "message_received");
+  assert.equal(d.title, "WhatsApp message received");
   assert.deepEqual(d.delivery, ["poll", "webhook"]);
   assert.deepEqual(Object.keys(d.inputSchema.properties).sort(), [
     "chat_ids",

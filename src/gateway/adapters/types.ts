@@ -103,6 +103,8 @@ export interface ServerAdapter {
 /** One event type, as `events/list` describes it. */
 export interface EventDescriptor {
   name: string;
+  /** Optional display name; a client that gets none displays `name`. */
+  title?: string;
   description?: string;
   delivery: string[];
   inputSchema?: Record<string, unknown>;
