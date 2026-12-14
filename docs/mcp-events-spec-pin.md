@@ -14,8 +14,8 @@ breaking changes are expected to be rare. Treat the wire as able to change.
 | Pinned on            | 2026-11-19                                                                                               |
 | Delivery modes built | poll (`events/list`, `events/poll`) and webhook (`events/subscribe`, `events/unsubscribe`)               |
 | Not built            | push (`events/stream`), `notifications/events/list_changed`, `server/discover`                           |
-| Published copy       | `modelcontextprotocol/ext-events` `specification/beta/events/events.mdx`                                 |
-| Re-checked           | 2026-11-23: no wire change, in the SEP on `main` or in `ext-events` at `c77b843`                         |
+| Published copy       | `modelcontextprotocol/ext-events` `specification/beta/events/events.mdx` @ `537c03d`                     |
+| Re-checked           | 2026-12-14: SEP on `main` unchanged at `bbc31f8`; `ext-events` at `537c03d` adds optional `title`        |
 
 Before changing anything under MCP Events, compare this commit with the SEP
 on `main` and the extension repository's copy. If the draft moved, decide what
@@ -28,6 +28,8 @@ the change means for the wire here, then update this file in the same PR.
   `listChanged` is not offered.
 - `events/list` `{cursor?}` returns `{events: EventDescriptor[]}` with one page
   and no `nextCursor`. Names are slug-prefixed: `slack-zimmer__message_posted`.
+  strad's three event types set the optional `title`; core passes whatever
+  `title` an upstream sends through unchanged.
 - `events/poll` `{name, arguments, cursor|null, maxEvents?, maxAgeMs?}` returns
   `{events, cursor, truncated, hasMore, nextPollMs}`. A null cursor returns no
   events and a fresh cursor.
@@ -124,6 +126,22 @@ change both.
   (`c77b84395eff0ae32f53b0516c2214fe276ed050`): the SEP's specification text
   with the rationale, open questions and SDK guidance removed. No wire change,
   no code change.
+
+- 2026-12-14 — weekly drift check. The SEP on `main` is unchanged at
+  `bbc31f8`. `ext-events` moved `c77b843` →
+  `537c03d0815f422ce2b347651185164d53abbd32` (`529e142`, `ce5539a`,
+  `d1fdd62`). ADDITIVE, adopted: an `EventDescriptor` MAY carry `title`, a
+  human-readable display name, and a client SHOULD display `name` when it is
+  absent. Slack's `message_posted`, Gmail's `message_received` and WhatsApp's
+  `message_received` set one, and core's `EventDescriptor` type names it. Out
+  of scope: `title` joins the fields whose change triggers
+  `notifications/events/list_changed` (not built), and the delivery-mode
+  bullets became links (editorial). New and non-normative:
+  `schema/beta/schema.ts` and `schema.json`, a structural JSON Schema the
+  README says the specification overrides. strad's descriptors fit its
+  `EventType`. Its `PollEventsResult` and `SubscribeEventsResult` require
+  `resultType`, which strad already omits (above): the same deviation, not a
+  new one, and not adopted here.
 
 Code: `src/gateway/events.ts` (core), `servers/bundle-api/fork/slack/src/events/`
 (the Slack `message_posted` event, and the webhook engine every source shares),

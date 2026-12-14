@@ -273,9 +273,11 @@ describe("message_received", () => {
     const client = await connect(w.ingest);
     expect(client.getServerCapabilities()?.extensions).toEqual({ "io.modelcontextprotocol/events": {} });
     const listed = (await client.request({ method: "events/list", params: {} } as never, ResultSchema.passthrough())) as {
-      events: { name: string; delivery: string[] }[];
+      events: { name: string; title: string; delivery: string[] }[];
     };
-    expect(listed.events.map((e) => [e.name, e.delivery])).toEqual([["message_received", ["poll", "webhook"]]]);
+    expect(listed.events.map((e) => [e.name, e.title, e.delivery])).toEqual([
+      ["message_received", "Email received", ["poll", "webhook"]],
+    ]);
   });
 
   it("starts from now, then delivers new mail as gmail:<id> with the tools' Gmail link", async () => {
