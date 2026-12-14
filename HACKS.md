@@ -3734,6 +3734,16 @@ makes the render slow rather than red, though each call still fails after eight
 refusals. Fewer reads,
 below, is still the real lever.
 
+Reading the whole store also means the whole store can fail one namespace's
+read. A strict read throws on an unreadable parameter only when that
+parameter may be under the namespace, and its namespace is inside the envelope
+nobody could read. So "may be under" is judged from the id
+(`parameterIdPrefix`), which is the fold of the path, and from the path this
+process last read for that id, if it read one (strad#662). A hand-made
+parameter whose id is not its path's fold, and that this process has never read,
+is judged by the id alone. While it cannot be read, its own namespace resolves
+without it. The same label would close that too.
+
 **Undo.** Label a parameter with its namespace at `create()`, backfill the existing
 ones, and filter the listing server-side. Then an enumeration costs the namespace
 rather than the project, the deploy readers can drop their reuse, and the retry

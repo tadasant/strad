@@ -532,6 +532,16 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      */
     "strad.store_read_retry": ["status", "store_status", "attempt", "delay_ms"],
     /**
+     * An enumeration of the store ended with parameters it could not read, at
+     * Info (`readEntries` in src/secrets/parameters/gcp.ts). `count` is how
+     * many; `status` and `store_status` are the FIRST one's HTTP status and
+     * Google's canonical code, absent when the failure was not an answer at
+     * all (a reset socket, a truncated body). What it cost is reported where
+     * it was paid: a namespace one of them may belong to fails its own read.
+     * The parameter's id and the error's summary go to stdout only.
+     */
+    "strad.store_parameters_unreadable": ["count", "status", "store_status"],
+    /**
      * A parameter that stopped rendering (`renderTracked`, same file), at Info:
      * once when the failures start, once more when no older value may cover for
      * them. `variable` is the store path's last segment, the same
@@ -1058,6 +1068,9 @@ const THROTTLED = new Set([
   // A failed enumeration is never remembered, so while the store answers 400 a
   // client drives up to two of these per parameter with every request.
   "strad.store_read_retry",
+  // A failed enumeration is evicted, so while one parameter stays unreadable
+  // every read re-enumerates and says so again.
+  "strad.store_parameters_unreadable",
   // A signed-in console session can press Connect as often as it likes, and
   // every press on a deployment that cannot carry it through is an ERROR
   // record. One a minute per slug says the same thing.

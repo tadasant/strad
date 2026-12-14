@@ -60,6 +60,8 @@ describe("the secrets tree has no second implementation", () => {
     "ValueEncodingError",
     "decodeStoredValue",
     "parameterId",
+    "parameterIdPrefix",
+    "foldPath",
     "variableOf",
     "MANAGED_BY_LABEL",
     "MANAGED_BY_STRAD",
