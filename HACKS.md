@@ -3739,10 +3739,14 @@ read. A strict read throws on an unreadable parameter only when that
 parameter may be under the namespace, and its namespace is inside the envelope
 nobody could read. So "may be under" is judged from the id
 (`parameterIdPrefix`), which is the fold of the path, and from the path this
-process last read for that id, if it read one (strad#662). A hand-made
-parameter whose id is not its path's fold, and that this process has never read,
-is judged by the id alone. While it cannot be read, its own namespace resolves
-without it. The same label would close that too.
+process last read for that id, if it read one (strad#662). A labelled
+parameter whose id is not its path's fold, and that this process has never
+read, is judged by the id alone. While it cannot be read, its own namespace
+resolves without it. Zimmer writes with its own Ruby implementation of the fold,
+so this rests on that implementation matching `parameterId`, and nothing tests
+the two against each other. The namespace label would close that too, and it
+would also end the over-report onto suffixed sibling slugs (`foo` and `foo-rw`
+fold alike).
 
 **Undo.** Label a parameter with its namespace at `create()`, backfill the existing
 ones, and filter the listing server-side. Then an enumeration costs the namespace

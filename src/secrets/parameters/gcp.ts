@@ -28,7 +28,7 @@ import {
   MANAGED_BY_LABEL,
   MANAGED_BY_STRAD,
   parameterId,
-  parameterIdPrefix,
+  idMayBeUnder,
   secretRef,
   SECRET_VALUE_ENCODING,
   variableOf,
@@ -853,18 +853,17 @@ export function createGcpParameterStore(
     });
     // Info, not a fault: what it costs is decided per namespace (`listFrom`),
     // and the read that fails says so there. This is the CAUSE, which
-    // otherwise reaches only stderr at whichever call site it fails.
+    // otherwise reaches only stderr at whichever call site it fails. On a
+    // spliced re-read (`patched`) it counts only the parameters re-read.
     const [first] = roster.unreadable;
     if (first) {
+      const status = statusOf(first.error);
+      const storeStatus = apiStatusOf(first.error);
       event({
         evt: "strad.store_parameters_unreadable",
         count: roster.unreadable.length,
-        ...(statusOf(first.error) !== undefined
-          ? { status: statusOf(first.error) }
-          : {}),
-        ...(apiStatusOf(first.error)
-          ? { store_status: apiStatusOf(first.error) }
-          : {}),
+        ...(status !== undefined ? { status } : {}),
+        ...(storeStatus ? { store_status: storeStatus } : {}),
         id: first.id,
         error: errorSummary(first.error),
       });
@@ -1036,13 +1035,13 @@ export function createGcpParameterStore(
    *
    * Its path is inside the envelope nobody could read, but its ID is the fold
    * of that path, and a path under the namespace folds to an id that starts
-   * with the namespace's own fold (`parameterIdPrefix`). So an id that does not
+   * with the namespace's own fold (`idMayBeUnder`). So an id that does not
    * is somebody else's — unless this process has read that parameter before
    * and its path says otherwise, which is a parameter written under an id that
    * is not its path's fold, and is answered as the path says.
    */
   function mayHold(namespace: string, id: string): boolean {
-    if (id.startsWith(parameterIdPrefix(namespace))) return true;
+    if (idMayBeUnder(namespace, id)) return true;
     const known = envelopes.get(id)?.read.envelope.path;
     return known !== undefined && known.startsWith(namespace);
   }
@@ -1052,10 +1051,9 @@ export function createGcpParameterStore(
    * belong to this namespace fails it, with that parameter's own error — the
    * resolver must not start a child without a parameter it may need.
    *
-   * A parameter that CANNOT belong to it does not. One unreadable parameter
-   * used to fail every namespace in the store at once: the system-token store
-   * and every instance's credentials, because one read of somebody else's
-   * parameter was throttled or caught mid-write (strad#662). That parameter
+   * A parameter that CANNOT belong to it does not: one throttled read of
+   * somebody else's parameter is not a reason to fail the system-token store
+   * and every instance's credentials with it (strad#662). That parameter
    * still fails its own namespace, which is where it pages.
    */
   async function listFrom(

@@ -1,10 +1,44 @@
+import { logs, SeverityNumber } from "@opentelemetry/api-logs";
+import {
+  InMemoryLogRecordExporter,
+  LoggerProvider,
+  type ReadableLogRecord,
+  SimpleLogRecordProcessor,
+} from "@opentelemetry/sdk-logs";
 import { describe, expect, it } from "vitest";
 import { createFakeGcp, type FakeGcp } from "../src/secrets/parameters/fake.ts";
 import { createGcpParameterStore } from "../src/secrets/parameters/gcp.ts";
 import {
+  idMayBeUnder,
   parameterId,
   parameterIdPrefix,
 } from "../src/secrets/parameters/wire.ts";
+import {
+  disableEventExport,
+  enableEventExport,
+  resetEventThrottle,
+} from "../src/telemetry/events.ts";
+
+async function recordsFrom(
+  drive: () => Promise<unknown>,
+): Promise<ReadableLogRecord[]> {
+  const exporter = new InMemoryLogRecordExporter();
+  const provider = new LoggerProvider({
+    processors: [new SimpleLogRecordProcessor({ exporter })],
+  });
+  logs.disable();
+  logs.setGlobalLoggerProvider(provider);
+  enableEventExport("strad-test", "0.0.0");
+  resetEventThrottle();
+  try {
+    await drive();
+    return exporter.getFinishedLogRecords();
+  } finally {
+    disableEventExport();
+    await provider.shutdown().catch(() => {});
+    logs.disable();
+  }
+}
 
 /**
  * strad#662: one parameter the enumeration could not read failed EVERY
@@ -126,6 +160,64 @@ describe("an unreadable parameter fails its own namespace, and only that", () =>
     },
   );
 
+  it.each<[Failure, Record<string, unknown>]>([
+    ["throttled", { status: 429 }],
+    ["reset", {}],
+  ])(
+    "%s: the cause is exported at Info, by id and status, never by message",
+    async (kind, status) => {
+      const gcp = createFakeGcp();
+      await seed(gcp);
+      const resolver = resolverOver(gcp, () => new Set([other]), kind);
+      const records = await recordsFrom(() => resolver.resolve(SSH));
+      const hits = records.filter(
+        (r) => r.body === "strad.store_parameters_unreadable",
+      );
+      expect(hits).toHaveLength(1);
+      expect(hits[0]!.severityNumber).toBe(SeverityNumber.INFO);
+      expect(hits[0]!.attributes).toEqual({
+        "strad.evt": "strad.store_parameters_unreadable",
+        count: 1,
+        id: other,
+        ...status,
+      });
+      // Nothing that read faulted: the namespace asked for was not its.
+      expect(
+        records.filter((r) => r.severityNumber === SeverityNumber.ERROR),
+      ).toEqual([]);
+    },
+  );
+
+  it("a sibling slug: `foobar` is ruled out, `foo-rw` cannot be", async () => {
+    const gcp = createFakeGcp();
+    for (const slug of ["foo", "foobar", "foo-rw"])
+      await gcp.store.create({
+        path: `${ENV}/mcp/${slug}/static/V`,
+        secret: false,
+        value: slug,
+      });
+    const id = (slug: string) => parameterId(`${ENV}/mcp/${slug}/static/V`);
+
+    // `foobar`'s id runs on past `foo` without a boundary, so it is not foo's.
+    const a = resolverOver(gcp, () => new Set([id("foobar")]));
+    expect(await a.resolve(`${ENV}/mcp/foo/`)).toEqual({ V: "foo" });
+    // Without the trailing `/` the namespace says nothing about where it ends.
+    await expect(a.list(`${ENV}/mcp/foo`)).rejects.toMatchObject({
+      status: 429,
+    });
+
+    // The fold writes `/` and `-` alike, so `foo-rw/static/V` and a
+    // `foo/rw/static/V` under `foo/` are one id: it must fail both slugs.
+    expect(id("foo-rw")).toBe(parameterId(`${ENV}/mcp/foo/rw/static/V`));
+    const b = resolverOver(gcp, () => new Set([id("foo-rw")]));
+    await expect(b.resolve(`${ENV}/mcp/foo/`)).rejects.toMatchObject({
+      status: 429,
+    });
+    await expect(b.resolve(`${ENV}/mcp/foo-rw/`)).rejects.toMatchObject({
+      status: 429,
+    });
+  });
+
   it("a create walked step by step never makes another namespace unreadable", async () => {
     const gcp = createFakeGcp();
     await seed(gcp);
@@ -211,6 +303,34 @@ describe("parameterIdPrefix", () => {
       expect(parameterId(`${namespace}${leaf}`)).toMatch(
         new RegExp(`^${prefix}`),
       );
+  });
+
+  it.each(namespaces)("idMayBeUnder admits every id under %s", (namespace) => {
+    for (const leaf of [...leaves, "_", "__", "x_"])
+      expect(idMayBeUnder(namespace, parameterId(`${namespace}${leaf}`))).toBe(
+        true,
+      );
+  });
+
+  it("never rules out a path under the namespace, over random paths", () => {
+    // Deterministic, so a failure reproduces: lengths on both sides of the
+    // 54-character cut, and every character class the fold treats apart.
+    let seed = 662;
+    const rand = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31;
+      return seed % n;
+    };
+    const alphabet = "ab9Z/-_.Σ ";
+    const str = (max: number) =>
+      Array.from(
+        { length: rand(max) },
+        () => alphabet[rand(alphabet.length)],
+      ).join("");
+    for (let i = 0; i < 20_000; i++) {
+      const namespace = str(80);
+      const path = namespace + str(40);
+      expect(idMayBeUnder(namespace, parameterId(path)), path).toBe(true);
+    }
   });
 
   it("is empty for a namespace that folds to nothing", () => {

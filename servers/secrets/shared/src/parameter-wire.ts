@@ -289,6 +289,30 @@ export function parameterIdPrefix(namespace: string): string {
 }
 
 /**
+ * Whether `id` may be the id of a path under `namespace` — `false` only when
+ * it cannot be.
+ *
+ * A namespace that ends at a boundary (`/strad/prod/mcp/foo/`) also rules out
+ * a sibling that extends its last segment WITHOUT one (`foobar`): under it,
+ * the fold continues with a `-`, or stops (a variable named `_` folds to
+ * nothing). A sibling that extends it WITH one (`foo-rw`) cannot be ruled out:
+ * the fold writes `/` and `-` alike, so `foo-rw/static/V` and
+ * `foo/rw/static/V` are one id.
+ * That holds only while the prefix is the namespace's WHOLE fold, so not once
+ * the 54-character cut has taken part of it.
+ */
+export function idMayBeUnder(namespace: string, id: string): boolean {
+  const prefix = parameterIdPrefix(namespace);
+  const bounded =
+    prefix !== "" &&
+    prefix.length < 53 &&
+    /[^a-z0-9]$/.test(namespace.toLowerCase());
+  return bounded
+    ? id === prefix || id.startsWith(`${prefix}-`)
+    : id.startsWith(prefix);
+}
+
+/**
  * The trailing `{VARIABLE_NAME}` of a canonical path: everything after the FINAL
  * `/`, whatever that is.
  *

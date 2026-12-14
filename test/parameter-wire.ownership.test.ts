@@ -61,6 +61,7 @@ describe("the secrets tree has no second implementation", () => {
     "decodeStoredValue",
     "parameterId",
     "parameterIdPrefix",
+    "idMayBeUnder",
     "foldPath",
     "variableOf",
     "MANAGED_BY_LABEL",

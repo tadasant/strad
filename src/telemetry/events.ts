@@ -534,13 +534,21 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
     /**
      * An enumeration of the store ended with parameters it could not read, at
      * Info (`readEntries` in src/secrets/parameters/gcp.ts). `count` is how
-     * many; `status` and `store_status` are the FIRST one's HTTP status and
-     * Google's canonical code, absent when the failure was not an answer at
-     * all (a reset socket, a truncated body). What it cost is reported where
-     * it was paid: a namespace one of them may belong to fails its own read.
-     * The parameter's id and the error's summary go to stdout only.
+     * many of the parameters that read covered (all of them on an
+     * enumeration, the re-read ones on a splice); `id` is the FIRST one's
+     * parameter id, a fold of its path and never a value; `status` and
+     * `store_status` are its HTTP status and Google's canonical code, absent
+     * when the failure was not an answer at all (a reset socket, a truncated
+     * body). What it cost is reported where it was paid: a namespace one of
+     * them may belong to fails its own read. The error's summary goes to
+     * stdout only.
      */
-    "strad.store_parameters_unreadable": ["count", "status", "store_status"],
+    "strad.store_parameters_unreadable": [
+      "count",
+      "id",
+      "status",
+      "store_status",
+    ],
     /**
      * A parameter that stopped rendering (`renderTracked`, same file), at Info:
      * once when the failures start, once more when no older value may cover for
