@@ -8630,15 +8630,19 @@ versioned, cached for a day, read-only to core's resolver credential.
     refuses a config that uses it. Before rolling back past it, put a number
     there (at most 31536000); removing the line inherits the global lifetime.
     Either way, a grant already older than the lifetime it lands on ends.
-11. **The retry hold is in memory.** A token one generation behind that strad
-    answered `503 temporarily_unavailable` about (Google down during a
-    lost-response retry, or a rotation write that failed and may have landed) is
-    honoured for 15 minutes after the last `503` (`RetryHolds` in
-    `src/http/oauth.ts`), because the 30-second reuse grace closes inside any
-    real outage. Nothing is written on those paths, so a core restarted
-    mid-outage, or the other core of a deploy overlap, does not know about the
-    hold and reads the retry as a replay, which revokes the grant. Writing it to
-    the record would close that, at the cost of a write per failed refresh.
+11. **The retry hold is in memory.** A refresh token strad answered
+    `503 temporarily_unavailable` about (Google, the client's key host or the
+    store did not answer, or a rotation write failed and may have landed) is
+    honoured for 15 minutes after the last `503` even if it turns out to be one
+    generation behind (`RetryHolds` in `src/http/oauth.ts`), because the
+    30-second reuse grace closes inside any real outage. The first success cuts
+    that back to an ordinary grace. A token this process already knew to be
+    spent past its grace gets no hold. Nothing is written on those paths, so a
+    core restarted mid-outage, or the other core of a deploy overlap, has no
+    hold and reads the retry as a replay, which revokes the grant. Nor is there
+    one for a stateless token under `legacyTokens: upgrade` whose link to its
+    record could not be read. Writing the hold to the record would close the
+    first, at the cost of a write per failed refresh.
 
 **Undo.** Set `auth.mcpOAuth.grants.enabled: false`. Record-backed tokens are
 refused (their holders sign in again, statelessly); stateless tokens behave as

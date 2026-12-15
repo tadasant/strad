@@ -288,6 +288,9 @@ export function createMcpHandler(opts: McpHandlerOptions) {
       if (err instanceof GrantStoreUnavailable) {
         // Nothing was decided about the token, so nothing is said about it: a
         // `401` would have the client discard a grant that is still good.
+        console.error(
+          `[strad] OAuth grant store failed at mcp: ${err.message}`,
+        );
         log({ evt: "mcp_oauth.grant_store_unavailable", stage: "mcp" });
         setOutcome("grant_store_unavailable");
         res

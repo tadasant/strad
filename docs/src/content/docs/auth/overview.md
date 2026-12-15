@@ -780,7 +780,8 @@ Two rules for a client that retries:
   behind, because an earlier response was lost or a write landed after all, strad
   keeps it good for that long after each `503`. The reuse grace alone (30 seconds
   by default) would close during an outage, and the retry would read as a replay.
-  A token that was never spent has no such limit.
+  Once the retry succeeds, the ordinary grace applies again. A token that was
+  never spent has no such limit.
 
 An answer strad cannot read as a rejection counts as an outage. If Google starts
 refusing strad's own OAuth client, say after a bad secret rotation, every refresh

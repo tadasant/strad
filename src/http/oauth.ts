@@ -1068,7 +1068,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
           // tell the client it can forget a token that still works.
           temporarilyUnavailable(
             res,
-            "Google did not answer; the token is not revoked. Retry.",
+            "Google did not confirm the revocation, so the token may still work. Retry.",
           );
           return;
         }
@@ -1761,6 +1761,8 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       try {
         await oauth.grants.store.create(record);
       } catch (err) {
+        // Nothing was issued for it, so the retry this asks for may spend it.
+        oauth.spent.restore(code.jti);
         storeUnavailable(res, "token", err);
         return;
       }
@@ -1823,6 +1825,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       record?.auth ?? payload?.auth,
     );
     if (!authn.ok) {
+      if (authn.transient && record) holdForRetry(record.gid, record.gen);
       clientRefused(res, authn);
       return;
     }
@@ -2002,6 +2005,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       }
       ({ root, dead } = await store.chain(current, { fresh: true }));
     } catch (err) {
+      holdForRetry(gid, gen);
       storeUnavailable(res, "refresh", err);
       return;
     }
@@ -2039,9 +2043,9 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       root.googleRefreshToken,
       current.resource,
       current.slugs,
-      // A lost-response retry that meets an outage is told to retry again, and
-      // the grace window may close before Google is back. Keep it open.
-      verdict === "reissue" ? () => holds.keep(gid, gen, now()) : undefined,
+      // Whichever verdict: a current token may be one generation behind by the
+      // time its holder retries, if a concurrent refresh of it rotates.
+      (retryAfterMs) => holds.keep(gid, gen, now(), retryAfterMs),
     );
     if (!checked) return;
 
@@ -2083,7 +2087,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       } catch (err) {
         // The write may have landed all the same (a timeout, say), leaving the
         // token this answer tells the client to retry one generation behind.
-        holds.keep(gid, gen, now());
+        holds.keep(gid, gen, now(), RETRY_AFTER_MS);
         storeUnavailable(res, "refresh", err);
         return;
       }
@@ -2096,12 +2100,11 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
         return;
       }
       issuedGen = gen + 1;
-      // A landed rotation starts an ordinary grace window of its own.
-      if (outcome === "ok") holds.drop(gid);
       grantEvent(outcome === "ok" ? "rotated" : "reissued", "refresh");
     } else {
       grantEvent("reissued", "grace");
     }
+    holds.settle(gid, gen, now(), grants.graceMs);
 
     issueTokens(
       res,
@@ -2137,6 +2140,20 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       holds.has(record.gid, gen, at)
       ? "reissue"
       : verdict;
+  }
+
+  /**
+   * A `503` sent before the record could be judged afresh (the store or the
+   * client's key host is down). Hold the token only if, by the last this
+   * process knew of the grant, it was good: a token already spent and past its
+   * grace must not become welcome by being presented during an outage.
+   */
+  function holdForRetry(gid: string, gen: number): void {
+    const grants = oauth.grants;
+    const known = grants?.store.peek(gid);
+    if (!grants || known?.state !== "active") return;
+    if (judgeRefresh(known, gen, grants.graceMs, now()) === "replay") return;
+    holds.keep(gid, gen, now(), RETRY_AFTER_MS);
   }
 
   async function replayed(
@@ -2334,7 +2351,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
     googleRefreshToken: string,
     resource: string,
     grantSlugs: string[] | undefined,
-    onUnavailable: () => void = () => undefined,
+    onUnavailable: (retryAfterMs: number) => void = () => undefined,
   ): Promise<{ identity: GrantIdentity; slugs: string[] | undefined } | null> {
     // THE RE-CHECK. Not a re-read of the `hd` strad sealed an hour ago — a
     // fresh id_token from Google, verified, with the Workspace test applied to
@@ -2371,11 +2388,12 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
         stage: "refresh",
         reason: known?.reason ?? "unexpected",
       });
-      onUnavailable();
+      const retryAfterMs = boundedRetryAfter(known?.retryAfterMs);
+      onUnavailable(retryAfterMs);
       temporarilyUnavailable(
         res,
         "Google could not be asked about this account; the refresh token is unchanged. Retry shortly.",
-        known?.retryAfterMs,
+        retryAfterMs,
       );
       return null;
     }
@@ -2621,14 +2639,23 @@ export const RETRY_HOLD_MS = 15 * 60_000;
 /** A bound on memory; past it the oldest hold goes. */
 const RETRY_HOLD_ENTRIES = 10_000;
 
+interface RetryHold {
+  gen: number;
+  until: number;
+  /** When the last `503` asked for the retry: its `Retry-After`, as a time. */
+  dueBy: number;
+}
+
 /**
- * Spent tokens a `503` told a client to present again, by grant and generation.
+ * Refresh tokens a `503` told their holder to present again, by grant and
+ * generation.
  *
  * The reuse grace (`refreshReuseGraceSeconds`, 30 by default) covers a lost
  * response, and an outage outlasts it easily. Without this, a client that did
  * exactly what the `503` said would be read as a thief once the grace closed,
  * and the whole grant revoked over somebody else's outage. Each further `503`
- * renews the hold, so it lasts as long as the outage does.
+ * renews the hold, so it lasts as long as the outage does; the first answer
+ * after it closes the hold down to an ordinary grace (`settle`).
  *
  * In memory, so nothing is WRITTEN on an outage path and the record is exactly
  * what it was. A restart inside an outage forgets it and leaves the ordinary
@@ -2637,13 +2664,17 @@ const RETRY_HOLD_ENTRIES = 10_000;
  * asked.
  */
 export class RetryHolds {
-  private readonly held = new Map<string, { gen: number; until: number }>();
+  private readonly held = new Map<string, RetryHold>();
   constructor(private readonly max: number = RETRY_HOLD_ENTRIES) {}
 
-  keep(gid: string, gen: number, now: number): void {
-    // Re-inserted, so insertion order is expiry order.
+  keep(gid: string, gen: number, now: number, retryAfterMs = 0): void {
+    // Re-inserted, so insertion order is very nearly expiry order.
     this.held.delete(gid);
-    this.held.set(gid, { gen, until: now + RETRY_HOLD_MS });
+    this.held.set(gid, {
+      gen,
+      until: now + RETRY_HOLD_MS,
+      dueBy: now + retryAfterMs,
+    });
     for (const [key, entry] of this.held) {
       if (entry.until > now && this.held.size <= this.max) break;
       this.held.delete(key);
@@ -2653,6 +2684,19 @@ export class RetryHolds {
   has(gid: string, gen: number, now: number): boolean {
     const entry = this.held.get(gid);
     return entry !== undefined && entry.gen === gen && entry.until > now;
+  }
+
+  /**
+   * The token was answered. What is left of the hold is a grace window, so a
+   * spent token is a replay again as soon as it would have been without the
+   * outage. The window opens at `dueBy` when that is still ahead: of two
+   * concurrent refreshes of one token, the one that got the `503` has yet to
+   * come back, at the time it was given.
+   */
+  settle(gid: string, gen: number, now: number, graceMs: number): void {
+    const entry = this.held.get(gid);
+    if (entry?.gen !== gen) return;
+    entry.until = Math.min(entry.until, Math.max(entry.dueBy, now) + graceMs);
   }
 
   drop(gid: string): void {
@@ -2765,11 +2809,7 @@ function temporarilyUnavailable(
   description: string,
   retryAfterMs: number = RETRY_AFTER_MS,
 ): void {
-  const ms = Math.min(
-    MAX_RETRY_AFTER_MS,
-    Math.max(RETRY_AFTER_MS, retryAfterMs),
-  );
-  res.set("Retry-After", String(Math.ceil(ms / 1000)));
+  res.set("Retry-After", String(Math.ceil(retryAfterMs / 1000)));
   tokenError(res, 503, "temporarily_unavailable", description);
 }
 
@@ -2777,6 +2817,10 @@ function temporarilyUnavailable(
 const RETRY_AFTER_MS = 5_000;
 /** An upstream's own `Retry-After` is passed on up to this. */
 const MAX_RETRY_AFTER_MS = 300_000;
+
+function boundedRetryAfter(ms: number = RETRY_AFTER_MS): number {
+  return Math.min(MAX_RETRY_AFTER_MS, Math.max(RETRY_AFTER_MS, ms));
+}
 
 /** Where `tokenError` leaves its code for the token route's refusal event. */
 const TOKEN_ERROR_LOCAL = "stradTokenError";

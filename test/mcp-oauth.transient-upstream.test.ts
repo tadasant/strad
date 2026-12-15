@@ -146,6 +146,9 @@ const open: Gateway[] = [];
 /** The grant store's failure switch: `after` lands the write, then throws. */
 let store: "up" | "down" | "after" = "up";
 let logged: string[] = [];
+/** Moves every clock in the process forward. */
+let skew = 0;
+const later = (ms: number) => void (skew += ms);
 const realFetch = globalThis.fetch;
 
 beforeEach(() => {
@@ -157,6 +160,9 @@ beforeEach(() => {
   keyHost = goodKeys;
   store = "up";
   logged = [];
+  skew = 0;
+  const clock = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(() => clock() + skew);
   resetJwksCache();
   for (const stream of ["log", "error", "warn"] as const) {
     vi.spyOn(console, stream).mockImplementation((...args: unknown[]) => {
@@ -189,13 +195,19 @@ afterEach(async () => {
 });
 
 async function gateway(
-  opts: { records?: boolean; confidential?: boolean; grace?: number } = {},
+  opts: {
+    records?: boolean;
+    confidential?: boolean;
+    grace?: number;
+    legacy?: string;
+    port?: number;
+  } = {},
 ): Promise<Gateway> {
   const records = opts.records ?? true;
   const confidential = opts.confidential ?? true;
   const probe = createServer();
   await new Promise<void>((r) => probe.listen(0, "127.0.0.1", () => r()));
-  const { port } = probe.address() as AddressInfo;
+  const port = opts.port ?? (probe.address() as AddressInfo).port;
   await new Promise<void>((r) => probe.close(() => r()));
   const base = `http://127.0.0.1:${port}`;
   const config = parseConfig(`
@@ -226,6 +238,7 @@ ${
     ? `    grants:
       enabled: true
       store: memory
+      legacyTokens: ${opts.legacy ?? "accept"}
       refreshReuseGraceSeconds: ${opts.grace ?? 30}`
     : ""
 }
@@ -528,25 +541,75 @@ describe("a refresh while Google does not answer", () => {
     expect((await refresh(g, t.refresh)).status).toBe(200);
   });
 
-  it("an outage longer than the reuse grace does not turn a retry into a replay", async () => {
-    const g = await gateway({ grace: 1 });
+  it("of two concurrent refreshes, the one told to wait is not a replay when it comes back", async () => {
+    const g = await gateway();
     const t = await connect(g);
-    // A rotation whose response the client never saw.
-    expect((await refresh(g, t.refresh)).status).toBe(200);
-    google.token = answer(500, "oops");
-    expectRetryable(await refresh(g, t.refresh));
-    await new Promise((r) => setTimeout(r, 1_100));
-    expectRetryable(await refresh(g, t.refresh));
+    google.token = answer(429, {}, { "retry-after": "300" });
+    expectRetryable(await refresh(g, t.refresh), "300");
     google.token = healthy;
-    const r = await refresh(g, t.refresh);
-    expect(r.status).toBe(200);
-    // It got the current generation, and using it closes the hold: the spent
-    // token is a replay again once the ordinary grace is over.
-    expect((await refresh(g, r.json.refresh_token ?? "")).status).toBe(200);
-    await new Promise((r) => setTimeout(r, 1_100));
+    // The sibling rotates meanwhile.
+    expect((await refresh(g, t.refresh)).status).toBe(200);
+    later(301_000);
+    expect((await refresh(g, t.refresh)).status).toBe(200);
+    later(31_000);
     expect((await refresh(g, t.refresh)).json.error).toBe("invalid_grant");
-    expect((await record(g)).revokedReason).toBe("refresh_replay");
   });
+});
+
+describe("an outage longer than the reuse grace", () => {
+  const OUTAGES: [string, () => void][] = [
+    ["Google", () => (google.token = answer(500, "oops"))],
+    ["the key host", () => (keyHost = async () => doc({}, 500))],
+    ["the grant store", () => (store = "down")],
+  ];
+  const recover = () => {
+    google.token = healthy;
+    keyHost = goodKeys;
+    store = "up";
+  };
+
+  it.each(OUTAGES)(
+    "%s: a lost-response retry is honoured after it, and a replay is one again",
+    async (_name, fail) => {
+      const g = await gateway();
+      const t = await connect(g);
+      // A rotation whose response the client never saw.
+      expect((await refresh(g, t.refresh)).status).toBe(200);
+      fail();
+      expectRetryable(await refresh(g, t.refresh));
+      // Longer than one hold, kept alive by the client retrying.
+      for (let i = 0; i < 3; i++) {
+        later(10 * 60_000);
+        expectRetryable(await refresh(g, t.refresh));
+      }
+      later(6_000);
+      recover();
+      const r = await refresh(g, t.refresh);
+      expect(r.status).toBe(200);
+      expect((await record(g)).generation).toBe(2);
+      // Answered: the ordinary grace is all that is left.
+      later(31_000);
+      expect((await refresh(g, t.refresh)).json.error).toBe("invalid_grant");
+      expect((await record(g)).revokedReason).toBe("refresh_replay");
+    },
+  );
+
+  it.each(OUTAGES)(
+    "%s: a token already past its grace is not made welcome by the outage",
+    async (_name, fail) => {
+      const g = await gateway();
+      const t = await connect(g);
+      expect((await refresh(g, t.refresh)).status).toBe(200);
+      later(31_000);
+      fail();
+      const during = await refresh(g, t.refresh);
+      recover();
+      if (during.status === 503) {
+        expect((await refresh(g, t.refresh)).json.error).toBe("invalid_grant");
+      }
+      expect((await record(g)).state).toBe("revoked");
+    },
+  );
 });
 
 describe("a refresh Google rejects", () => {
@@ -721,6 +784,28 @@ describe("a grant-store write that landed and was reported as failed", () => {
     expect((await record(g)).state).toBe("active");
   });
 
+  it("a stateless code the store could not record is still good", async () => {
+    const off = await gateway({ records: false, confidential: false });
+    const code = {
+      grant_type: "authorization_code",
+      ...(await authorize(off)),
+    };
+    // Same key and origin, records now on: a code caught mid-deploy.
+    await open.pop()?.close();
+    const g = await gateway({
+      confidential: false,
+      legacy: "upgrade",
+      port: Number(new URL(off.base).port),
+    });
+    store = "down";
+    expectRetryable(await post(g, "/oauth/token", code));
+    store = "up";
+    expect((await post(g, "/oauth/token", code)).status).toBe(200);
+    expect((await post(g, "/oauth/token", code)).json.error).toBe(
+      "invalid_grant",
+    );
+  });
+
   it("a code exchange is redeemed once by the retry, and then is a replay", async () => {
     const g = await gateway();
     const code = {
@@ -772,6 +857,18 @@ describe("RetryHolds", () => {
     expect(h.has("a", 3, 1_000 + RETRY_HOLD_MS)).toBe(false);
     h.drop("a");
     expect(h.has("a", 3, 1_000)).toBe(false);
+  });
+
+  it("settles to a grace window from the answer, or from a Retry-After still ahead", () => {
+    const h = new RetryHolds();
+    h.keep("a", 3, 1_000, 5_000);
+    h.settle("a", 3, 10_000, 30);
+    expect(h.has("a", 3, 10_029)).toBe(true);
+    expect(h.has("a", 3, 10_030)).toBe(false);
+    h.keep("a", 3, 1_000, 5_000);
+    h.settle("a", 3, 2_000, 30);
+    expect(h.has("a", 3, 6_029)).toBe(true);
+    expect(h.has("a", 3, 6_030)).toBe(false);
   });
 
   it("is bounded: the oldest hold goes first, and a renewed one is not old", () => {

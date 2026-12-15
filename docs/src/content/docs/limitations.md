@@ -5231,7 +5231,8 @@ Off by default.
   behind that got a `503` stays good for 15 minutes, but
   [only in that process's memory](/auth/overview/#token-endpoint-errors). Restart
   core, or retry later than that, and the retry is a replay, which revokes the
-  grant. A token that was never spent is not affected.
+  grant. So is one for a stateless token caught halfway through a
+  `legacyTokens: upgrade`. A token that was never spent is not affected.
 - **The consent form still carries the Google refresh token**, encrypted, in the
   signing-in human's browser for at most ten minutes. The code does not.
 - **A revoked grant's Google token is dropped, not revoked at Google.** Google
