@@ -29,12 +29,12 @@
 # environment yet because its AWS credential has not been minted. The block to
 # paste once it has is in docs/servers/aws-device-farm-setup.
 #
-# FOURTEEN of the forty-seven carry `enabled: false` — telegram-ro, telegram-rw,
+# THIRTY-FIVE of the forty-seven carry `enabled: false`. Twenty-one wait for a
+# test account (see below). The other fourteen — telegram-ro, telegram-rw,
 # pulse-subregistry, grafana-registry, whatsapp-zimmer, messenger-tadas,
 # messenger-tadas-admin, liveoak, airtable, flightaware,
 # digitalocean-tadasant-ro, digitalocean-tadasant-rw, hetzner-pulse-ro and
-# hetzner-pulse-rw — because
-# their credentials are not in the store yet.
+# hetzner-pulse-rw — wait because their credentials are not in the store yet.
 # A `${NAME}` the store does not hold fails the RENDER, and the render is the
 # whole spec, so an entry that ships enabled before its secret is seeded takes
 # every other server's deploy down with it.

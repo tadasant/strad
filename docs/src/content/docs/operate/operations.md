@@ -1687,7 +1687,8 @@ and the test that drives it. See also
 The breadth of `zimmer` is a security decision rather than a default, and it is
 asserted rather than described. The slugs that front a third-party account are
 off, but `admin` is a wildcard: the day one of them is switched on with a test
-account, `admin` would hand it to every agent session with no further review.
+account, a `zimmer` role holding `admin` would hand it to every agent session
+with no further review.
 The three it does name are bounded rather than harmless: `zimmer-secrets` and
 `secrets` are two **separate GCP projects**, each fenced again by its own
 `SECRETS_NAMESPACES`, and `echo` is a builtin with no credential at all. Both
@@ -1748,8 +1749,11 @@ third-party account that staging has none of its own for, and they ship
 - `serpapi-hotels`, `gcs`, `good-eggs`, `fetchpet`, `pointsyeah`
 
 A disabled slug asks the deploy for no credential, puts none on a container and
-is not listed, so staging never advertises tools whose calls cannot work. What a
-staging deploy still proves is the gateway: the render, the component topology,
+is not listed, so staging does not advertise its tools. `bill-spend-ro` and
+`bill-spend-rw` stay on: they point at BILL's sandbox, a test company, and come up
+`unconfigured` until its token is seeded.
+
+What a staging deploy still proves is the gateway: the render, the component topology,
 both parameter stores, entitlements, runtime rotation through `echo`, the OAuth
 rehearsal, and the servers that need no account (`google-flights`,
 `strad-fetch`, `image-diff`, `svg-tracer`, `nutrition-facts`, `diet-tracker`).
@@ -1770,6 +1774,11 @@ production credential:
 4. Move the slugs out of `NEEDS_A_TEST_ACCOUNT` and add the names to
    `PROVISIONED_STATICS`, both in `test/staging-config.test.ts`.
 5. Deploy. A supplementary server's `env:` is baked at render.
+
+To retire a credential staging no longer references, delete the whole
+`strad-staging-<NAME>` secret. Disabling or destroying its versions instead
+breaks the next deploy: the workflow reads `versions/latest` of every
+`strad-staging-*` secret that exists, whether or not the config names it.
 
 ### A server whose secret is not seeded yet
 

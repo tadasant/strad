@@ -686,7 +686,7 @@ sign-in is verified working in prod.
 **✅ RESOLVED (Phase 2), and off again on staging (#195).** That later phase
 happened. `gcs` was `enabled: true`, scoped to `GCS_BUCKET: pulse_public`, with
 its service-account key seeded into GCP Secret Manager for staging and prod.
-`/ui/gcs` browses a real bucket behind the SSO gate (401 unauthenticated on both
+`/ui/gcs` browsed a real bucket behind the SSO gate (401 unauthenticated on both
 envs, verified).
 
 **Correction (hack #28's fix).** The seeding was done and the credential really
@@ -10023,7 +10023,8 @@ Calendar, 1Password, Good Eggs, Fetch Pet and PointsYeah.
 credential, so a waived slug would sit in the roster advertising calls that
 cannot work, and would pick up whatever value the store or the deploy
 environment still held. Off means off whatever is seeded, and the deploy stops
-asking for twenty names.
+asking for twenty names. `bill-spend-ro` and `bill-spend-rw` keep their waiver:
+they point at BILL's sandbox, a test company rather than a real ledger.
 
 **Cost.** No live call to any of them before production, nothing for `/ui/gcs` to
 browse on staging, and no enabled staging slug that drives the bundle's Chromium.
