@@ -232,7 +232,7 @@ auth:
       #   jwksUri: https://zimmer.example.com/oauth/jwks.json
       #   # null = this client's grants have NO refresh deadline, whatever
       #   # grants.refreshTokenTtlSeconds says. Confidential clients only.
-      #   # Applies to grants created after it is live.
+      #   # Applies to grants created after it is live. A blank value is null too.
       #   refreshTokenTtlSeconds: null
       #   # RFC 8693 token exchange: trade its own access token for a CHILD
       #   # token — a slug: subset, no refresh token, revocable on its own,

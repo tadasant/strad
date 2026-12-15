@@ -246,8 +246,9 @@ export function resolveMcpOAuth(opts: ResolveMcpOAuthOptions): McpOAuth | null {
  * When a record-backed grant stops being refreshable: the EARLIER of the
  * deadline written into its record at consent and its creation time plus the
  * client's CURRENT refresh TTL. So lowering the TTL in config shortens grants
- * already issued, and raising it, or setting it to null, never lengthens one —
- * that takes a new sign-in. Null = no deadline, which needs both to be null.
+ * already issued, and raising it, or setting it to null, never extends one past
+ * the deadline in its record — that takes a new sign-in. Nothing here is written
+ * back, so undoing a lowering restores the grant: revoke it to end it. Null = no deadline, which needs both to be null.
  */
 export function grantDeadline(
   record: GrantRecord,

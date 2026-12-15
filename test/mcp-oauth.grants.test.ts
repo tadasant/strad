@@ -573,7 +573,8 @@ ${entry}
     // Lowered, from a longer deadline or from none: shortened at once.
     expect(grantDeadline(made(7_776_001_000), now(SHORT))).toBe(21_601_000);
     expect(grantDeadline(made(null), now(SHORT))).toBe(21_601_000);
-    // Created and still judged under null: none.
+    // Created and still judged under null: none. Nothing is written back, so
+    // this is also the answer once a lowering has been undone.
     expect(grantDeadline(made(null), now(NULL))).toBe(null);
     // The entry dropped: the global lifetime, from creation.
     const unlisted = policies(confidential(NULL)).forClient(CLAUDE);

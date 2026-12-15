@@ -810,6 +810,9 @@ only. On an entry without `tokenEndpointAuthMethod: private_key_jwt` it is a
 config error. A public client's refresh token is a bearer secret, and the
 deadline bounds what a stolen copy nobody notices is worth. A confidential
 client's refresh token cannot be spent without its key, so the deadline can go.
+Pin that key with `jwksUri` beside it: without the pin, the client's document
+says which keys count. YAML reads a blank value as `null`, so
+`refreshTokenTtlSeconds:` with nothing after it is also no deadline.
 
 The deadline is decided twice, and the **earlier** answer wins. At consent, the
 lifetime then in the config is added to the creation time and written into the
@@ -819,18 +822,26 @@ config is added to the same creation time. For a grant that already exists:
 - **Lowered** (a smaller number, or a number where there was none): shortened as
   soon as the new config is live. A grant already older than the new lifetime
   ends then.
-- **Raised, set to `null`, or removed:** unchanged. The deadline in its record
-  still holds. Sign that client in again, and the new grant gets the new
-  lifetime.
+- **Raised, or set to `null`:** never extended past the deadline in its record.
+  Sign that client in again, and the new grant gets the new lifetime.
 
-Dropping a client's entry puts its grants on the global lifetime, so one made
-under `null` gets the global deadline, measured from its creation. With
-`allowUnlistedClients: false` it ends them.
+What counts is the lifetime the client ends up with. Removing
+`refreshTokenTtlSeconds` from an entry, or dropping the entry, puts that
+client's grants on the global lifetime. One made under `null` then gets the
+global deadline, measured from its creation, and ends at once if it is already
+older. Dropping the entry with `allowUnlistedClients: false` refuses them all.
+
+Lowering is not a revocation. The record keeps its own deadline, so putting the
+longer lifetime back makes a grant the lower one had ended work again. To end a
+grant for good, revoke it.
 
 A grant with no deadline is otherwise like any other. Its refresh token rotates
 on every refresh, the reuse grace is the same, and a replayed token revokes it.
-Google is asked about the account at every refresh. Its record is kept until it
-is revoked, so revoke one nobody uses at `/tokens/grants`.
+Google is asked about the account at every refresh, so the grant also stops
+refreshing if Google drops the refresh token behind it
+([limitations](/limitations/#163-mcp-oauth-grant-records-live-in-the-shared-state-bucket-read-lazily-behind-a-15-second-cache)).
+Its record is kept until it is revoked, so revoke one nobody uses at
+`/tokens/grants`.
 
 An access token never outlives its grant. When the grant has no deadline, its
 access tokens still live `accessTokenTtlSeconds`, and its

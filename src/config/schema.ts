@@ -2181,6 +2181,7 @@ const AuthConfig = z.object({
              * unless the entry sets `tokenEndpointAuthMethod:
              * private_key_jwt`: a refresh token that never expires is only
              * acceptable when it cannot be spent without the client's key.
+             * A blank YAML value parses as `null` too.
              */
             refreshTokenTtlSeconds: REFRESH_TTL.nullable().optional(),
             /**
@@ -2290,8 +2291,8 @@ const AuthConfig = z.object({
            * the value at consent is written into the record, and the current
            * value is applied at every refresh and every `/mcp` request. So
            * lowering it shortens grants already issued, and raising or
-           * removing it does not lengthen them. Access tokens never outlive
-           * the result.
+           * removing it never extends one past the deadline in its record.
+           * Access tokens never outlive the result.
            */
           refreshTokenTtlSeconds: REFRESH_TTL.optional(),
           /**

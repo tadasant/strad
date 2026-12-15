@@ -1643,11 +1643,11 @@ through the three deployment-wide `STRAD_STATE_GCS_*` names; it seeds nothing
 new. `store: memory` forgets every grant on restart. `refreshTokenTtlSeconds` is
 measured from the grant's creation; absent is no deadline.
 `clients[].refreshTokenTtlSeconds` overrides it per client: absent inherits, a
-number (same bounds) replaces it, and `null` is no deadline. `null` needs
-`tokenEndpointAuthMethod: private_key_jwt` on the entry, and `config:check`
-refuses it otherwise. Lowering a lifetime shortens grants already issued;
-raising it, or setting `null`, reaches only [grants created
-afterwards](/auth/overview/#grant-records). `refreshReuseGraceSeconds` is how
+number (same bounds) replaces it, and `null`, or a blank value, is no deadline.
+`null` needs `tokenEndpointAuthMethod: private_key_jwt` on the entry, and
+`config:check` refuses it otherwise. Lowering a lifetime shortens grants already
+issued; raising it, or setting `null`, never extends one [past the deadline in
+its record](/auth/overview/#grant-records). `refreshReuseGraceSeconds` is how
 long the previous refresh token is honoured after a rotation, for a lost
 response. `legacyTokens` decides what a stateless token issued before records
 were on gets: `accept`, `upgrade` on its next refresh, or `refuse`.
