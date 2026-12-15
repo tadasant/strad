@@ -221,7 +221,11 @@ describe("the real staging config, which is the false-positive canary", () => {
    * `main` — no image publish, no version bump, no dispatch in between — so a
    * ceiling that trips on a real config turns a working pipeline into a broken
    * one within minutes of a merge. `infra/strad.staging.yaml` is the largest
-   * real config this repo owns: 50 slugs across three components.
+   * real config this repo owns: 50 slugs, most of them `enabled: false`.
+   *
+   * Rendered with EVERY slug switched on. A disabled entry adds nothing to a
+   * spec but its share of the config text, so measuring staging as it deploys
+   * would be measuring a fleet far smaller than the one a prod config renders.
    *
    * Placeholder secret values, as the issue's own measurement used, so the
    * number is comparable and reproducible without credentials.
@@ -230,7 +234,11 @@ describe("the real staging config, which is the false-positive canary", () => {
     new URL("../infra/strad.staging.yaml", import.meta.url),
     "utf8",
   );
-  const config = parseConfig(raw, "infra/strad.staging.yaml");
+  const parsed = parseConfig(raw, "infra/strad.staging.yaml");
+  const config = {
+    ...parsed,
+    servers: parsed.servers.map((s) => ({ ...s, enabled: true })),
+  };
   const waived = waivedNames(config);
   const spec = renderAppSpec({
     config,

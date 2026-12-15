@@ -585,7 +585,7 @@ jobs:
         #
         # REPORT MODE, and NON-FATAL, and that is now a deliberate choice rather
         # than a stage of the migration. Staging is store-backed, so `--mode
-        # require` is the defensible end state — but `require` counts the 22
+        # require` is the defensible end state — but `require` counts the
         # supplementary `env:` names too, and those are still resolved from the
         # deploy environment on purpose (see scripts/seed-store.ts). Requiring
         # them today would fail every deploy over a decision nobody has taken.

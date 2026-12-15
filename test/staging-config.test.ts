@@ -70,33 +70,83 @@ const IMAGE = "ghcr.io/tadasant/strad-bundle:latest";
  * the telegram and pulse-subregistry entries are exactly that. It is the right
  * choice when the slug should not be listed or entitled at all yet; `mayBeUnseeded:`
  * is the right one when it should be visible and waiting.
+ *
+ * Every name on it opens a parameter store of staging's own. No production
+ * account's credential belongs here: a server that needs a third-party account
+ * waits in NEEDS_A_TEST_ACCOUNT until staging has one of its own.
  */
 const PROVISIONED_STATICS = [
-  "FETCHPET_PASSWORD",
-  "FETCHPET_USERNAME",
-  "GCAL_IMPERSONATE_EMAIL",
-  "GCS_PULSEMCP_SERVICE_ACCOUNT_KEY_JSON",
-  "GMAIL_IMPERSONATE_EMAIL",
-  "GMAIL_TADAS_SERVICE_ACCOUNT_CLIENT_EMAIL",
-  "GMAIL_TADAS_SERVICE_ACCOUNT_PRIVATE_KEY",
-  "GOODEGGS_EMAIL",
-  "GOODEGGS_PASSWORD",
-  "GOOGLE_CALENDAR_TADAS_SERVICE_ACCOUNT_CLIENT_EMAIL",
-  "GOOGLE_CALENDAR_TADAS_SERVICE_ACCOUNT_PRIVATE_KEY",
-  "GOOGLE_DOCS_IMPERSONATE_EMAIL",
-  "GOOGLE_DOCS_TADAS_SERVICE_ACCOUNT_CLIENT_EMAIL",
-  "GOOGLE_DOCS_TADAS_SERVICE_ACCOUNT_PRIVATE_KEY",
-  "MONARCH_SESSION_TOKEN",
-  "OP_SERVICE_ACCOUNT_TOKEN_TADAS_RW",
-  "POINTSYEAH_REFRESH_TOKEN",
   "SECRETS_ADMIN_KEY_JSON",
   "SECRETS_VIEWER_KEY_JSON",
-  "SERPAPI_API_KEY",
-  "SLACK_BOT_TOKEN",
-  "TAILSCALE_API_KEY",
   "ZIMMER_SECRETS_ADMIN_KEY_JSON",
   "ZIMMER_SECRETS_VIEWER_KEY_JSON",
 ];
+
+/**
+ * The slugs that front a third-party account staging has no account of its own
+ * for. They ship `enabled: false`, whole families at a time, and stay declared
+ * so that turning one on is a deleted line. Giving staging a test account for
+ * one takes it off this list and puts its names on the ledger above.
+ */
+const NEEDS_A_TEST_ACCOUNT = [
+  "slack",
+  "slack-readonly",
+  "tailscale-readwrite",
+  "tailscale-readonly",
+  "monarch-money-readwrite",
+  "monarch-money-readonly",
+  "serpapi-hotels",
+  "gcs",
+  "gmail-ro",
+  "gmail-rw",
+  "gmail-rw-external",
+  "google-docs-ro",
+  "google-docs-rw",
+  "google-docs-rw-external",
+  "google-calendar-ro",
+  "google-calendar-rw",
+  "onepassword-ro",
+  "onepassword-rw",
+  "good-eggs",
+  "fetchpet",
+  "pointsyeah",
+];
+
+/**
+ * The staging config with those slugs switched on. The properties they carry —
+ * one bundle, SECRET-typed credentials, gcs's key in both scopes — have to hold
+ * on the day somebody deletes the `enabled: false`, so they are asserted against
+ * this rather than dropped with the slugs.
+ */
+const SWITCHED_ON: typeof CONFIG = {
+  ...CONFIG,
+  servers: CONFIG.servers.map((s) =>
+    NEEDS_A_TEST_ACCOUNT.includes(s.slug) ? { ...s, enabled: true } : s,
+  ),
+};
+
+/** Render a config with every name it demands resolved, and waived ones absent. */
+function render(config: typeof CONFIG) {
+  const waived = waivedNames(config);
+  return renderAppSpec({
+    config,
+    appName: "strad-staging",
+    region: "nyc",
+    image: {
+      registry_type: "GHCR",
+      registry: "tadasant",
+      repository: "strad",
+      tag: "latest",
+    },
+    env: [],
+    secrets: Object.fromEntries(
+      bakedSecretNames(config)
+        .filter((name) => !waived.has(name))
+        .map((name) => [name, `value-of-${name}`]),
+    ),
+    unseededRefs: new Set(waived.keys()),
+  });
+}
 
 describe("staging config", () => {
   it("references no static that staging has not been seeded with", () => {
@@ -116,6 +166,38 @@ describe("staging config", () => {
     expect(bakedSecretNames(CONFIG).filter((n) => !waived.has(n))).toEqual(
       PROVISIONED_STATICS,
     );
+  });
+
+  it("keeps every slug that needs a test account off", () => {
+    const off = CONFIG.servers.filter((s) =>
+      NEEDS_A_TEST_ACCOUNT.includes(s.slug),
+    );
+    expect(off.map((s) => s.slug).sort()).toEqual(
+      [...NEEDS_A_TEST_ACCOUNT].sort(),
+    );
+    expect(off.filter((s) => s.enabled).map((s) => s.slug)).toEqual([]);
+  });
+
+  it("puts every test-account slug back on the one bundle when switched on", () => {
+    const spec = render(SWITCHED_ON);
+    expect(spec.services.map((s) => s.name)).toEqual([
+      "core",
+      "bundle",
+      "bundle-zimmer-secrets",
+    ]);
+    const bundle = spec.services[1]!;
+    const credentials = bundle.envs.filter(
+      (e) => !e.key.startsWith("STRAD_") && e.key !== "NODE_OPTIONS",
+    );
+    for (const key of [
+      "SLACK_BOT_TOKEN",
+      "OP_SERVICE_ACCOUNT_TOKEN",
+      "GMAIL_SERVICE_ACCOUNT_PRIVATE_KEY",
+      "GOODEGGS_PASSWORD",
+    ]) {
+      expect(credentials.find((e) => e.key === key)?.type).toBe("SECRET");
+    }
+    expect(credentials.every((e) => e.type === "SECRET")).toBe(true);
   });
 
   it("renders exactly THREE components: core + bundle + the second store", () => {
@@ -173,9 +255,13 @@ describe("staging config", () => {
     const credentials = bundle.envs.filter(
       (e) => !e.key.startsWith("STRAD_") && e.key !== "NODE_OPTIONS",
     );
-    expect(credentials.some((e) => e.key === "SLACK_BOT_TOKEN")).toBe(true);
+    expect(
+      credentials.some((e) => e.key === "SECRETS_SERVICE_ACCOUNT_KEY_JSON"),
+    ).toBe(true);
+    // And no credential of a server that is switched off reaches the box.
+    expect(credentials.some((e) => e.key === "SLACK_BOT_TOKEN")).toBe(false);
     expect(credentials.some((e) => e.key === "OP_SERVICE_ACCOUNT_TOKEN")).toBe(
-      true,
+      false,
     );
     expect(credentials.every((e) => e.type === "SECRET")).toBe(true);
 
@@ -224,27 +310,11 @@ describe("staging config", () => {
     // The SAME ref in both scopes — not a second, stronger credential.
     expect(gcs.consoleEnv[KEY]).toBe(gcs.env[KEY]);
 
-    const spec = renderAppSpec({
-      config: CONFIG,
-      appName: "strad-staging",
-      region: "nyc",
-      image: { registry_type: "GHCR", repository: "strad", tag: "test" },
-      env: [],
-      secrets: Object.fromEntries(
-        CONFIG.servers.flatMap((s) =>
-          s.kind === "supplementary-image" && s.enabled
-            ? [...Object.values(s.env), ...Object.values(s.consoleEnv)].flatMap(
-                (v) =>
-                  [...v.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map(
-                    (m) => [m[1]!, "resolved-value"] as const,
-                  ),
-              )
-            : [],
-        ),
-      ),
-    });
+    // Switched on, because the pair of scopes is what has to be right when it is.
+    const spec = render(SWITCHED_ON);
+    const resolved = "value-of-GCS_PULSEMCP_SERVICE_ACCOUNT_KEY_JSON";
     const core = spec.services.find((s) => s.name === "core")!;
-    expect(core.envs.find((e) => e.key === KEY)?.value).toBe("resolved-value");
+    expect(core.envs.find((e) => e.key === KEY)?.value).toBe(resolved);
     expect(core.envs.find((e) => e.key === KEY)?.type).toBe("SECRET");
   });
 
@@ -403,11 +473,12 @@ describe("staging config", () => {
    * security decision rather than a convenience, so it gets a test rather than a
    * comment.
    *
-   * Twenty-one of staging's slugs carry a real third-party credential, backed by
-   * the SAME accounts prod uses — one Slack workspace, one Gmail tenant, one
-   * 1Password service account. The token that holds this role lives in a platform
-   * app and is handed to agent sessions, so every slug added here is a capability
-   * handed to an agent. Three are defensible: `zimmer-secrets` and `secrets` are
+   * Twenty-one of staging's slugs front a third-party account — a Slack
+   * workspace, a Gmail tenant, a 1Password service account. They are off until
+   * staging has test accounts of its own, and a wildcard would reach each one the
+   * day it comes on. The token that holds this role lives in a platform app and
+   * is handed to agent sessions, so every slug added here is a capability handed
+   * to an agent. Three are defensible: `zimmer-secrets` and `secrets` are
    * two SEPARATE GCP projects, each fenced again by its own namespace list, and
    * `echo` is a builtin with no credential at all. Neither store is empty — both
    * hold per-server credentials — so the claim is separation plus fence, not
@@ -441,7 +512,7 @@ describe("staging config", () => {
       // the MCP half must stay scoped to the servers' namespace. The gateway
       // namespace holds every ${NAME} this deployment references — and staging's
       // MCP credential can read a secret VALUE — so listing it here would hand
-      // this token the 21 supplementary credentials the narrow role withholds.
+      // this token every credential the narrow role withholds.
       const secrets = CONFIG.servers.find((s) => s.slug === "secrets");
       if (secrets?.kind !== "supplementary-image")
         throw new Error("expected a supplementary image");

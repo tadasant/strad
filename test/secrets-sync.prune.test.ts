@@ -163,8 +163,6 @@ function run(seed: Versions, env: Record<string, string> = {}): Run {
       STUB_LOG: log,
       STUB_DESTROYED: destroyed,
       GCP_PROJECT_ID: "test-project",
-      GOODEGGS_EMAIL: "",
-      GOODEGGS_PASSWORD: "",
       ...VALUES,
       ...env,
     },

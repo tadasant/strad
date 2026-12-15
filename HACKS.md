@@ -601,10 +601,10 @@ rules, env): **if it is not in the render, it is being deleted.**
 ## 19. fetchpet + pointsyeah were stacked on the good-eggs branch
 
 **✅ RESOLVED (Phase 2).** The branch stacking was linearized onto `main`, and
-both servers are now **enabled with real credentials** in staging and prod —
-proven with live tool calls (fetchpet: 15 real claims; pointsyeah: real search
-history, refresh token not stale). Kept here only as a record of the original
-bootstrap.
+both servers were **enabled with real credentials** in staging and prod (on
+staging they are off again, #195) — proven with live tool calls (fetchpet: 15
+real claims; pointsyeah: real search history, refresh token not stale). Kept
+here only as a record of the original bootstrap.
 
 **What.** The fetchpet + pointsyeah browser servers were added on top of
 `feat/good-eggs-supplementary`, and the PR targets **that branch**, not `main`.
@@ -683,10 +683,11 @@ sign-in is verified working in prod.
 
 ## 21. Real per-server GCS creds for /ui/gcs are seeded in a later phase
 
-**✅ RESOLVED (Phase 2).** That later phase happened. `gcs` is `enabled: true`,
-scoped to `GCS_BUCKET: pulse_public`, with its service-account key seeded into
-GCP Secret Manager for staging and prod. `/ui/gcs` browses a real bucket behind
-the SSO gate (401 unauthenticated on both envs, verified).
+**✅ RESOLVED (Phase 2), and off again on staging (#195).** That later phase
+happened. `gcs` was `enabled: true`, scoped to `GCS_BUCKET: pulse_public`, with
+its service-account key seeded into GCP Secret Manager for staging and prod.
+`/ui/gcs` browses a real bucket behind the SSO gate (401 unauthenticated on both
+envs, verified).
 
 **Correction (hack #28's fix).** The seeding was done and the credential really
 did land on core — but the console could not READ it. It resolved
@@ -3432,18 +3433,17 @@ because each one names the evidence that closed it.
       zimmer's token, which is where its visibility is proven — and that shared
       token is its own debt, hack #5.
 - [x] **`strad-staging-GOODEGGS_EMAIL` / `strad-staging-GOODEGGS_PASSWORD` are
-      seeded** — `secrets-sync.yml` takes both, `infra/strad.staging.yaml` names
-      them as `${…}` refs on an enabled server, and `renderAppSpec` throws on an
-      unresolved ref, so a green CI deploy is the proof.
+      not needed** — `good-eggs` is `enabled: false` on staging (#195), so the
+      render asks for neither, and `secrets-sync.yml` takes neither.
 - [x] **The onepassword bootstrap branch trigger is gone** — cleared hack #14.
       The onepassword token (`OP_SERVICE_ACCOUNT_TOKEN`) and its `onepassword-ro`
       / `onepassword-rw` server configs are wired downstream in tadasant-internal,
       not in this repo.
 - [x] **The fetchpet/pointsyeah bootstrap branch trigger is gone** — cleared the
       bootstrap half of hack #19.
-- [x] **fetchpet / pointsyeah are activated** — both carry real credentials and
-      neither is `enabled: false` in `infra/strad.staging.yaml`, proven with live
-      tool calls (hack #19).
+- [x] **fetchpet / pointsyeah were activated**, proven with live tool calls
+      (hack #19). Both are `enabled: false` on staging until it has test accounts
+      (#195).
 
 ## 64. A google-sheets credential is a human-minted refresh token, and in testing mode it expires in 7 days
 
@@ -10010,3 +10010,26 @@ that is true.
 the root's lockfile, this entry goes away entirely. Until then, a member's own
 `package.json` has to stay outside every advisory's range. For zod,
 `test/zod-floor.test.ts` holds that line.
+
+## 195. Staging does not exercise the servers that need a third-party account
+
+**What.** Twenty-one of the fifty slugs in `infra/strad.staging.yaml` are
+`enabled: false` because they front an account staging has none of its own for:
+Slack, Tailscale, Monarch Money, SerpApi, GCS, Gmail, Google Docs, Google
+Calendar, 1Password, Good Eggs, Fetch Pet and PointsYeah.
+
+**Why.** Staging doesn't borrow production's accounts. `enabled: false` rather than
+`mayBeUnseeded:`, because most of these mounts list their tools with no
+credential, so a waived slug would sit in the roster advertising calls that
+cannot work, and would pick up whatever value the store or the deploy
+environment still held. Off means off whatever is seeded, and the deploy stops
+asking for twenty names.
+
+**Cost.** No live call to any of them before production, nothing for `/ui/gcs` to
+browse on staging, and no enabled staging slug that drives the bundle's Chromium.
+CI still boots every mount in the bundle image, checks every `tools:` list
+against it, and renders this config with the twenty-one switched on
+(`test/staging-config.test.ts`), so turning one on is not a surprise.
+
+**Undo.** One family at a time, with a test account: the steps are in the header
+of `infra/strad.staging.yaml` and in `docs/src/content/docs/operate/operations.md`.
