@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { parseRetryAfter } from "../../http/retry.ts";
 import { withRequestDeadline } from "../../util/deadline.ts";
 import {
   AuthError,
@@ -66,6 +67,59 @@ export class HostedDomainRefused extends Error {
   }
 }
 
+/**
+ * Google itself said no to this grant or this account: the refresh token is
+ * revoked, expired or never existed, the account is suspended or deleted, a
+ * Workspace admin has blocked strad, or the account has no verified email.
+ *
+ * With `HostedDomainRefused` this is the WHOLE of what may end a grant. Every
+ * other failure is `GoogleUnavailable`, because a caller answers this one with
+ * `invalid_grant`, which a client treats as final.
+ */
+export class GoogleGrantRejected extends AuthError {}
+
+/** Closed: rides on `mcp_oauth.upstream_unavailable` as its `reason`. */
+export type GoogleUnavailableReason =
+  | "timeout"
+  | "network"
+  | "rate_limited"
+  | "server_error"
+  /** Google refused the REQUEST (strad's own client, say), not the grant. */
+  | "request_refused"
+  /** A 200 whose body or id_token could not be read or verified. */
+  | "unverifiable_answer";
+
+/**
+ * Google did not answer the question. Nothing was learned about the grant, so
+ * nothing may be concluded about it: no token is issued, and no state changes.
+ */
+export class GoogleUnavailable extends AuthError {
+  constructor(
+    readonly reason: GoogleUnavailableReason,
+    message: string,
+    /** Google's own `Retry-After`, in ms, when it sent one. */
+    readonly retryAfterMs?: number,
+  ) {
+    super(message);
+    this.name = "GoogleUnavailable";
+  }
+}
+
+/**
+ * The OAuth error codes by which Google's token endpoint rejects a GRANT or an
+ * ACCOUNT. `invalid_grant` is nearly all of them: revoked, expired, suspended,
+ * deleted. The rest are Workspace policy. A code that is about strad's own
+ * OAuth client (`invalid_client`, `unauthorized_client`, `deleted_client`) is
+ * absent on purpose: a mis-seeded client secret must not end every grant that
+ * happens to refresh before somebody fixes it.
+ */
+const GRANT_REJECTIONS: ReadonlySet<string> = new Set([
+  "invalid_grant",
+  "access_denied",
+  "admin_policy_enforced",
+  "org_internal",
+]);
+
 /** What a completed authorization gives us. */
 export interface GoogleGrant {
   identity: GrantIdentity;
@@ -91,7 +145,11 @@ export interface McpGoogleProvider {
     codeVerifier: string,
     redirectUri: string,
   ): Promise<GoogleGrant>;
-  /** Re-ask "who is this" using a refresh token. Throws when the grant is dead. */
+  /**
+   * Re-ask "who is this" using a refresh token. Throws `GoogleGrantRejected` or
+   * `HostedDomainRefused` when the answer is no. ANY other error means there
+   * was no answer, and the caller must leave the grant as it found it.
+   */
   refresh(refreshToken: string): Promise<GrantIdentity>;
   /** Kill the grant at Google. Never throws; revocation is best-effort. */
   revoke(refreshToken: string): Promise<boolean>;
@@ -172,7 +230,10 @@ export class GoogleGrantProvider implements McpGoogleProvider {
       grant_type: "refresh_token",
     });
     if (!json.id_token) {
-      throw new AuthError("google returned no id_token on refresh");
+      throw new GoogleUnavailable(
+        "unverifiable_answer",
+        "google returned no id_token on refresh",
+      );
     }
     return this.identityFrom(json.id_token);
   }
@@ -201,9 +262,19 @@ export class GoogleGrantProvider implements McpGoogleProvider {
 
   /** Verify the ID token, then apply the Workspace test. */
   private async identityFrom(idToken: string): Promise<GrantIdentity> {
-    const claims = await verifyGoogleIdToken(idToken, this.opts.clientId);
+    let claims;
+    try {
+      claims = await verifyGoogleIdToken(idToken, this.opts.clientId);
+    } catch (err) {
+      // Google's key set did not arrive, or the token does not verify against
+      // it. Either way there is no verified claim here to refuse an account on.
+      throw new GoogleUnavailable(
+        "unverifiable_answer",
+        err instanceof Error ? err.message : "google id_token did not verify",
+      );
+    }
     if (!claims.email || claims.email_verified !== true) {
-      throw new AuthError("google account has no verified email");
+      throw new GoogleGrantRejected("google account has no verified email");
     }
     enforceDomain(claims.hd, claims.email, this.opts.hostedDomain);
     return {
@@ -218,29 +289,67 @@ export class GoogleGrantProvider implements McpGoogleProvider {
     url: string,
     form: Record<string, string>,
   ): Promise<{ id_token?: string; refresh_token?: string }> {
-    return withRequestDeadline(
-      GOOGLE_TIMEOUT_MS,
-      async (signal) => {
-        const res = await fetch(url, {
-          method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams(form),
-          signal,
-        });
-        if (!res.ok) {
-          throw new AuthError(`google token endpoint failed: ${res.status}`);
-        }
-        return (await res.json()) as {
-          id_token?: string;
-          refresh_token?: string;
-        };
-      },
-      () =>
-        new AuthError(
-          `google token call timed out after ${GOOGLE_TIMEOUT_MS}ms`,
-        ),
-    );
+    try {
+      return await withRequestDeadline(
+        GOOGLE_TIMEOUT_MS,
+        async (signal) => {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams(form),
+            signal,
+          });
+          if (!res.ok) throw await tokenEndpointRefusal(res);
+          const json: unknown = await res.json();
+          return (typeof json === "object" && json !== null ? json : {}) as {
+            id_token?: string;
+            refresh_token?: string;
+          };
+        },
+        () =>
+          new GoogleUnavailable(
+            "timeout",
+            `google token call timed out after ${GOOGLE_TIMEOUT_MS}ms`,
+          ),
+      );
+    } catch (err) {
+      if (err instanceof AuthError) throw err;
+      // `fetch` rejected (DNS, TCP, TLS, a reset mid-body), or a 200 was not JSON.
+      throw err instanceof SyntaxError
+        ? new GoogleUnavailable(
+            "unverifiable_answer",
+            "google token endpoint answered something other than JSON",
+          )
+        : new GoogleUnavailable(
+            "network",
+            "google token endpoint could not be reached",
+          );
+    }
   }
+}
+
+/**
+ * What a non-2xx from Google's token endpoint means. The status is read before
+ * the body: a `429` or a 5xx is "not now" whatever its body claims. After that,
+ * only an error code Google uses for the grant or the account is a rejection;
+ * a `400` from a proxy, or one with no readable body, is not.
+ */
+async function tokenEndpointRefusal(res: globalThis.Response): Promise<Error> {
+  const message = `google token endpoint failed: ${res.status}`;
+  const retryAfterMs = parseRetryAfter(res.headers.get("retry-after"));
+  if (res.status === 429)
+    return new GoogleUnavailable("rate_limited", message, retryAfterMs);
+  if (res.status >= 500)
+    return new GoogleUnavailable("server_error", message, retryAfterMs);
+  let code: unknown;
+  try {
+    code = (JSON.parse(await res.text()) as { error?: unknown } | null)?.error;
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+  }
+  return typeof code === "string" && GRANT_REJECTIONS.has(code)
+    ? new GoogleGrantRejected(message)
+    : new GoogleUnavailable("request_refused", message, retryAfterMs);
 }
 
 /**

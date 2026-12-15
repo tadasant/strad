@@ -8597,8 +8597,8 @@ versioned, cached for a day, read-only to core's resolver credential.
 3. **"Last used" is partly in memory.** The last refresh is durable; use at
    `/mcp` is tracked per process and is lost on restart.
 4. **A store outage fails closed.** A record-backed access token whose grant is
-   not cached here gets a `500` (never a `401`); refresh, code exchange, consent
-   and revocation answer `503`. Stateless tokens under `legacyTokens: accept`
+   not cached here gets a `503` (never a `401`); refresh, code exchange, consent
+   and revocation answer `503` too. Stateless tokens under `legacyTokens: accept`
    are unaffected, except that revoking or refreshing one needs the store to
    learn whether it was revoked.
 5. **The consent form still carries the Google refresh token** — encrypted, in
@@ -8630,6 +8630,15 @@ versioned, cached for a day, read-only to core's resolver credential.
     refuses a config that uses it. Before rolling back past it, put a number
     there (at most 31536000); removing the line inherits the global lifetime.
     Either way, a grant already older than the lifetime it lands on ends.
+11. **The retry hold is in memory.** A token one generation behind that strad
+    answered `503 temporarily_unavailable` about (Google down during a
+    lost-response retry, or a rotation write that failed and may have landed) is
+    honoured for 15 minutes after the last `503` (`RetryHolds` in
+    `src/http/oauth.ts`), because the 30-second reuse grace closes inside any
+    real outage. Nothing is written on those paths, so a core restarted
+    mid-outage, or the other core of a deploy overlap, does not know about the
+    hold and reads the retry as a replay, which revokes the grant. Writing it to
+    the record would close that, at the cost of a write per failed refresh.
 
 **Undo.** Set `auth.mcpOAuth.grants.enabled: false`. Record-backed tokens are
 refused (their holders sign in again, statelessly); stateless tokens behave as

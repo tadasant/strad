@@ -43,7 +43,11 @@ import {
   GrantStoreUnavailable,
   type GrantRecord,
 } from "../auth/mcp-oauth/grant-store.ts";
-import { HostedDomainRefused } from "../auth/mcp-oauth/google.ts";
+import {
+  GoogleGrantRejected,
+  GoogleUnavailable,
+  HostedDomainRefused,
+} from "../auth/mcp-oauth/google.ts";
 import { emailAllowed } from "../auth/email-allowlist.ts";
 import {
   ASSERTION_ALGORITHMS,
@@ -176,6 +180,9 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
    */
   const exchangeOn = oauth.policies.tokenExchange && oauth.grants !== null;
 
+  /** Tokens a 503 told their holder to send again. See `RetryHolds`. */
+  const holds = new RetryHolds();
+
   /**
    * The public, credential-free documents and endpoints get permissive CORS.
    *
@@ -199,6 +206,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       "content-type, mcp-protocol-version",
     );
     res.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.set("Access-Control-Expose-Headers", "Retry-After");
     res.set("Access-Control-Max-Age", "600");
     next();
   };
@@ -945,10 +953,12 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
         // `tokenError` leaves the code it sent on `res.locals`; both fields
         // are mapped onto words this file wrote before they are logged.
         //
-        // `temporarily_unavailable` is strad failing, not a caller being
-        // refused (the grant store did not answer), and it already has its own
-        // event, `mcp_oauth.grant_store_unavailable`. Logged as a refusal it
-        // would trip an "is someone trying?" alert on an outage.
+        // `temporarily_unavailable` is an outage, not a caller being refused,
+        // and each cause already has its own event:
+        // `mcp_oauth.grant_store_unavailable` (the store),
+        // `mcp_oauth.upstream_unavailable` (Google), or `mcp_oauth.refused`
+        // with `client_keys_unavailable` (the client's key host). Logged as a
+        // refusal it would trip an "is someone trying?" alert on an outage.
         const sent: unknown = res.locals[TOKEN_ERROR_LOCAL];
         if (typeof sent === "string" && sent !== "temporarily_unavailable") {
           log({
@@ -998,7 +1008,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
             held.auth,
           );
           if (!authn.ok) {
-            tokenError(res, 401, "invalid_client", authn.description);
+            clientRefused(res, authn);
             return;
           }
           if (clientFingerprint(authn.client.clientId) !== held.cid) {
@@ -1026,10 +1036,8 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
           // was revoked durably, so a 200 would be a lie the client cannot
           // detect — although this process already refuses the token.
           storeFailure("revoke", err);
-          tokenError(
+          temporarilyUnavailable(
             res,
-            503,
-            "temporarily_unavailable",
             "the grant store did not answer; retry the revocation.",
           );
           return;
@@ -1055,6 +1063,15 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
           token: "legacy_refresh",
           outcome: killed ? "ok" : "failed",
         });
+        if (!killed) {
+          // RFC 7009 §2.2.1. The grant is still live at Google, and a 200 would
+          // tell the client it can forget a token that still works.
+          temporarilyUnavailable(
+            res,
+            "Google did not answer; the token is not revoked. Retry.",
+          );
+          return;
+        }
       }
       res.status(200).end();
     }, jsonFailure("mcp_oauth_revoke")),
@@ -1221,7 +1238,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
     grantAuth: "private_key_jwt" | undefined,
   ): Promise<
     | { ok: true; client: ClientAuthentication; policy: ClientPolicy }
-    | { ok: false; description: string }
+    | { ok: false; description: string; transient?: boolean }
   > {
     const body = req.body as Record<string, unknown>;
     const assertion = str(body.client_assertion);
@@ -1273,9 +1290,29 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
     });
     if (!outcome.ok) {
       refused(stage, outcome.reason);
-      return { ok: false, description: outcome.description };
+      return {
+        ok: false,
+        description: outcome.description,
+        ...(outcome.transient ? { transient: true } : {}),
+      };
     }
     return { ok: true, client: outcome.client, policy };
+  }
+
+  /**
+   * The answer to a client that did not authenticate. `invalid_client` when it
+   * was judged and failed; "try again" when its key host did not answer, since
+   * a client that reads `invalid_client` as final drops its grant.
+   */
+  function clientRefused(
+    res: Response,
+    authn: { description: string; transient?: boolean },
+  ): void {
+    if (authn.transient) {
+      temporarilyUnavailable(res, authn.description);
+      return;
+    }
+    tokenError(res, 401, "invalid_client", authn.description);
   }
 
   /**
@@ -1312,7 +1349,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       "private_key_jwt",
     );
     if (!authn.ok) {
-      tokenError(res, 401, "invalid_client", authn.description);
+      clientRefused(res, authn);
       return;
     }
     const { client, policy } = authn;
@@ -1625,7 +1662,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       recordCode?.auth ?? code?.auth,
     );
     if (!authn.ok) {
-      tokenError(res, 401, "invalid_client", authn.description);
+      clientRefused(res, authn);
       return;
     }
     const { clientId } = authn.client;
@@ -1786,7 +1823,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       record?.auth ?? payload?.auth,
     );
     if (!authn.ok) {
-      tokenError(res, 401, "invalid_client", authn.description);
+      clientRefused(res, authn);
       return;
     }
     const { clientId } = authn.client;
@@ -1868,6 +1905,8 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
         await grants.store.create(upgraded);
         winner = await grants.store.linkLegacy(payload.jti, upgraded.gid);
       } catch (err) {
+        // The link may have landed: the retry then arrives as generation 0.
+        holds.keep(upgraded.gid, 0, now());
         storeUnavailable(res, "refresh", err);
         return;
       }
@@ -1935,8 +1974,9 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
    *     holder of the legitimate copy signs in again. That is the trade RFC
    *     9700 §4.14.2 describes, and the reason a grace window exists at all.
    *
-   * The Google re-check runs before the rotation is written, so a grant Google
-   * no longer honours does not consume a generation.
+   * The Google re-check runs before the rotation is written, so neither a grant
+   * Google no longer honours nor a Google that did not answer consumes a
+   * generation.
    */
   async function refreshRecord(
     req: Request,
@@ -1982,7 +2022,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       return;
     }
 
-    const verdict = classifyRefresh(current, gen, grants.graceMs, now());
+    const verdict = judgeRefresh(current, gen, grants.graceMs, now());
     if (verdict === "replay") {
       await replayed(res, store, gid);
       return;
@@ -1999,6 +2039,9 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       root.googleRefreshToken,
       current.resource,
       current.slugs,
+      // A lost-response retry that meets an outage is told to retry again, and
+      // the grace window may close before Google is back. Keep it open.
+      verdict === "reissue" ? () => holds.keep(gid, gen, now()) : undefined,
     );
     if (!checked) return;
 
@@ -2019,7 +2062,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
           if (latest.generation !== gen) {
             // Another refresh of this same token won the race. Judge this
             // one again against what it wrote.
-            const again = classifyRefresh(latest, gen, grants.graceMs, at);
+            const again = judgeRefresh(latest, gen, grants.graceMs, at);
             return {
               write: null,
               result: again === "rotate" ? ("replay" as const) : again,
@@ -2038,6 +2081,9 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
           };
         }));
       } catch (err) {
+        // The write may have landed all the same (a timeout, say), leaving the
+        // token this answer tells the client to retry one generation behind.
+        holds.keep(gid, gen, now());
         storeUnavailable(res, "refresh", err);
         return;
       }
@@ -2050,6 +2096,8 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
         return;
       }
       issuedGen = gen + 1;
+      // A landed rotation starts an ordinary grace window of its own.
+      if (outcome === "ok") holds.drop(gid);
       grantEvent(outcome === "ok" ? "rotated" : "reissued", "refresh");
     } else {
       grantEvent("reissued", "grace");
@@ -2070,6 +2118,25 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
       checked.slugs,
       { gid, deadline, auth: current.auth },
     );
+  }
+
+  /**
+   * `classifyRefresh`, plus the presentations this process itself asked for: a
+   * token it answered `503 temporarily_unavailable` about, and told the client
+   * to send again, is not a replay when the client does.
+   */
+  function judgeRefresh(
+    record: GrantRecord,
+    gen: number,
+    graceMs: number,
+    at: number,
+  ): ReturnType<typeof classifyRefresh> {
+    const verdict = classifyRefresh(record, gen, graceMs, at);
+    return verdict === "replay" &&
+      gen === record.generation - 1 &&
+      holds.has(record.gid, gen, at)
+      ? "reissue"
+      : verdict;
   }
 
   async function replayed(
@@ -2169,6 +2236,15 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
             // Our own activation, landed and then replayed by the transport.
             return { write: null, result: "ok" as const };
           }
+          if (
+            current.state === "active" &&
+            current.generation === 1 &&
+            holds.has(code.gid, 0, at)
+          ) {
+            // This process answered 503 for this code after a write that had
+            // in fact landed. The retry it asked for is not a replay.
+            return { write: null, result: "ok" as const };
+          }
           if (current.state !== "pending") {
             return { write: null, result: "replay" as const };
           }
@@ -2186,9 +2262,12 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
         },
       ));
     } catch (err) {
+      holds.keep(code.gid, 0, now());
       storeUnavailable(res, "token", err);
       return;
     }
+    // Redeemed: a second redemption from here on is a replay again.
+    if (outcome === "ok") holds.drop(code.gid);
     if (outcome === "unknown" || !record) {
       tokenError(res, 400, "invalid_grant", "the code is unknown or expired.");
       return;
@@ -2238,6 +2317,15 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
    * The checks every refresh makes, stateless or record-backed: Google's
    * re-verification of the account, the Workspace, the `resource`, and the
    * `scope` narrowing. Answers the error itself and returns null on refusal.
+   *
+   * Two kinds of failure, and they must not be confused. A REJECTION is Google
+   * (or this gateway's own domain and allowlist) saying no: `invalid_grant`,
+   * which a client treats as final. Anything else is Google not answering: no
+   * token is issued, because none is without a successful re-check, and nothing
+   * is written, so the refresh token presented is worth exactly what it was.
+   * A rejection is recognised by its class and everything unrecognised is an
+   * outage: a wrong guess that way costs a retry, and the other way costs a
+   * human a sign-in. `onUnavailable` runs before that answer is sent.
    */
   async function recheck(
     res: Response,
@@ -2246,6 +2334,7 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
     googleRefreshToken: string,
     resource: string,
     grantSlugs: string[] | undefined,
+    onUnavailable: () => void = () => undefined,
   ): Promise<{ identity: GrantIdentity; slugs: string[] | undefined } | null> {
     // THE RE-CHECK. Not a re-read of the `hd` strad sealed an hour ago — a
     // fresh id_token from Google, verified, with the Workspace test applied to
@@ -2256,14 +2345,38 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
     try {
       identity = await oauth.google.refresh(googleRefreshToken);
     } catch (err) {
-      const reason =
-        err instanceof HostedDomainRefused
-          ? "the account is no longer a member of the required Google Workspace."
-          : "the Google grant behind this refresh token is no longer valid.";
-      denied(
-        err instanceof HostedDomainRefused ? "wrong_domain" : "google_dead",
+      if (err instanceof HostedDomainRefused) {
+        denied("wrong_domain");
+        tokenError(
+          res,
+          400,
+          "invalid_grant",
+          "the account is no longer a member of the required Google Workspace.",
+        );
+        return null;
+      }
+      if (err instanceof GoogleGrantRejected) {
+        denied("google_dead");
+        tokenError(
+          res,
+          400,
+          "invalid_grant",
+          "the Google grant behind this refresh token is no longer valid.",
+        );
+        return null;
+      }
+      const known = err instanceof GoogleUnavailable ? err : null;
+      log({
+        evt: "mcp_oauth.upstream_unavailable",
+        stage: "refresh",
+        reason: known?.reason ?? "unexpected",
+      });
+      onUnavailable();
+      temporarilyUnavailable(
+        res,
+        "Google could not be asked about this account; the refresh token is unchanged. Retry shortly.",
+        known?.retryAfterMs,
       );
-      tokenError(res, 400, "invalid_grant", reason);
       return null;
     }
     // Belt and braces, and worth being precise about what it is NOT. The
@@ -2355,10 +2468,8 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
   /** A grant-store failure on a token-endpoint path: RFC 6749's "try again". */
   function storeUnavailable(res: Response, stage: string, err: unknown): void {
     storeFailure(stage, err);
-    tokenError(
+    temporarilyUnavailable(
       res,
-      503,
-      "temporarily_unavailable",
       "the grant store did not answer; retry shortly.",
     );
   }
@@ -2505,6 +2616,50 @@ function approveFailure(res: Response, err: unknown): void {
   );
 }
 
+/** How long a token this process asked to see again stays welcome. */
+export const RETRY_HOLD_MS = 15 * 60_000;
+/** A bound on memory; past it the oldest hold goes. */
+const RETRY_HOLD_ENTRIES = 10_000;
+
+/**
+ * Spent tokens a `503` told a client to present again, by grant and generation.
+ *
+ * The reuse grace (`refreshReuseGraceSeconds`, 30 by default) covers a lost
+ * response, and an outage outlasts it easily. Without this, a client that did
+ * exactly what the `503` said would be read as a thief once the grace closed,
+ * and the whole grant revoked over somebody else's outage. Each further `503`
+ * renews the hold, so it lasts as long as the outage does.
+ *
+ * In memory, so nothing is WRITTEN on an outage path and the record is exactly
+ * what it was. A restart inside an outage forgets it and leaves the ordinary
+ * grace. It only ever admits the generation immediately before the current one,
+ * and it revives nothing: a revoked or expired grant is refused before this is
+ * asked.
+ */
+export class RetryHolds {
+  private readonly held = new Map<string, { gen: number; until: number }>();
+  constructor(private readonly max: number = RETRY_HOLD_ENTRIES) {}
+
+  keep(gid: string, gen: number, now: number): void {
+    // Re-inserted, so insertion order is expiry order.
+    this.held.delete(gid);
+    this.held.set(gid, { gen, until: now + RETRY_HOLD_MS });
+    for (const [key, entry] of this.held) {
+      if (entry.until > now && this.held.size <= this.max) break;
+      this.held.delete(key);
+    }
+  }
+
+  has(gid: string, gen: number, now: number): boolean {
+    const entry = this.held.get(gid);
+    return entry !== undefined && entry.gen === gen && entry.until > now;
+  }
+
+  drop(gid: string): void {
+    this.held.delete(gid);
+  }
+}
+
 /**
  * What a presented refresh generation means against a record: the current one
  * (`rotate`), the one before it inside the grace window (`reissue`), or a
@@ -2599,6 +2754,29 @@ function tokenError(
   res.locals[TOKEN_ERROR_LOCAL] = error;
   res.status(status).json({ error, error_description: description });
 }
+
+/**
+ * `503 temporarily_unavailable`: the one retryable error on these endpoints.
+ * Something strad had to ask did not answer. The request is refused and nothing
+ * it named has changed, so the client sends it again after `Retry-After`.
+ */
+function temporarilyUnavailable(
+  res: Response,
+  description: string,
+  retryAfterMs: number = RETRY_AFTER_MS,
+): void {
+  const ms = Math.min(
+    MAX_RETRY_AFTER_MS,
+    Math.max(RETRY_AFTER_MS, retryAfterMs),
+  );
+  res.set("Retry-After", String(Math.ceil(ms / 1000)));
+  tokenError(res, 503, "temporarily_unavailable", description);
+}
+
+/** The wait asked for when the upstream named none, and the least ever asked. */
+const RETRY_AFTER_MS = 5_000;
+/** An upstream's own `Retry-After` is passed on up to this. */
+const MAX_RETRY_AFTER_MS = 300_000;
 
 /** Where `tokenError` leaves its code for the token route's refusal event. */
 const TOKEN_ERROR_LOCAL = "stradTokenError";

@@ -685,7 +685,8 @@ first holds whatever the document says, which is what stops a tampered
 document from downgrading the client at all. Either way:
 
 - the code exchange, every refresh and every revocation must carry a valid
-  assertion, or the answer is `401 invalid_client`, and
+  assertion, or the answer is `401 invalid_client` (`503` when the key host did
+  not answer, so the assertion was never judged), and
 - a grant sealed confidential stays confidential after the feature is switched
   off.
 
@@ -743,6 +744,50 @@ token (encrypted). A record-backed one keeps it in the record, so no token hande
 to a client carries it; it is dropped from the record the moment the grant is
 revoked.
 
+If Google does not answer, strad has learned nothing about the account. The
+refresh **fails closed**: no token is issued without a successful re-check. It
+also changes nothing: the refresh token is not rotated or spent, the grant's
+record is not written, and the same token works once Google answers. Only Google
+saying no ends a refresh for good. [Token endpoint errors](#token-endpoint-errors)
+is which is which.
+
+### Token endpoint errors
+
+**`temporarily_unavailable` is retryable and `invalid_grant` is final:** on the
+first, wait `Retry-After` seconds and send the same refresh token again; on the
+second, drop the grant and sign in again.
+
+| Status and `error`                               | Means                                                                                                                                                                                                                                                                                           | The client should                              |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `503 temporarily_unavailable`                    | something strad had to ask did not answer: Google (timeout, connection error, `429`, `5xx`, or an answer that is not about the grant), the client's JWKS or metadata host (the same), or the grant store. Carries `Retry-After`, in seconds. Nothing was issued and the grant was not given up. | wait, then retry with the same token           |
+| `400 invalid_grant`                              | the grant is over. Google rejected it (revoked, expired, account suspended or deleted, blocked by Workspace policy), the account is outside the Workspace or off `allowedEmails`, or the code or refresh token is unknown, expired, revoked or replayed.                                        | drop the grant and sign in again               |
+| `401 invalid_client`                             | the client is unknown, or its assertion was judged and failed. The grant is untouched.                                                                                                                                                                                                          | fix the client; retrying unchanged fails again |
+| `400 invalid_target`                             | the `resource` is not the grant's.                                                                                                                                                                                                                                                              | fix the request; the grant is untouched        |
+| `400 invalid_scope`                              | a named slug is outside the grant.                                                                                                                                                                                                                                                              | fix the request; the grant is untouched        |
+| `400 unsupported_grant_type`                     | the grant type is not served here.                                                                                                                                                                                                                                                              | fix the request                                |
+| `400 invalid_request`, `400 unauthorized_client` | [token exchange](#token-exchange-child-tokens) only.                                                                                                                                                                                                                                            | see that section                               |
+
+`POST /oauth/revoke` answers the same `503` when it could not finish: the grant
+store or the client's key host did not answer, or, without grant records, Google
+did not. Retry it, because the token may still work.
+
+Two rules for a client that retries:
+
+- **Sign a new assertion each time.** A
+  [confidential client](#confidential-clients-private_key_jwt)'s assertion is
+  single-use, and the request that got the `503` may have used it.
+- **Retry within 15 minutes of the last `503`.** If the token is one generation
+  behind, because an earlier response was lost or a write landed after all, strad
+  keeps it good for that long after each `503`. The reuse grace alone (30 seconds
+  by default) would close during an outage, and the retry would read as a replay.
+  A token that was never spent has no such limit.
+
+An answer strad cannot read as a rejection counts as an outage. If Google starts
+refusing strad's own OAuth client, say after a bad secret rotation, every refresh
+is a `503` until somebody fixes the secret, and the grants are still there
+afterwards. `mcp_oauth.upstream_unavailable` with `reason: request_refused` is
+how that shows.
+
 ### Stateless grants: refresh tokens never expire
 
 A stateless refresh token carries no `exp` at all — not a long one, not a
@@ -782,7 +827,8 @@ presented generation decides:
 - the current one rotates;
 - the one before it, within `grants.refreshReuseGraceSeconds` (default 30) of
   the rotation that spent it, gets the current generation again — a client whose
-  last response was lost in flight;
+  last response was lost in flight. A `503` about that token
+  [keeps it good longer](#token-endpoint-errors);
 - anything else is a spent token presented again, which is what a stolen copy
   looks like, and **revokes the whole grant**. `0` disables the grace: two
   concurrent refreshes of one token are then a replay too. The legitimate holder signs in
@@ -878,11 +924,11 @@ state never un-revokes anything. With the store unreachable:
 
 - a grant already cached in this process keeps working from the cache, and a
   revocation made here still applies;
-- an access token for a grant not cached here is answered `500`, never `401` — a
+- an access token for a grant not cached here is answered `503`, never `401` — a
   `401` would make the client discard it and sign in again over a blip;
 - a refresh, a code exchange and a revocation answer `503 temporarily_unavailable`.
-  A refresh that could not write leaves the client holding a token that is still
-  current. A revocation that could not write is already in force here, and says
+  A refresh that could not write leaves the client holding a token it can
+  [present again](#token-endpoint-errors). A revocation that could not write is already in force here, and says
   so.
 
 A **cold start** reads nothing up front: a record is read on the first request
@@ -1022,7 +1068,9 @@ revoked, then the sweep deletes it.
   is at the cap.
 - `invalid_scope`: no `slug:` was named, or one is outside the subject.
 - `invalid_target`: the `resource` or `audience` is not the grant's.
-- `503 temporarily_unavailable`: the grant store did not answer. Retry.
+- `503 temporarily_unavailable`: the grant store, or the host the client's keys
+  are fetched from, did not answer. Retry with the same subject token. Google is
+  not asked here, so a Google outage never refuses an exchange.
 
 A missing or bad assertion is `401 invalid_client`, as on every confidential
 call.

@@ -713,10 +713,10 @@ describe("durability", () => {
     const g = await gateway(GRANTS(), { blobs, google });
     const t = await connect(g);
     up = false;
-    // A fresh process with nothing cached cannot vouch for the token: 500,
+    // A fresh process with nothing cached cannot vouch for the token: 503,
     // not 401, so the client does not discard it and re-authenticate.
     const cold = await gateway(GRANTS(), { blobs, google });
-    expect(await mcp(cold, t.access_token)).toBe(500);
+    expect(await mcp(cold, t.access_token)).toBe(503);
     // This process has it cached and keeps serving it.
     expect(await mcp(g, t.access_token)).toBe(200);
     expect((await refresh(g, t.refresh_token)).status).toBe(503);
