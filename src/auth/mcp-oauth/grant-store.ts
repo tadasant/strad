@@ -289,6 +289,15 @@ export class GrantStore {
   // -------------------------------------------------------------------------
 
   /**
+   * The last copy of a record this process saw, of any age, with no read. For
+   * deciding what to remember while the store cannot be asked; never for
+   * granting anything.
+   */
+  peek(gid: string): GrantRecord | null {
+    return this.cache.get(gid)?.record ?? null;
+  }
+
+  /**
    * The record for a grant id, or null when there is none.
    *
    * `fresh` reads the durable copy whatever the cache says — the refresh path

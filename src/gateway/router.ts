@@ -9,6 +9,7 @@ import {
   resourceMetadataUrl,
   wwwAuthenticate,
 } from "../auth/protected-resource.ts";
+import { GrantStoreUnavailable } from "../auth/mcp-oauth/grant-store.ts";
 import { verifyAccessToken, type McpOAuth } from "../auth/mcp-oauth/index.ts";
 import {
   authenticateMcp,
@@ -282,6 +283,20 @@ export function createMcpHandler(opts: McpHandlerOptions) {
           .status(401)
           .set("WWW-Authenticate", wwwAuthenticate(metadataUrl(req)))
           .json({ error: "invalid_token" });
+        return;
+      }
+      if (err instanceof GrantStoreUnavailable) {
+        // Nothing was decided about the token, so nothing is said about it: a
+        // `401` would have the client discard a grant that is still good.
+        console.error(
+          `[strad] OAuth grant store failed at mcp: ${err.message}`,
+        );
+        log({ evt: "mcp_oauth.grant_store_unavailable", stage: "mcp" });
+        setOutcome("grant_store_unavailable");
+        res
+          .status(503)
+          .set("Retry-After", "5")
+          .json({ error: "temporarily_unavailable" });
         return;
       }
       throw err;

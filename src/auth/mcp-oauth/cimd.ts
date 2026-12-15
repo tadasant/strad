@@ -144,7 +144,13 @@ export interface ParseOptions {
 
 export type MetadataOutcome =
   | { ok: true; client: MetadataClient }
-  | { ok: false; reason: MetadataRefusal; description: string };
+  | {
+      ok: false;
+      reason: MetadataRefusal;
+      description: string;
+      /** The host did not answer: says nothing about the client. Retry. */
+      transient?: boolean;
+    };
 
 /**
  * Why a metadata-document client was refused. Closed, so the words can ride
@@ -418,6 +424,8 @@ export class MetadataFetchRefused extends Error {
   constructor(
     readonly reason: "client_metadata_blocked" | "client_metadata_unreachable",
     message: string,
+    /** The host did not answer, as opposed to answering something unusable. */
+    readonly transient: boolean = false,
   ) {
     super(message);
     this.name = "MetadataFetchRefused";
@@ -553,6 +561,7 @@ export function guardedFetch(
           new MetadataFetchRefused(
             "client_metadata_unreachable",
             `the ${subject} did not arrive within ${timeoutMs} ms`,
+            true,
           ),
         ),
       );
@@ -581,6 +590,7 @@ function unreachable(
   return new MetadataFetchRefused(
     "client_metadata_unreachable",
     `the ${subject} could not be fetched`,
+    true,
   );
 }
 
@@ -730,6 +740,7 @@ export class ClientMetadataResolver {
         reason: "client_metadata_unreachable",
         description:
           "strad is fetching too many client metadata documents at once; try again shortly",
+        transient: true,
       };
     }
 
@@ -746,12 +757,18 @@ export class ClientMetadataResolver {
       fetched = await this.fetchDocument(new URL(clientId));
     } catch (err) {
       if (err instanceof MetadataFetchRefused) {
-        return { ok: false, reason: err.reason, description: err.message };
+        return {
+          ok: false,
+          reason: err.reason,
+          description: err.message,
+          transient: err.transient,
+        };
       }
       return {
         ok: false,
         reason: "client_metadata_unreachable",
         description: "the client metadata document could not be fetched",
+        transient: true,
       };
     }
 
@@ -765,6 +782,7 @@ export class ClientMetadataResolver {
           fetched.status >= 300 && fetched.status < 400
             ? `the client metadata URL answered a ${fetched.status} redirect, which is not followed`
             : `the client metadata URL answered ${fetched.status}, not 200`,
+        transient: isTransientStatus(fetched.status),
       };
     }
     if (!isJsonContentType(fetched.headers["content-type"])) {
@@ -801,6 +819,11 @@ export class ClientMetadataResolver {
     }
     this.cache.set(clientId, { client, expiresAt: this.now() + ttl });
   }
+}
+
+/** A status that says "not now" about a document, and nothing about it. */
+export function isTransientStatus(status: number): boolean {
+  return status === 429 || status >= 500;
 }
 
 /** `application/json`, or any `application/…+json`, with parameters allowed. */

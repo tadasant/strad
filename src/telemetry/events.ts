@@ -464,6 +464,14 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      * grants are failing closed while this fires.
      */
     "mcp_oauth.grant_store_unavailable": ["stage"],
+    /**
+     * Google could not be asked about an account at `stage`, so a refresh was
+     * answered `503 temporarily_unavailable` and the grant left untouched.
+     * `reason` is `GoogleUnavailableReason` (`src/auth/mcp-oauth/google.ts`) or
+     * `unexpected`. `request_refused` that does not stop is strad's own Google
+     * OAuth client being wrong, not an outage.
+     */
+    "mcp_oauth.upstream_unavailable": ["stage", "reason"],
     /** Secrets plumbing, where a silent failure has the same shape as this one. */
     "strad.secrets_hydrated": ["provider", "keys"],
     /**
@@ -1043,8 +1051,18 @@ const AUTH_FAILURES: ReadonlySet<string> = new Set([
   "console.token_login_refused",
 ]);
 
+/**
+ * Something the OAuth server depends on did not answer. Every client retries
+ * through an outage, so these are bucketed by their own fields too.
+ */
+const OAUTH_OUTAGES: ReadonlySet<string> = new Set([
+  "mcp_oauth.grant_store_unavailable",
+  "mcp_oauth.upstream_unavailable",
+]);
+
 const THROTTLED = new Set([
   ...AUTH_FAILURES,
+  ...OAUTH_OUTAGES,
   "mcp.list_tools_failed",
   "mcp.list_resources_failed",
   // Up to two per failing listing, and a client drives listings.
@@ -1146,7 +1164,7 @@ export function event(payload: Record<string, unknown>): void {
       payload.route ??
       (payload.jti !== undefined
         ? `${String(payload.jti)}:${String(payload.state)}`
-        : AUTH_FAILURES.has(evt)
+        : AUTH_FAILURES.has(evt) || OAUTH_OUTAGES.has(evt)
           ? [payload.stage, payload.grant, payload.code, payload.reason]
               .filter((v) => v !== undefined)
               .map(String)

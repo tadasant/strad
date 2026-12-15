@@ -9,6 +9,7 @@ import {
   clientIdUrlProblem,
   freshnessMs,
   guardedFetch,
+  isTransientStatus,
   jwksUriProblem,
   MetadataFetchRefused,
   type ClientMetadataResolver,
@@ -147,7 +148,17 @@ export type ClientAuthRefusal =
 
 export type ClientAuthOutcome =
   | { ok: true; client: ClientAuthentication }
-  | { ok: false; reason: ClientAuthRefusal; description: string };
+  | {
+      ok: false;
+      reason: ClientAuthRefusal;
+      description: string;
+      /**
+       * The client was not judged: its key host did not answer, or this process
+       * has no room to record the assertion. The caller answers "try again",
+       * never `invalid_client`, which a client may treat as final.
+       */
+      transient?: boolean;
+    };
 
 /** Where a client's public keys are read from. */
 export type KeySource =
@@ -261,7 +272,7 @@ interface JwksEntry {
 
 type JwksOutcome =
   | { ok: true; keys: VerificationKey[]; fetchedAt: number }
-  | { ok: false; description: string };
+  | { ok: false; description: string; transient?: boolean };
 
 /**
  * Fetch and cache JWK Sets by URL. Same rules as `ClientMetadataResolver`:
@@ -325,6 +336,7 @@ export class JwksResolver {
         ok: false,
         description:
           "strad is fetching too many JWK Sets at once; try again shortly",
+        transient: true,
       });
     }
     const work = this.fetchAndParse(uri).finally(() =>
@@ -347,12 +359,14 @@ export class JwksResolver {
           err instanceof MetadataFetchRefused
             ? err.message
             : "the JWK Set could not be fetched",
+        transient: err instanceof MetadataFetchRefused ? err.transient : true,
       };
     }
     if (fetched.status !== 200) {
       return {
         ok: false,
         description: `the jwks_uri answered ${fetched.status}, not 200`,
+        transient: isTransientStatus(fetched.status),
       };
     }
     const type =
@@ -689,6 +703,7 @@ export class ClientAssertionVerifier {
           ok: false,
           reason: "client_keys_unavailable",
           description: got.description,
+          transient: got.transient,
         };
       }
       keys = got.keys;
@@ -710,6 +725,7 @@ export class ClientAssertionVerifier {
           ok: false,
           reason: "client_keys_unavailable",
           description: again.description,
+          transient: again.transient,
         };
       }
       if (again?.ok) candidates = pick(again.keys, algorithm, kid);
@@ -758,6 +774,7 @@ export class ClientAssertionVerifier {
         reason: "client_assertion_replayed",
         description:
           "strad cannot record another assertion right now; try again shortly",
+        transient: true,
       };
     }
     return {
@@ -841,6 +858,7 @@ export class ClientAuthenticator {
         ok: false,
         reason: "client_keys_unavailable",
         description: source.description,
+        transient: source.transient,
       };
     }
     return this.verifier.verify({
@@ -864,7 +882,7 @@ export class ClientAuthenticator {
     policy: ClientPolicy,
   ): Promise<
     | { ok: true; keys: KeySource; requiredAlg?: string }
-    | { ok: false; description: string }
+    | { ok: false; description: string; transient?: boolean }
   > {
     if (policy.jwksUri)
       return { ok: true, keys: { kind: "uri", uri: policy.jwksUri } };
@@ -876,7 +894,13 @@ export class ClientAuthenticator {
       };
     }
     const doc = await this.documents.resolve(clientId);
-    if (!doc.ok) return { ok: false, description: doc.description };
+    if (!doc.ok) {
+      return {
+        ok: false,
+        description: doc.description,
+        transient: doc.transient,
+      };
+    }
     const alg = doc.client.signingAlg;
     const extra = alg ? { requiredAlg: alg } : {};
     if (doc.client.jwksUri) {

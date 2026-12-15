@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  GoogleGrantRejected,
   HostedDomainRefused,
   type GoogleGrant,
   type McpGoogleProvider,
@@ -44,6 +45,8 @@ export interface FakeGoogleGrant extends McpGoogleProvider {
   kill: (refreshToken: string) => void;
   /** Move an account out of the Workspace: every later refresh is refused. */
   moveOutOfWorkspace: (refreshToken: string) => void;
+  /** While set, every refresh throws this: Google did not answer. */
+  outage: Error | null;
   /** Rename an account inside the Workspace: later refreshes carry the new address. */
   renameAccount: (refreshToken: string, email: string) => void;
 }
@@ -68,6 +71,7 @@ export function fakeGoogleGrant(
     lastRefreshToken: "",
     lastRedirectUri: "",
     urls: [],
+    outage: null,
 
     beginAuth(redirectUri: string): PendingGoogleAuth {
       fake.lastState = randomUUID();
@@ -100,9 +104,10 @@ export function fakeGoogleGrant(
     },
 
     async refresh(refreshToken: string) {
+      if (fake.outage) throw fake.outage;
       const grant = grants.get(refreshToken);
       if (!grant || !grant.live) {
-        throw new Error("invalid_grant: this google grant is dead");
+        throw new GoogleGrantRejected("this google grant is dead");
       }
       if (grant.hd !== hostedDomain) {
         throw new HostedDomainRefused(hostedDomain, grant.email);

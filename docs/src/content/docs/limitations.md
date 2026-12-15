@@ -5201,8 +5201,10 @@ signed assertion. See
   an assertion could be spent once per replica within its five-minute life,
   and a redeploy forgets the record.
 - **Its token calls depend on its key host.** Keys (and, without a `jwksUri`
-  pin, the document) are fetched and cached for at most an hour; a host down
-  for longer than that means the client cannot refresh.
+  pin, the document) are fetched and cached for at most an hour; while a host is
+  down for longer than that the client cannot refresh. A host that does not
+  answer is a retryable `503`. One that answers without a usable key set, a `404`
+  included, is `401 invalid_client`.
 - **A rollback signs confidential clients out.** An older build refuses their
   grants and their documents rather than treating them as public.
 - **Without a `jwksUri` pin, the document names the keys.** The config
@@ -5223,8 +5225,14 @@ Off by default.
 - **Another core's revocation lands within 15 seconds**, during a deploy's
   overlap. A refresh always reads the durable copy.
 - **"Last used" at `/mcp` is per process.** The last refresh is durable.
-- **A store outage fails closed.** An uncached record-backed token gets a `500`,
-  never a `401`; refresh, consent and revocation answer `503`.
+- **A store outage fails closed.** An uncached record-backed token gets a `503`,
+  never a `401`; refresh, consent and revocation answer `503` too.
+- **A restart inside an outage can still cost a grant.** A token one generation
+  behind that got a `503` stays good for 15 minutes, but
+  [only in that process's memory](/auth/overview/#token-endpoint-errors). Restart
+  core, or retry later than that, and the retry is a replay, which revokes the
+  grant. So is one for a stateless token caught halfway through a
+  `legacyTokens: upgrade`. A token that was never spent is not affected.
 - **The consent form still carries the Google refresh token**, encrypted, in the
   signing-in human's browser for at most ten minutes. The code does not.
 - **A revoked grant's Google token is dropped, not revoked at Google.** Google

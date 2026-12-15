@@ -653,6 +653,11 @@ export class SpentCodes {
     return true;
   }
 
+  /** Give back a spend that produced nothing: the code is good again. */
+  restore(jti: string): void {
+    this.seen.delete(jti);
+  }
+
   get size(): number {
     return this.seen.size;
   }

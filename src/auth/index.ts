@@ -89,10 +89,9 @@ export class Unauthenticated extends Error {
  *
  * Asynchronous because a token backed by a grant record is checked against
  * that record (`src/auth/mcp-oauth/grant-store.ts`). When the record cannot be
- * read and is not cached, the verifier THROWS rather than answering: like
- * `TokenStoreUnavailable`, nothing was decided about the token, so it reaches
- * the route guard as a 500 and never as a 401 that would send the client back
- * through sign-in.
+ * read and is not cached, the verifier THROWS rather than answering: nothing was
+ * decided about the token, so the router answers a retryable 503 and never a 401
+ * that would send the client back through sign-in.
  */
 export type OAuthAccessVerifier = (
   raw: string,

@@ -85,7 +85,7 @@ flowchart LR
 
 The scheme is deterministic with no commit-back (borrowed from zimmer):
 
-- A committed **`VERSION`** file is the manual floor (currently `0.1.0`).
+- A committed **`VERSION`** file is the manual floor (currently `0.4.0`).
 - The **effective version** is `MAJOR.MINOR.(BASE_PATCH + commits_since_VERSION_last_changed)`.
 - To bump minor or major, edit `VERSION` in a PR — which resets the patch offset.
 
