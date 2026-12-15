@@ -158,10 +158,13 @@ export class ClientPolicies {
           : {}),
         ...(entry.jwksUri ? { jwksUri: entry.jwksUri } : {}),
         ...(entry.redirectUris ? { preRegistered: true } : {}),
+        // Absent inherits; `null` is this client's own "no deadline".
         refreshTokenTtlMs:
-          entry.refreshTokenTtlSeconds !== undefined
-            ? entry.refreshTokenTtlSeconds * 1000
-            : defaultRefreshMs,
+          entry.refreshTokenTtlSeconds === undefined
+            ? defaultRefreshMs
+            : entry.refreshTokenTtlSeconds === null
+              ? null
+              : entry.refreshTokenTtlSeconds * 1000,
         ...(entry.tokenExchange
           ? {
               tokenExchange: {

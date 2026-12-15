@@ -150,13 +150,18 @@ const DOCUMENTS = new Map<string, FetchedDocument>([
 ]);
 
 const EXCHANGE_ON = (
-  opts: { cap?: number; refreshTtl?: number; ttl?: string } = {},
+  opts: {
+    cap?: number;
+    refreshTtl?: number | null;
+    globalRefreshTtl?: number;
+    ttl?: string;
+  } = {},
 ) => `    clients:
       - clientId: ${ZIMMER}
         name: Zimmer
         tokenEndpointAuthMethod: private_key_jwt
         jwksUri: ${ZIMMER_JWKS}
-        refreshTokenTtlSeconds: ${opts.refreshTtl ?? 2592000}
+        refreshTokenTtlSeconds: ${opts.refreshTtl === undefined ? 2592000 : opts.refreshTtl}
         tokenExchange:
 ${opts.ttl ?? "          childTokenTtlSeconds: 21600"}
           maxLiveChildren: ${opts.cap ?? 3}
@@ -165,7 +170,7 @@ ${opts.ttl ?? "          childTokenTtlSeconds: 21600"}
         jwksUri: ${OTHER_JWKS}
     grants:
       enabled: true
-      store: memory`;
+      store: memory${opts.globalRefreshTtl === undefined ? "" : `\n      refreshTokenTtlSeconds: ${opts.globalRefreshTtl}`}`;
 
 function yaml(extra: string, publicUrl: string): string {
   return `
@@ -1129,5 +1134,118 @@ describe("labels and logs", () => {
         reason: "scope_beyond",
       }),
     );
+  });
+});
+
+describe("a confidential client with refreshTokenTtlSeconds: null", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const GLOBAL_TTL = 90 * 24 * 60 * 60;
+  // Only the clock is faked; the sockets stay real.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const pass = (ms: number) => vi.setSystemTime(Date.now() + ms);
+  const refresh = (
+    g: Gateway,
+    refreshToken: string | undefined,
+    key = zimmerKey,
+    clientId = ZIMMER,
+  ) =>
+    post(g, "/oauth/token", {
+      grant_type: "refresh_token",
+      refresh_token: refreshToken ?? "",
+      ...assertion(g, key, clientId),
+    });
+
+  it("outlives the global deadline, rotating, while a sibling that inherits ends on it", async () => {
+    const g = await gateway(
+      EXCHANGE_ON({ refreshTtl: null, globalRefreshTtl: GLOBAL_TTL }),
+    );
+    const first = await connect(g);
+    const other = await connect(g, OTHER, OTHER_CB, otherKey);
+    const gid = gidOf(g, first.access_token ?? "");
+    const store = g.oauth.grants?.store;
+    expect((await store?.get(gid, { fresh: true }))?.expiresAt).toBe(null);
+
+    pass(5 * 365 * DAY);
+    // The listed client with no value of its own has the global 90 days.
+    const ended = await refresh(g, other.refresh_token, otherKey, OTHER);
+    expect(ended.status).toBe(400);
+    expect(ended.json.error_description).toContain("expired");
+
+    const next = await refresh(g, first.refresh_token);
+    expect(next.status).toBe(200);
+    expect(next.json.refresh_token).not.toBe(first.refresh_token);
+    const record = await store?.get(gid, { fresh: true });
+    expect(record?.generation).toBe(2);
+    expect(record?.expiresAt).toBe(null);
+    expect(await mcp(g, next.json.access_token ?? "")).toBe(200);
+  });
+
+  it("still honours the reuse grace, and a replay after it still revokes the grant and its children", async () => {
+    const g = await gateway(
+      EXCHANGE_ON({ refreshTtl: null, globalRefreshTtl: GLOBAL_TTL }),
+    );
+    const first = await connect(g);
+    pass(365 * DAY);
+    const next = await refresh(g, first.refresh_token);
+    pass(10_000);
+    const lost = await refresh(g, first.refresh_token);
+    expect(lost.status).toBe(200);
+    const child = (await exchange(g, next.json.access_token ?? "")).json;
+    expect(await mcp(g, child.access_token ?? "")).toBe(200);
+
+    pass(60_000);
+    const replay = await refresh(g, first.refresh_token);
+    expect(replay.json.error).toBe("invalid_grant");
+    expect((await refresh(g, next.json.refresh_token)).status).toBe(400);
+    expect(await mcp(g, next.json.access_token ?? "")).toBe(401);
+    expect(await mcp(g, child.access_token ?? "")).toBe(401);
+    const record = await g.oauth.grants?.store.get(
+      gidOf(g, first.access_token ?? ""),
+      { fresh: true },
+    );
+    expect(record?.revokedReason).toBe("refresh_replay");
+  });
+
+  it("gives access and child tokens their own finite lifetimes, enforced at /mcp", async () => {
+    const g = await gateway(
+      EXCHANGE_ON({ refreshTtl: null, globalRefreshTtl: GLOBAL_TTL }),
+    );
+    const first = await connect(g);
+    pass(365 * DAY);
+    const issued = (await refresh(g, first.refresh_token)).json;
+    expect(issued.expires_in).toBe(3600);
+    const child = (await exchange(g, issued.access_token ?? "")).json;
+    expect(child.expires_in).toBe(21600);
+    const asked = (
+      await exchange(g, issued.access_token ?? "", { expires_in: "999999" })
+    ).json;
+    expect(asked.expires_in).toBe(21600);
+
+    pass(3600 * 1000 + 1);
+    expect(await mcp(g, issued.access_token ?? "")).toBe(401);
+    expect(await mcp(g, child.access_token ?? "")).toBe(200);
+    pass(5 * 3600 * 1000);
+    expect(await mcp(g, child.access_token ?? "")).toBe(401);
+  });
+
+  it("is still unusable without the client's key", async () => {
+    const g = await gateway(
+      EXCHANGE_ON({ refreshTtl: null, globalRefreshTtl: GLOBAL_TTL }),
+    );
+    const first = await connect(g);
+    const bare = await post(g, "/oauth/token", {
+      grant_type: "refresh_token",
+      refresh_token: first.refresh_token ?? "",
+      client_id: ZIMMER,
+    });
+    expect(bare.status).toBe(401);
+    expect(bare.json.error).toBe("invalid_client");
+    // Refused before it was spent: the holder of the key still has it.
+    expect((await refresh(g, first.refresh_token)).status).toBe(200);
   });
 });

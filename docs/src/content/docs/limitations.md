@@ -5237,6 +5237,10 @@ Off by default.
   revoked?), so it answers `503` while the store is unreachable.
 - **`legacyTokens: upgrade` revokes a grant whose client keeps using the old
   stateless token** after the grace window. `accept` is the default.
+- **A longer lifetime does not reach a grant already issued**, and neither does
+  `refreshTokenTtlSeconds: null`. The client signs in again to get it. A build
+  that predates `null` refuses a config that uses it, so take it out of the
+  config before rolling back past it.
 
 ### 164. strad-hostd's browser reads redact token-shaped values by heuristic
 

@@ -550,8 +550,8 @@ export function readRecordCode(
 
 /**
  * A record-backed refresh token, or null. No expiry here either: the deadline
- * is the RECORD's, so it can be tightened, extended by config, or revoked
- * without the token in the client's hands knowing anything about it.
+ * is the RECORD's, so it can be tightened by config or revoked without the
+ * token in the client's hands knowing anything about it.
  */
 export function readRecordRefreshToken(
   cipher: Cipher,
