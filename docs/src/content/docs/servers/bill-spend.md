@@ -281,9 +281,9 @@ One server's missing config must not cost the other thirty their boot.
 
 Both staging slugs are enabled and point at BILL's **sandbox** — a separate empty
 test company with its own token, so a sweep run there cannot reach a real ledger
-however wrong it gets. An unresolved `${REF}` fails the render **deliberately**,
-and it fails the whole spec, so `BILL_SPEND_API_TOKEN` has to exist in
-`/strad/staging/gateway/static/` before a deploy runs.
+however wrong it gets. Both declare `mayBeUnseeded: [BILL_SPEND_API_TOKEN]`, so a
+deploy runs without the token and the slugs come up `unconfigured`. Seed it in
+`/strad/staging/gateway/static/` and redeploy to turn them on.
 
 ## What has been verified, and what has not
 

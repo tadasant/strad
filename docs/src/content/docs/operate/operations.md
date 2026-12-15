@@ -1626,7 +1626,7 @@ credential. See [Known limitations](/limitations/).
 
 `infra/strad.staging.yaml` is the live staging config, and it deliberately
 exercises all four server kinds so the deploy path is proven end-to-end. It
-declares fifty server slugs:
+declares fifty server slugs, and fourteen of them are on:
 
 - `echo` — a `builtin` in `core`, in-process.
 - `deepwiki` — a `remote-http` server (`https://mcp.deepwiki.com/mcp`), a
@@ -1645,7 +1645,8 @@ declares fifty server slugs:
   read-only and a read-write variant of one upstream are two entries sharing one
   `path`: twenty-eight of the bundle image's forty-five baked mounts, plus
   `/grafana-registry`, a per-slug instance the host stands up for that slug's own
-  Grafana credential. Eleven of them — `telegram-ro`, `telegram-rw`,
+  Grafana credential. Twenty-one are off because they
+  [need a test account](#servers-that-wait-for-a-test-account). Eleven more — `telegram-ro`, `telegram-rw`,
   `pulse-subregistry`, `grafana-registry`, `liveoak`, `airtable`, `flightaware`,
   `digitalocean-tadasant-ro`, `digitalocean-tadasant-rw`, `hetzner-pulse-ro`
   and `hetzner-pulse-rw` — carry `enabled: false`
@@ -1684,18 +1685,18 @@ and the test that drives it. See also
 [Auth](/auth/overview/#mcp--oauth-21-interactive-clients).
 
 The breadth of `zimmer` is a security decision rather than a default, and it is
-asserted rather than described. Twenty-one of staging's slugs carry a real
-third-party credential, backed by the **same accounts prod uses** — one Slack
-workspace, one Gmail tenant, one 1Password service account — so `admin` there
-would be a far larger grant than it looks. The three it does name are bounded
-rather than harmless: `zimmer-secrets` and `secrets` are two **separate GCP
-projects**, each fenced again by its own `SECRETS_NAMESPACES`, and `echo` is a
-builtin with no credential at all. Both stores hold per-server credentials and
-staging's `secrets` key can read a secret value, so "separate project plus fence"
-is the claim, not "nothing sensitive".
+asserted rather than described. The slugs that front a third-party account are
+off, but `admin` is a wildcard: the day one of them is switched on with a test
+account, a `zimmer` role holding `admin` would hand it to every agent session
+with no further review.
+The three it does name are bounded rather than harmless: `zimmer-secrets` and
+`secrets` are two **separate GCP projects**, each fenced again by its own
+`SECRETS_NAMESPACES`, and `echo` is a builtin with no credential at all. Both
+stores hold per-server credentials and staging's `secrets` key can read a secret
+value, so "separate project plus fence" is the claim, not "nothing sensitive".
 `test/staging-config.test.ts` asserts the list from both directions, because
-entitlement is an intersection and a slug could otherwise add `zimmer` to its own
-`entitlements:` unnoticed.
+entitlement is an intersection and a slug could otherwise add `zimmer` to its
+own `entitlements:` unnoticed.
 
 `echo` carries `params: true`, which makes it the deployment's **rotation
 observatory**. A builtin with `params: true` re-resolves
@@ -1731,6 +1732,53 @@ component appearing there is a billed regression, which is why the list is pinne
 rather than counted. `test/staging-config.multi-store.test.ts` is the guard on the
 second store specifically: which project, namespace and credential land on which
 component, and which admin identity each console page resolves to.
+
+### Servers that wait for a test account
+
+Staging doesn't borrow production's accounts. Twenty-one slugs front a
+third-party account that staging has none of its own for, and they ship
+`enabled: false`:
+
+- `slack`, `slack-readonly`
+- `tailscale-readwrite`, `tailscale-readonly`
+- `monarch-money-readwrite`, `monarch-money-readonly`
+- `gmail-ro`, `gmail-rw`, `gmail-rw-external`
+- `google-docs-ro`, `google-docs-rw`, `google-docs-rw-external`
+- `google-calendar-ro`, `google-calendar-rw`
+- `onepassword-ro`, `onepassword-rw`
+- `serpapi-hotels`, `gcs`, `good-eggs`, `fetchpet`, `pointsyeah`
+
+A disabled slug asks the deploy for no credential, puts none on a container and
+is not listed, so staging does not advertise its tools. `bill-spend-ro` and
+`bill-spend-rw` stay on: they point at BILL's sandbox, a test company, and come up
+`unconfigured` until its token is seeded.
+
+What a staging deploy still proves is the gateway: the render, the component topology,
+both parameter stores, entitlements, runtime rotation through `echo`, the OAuth
+rehearsal, and the servers that need no account (`google-flights`,
+`strad-fetch`, `image-diff`, `svg-tracer`, `nutrition-facts`, `diet-tracker`).
+What it does not prove is a disabled server against its real API. CI covers
+their tool surface instead: the bundle smoke test boots every mount, and
+`policy:check` matches every `tools:` list, disabled entries included, against
+what the image serves.
+
+To turn a family on, give staging a test account of its own, never a copy of a
+production credential:
+
+1. Seed every `${NAME}` the family references in `/strad/staging/gateway/static/`,
+   at `/ui/secrets`. `gcs` is the exception: its key is also a `consoleEnv:`,
+   which the render reads from the deploy environment only, so it goes in as the
+   Secret Manager secret `strad-staging-<NAME>`.
+2. Check the literals beside them. The `gcs` entry names a project and a bucket.
+3. Delete `enabled: false` from every slug of the family.
+4. Move the slugs out of `NEEDS_A_TEST_ACCOUNT` and add the names to
+   `PROVISIONED_STATICS`, both in `test/staging-config.test.ts`.
+5. Deploy. A supplementary server's `env:` is baked at render.
+
+To retire a credential staging no longer references, delete the whole
+`strad-staging-<NAME>` secret. Disabling or destroying its versions instead
+breaks the next deploy: the workflow reads `versions/latest` of every
+`strad-staging-*` secret that exists, whether or not the config names it.
 
 ### A server whose secret is not seeded yet
 

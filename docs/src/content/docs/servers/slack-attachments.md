@@ -174,11 +174,11 @@ breaks cleanly: the container receiving a link it did not sign refuses it with a
 workspace has never held.
 
 It is **per container, not per slug**, because the mount is. Where sibling slugs
-share one — prod and staging both serve `slack` and `slack-readonly` off the same
-mount — every link names the one slug configured there, whichever sibling the
-caller selected. They reach the same container against the same workspace, so the
-link works either way; the slug in the URL is a routing address, not a statement
-about who called.
+share one — prod serves `slack` and `slack-readonly` off the same mount — every
+link names the one slug configured there, whichever sibling the caller selected.
+They reach the same container against the same workspace, so the link works
+either way; the slug in the URL is a routing address, not a statement about who
+called.
 
 If `STRAD_PUBLIC_URL`, `STRAD_INTERNAL_TOKEN` or `SLACK_BOT_TOKEN` is absent —
 this image running outside a strad deployment, or a mount with no credential —

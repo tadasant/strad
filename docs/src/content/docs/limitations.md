@@ -5958,3 +5958,18 @@ strad delta. A re-vendor has to keep it, and `test/zod-floor.test.ts` fails if
 it does not.
 
 See `HACKS.md` #194.
+
+### 195. Staging does not exercise the servers that need a third-party account
+
+Staging doesn't borrow production's accounts for them and has no test accounts,
+so twenty-one slugs ship `enabled: false` there: Slack, Tailscale, Monarch
+Money, SerpApi, GCS, Gmail, Google Docs, Google Calendar, 1Password, Good Eggs,
+Fetch Pet and PointsYeah. A change to one of those servers reaches production
+with its own tests, the bundle smoke test and the tool-policy check behind it,
+and no live call. `/ui/gcs` has nothing to browse on staging, and no enabled
+staging slug drives the bundle's Chromium.
+
+[Servers that wait for a test account](/operate/operations/#servers-that-wait-for-a-test-account)
+has the steps for switching a family on with a test account.
+
+See `HACKS.md` #195.

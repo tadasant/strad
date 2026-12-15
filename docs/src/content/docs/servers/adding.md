@@ -330,6 +330,10 @@ those, `secrets`, is also the worked example for the split `env:` / `consoleEnv:
 credentials from step 4b, and `remote-filesystem-tmp-public` is the deploy-time
 `params: true` example from step 4c — `echo` is the runtime one.
 
+Every entry is there to copy from, but only fourteen are on. Twenty-one
+[wait for a test account](/operate/operations/#servers-that-wait-for-a-test-account)
+and the rest for a credential, a pairing or a host.
+
 The thirty-second, `zimmer-secrets`, is the worked example for the one case where a
 second **bundle** is the answer rather than a second `path`: it is the same image
 and the same `path: /secrets` as `secrets`, differing only in `bundle:` and in

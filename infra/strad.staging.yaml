@@ -29,12 +29,12 @@
 # environment yet because its AWS credential has not been minted. The block to
 # paste once it has is in docs/servers/aws-device-farm-setup.
 #
-# FOURTEEN of the forty-seven carry `enabled: false` — telegram-ro, telegram-rw,
+# THIRTY-FIVE of the forty-seven carry `enabled: false`. Twenty-one wait for a
+# test account (see below). The other fourteen — telegram-ro, telegram-rw,
 # pulse-subregistry, grafana-registry, whatsapp-zimmer, messenger-tadas,
 # messenger-tadas-admin, liveoak, airtable, flightaware,
 # digitalocean-tadasant-ro, digitalocean-tadasant-rw, hetzner-pulse-ro and
-# hetzner-pulse-rw — because
-# their credentials are not in the store yet.
+# hetzner-pulse-rw — wait because their credentials are not in the store yet.
 # A `${NAME}` the store does not hold fails the RENDER, and the render is the
 # whole spec, so an entry that ships enabled before its secret is seeded takes
 # every other server's deploy down with it.
@@ -86,6 +86,30 @@
 # hetzner 14/28.
 # test/staging-config.test.ts
 # asserts every one of those numbers.
+#
+# ---------------------------------------------------------------------------
+# SERVERS THAT NEED AN OUTSIDE ACCOUNT ARE OFF UNTIL STAGING HAS A TEST ONE.
+# ---------------------------------------------------------------------------
+# Twenty-one slugs below front a third-party account staging has no account of
+# its own for, and they ship `enabled: false`: slack, slack-readonly,
+# tailscale-*, monarch-money-*, serpapi-hotels, gcs, gmail-*, google-docs-*,
+# google-calendar-*, onepassword-*, good-eggs, fetchpet and pointsyeah. A
+# disabled entry asks the deploy for nothing, reaches no container, and is not
+# listed, so nothing on staging claims to work that does not. Each entry keeps
+# its policy: CI still checks every `tools:` list against the built image.
+#
+# TO TURN A FAMILY ON, give staging its OWN test account — never a copy of a
+# production credential:
+#   1. Seed every `${NAME}` the family references in
+#      /strad/staging/gateway/static/ (the console, /ui/secrets). `gcs` is the
+#      exception: its key is also a `consoleEnv:`, which is read from the deploy
+#      environment only, so seed it as a `strad-staging-*` secret instead.
+#   2. Check the literals beside them (the `gcs` entry names a project and a
+#      bucket) point at the test account too.
+#   3. Delete the `enabled: false` line from EVERY slug of the family.
+#   4. In test/staging-config.test.ts, move the slugs out of
+#      NEEDS_A_TEST_ACCOUNT and add the names to PROVISIONED_STATICS.
+#   5. Deploy: a supplementary server's `env:` is baked at render.
 
 version: 1
 
@@ -135,9 +159,9 @@ auth:
   # three STRAD_STATE_GCS_* through core's secret provider lazily; absent, it
   # answers 503 to the grant-record paths and never opens them.
   #
-  # CLOSED TO EVERYONE BUT THE LISTED CLIENTS. Staging shares prod's third-party
-  # accounts, so the global roles are `echo-only`, an unlisted client is
-  # refused, and dynamic registration is off. Two listed clients are
+  # CLOSED TO EVERYONE BUT THE LISTED CLIENTS. A rehearsal needs no reach, so the
+  # global roles are `echo-only`, an unlisted client is refused, and dynamic
+  # registration is off. Two listed clients are
   # throwaway documents on the docs site (docs/public/oauth-test-clients/),
   # one confidential (private_key_jwt, keys pinned) and one public, both capped
   # to `echo`. scripts/staging-oauth-e2e.ts drives them; the procedure is
@@ -219,12 +243,11 @@ roles:
     servers: [echo]
   # Zimmer's own agent sessions, and the narrowest role that still does its job.
   #
-  # Staging's deploy loads every strad-staging-* secret, and they are the SAME
-  # third-party accounts prod uses — there is no separate Slack workspace, Gmail
-  # tenant or 1Password service account — so `admin` here would hand a Zimmer
-  # session `onepassword-rw`,
-  # `gmail-rw-external`, `slack` and `tailscale-readwrite`, with prod's blast
-  # radius. Name the slugs, never the wildcard.
+  # `admin` is a wildcard. The servers that front a third-party account are off
+  # (see the header), but the day one of them is switched on with a test
+  # account, `admin` would hand a Zimmer session
+  # `onepassword-rw`, `gmail-rw-external` or `slack` with no further review.
+  # Name the slugs, never the wildcard.
   #
   # Three slugs, and each earns its place:
   #
@@ -269,8 +292,9 @@ bundles:
   # `bundle-whatsapp`, and `/ssh`, whose hosts are store-served instances.
   # The PROCESS registers all forty-five either way — including `/telegram`,
   # `/liveoak`, `/airtable`, `/flightaware`, `/digitalocean` and `/hetzner`,
-  # whose slugs are disabled until their secrets are seeded — which is what the
-  # sizing below is about.
+  # whose slugs are disabled until their secrets are seeded, and `/slack`,
+  # `/gmail` and the rest of the header's list, which wait for a test account —
+  # which is what the sizing below is about.
   #
   # SIZE. 2GB, and the reasoning is measured, not guessed. With two browser
   # servers logging in concurrently the container's working set is ~760MB (the
@@ -281,7 +305,7 @@ bundles:
   # add a bounded peak on top: one job at a time across both, in a worker
   # thread, at most ~400MB for a diff at their 10-megapixel limit
   # (servers/image-tools/shared/src/limits.ts). The real constraint is CPU — 1
-  # shared vCPU serialises Chromium's rendering, and that box now also answers every Slack and Gmail call — so if
+  # shared vCPU serialises Chromium's rendering, and that box answers every other mount's calls too — so if
   # the OpenTelemetry data shows event-loop lag or CPU saturation, the next move
   # is apps-d-1vcpu-2gb ($39, dedicated CPU), not more RAM.
   - name: bundle
@@ -459,6 +483,7 @@ servers:
     bundle: bundle
     path: /slack
     entitlements: [admin]
+    enabled: false
     env:
       SLACK_BOT_TOKEN: "${SLACK_BOT_TOKEN}"
 
@@ -468,6 +493,7 @@ servers:
     bundle: bundle
     path: /slack
     entitlements: [admin]
+    enabled: false
     env:
       SLACK_BOT_TOKEN: "${SLACK_BOT_TOKEN}"
     tools:
@@ -505,6 +531,7 @@ servers:
     bundle: bundle
     path: /tailscale
     entitlements: [admin]
+    enabled: false
     env:
       TAILSCALE_API_KEY: "${TAILSCALE_API_KEY}"
 
@@ -514,6 +541,7 @@ servers:
     bundle: bundle
     path: /tailscale
     entitlements: [admin]
+    enabled: false
     env:
       TAILSCALE_API_KEY: "${TAILSCALE_API_KEY}"
     tools:
@@ -535,6 +563,7 @@ servers:
     bundle: bundle
     path: /monarch-money
     entitlements: [admin]
+    enabled: false
     env:
       MONARCH_SESSION_TOKEN: "${MONARCH_SESSION_TOKEN}"
 
@@ -544,6 +573,7 @@ servers:
     bundle: bundle
     path: /monarch-money
     entitlements: [admin]
+    enabled: false
     env:
       MONARCH_SESSION_TOKEN: "${MONARCH_SESSION_TOKEN}"
     tools:
@@ -568,6 +598,7 @@ servers:
     bundle: bundle
     path: /serpapi-hotels
     entitlements: [admin]
+    enabled: false
     env:
       SERPAPI_API_KEY: "${SERPAPI_API_KEY}"
 
@@ -727,6 +758,7 @@ servers:
     bundle: bundle
     path: /gcs
     entitlements: [admin]
+    enabled: false
     env:
       GCS_PROJECT_ID: "pulse-443819"
       GCS_BUCKET: "pulse_public"
@@ -1064,6 +1096,7 @@ servers:
     bundle: bundle
     path: /gmail
     entitlements: [admin]
+    enabled: false
     env:
       GMAIL_SERVICE_ACCOUNT_CLIENT_EMAIL: "${GMAIL_TADAS_SERVICE_ACCOUNT_CLIENT_EMAIL}"
       GMAIL_SERVICE_ACCOUNT_PRIVATE_KEY: "${GMAIL_TADAS_SERVICE_ACCOUNT_PRIVATE_KEY}"
@@ -1082,6 +1115,7 @@ servers:
     bundle: bundle
     path: /gmail
     entitlements: [admin]
+    enabled: false
     env:
       GMAIL_SERVICE_ACCOUNT_CLIENT_EMAIL: "${GMAIL_TADAS_SERVICE_ACCOUNT_CLIENT_EMAIL}"
       GMAIL_SERVICE_ACCOUNT_PRIVATE_KEY: "${GMAIL_TADAS_SERVICE_ACCOUNT_PRIVATE_KEY}"
@@ -1107,6 +1141,7 @@ servers:
     bundle: bundle
     path: /gmail
     entitlements: [admin]
+    enabled: false
     env:
       GMAIL_SERVICE_ACCOUNT_CLIENT_EMAIL: "${GMAIL_TADAS_SERVICE_ACCOUNT_CLIENT_EMAIL}"
       GMAIL_SERVICE_ACCOUNT_PRIVATE_KEY: "${GMAIL_TADAS_SERVICE_ACCOUNT_PRIVATE_KEY}"
@@ -1122,6 +1157,7 @@ servers:
     bundle: bundle
     path: /google-docs
     entitlements: [admin]
+    enabled: false
     env:
       GOOGLE_DOCS_SERVICE_ACCOUNT_CLIENT_EMAIL: "${GOOGLE_DOCS_TADAS_SERVICE_ACCOUNT_CLIENT_EMAIL}"
       GOOGLE_DOCS_SERVICE_ACCOUNT_PRIVATE_KEY: "${GOOGLE_DOCS_TADAS_SERVICE_ACCOUNT_PRIVATE_KEY}"
@@ -1139,6 +1175,7 @@ servers:
     bundle: bundle
     path: /google-docs
     entitlements: [admin]
+    enabled: false
     env:
       GOOGLE_DOCS_SERVICE_ACCOUNT_CLIENT_EMAIL: "${GOOGLE_DOCS_TADAS_SERVICE_ACCOUNT_CLIENT_EMAIL}"
       GOOGLE_DOCS_SERVICE_ACCOUNT_PRIVATE_KEY: "${GOOGLE_DOCS_TADAS_SERVICE_ACCOUNT_PRIVATE_KEY}"
@@ -1165,6 +1202,7 @@ servers:
     bundle: bundle
     path: /google-docs
     entitlements: [admin]
+    enabled: false
     env:
       GOOGLE_DOCS_SERVICE_ACCOUNT_CLIENT_EMAIL: "${GOOGLE_DOCS_TADAS_SERVICE_ACCOUNT_CLIENT_EMAIL}"
       GOOGLE_DOCS_SERVICE_ACCOUNT_PRIVATE_KEY: "${GOOGLE_DOCS_TADAS_SERVICE_ACCOUNT_PRIVATE_KEY}"
@@ -1180,6 +1218,7 @@ servers:
     bundle: bundle
     path: /google-calendar
     entitlements: [admin]
+    enabled: false
     env:
       GCAL_SERVICE_ACCOUNT_CLIENT_EMAIL: "${GOOGLE_CALENDAR_TADAS_SERVICE_ACCOUNT_CLIENT_EMAIL}"
       GCAL_SERVICE_ACCOUNT_PRIVATE_KEY: "${GOOGLE_CALENDAR_TADAS_SERVICE_ACCOUNT_PRIVATE_KEY}"
@@ -1197,6 +1236,7 @@ servers:
     bundle: bundle
     path: /google-calendar
     entitlements: [admin]
+    enabled: false
     env:
       GCAL_SERVICE_ACCOUNT_CLIENT_EMAIL: "${GOOGLE_CALENDAR_TADAS_SERVICE_ACCOUNT_CLIENT_EMAIL}"
       GCAL_SERVICE_ACCOUNT_PRIVATE_KEY: "${GOOGLE_CALENDAR_TADAS_SERVICE_ACCOUNT_PRIVATE_KEY}"
@@ -1226,6 +1266,7 @@ servers:
     bundle: bundle
     path: /onepassword
     entitlements: [admin]
+    enabled: false
     confirmations: true
     timeoutMs: 120000
     env:
@@ -1244,6 +1285,7 @@ servers:
     bundle: bundle
     path: /onepassword
     entitlements: [admin]
+    enabled: false
     confirmations: true
     timeoutMs: 120000
     env:
@@ -1266,6 +1308,7 @@ servers:
     bundle: bundle
     path: /good-eggs
     entitlements: [admin]
+    enabled: false
     timeoutMs: 120000
     env:
       GOODEGGS_EMAIL: "${GOODEGGS_EMAIL}"
@@ -1277,6 +1320,7 @@ servers:
     bundle: bundle
     path: /fetchpet
     entitlements: [admin]
+    enabled: false
     timeoutMs: 180000
     env:
       FETCHPET_USERNAME: "${FETCHPET_USERNAME}"
@@ -1288,6 +1332,7 @@ servers:
     bundle: bundle
     path: /pointsyeah
     entitlements: [admin]
+    enabled: false
     timeoutMs: 180000
     env:
       POINTSYEAH_REFRESH_TOKEN: "${POINTSYEAH_REFRESH_TOKEN}"

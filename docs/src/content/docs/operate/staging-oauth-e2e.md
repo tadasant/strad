@@ -17,15 +17,15 @@ and asserts what each step should return.
 `infra/strad.staging.yaml` turns the authorization server on with every opt-in
 feature, and closes it to everything except the test clients and Zimmer staging:
 
-| Setting                                                        | Why                                                                                         |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `roles: [echo-only]`                                           | staging shares production's third-party accounts, so a grant reaches `echo` and only `echo` |
-| `allowUnlistedClients: false`, `dynamicRegistration: false`    | no client but the three below can complete a grant                                          |
-| `clients:` — `staging-confidential`, `staging-public`, Zimmer  | each capped to `servers: [echo]`; the test clients get 300 s access, 1 h refresh tokens     |
-| `privateKeyJwt: true`, the confidential client's `jwksUri` pin | RFC 7523 client authentication, keys taken from the pinned set only                         |
-| `advertiseSlugScopes: true`                                    | `scopes_supported` lists `slug:echo`                                                        |
-| the confidential clients' `tokenExchange:`                     | RFC 8693 child tokens: 300 s, at most five live under one grant                             |
-| `grants.enabled: true`, `store: gcs`                           | grant records, rotation with replay detection, per-token revocation, `/tokens/grants`       |
+| Setting                                                        | Why                                                                                     |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `roles: [echo-only]`                                           | a rehearsal needs no reach, so a grant reaches `echo` and only `echo`                   |
+| `allowUnlistedClients: false`, `dynamicRegistration: false`    | no client but the three below can complete a grant                                      |
+| `clients:` — `staging-confidential`, `staging-public`, Zimmer  | each capped to `servers: [echo]`; the test clients get 300 s access, 1 h refresh tokens |
+| `privateKeyJwt: true`, the confidential client's `jwksUri` pin | RFC 7523 client authentication, keys taken from the pinned set only                     |
+| `advertiseSlugScopes: true`                                    | `scopes_supported` lists `slug:echo`                                                    |
+| the confidential clients' `tokenExchange:`                     | RFC 8693 child tokens: 300 s, at most five live under one grant                         |
+| `grants.enabled: true`, `store: gcs`                           | grant records, rotation with replay detection, per-token revocation, `/tokens/grants`   |
 
 `test/staging-oauth-e2e.test.ts` checks that every policy in that block reaches
 `echo` and nothing else, and that each committed client document is one strad

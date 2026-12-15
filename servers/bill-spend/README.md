@@ -237,12 +237,11 @@ the console and an agent can see what the deployment would offer, and every call
 fails with an error naming the variable. One server's missing config must not
 cost the other twenty-one their boot.
 
-In `infra/strad.staging.yaml` both slugs ship `enabled: false` until the token is
-seeded — an unresolved `${REF}` fails the render, deliberately, and it fails the
-WHOLE spec. Seeding `BILL_SPEND_API_TOKEN` in `/strad/staging/gateway/static/`
-(the console, `/ui/secrets`), deleting the two `enabled:` lines and adding the
-name to `PROVISIONED_STATICS` in `test/staging-config.test.ts` is the whole of
-turning this on.
+In `infra/strad.staging.yaml` both slugs are enabled, against BILL's sandbox, and
+declare `mayBeUnseeded: [BILL_SPEND_API_TOKEN]`: a deploy runs without the token
+and the slugs come up `unconfigured`. Seeding `BILL_SPEND_API_TOKEN` in
+`/strad/staging/gateway/static/` (the console, `/ui/secrets`) and redeploying is
+the whole of turning this on.
 
 | Slug | `tools: allow` |
 | --- | --- |
