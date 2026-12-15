@@ -2175,8 +2175,15 @@ const AuthConfig = z.object({
              * This client's refresh-token lifetime, overriding
              * `grants.refreshTokenTtlSeconds`. Only read for record-backed
              * grants (`grants.enabled`).
+             *
+             * Absent inherits the global value. `null` is NO DEADLINE for
+             * this client, whatever the global value is, and is refused below
+             * unless the entry sets `tokenEndpointAuthMethod:
+             * private_key_jwt`: a refresh token that never expires is only
+             * acceptable when it cannot be spent without the client's key.
+             * A blank YAML value parses as `null` too.
              */
-            refreshTokenTtlSeconds: REFRESH_TTL.optional(),
+            refreshTokenTtlSeconds: REFRESH_TTL.nullable().optional(),
             /**
              * RFC 8693 TOKEN EXCHANGE for this client
              * (`src/http/oauth.ts`, `exchangeGrant`). Present = on; absent
@@ -2278,9 +2285,14 @@ const AuthConfig = z.object({
           /**
            * Refresh-token lifetime, seconds, measured from the grant's
            * creation (rotation does not extend it). Absent means no deadline,
-           * which is what a stateless grant has always had. Applied at every
-           * refresh, so lowering it shortens grants already issued. Access
-           * tokens never outlive it.
+           * which is what a stateless grant has always had.
+           *
+           * It counts twice, and the EARLIER deadline wins (`grantDeadline`):
+           * the value at consent is written into the record, and the current
+           * value is applied at every refresh and every `/mcp` request. So
+           * lowering it shortens grants already issued, and raising or
+           * removing it never extends one past the deadline in its record.
+           * Access tokens never outlive the result.
            */
           refreshTokenTtlSeconds: REFRESH_TTL.optional(),
           /**
@@ -3014,6 +3026,22 @@ export const StradConfig = z
             `auth.mcpOAuth.clients[${i}] requires private_key_jwt but ` +
             "auth.mcpOAuth.privateKeyJwt is false.",
           path: [...at, "tokenEndpointAuthMethod"],
+        });
+      }
+      if (
+        client.refreshTokenTtlSeconds === null &&
+        client.tokenEndpointAuthMethod !== "private_key_jwt"
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            `auth.mcpOAuth.clients[${i}].refreshTokenTtlSeconds: null (no ` +
+            "deadline) is for a confidential client only: set " +
+            "tokenEndpointAuthMethod: private_key_jwt, so a stolen refresh " +
+            "token that never expires cannot be spent without the client's " +
+            "key. Otherwise give a number of seconds, or leave it out to " +
+            "inherit auth.mcpOAuth.grants.refreshTokenTtlSeconds.",
+          path: [...at, "refreshTokenTtlSeconds"],
         });
       }
       if (client.tokenExchange !== undefined) {

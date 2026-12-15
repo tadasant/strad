@@ -5237,6 +5237,13 @@ Off by default.
   revoked?), so it answers `503` while the store is unreachable.
 - **`legacyTokens: upgrade` revokes a grant whose client keeps using the old
   stateless token** after the grace window. `accept` is the default.
+- **A longer lifetime does not extend a grant past the deadline in its record**,
+  and neither does `refreshTokenTtlSeconds: null`. The client signs in again to
+  get it.
+- **A build that predates `refreshTokenTtlSeconds: null` refuses a config that
+  uses it.** Before rolling back past it, put a number there, at most 31536000.
+  Removing the line inherits the global lifetime instead. Either way, a grant
+  already older than the lifetime it lands on ends.
 
 ### 164. strad-hostd's browser reads redact token-shaped values by heuristic
 

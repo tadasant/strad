@@ -26,6 +26,7 @@ import {
   type McpOAuth,
 } from "../src/auth/mcp-oauth/index.ts";
 import { mcpOAuthKeysFromEnv } from "../src/auth/mcp-oauth/keys.ts";
+import { ClientPolicies } from "../src/auth/mcp-oauth/policy.ts";
 import { parseConfig } from "../src/config/load.ts";
 import { Registry } from "../src/gateway/registry.ts";
 import { createApp } from "../src/http/app.ts";
@@ -510,6 +511,74 @@ describe("a record-backed grant", () => {
         },
       ),
     ).toBe(1_200);
+  });
+});
+
+describe("whose refresh lifetime applies", () => {
+  const confidential = (ttl: string) => `    clients:
+      - clientId: ${ZIMMER}
+        tokenEndpointAuthMethod: private_key_jwt
+${ttl}
+    grants: { enabled: true, store: memory, refreshTokenTtlSeconds: 7776000 }`;
+  const policies = (extra: string) =>
+    new ClientPolicies(parseConfig(yaml(extra)).auth.mcpOAuth);
+
+  it.each([
+    ["null: no deadline", "        refreshTokenTtlSeconds: null", null],
+    ["absent: the global one", "", 7_776_000_000],
+    ["a number: its own", "        refreshTokenTtlSeconds: 21600", 21_600_000],
+  ])("a listed client with %s", (_n, line, expected) => {
+    const p = policies(confidential(line));
+    expect(p.forClient(ZIMMER)?.refreshTokenTtlMs).toBe(expected);
+    // An unlisted client has the global lifetime whatever the entry says.
+    expect(p.forClient(CLAUDE)?.refreshTokenTtlMs).toBe(7_776_000_000);
+  });
+
+  it.each([
+    ["a metadata-document client", `      - clientId: ${ZIMMER}`],
+    [
+      "a pre-registered client",
+      '      - clientId: strad-ios\n        redirectUris: ["com.tadasant.strad:/oauth/callback"]',
+    ],
+  ])("refuses null for a public client: %s", (_n, entry) => {
+    expect(() =>
+      parseConfig(
+        yaml(`    clients:
+${entry}
+        refreshTokenTtlSeconds: null
+    grants: { enabled: true, store: memory }`),
+      ),
+    ).toThrow(
+      /clients\[0\]\.refreshTokenTtlSeconds: null \(no deadline\) is for a confidential client only/,
+    );
+  });
+
+  it("still refuses null as the GLOBAL lifetime", () => {
+    expect(() =>
+      parseConfig(
+        yaml("    grants: { enabled: true, refreshTokenTtlSeconds: null }"),
+      ),
+    ).toThrow(/refreshTokenTtlSeconds/);
+  });
+
+  it("judges a grant already issued by the earlier of its record and the current config", () => {
+    const now = (ttl: string) => policies(confidential(ttl)).forClient(ZIMMER);
+    const NULL = "        refreshTokenTtlSeconds: null";
+    const SHORT = "        refreshTokenTtlSeconds: 21600";
+    const made = (expiresAt: number | null) =>
+      ({ createdAt: 1_000, expiresAt }) as unknown as GrantRecord;
+    // Raised, or set to null: the record's own deadline still holds.
+    expect(grantDeadline(made(21_601_000), now(""))).toBe(21_601_000);
+    expect(grantDeadline(made(21_601_000), now(NULL))).toBe(21_601_000);
+    // Lowered, from a longer deadline or from none: shortened at once.
+    expect(grantDeadline(made(7_776_001_000), now(SHORT))).toBe(21_601_000);
+    expect(grantDeadline(made(null), now(SHORT))).toBe(21_601_000);
+    // Created and still judged under null: none. Nothing is written back, so
+    // this is also the answer once a lowering has been undone.
+    expect(grantDeadline(made(null), now(NULL))).toBe(null);
+    // The entry dropped: the global lifetime, from creation.
+    const unlisted = policies(confidential(NULL)).forClient(CLAUDE);
+    expect(grantDeadline(made(null), unlisted)).toBe(7_776_001_000);
   });
 });
 

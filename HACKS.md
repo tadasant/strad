@@ -8623,6 +8623,13 @@ versioned, cached for a day, read-only to core's resolver credential.
    tombstone instead of calling Google. With records off, nothing reads the
    tombstone, so that token refreshes again. Revoke it at Google (the account's
    security page) if it matters.
+10. **A longer lifetime does not extend a grant past the deadline in its
+    record.** `grantDeadline` takes the earlier of that and the current
+    config's, so raising `refreshTokenTtlSeconds`, or setting a confidential
+    client's to `null`, needs a new sign-in. A build that predates `null`
+    refuses a config that uses it. Before rolling back past it, put a number
+    there (at most 31536000); removing the line inherits the global lifetime.
+    Either way, a grant already older than the lifetime it lands on ends.
 
 **Undo.** Set `auth.mcpOAuth.grants.enabled: false`. Record-backed tokens are
 refused (their holders sign in again, statelessly); stateless tokens behave as

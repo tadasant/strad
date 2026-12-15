@@ -703,14 +703,14 @@ The authorization server issues grants one of two ways, and
 time. The two can coexist: a stateless token issued before records were turned
 on is governed by `grants.legacyTokens`.
 
-|                       | Stateless (`grants.enabled: false`)                                              | Record-backed (`grants.enabled: true`)                                                                  |
-| --------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Refresh token         | never expires, never rotates — the same token comes back                         | rotates on every refresh; a spent one presented again revokes the grant                                 |
-| Refresh lifetime      | none                                                                             | `grants.refreshTokenTtlSeconds`, per client `clients[].refreshTokenTtlSeconds`; absent = none           |
-| Google refresh token  | sealed inside the code and the refresh token                                     | in the record, server-side; no token carries it                                                         |
-| `POST /oauth/revoke`  | refresh tokens only, and revokes **at Google** — every connector for the account | an access token (that token), a refresh token (that grant), each within seconds; nothing at Google      |
-| Listed in the console | no                                                                               | `/tokens/grants`, with a Revoke                                                                         |
-| Token exchange        | not available                                                                    | a listed confidential client with `tokenExchange` can mint [child tokens](#token-exchange-child-tokens) |
+|                       | Stateless (`grants.enabled: false`)                                              | Record-backed (`grants.enabled: true`)                                                                                                           |
+| --------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Refresh token         | never expires, never rotates — the same token comes back                         | rotates on every refresh; a spent one presented again revokes the grant                                                                          |
+| Refresh lifetime      | none                                                                             | `grants.refreshTokenTtlSeconds`, per client `clients[].refreshTokenTtlSeconds`; absent = none, and a confidential client may set `null` for none |
+| Google refresh token  | sealed inside the code and the refresh token                                     | in the record, server-side; no token carries it                                                                                                  |
+| `POST /oauth/revoke`  | refresh tokens only, and revokes **at Google** — every connector for the account | an access token (that token), a refresh token (that grant), each within seconds; nothing at Google                                               |
+| Listed in the console | no                                                                               | `/tokens/grants`, with a Revoke                                                                                                                  |
+| Token exchange        | not available                                                                    | a listed confidential client with `tokenExchange` can mint [child tokens](#token-exchange-child-tokens)                                          |
 
 ### Access tokens
 
@@ -796,9 +796,57 @@ one. An authorization code is single-use the same way — the record goes
 **Lifetime.** `grants.refreshTokenTtlSeconds` (five minutes to a year) is
 measured from the grant's creation; rotation does not extend it. A listed client
 may set its own (`clients[].refreshTokenTtlSeconds`), so Zimmer can hold a
-six-hour grant while claude.ai keeps a long one. It is applied at every refresh
-from the current config, so lowering it shortens grants already issued. Absent
-means no deadline. An access token never outlives its grant.
+six-hour grant while claude.ai keeps a long one. With neither set there is no
+deadline.
+
+| `clients[].refreshTokenTtlSeconds` | That client's grants                                    |
+| ---------------------------------- | ------------------------------------------------------- |
+| absent                             | inherit `grants.refreshTokenTtlSeconds`                 |
+| a number                           | end that many seconds after they were created           |
+| `null`                             | have no deadline, whatever `grants` says for the others |
+
+`null` is for a [confidential client](#confidential-clients-private_key_jwt)
+only. On an entry without `tokenEndpointAuthMethod: private_key_jwt` it is a
+config error. A public client's refresh token is a bearer secret, and the
+deadline bounds what a stolen copy nobody notices is worth. A confidential
+client's refresh token cannot be spent without its key, so the deadline can go.
+Pin that key with `jwksUri` beside it: without the pin, the client's document
+says which keys count. YAML reads a blank value as `null`, so
+`refreshTokenTtlSeconds:` with nothing after it is also no deadline.
+
+The deadline is decided twice, and the **earlier** answer wins. At consent, the
+lifetime then in the config is added to the creation time and written into the
+record. At every refresh and every `/mcp` request, the lifetime in the _current_
+config is added to the same creation time. For a grant that already exists:
+
+- **Lowered** (a smaller number, or a number where there was none): shortened as
+  soon as the new config is live. A grant already older than the new lifetime
+  ends then.
+- **Raised, or set to `null`:** never extended past the deadline in its record.
+  Sign that client in again, and the new grant gets the new lifetime.
+
+What counts is the lifetime the client ends up with. Removing
+`refreshTokenTtlSeconds` from an entry, or dropping the entry, puts that
+client's grants on the global lifetime. One made under `null` then gets the
+global deadline, measured from its creation, and ends at once if it is already
+older. Dropping the entry with `allowUnlistedClients: false` refuses them all.
+
+Lowering is not a revocation. The record keeps its own deadline, so putting the
+longer lifetime back makes a grant the lower one had ended work again. To end a
+grant for good, revoke it.
+
+A grant with no deadline is otherwise like any other. Its refresh token rotates
+on every refresh, the reuse grace is the same, and a replayed token revokes it.
+Google is asked about the account at every refresh, so the grant also stops
+refreshing if Google drops the refresh token behind it
+([limitations](/limitations/#163-mcp-oauth-grant-records-live-in-the-shared-state-bucket-read-lazily-behind-a-15-second-cache)).
+Its record is kept until it is revoked, so revoke one nobody uses at
+`/tokens/grants`.
+
+An access token never outlives its grant. When the grant has no deadline, its
+access tokens still live `accessTokenTtlSeconds`, and its
+[child tokens](#token-exchange-child-tokens) still live the lifetime
+`tokenExchange` gives them.
 
 **Revocation.** `POST /oauth/revoke` takes either token:
 
