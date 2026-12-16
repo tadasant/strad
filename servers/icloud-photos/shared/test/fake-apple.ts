@@ -102,6 +102,10 @@ export const MOVIE = (name: string) => Buffer.concat([Buffer.from([0, 0, 0, 0x14
 export class FakeApple {
   /** Answer every media request with this status. */
   mediaStatus = 200;
+  /** Refuse the connection, or cut the body off part-way. */
+  mediaFault?: "network" | "cut";
+  /** Where Apple's signed links point. */
+  mediaBase = MEDIA;
   readonly appleId = "tadas@example.com";
   password = "correct horse battery staple";
   readonly salt = randomBytes(16);
@@ -335,7 +339,7 @@ export class FakeApple {
 
   private records(p: FakePhoto, desired?: string[]): unknown[] {
     const media = (name: string, size = 1000) => ({
-      value: { downloadURL: `${MEDIA}/B/${name}/\${f}?o=signed`, size, fileChecksum: "x" },
+      value: { downloadURL: `${this.mediaBase}/B/${name}/\${f}?o=signed`, size, fileChecksum: "x" },
     });
     const videoFiles = (owner: string, sizes: Array<"Small" | "Med" | "Full"> = []) =>
       Object.fromEntries(
@@ -683,6 +687,20 @@ export class FakeApple {
     const m = /^\/B\/([^/]+)\/([^/]+)$/.exec(u.pathname);
     if (!m || u.searchParams.get("o") !== "signed" || m[2].includes("%7Bf%7D")) return json(403, {});
     const name = m[1]!;
+    if (this.mediaFault === "network") throw new TypeError("fetch failed");
+    if (this.mediaFault === "cut") {
+      const start = new Uint8Array([0, 0, 0, 0x14]);
+      let sent = false;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull(c) {
+            if (sent) c.error(new TypeError("terminated"));
+            else c.enqueue(start);
+            sent = true;
+          },
+        }),
+      );
+    }
     if (this.mediaStatus !== 200) return json(this.mediaStatus, {});
     if (/-vid(Small|Med|Full|Compl)$/.test(name)) {
       const movie = MOVIE(name);

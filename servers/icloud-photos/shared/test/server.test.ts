@@ -9,7 +9,16 @@ import { randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-import { createMCPServer, MemoryBlobStore, SEAL_FORMAT, toolNames, type ICloudPhotosConfig } from "../src/index.js";
+import { DownloadLinks } from "../src/download-link.js";
+import {
+  createMCPServer,
+  ICloudPhotosService,
+  MemoryBlobStore,
+  SEAL_FORMAT,
+  toolNames,
+  type ICloudPhotosConfig,
+  type ICloudSession,
+} from "../src/index.js";
 import { open as unseal } from "../src/state-store.js";
 import { ENDPOINTS, FakeApple, JPEG, MOVIE, photo } from "./fake-apple.js";
 
@@ -501,11 +510,23 @@ describe("reading", () => {
     const h = await connect(s);
     await signIn(h, s.apple);
     const page = await h.call("list_photos", { album_id: "ALB-1", since: "1h", limit: 2 });
-    expect(page.json.photos).toEqual([]);
+    // It reads past them to fill the page.
+    expect(page.json.photos.map((p: any) => p.photo_id)).toEqual(["ASSET-21"]);
     expect(page.json.note).toBeUndefined();
-    expect(page.json.next_cursor).toBe("2");
-    const next = await h.call("list_photos", { album_id: "ALB-1", since: "1h", limit: 2, cursor: page.json.next_cursor });
-    expect(next.json.photos.map((p: any) => p.photo_id)).toEqual(["ASSET-21"]);
+    expect(page.json.next_cursor).toBeUndefined();
+  });
+
+  it("says a page is short when a long run of hidden items outlasts its reads", async () => {
+    const s = setup({ photos: 0 });
+    for (let i = 0; i < 15; i++) s.apple.photos.push(photo(i, NOW0 - 60 * 60_000, { hidden: i > 2 }));
+    const h = await connect(s);
+    await signIn(h, s.apple);
+    const page = await h.call("list_photos", { sort: "added", limit: 1 });
+    expect(page.json.photos).toEqual([]);
+    expect(page.json.note).toMatch(/next_cursor/);
+    const next = await h.call("list_photos", { sort: "added", limit: 1, cursor: page.json.next_cursor });
+    expect(next.json.photos.map((p: any) => p.photo_id)).toEqual(["ASSET-2"]);
+    expect(next.json.note).toBeUndefined();
   });
 
   it("reports a video's length in seconds (CloudKit stores milliseconds)", async () => {
@@ -721,8 +742,20 @@ describe("a recently added item with an old capture date", () => {
     expect((await h.call("list_photos", { sort: "newest" })).text).toMatch(/taken or added/);
   });
 
+  it("never calls a still image a video", async () => {
+    const types = ["org.webmproject.webp", "public.avif", "com.compuserve.gif", "public.png", "com.adobe.raw-image"];
+    const s = setup({ photos: types.length });
+    types.forEach((t, i) => Object.assign(s.apple.photos[i]!, { itemType: t, videos: ["Small"] }));
+    const h = await connect(s);
+    await signIn(h, s.apple);
+    const res = await h.call("list_photos");
+    expect(res.json.photos.map((p: any) => p.kind)).toEqual(types.map(() => "photo"));
+  });
+
   it("calls every movie type a video", async () => {
-    const s = setup({ photos: 4 });
+    const s = setup({ photos: 6 });
+    s.apple.photos[5]!.itemType = "public.avi";
+    s.apple.photos[4]!.itemType = "org.webmproject.webm";
     s.apple.photos[3]!.itemType = "public.3gpp";
     s.apple.photos[2]!.itemType = "com.example.unheard-of";
     s.apple.photos[2]!.videos = ["Small"];
@@ -731,7 +764,7 @@ describe("a recently added item with an old capture date", () => {
     const h = await connect(s);
     await signIn(h, s.apple);
     const res = await h.call("list_photos");
-    expect(res.json.photos.map((p: any) => p.kind)).toEqual(["video", "video", "live_photo", "photo"]);
+    expect(res.json.photos.map((p: any) => p.kind)).toEqual(["video", "video", "video", "video", "live_photo", "photo"]);
   });
 });
 
@@ -795,8 +828,14 @@ describe("video download links", () => {
     expect(small.json).toMatchObject({ size: "medium", requested: "small" });
     expect(small.json.note).toBeUndefined();
     expect((await s.h.fetchLink(small.json.command)).bytes).toEqual(MOVIE("ASSET-2-vidMed"));
+    // The original is the pre-edit file: never a stand-in while the edit exists.
+    const large = await s.h.call("get_video_download_url", { photo_id: "ASSET-2", size: "large" });
+    expect(large.json).toMatchObject({ size: "medium", requested: "large" });
     const original = await s.h.call("get_video_download_url", { photo_id: "ASSET-2", size: "original" });
     expect(original.json.note).toMatch(/before the edit/);
+    s.apple.photos[2]!.editedVideos = ["Small"];
+    const medium = await s.h.call("get_video_download_url", { photo_id: "ASSET-2", size: "medium" });
+    expect(medium.json).toMatchObject({ size: "small", requested: "medium" });
   });
 
   it("serves a Live Photo's motion, and refuses a still photo", async () => {
@@ -829,8 +868,15 @@ describe("video download links", () => {
     const s = await withVideo();
     const got = await s.h.call("get_video_download_url", { photo_id: "ASSET-2" });
     s.apple.mediaStatus = 503;
-    expect(await s.h.fetchLink(got.json.command)).toMatchObject({ status: 502 });
+    expect(await s.h.fetchLink(got.json.command)).toMatchObject({ status: 503 });
     s.apple.mediaStatus = 200;
+    s.apple.mediaFault = "network";
+    expect(await s.h.fetchLink(got.json.command)).toMatchObject({ status: 503 });
+    s.apple.mediaFault = undefined;
+    s.apple.mediaBase = "https://elsewhere.example";
+    expect(await s.h.fetchLink(got.json.command)).toMatchObject({ status: 409 });
+    expect(s.apple.log.some((r) => r.host === "elsewhere.example")).toBe(false);
+    s.apple.mediaBase = "https://cvws.icloud-content.com";
 
     // Another slug's mount, and another account's, cannot open it.
     const other = createMCPServer({ version: "t", config: s.cfg, blobs: s.blobs, env: {}, downloadLink: { ...LINK, publicSlug: "other" } });
@@ -842,6 +888,29 @@ describe("video download links", () => {
     const late = await s.h.call("get_video_download_url", { photo_id: "ASSET-2" });
     s.clock.now += 15 * 60_000;
     expect(await s.h.fetchLink(late.json.command)).toMatchObject({ status: 410, error: expect.stringMatching(/expired/) });
+  });
+
+  it("stays spent once bytes have flowed, and says when a human must sign in", async () => {
+    const s = await withVideo();
+    const cut = await s.h.call("get_video_download_url", { photo_id: "ASSET-2" });
+    s.apple.mediaFault = "cut";
+    await expect(s.h.fetchLink(cut.json.command)).rejects.toThrow();
+    s.apple.mediaFault = undefined;
+    expect((await s.h.fetchLink(cut.json.command)).status).toBe(410);
+
+    const orphan = await s.h.call("get_video_download_url", { photo_id: "ASSET-2" });
+    await s.h.call("logout");
+    expect(await s.h.fetchLink(orphan.json.command)).toMatchObject({ status: 409, error: expect.stringMatching(/signs in/) });
+  });
+
+  it("gives up on a stalled lookup inside its own deadline, and hands the link back", async () => {
+    const links = new DownloadLinks(LINK, "a@example.com");
+    const { url } = links.mint("ASSET-2", "small");
+    const token = url.split("/").at(-1)!;
+    const stalled = { withDatabase: () => new Promise(() => undefined) } as unknown as ICloudSession;
+    const service = new ICloudPhotosService(stalled, { videoOpenTimeoutMs: 20 });
+    expect(await links.serve(token, () => service)).toMatchObject({ ok: false, status: 503 });
+    expect(await links.serve(token, () => service)).toMatchObject({ ok: false, status: 503 });
   });
 
   it("is served by another instance with the same sealed session, and spends it once under a race", async () => {

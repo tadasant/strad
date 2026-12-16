@@ -21,7 +21,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 
 import type { DownloadLinkConfig } from "./config.js";
-import { AdpError, BusyError, NotFoundError, NotSignedInError, ReauthRequiredError } from "./errors.js";
+import { AdpError, BusyError, MediaError, MediaTransferError, NotFoundError, NotSignedInError, ReauthRequiredError } from "./errors.js";
 import { AppleUnreachableError } from "./http.js";
 import { logWarning } from "./logging.js";
 import type { VideoSize } from "./photos.js";
@@ -166,5 +166,7 @@ function refusal(err: unknown): DownloadOutcome {
   if (err instanceof BusyError || err instanceof AppleUnreachableError || err instanceof TransientStoreError) {
     return no(503, "iCloud did not answer. Try this link again in a minute.");
   }
-  return no(502, "iCloud did not send the video. Try this link again in a minute.");
+  if (err instanceof MediaTransferError) return no(503, "iCloud did not send the video. Try this link again in a minute.");
+  if (err instanceof MediaError) return no(409, `iCloud no longer offers that file. ${AGAIN}`);
+  return no(502, "The video could not be fetched. Try this link again in a minute.");
 }

@@ -464,7 +464,8 @@ slop behind when you fix a stale fact.
 - `servers/icloud-photos/` — strad's own iCloud Photos server, READ-ONLY: the
   newest photos in one Apple account's library, one of them as Apple's own
   JPEG rendition (no HEIC decoding), and a video's file through a sealed
-  one-time link (`ICLOUD_PHOTOS_PUBLIC_SLUG`), so its bytes skip the context. It signs in the way iCloud.com does — SRP,
+  one-time link (`ICLOUD_PHOTOS_PUBLIC_SLUG`), so its bytes skip the context.
+  It signs in the way iCloud.com does — SRP,
   an SMS code a human types on the admin slug, then `2sv/trust` — and seals the
   trusted session in the shared state store, so every instance reads with it and
   re-signs in silently with the trust token for about two months. A revoked

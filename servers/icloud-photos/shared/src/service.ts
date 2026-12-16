@@ -4,7 +4,7 @@
  * video as a stream of bytes (`download-link.ts` is how it reaches a caller).
  */
 import { PHOTOS_CONTAINER } from "./cloudkit.js";
-import { ArgError, MediaError, NotFoundError } from "./errors.js";
+import { ArgError, MediaError, MediaTransferError, NotFoundError } from "./errors.js";
 import { REQUEST_TIMEOUT_MS, type FetchLike } from "./http.js";
 import {
   ADDED_COUNT_ID,
@@ -47,7 +47,9 @@ const RENDITION_ORDER: Record<Rendition, Served[]> = {
 /**
  * The same for a video. A missing transcode is replaced by the next one UP
  * before a smaller one: too many bytes costs a longer download, too few costs
- * the detail that was asked for. `original` is never substituted.
+ * the detail that was asked for. `original` is never substituted, and it never
+ * stands in for another size of an EDITED video: it is the pre-edit file, and
+ * what the owner cut out is not what was asked for.
  */
 const VIDEO_ORDER: Record<VideoSize, VideoSize[]> = {
   small: ["small", "medium", "large", "original"],
@@ -56,7 +58,11 @@ const VIDEO_ORDER: Record<VideoSize, VideoSize[]> = {
   original: ["original"],
 };
 
-/** How long Apple's media host may take to start sending a video. */
+/**
+ * How long a video may take to start: session, lookups and Apple's media host
+ * together. Shorter than core's 120 s idle limit, so this server gives up first
+ * and can hand the link back.
+ */
 export const VIDEO_OPEN_TIMEOUT_MS = 60_000;
 /** How long one whole video transfer may take. Nothing is buffered, so this bounds time, not memory. */
 export const VIDEO_TOTAL_TIMEOUT_MS = 60 * 60_000;
@@ -83,15 +89,22 @@ export interface VideoChoice {
   ref: FileRef;
 }
 
+export type OpenVideo = VideoChoice & { contentLength?: number; body: ReadableStream<Uint8Array> };
+
+/** How many CloudKit reads one list page may take to fill past items it must not show. */
+const MAX_PAGE_READS = 10;
+
 export interface PhotosServiceOptions {
   /** Tests only. */
   fetch?: FetchLike;
+  videoOpenTimeoutMs?: number;
   isMediaUrlAllowed?: (url: string) => boolean;
 }
 
 export class ICloudPhotosService {
   private readonly fetchImpl: FetchLike;
   private readonly isMediaUrlAllowed: (url: string) => boolean;
+  private readonly videoOpenTimeoutMs: number;
 
   constructor(
     readonly session: ICloudSession,
@@ -99,6 +112,7 @@ export class ICloudPhotosService {
   ) {
     this.fetchImpl = options.fetch ?? ((url, init) => fetch(url, init));
     this.isMediaUrlAllowed = options.isMediaUrlAllowed ?? isAppleMediaUrl;
+    this.videoOpenTimeoutMs = options.videoOpenTimeoutMs ?? VIDEO_OPEN_TIMEOUT_MS;
   }
 
   private withPhotos<T>(run: (photos: PhotosClient) => Promise<T>): Promise<T> {
@@ -126,28 +140,36 @@ export class ICloudPhotosService {
       const start = input.cursor ?? 0;
       if (total === 0) return { photos: [], total: reported, windowEmpty: input.since !== undefined && input.cursor === undefined };
       if (start >= total) throw new ArgError("`cursor` is past the end of this list. Start again without one.");
-      const page = await photos.pageNewestFirst({
-        index: input.albumId ? ALBUM_INDEX : byAdded ? ADDED_INDEX : LIBRARY_INDEX,
-        startRank: start,
-        limit: input.limit,
-        ...(input.albumId ? { parentId: input.albumId } : {}),
-      });
-      const items = page.items.slice(0, input.limit);
-      // Neither an album's index nor the added one promises to exclude Hidden.
-      let kept = items.filter((p) => !p.hidden && !p.deleted);
+      const kept: PhotoItem[] = [];
+      let next = start;
       let exhausted = false;
-      if (input.since !== undefined) {
-        exhausted = items.some((p) => dateOf(p) < input.since!);
-        kept = kept.filter((p) => dateOf(p) >= input.since!);
+      // Neither an album's index nor the added one promises to exclude Hidden, so
+      // a page can lose items here: read on until it is full, within a budget.
+      for (let reads = 0; reads < MAX_PAGE_READS && kept.length < input.limit && next < total && !exhausted; reads++) {
+        const want = input.limit - kept.length;
+        const page = await photos.pageNewestFirst({
+          index: input.albumId ? ALBUM_INDEX : byAdded ? ADDED_INDEX : LIBRARY_INDEX,
+          startRank: next,
+          limit: want,
+          ...(input.albumId ? { parentId: input.albumId } : {}),
+        });
+        if (page.ranksRead === 0) {
+          next = total;
+          break;
+        }
+        next += page.ranksRead;
+        for (const p of page.items.slice(0, want)) {
+          if (input.since !== undefined && dateOf(p) < input.since) exhausted = true;
+          else if (!p.hidden && !p.deleted) kept.push(p);
+        }
       }
-      const next = start + page.ranksRead;
       return {
         photos: kept,
         total: reported,
         // True only when the list really reached an item older than `since`
         // without finding one inside it — not when a page held only hidden items.
         windowEmpty: input.since !== undefined && input.cursor === undefined && exhausted && kept.length === 0,
-        ...(!exhausted && page.ranksRead > 0 && next < total ? { nextCursor: next } : {}),
+        ...(!exhausted && next < total ? { nextCursor: next } : {}),
       };
     });
   }
@@ -224,8 +246,10 @@ export class ICloudPhotosService {
   async findVideo(id: string, size: VideoSize): Promise<VideoChoice> {
     const photo = await this.withPhotos((photos) => this.visiblePhoto(photos, id));
     if (photo.kind === "photo") throw new MediaError("That item is a still photo, not a video. Use get_photo to see it.");
+    const hasEdit = Object.values(photo.videos).some((ref) => ref?.source === "edited");
     for (const candidate of VIDEO_ORDER[size]) {
       const ref = photo.videos[candidate];
+      if (candidate === "original" && size !== "original" && hasEdit) continue;
       if (ref) return { photo, size: candidate, ref };
     }
     throw new MediaError(
@@ -240,26 +264,39 @@ export class ICloudPhotosService {
    * so Apple's signed link is always fresh and an item hidden or deleted since
    * the download link was made is refused.
    */
-  async openVideo(id: string, size: VideoSize): Promise<VideoChoice & { contentLength?: number; body: ReadableStream<Uint8Array> }> {
+  async openVideo(id: string, size: VideoSize): Promise<OpenVideo> {
+    const opening = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        // Also stops the work that lost: a fetch it has yet to make fails at once.
+        opening.abort();
+        reject(new MediaTransferError("iCloud did not start sending the video in time."));
+      }, this.videoOpenTimeoutMs);
+    });
+    try {
+      return await Promise.race([this.startVideo(id, size, opening.signal), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async startVideo(id: string, size: VideoSize, opening: AbortSignal): Promise<OpenVideo> {
     const choice = await this.findVideo(id, size);
     const url = this.mediaUrl(choice.ref.url, choice.photo.filename ?? "video.mov");
-    const opening = new AbortController();
-    const timer = setTimeout(() => opening.abort(), VIDEO_OPEN_TIMEOUT_MS);
     let res: Response;
     try {
       res = await this.fetchImpl(url, {
         method: "GET",
         redirect: "error",
-        signal: AbortSignal.any([opening.signal, AbortSignal.timeout(VIDEO_TOTAL_TIMEOUT_MS)]),
+        signal: AbortSignal.any([opening, AbortSignal.timeout(VIDEO_TOTAL_TIMEOUT_MS)]),
       });
     } catch {
-      throw new MediaError("Apple did not start sending the video (a network error or a timeout).");
-    } finally {
-      clearTimeout(timer);
+      throw new MediaTransferError("Apple did not start sending the video (a network error or a timeout).");
     }
     if (res.status !== 200 || !res.body) {
       await res.body?.cancel().catch(() => undefined);
-      throw new MediaError(`Apple's media host answered ${res.status} for the video.`);
+      throw new MediaTransferError(`Apple's media host answered ${res.status} for the video.`);
     }
     // `fetch` decodes an encoded body, so its length header would describe other bytes.
     const declared = res.headers.has("content-encoding") ? NaN : Number(res.headers.get("content-length") ?? NaN);

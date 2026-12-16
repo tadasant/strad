@@ -171,7 +171,9 @@ export function decodeText(v: unknown): string | undefined {
   return Buffer.from(decoded, "utf8").toString("base64").replace(/=+$/, "") === v.replace(/=+$/, "") ? decoded : v;
 }
 
-const MOVIE_TYPES = /movie|mpeg|video|avi|3gpp|matroska|webm|windows-media/i;
+/** `avi` must not match AVIF, nor `webm` the `org.webmproject.webp` of a WebP image. */
+const MOVIE_TYPES = /movie|mpeg|video|\bavi\b|3gpp|matroska|webm(?!project\.webp)|windows-media/i;
+const IMAGE_TYPES = /image|heic|heif|jpe?g|jxl|png|gif|webp|avif|tiff|bmp|dng|raw/i;
 
 /** The file stored under one field prefix (`resVidMed`, `resJPEGThumb`), or undefined. */
 function fileAt(fields: CkRecord["fields"], prefix: string, source: FileRef["source"]): FileRef | undefined {
@@ -218,11 +220,10 @@ export function toPhoto(asset: CkRecord, master: CkRecord): PhotoItem {
   const m = master.fields;
   const itemType = typeof fieldValue(m, "itemType") === "string" ? (fieldValue(m, "itemType") as string) : undefined;
   const hasMotion = fieldValue(m, "resOriginalVidComplRes") !== undefined;
-  // A movie type this list does not name still has Apple's video transcodes,
-  // and a still photo has none unless it is a Live Photo.
+  // A type neither list names is a video when Apple made video transcodes of it.
   const isVideo =
     (itemType !== undefined && MOVIE_TYPES.test(itemType)) ||
-    (!hasMotion && Object.values(VIDEO_PREFIX).some((p) => fieldValue(m, `${p}Res`) !== undefined));
+    (!hasMotion && !IMAGE_TYPES.test(itemType ?? "") && Object.values(VIDEO_PREFIX).some((p) => fieldValue(m, `${p}Res`) !== undefined));
   const isLive = !isVideo && hasMotion;
   const renditions: Partial<Record<Served, RenditionRef>> = {};
   for (const r of Object.keys(PREFIX) as Served[]) {
@@ -316,9 +317,8 @@ export class PhotosClient {
 
   /**
    * One page of an index, newest first. Apple's `…ByAssetDate` indexes (and
-   * `…ByAddedDate`, by date added) rank
-   * the NEWEST item 0 and count up into the past — for the library and for an
-   * album alike — so a page is `startRank`, `startRank + 1`, … walked
+   * `…ByAddedDate`, by date added) rank the NEWEST item 0 and count up into the
+   * past — for the library and for an album alike — so a page is `startRank`, `startRank + 1`, … walked
    * ASCENDING, the way pyicloud and icloudpd read it. `DESCENDING` from
    * count − 1 is the OLDEST item, walking forward in time.
    */

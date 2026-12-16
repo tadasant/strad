@@ -130,8 +130,8 @@ const EXPECT = {
   // nothing else — so five is also the claim that none has crept in.
   liveoak: 5,
   // iCloud Photos: five reads (status, the newest photos, one photo as a JPEG, a
-  // one-time link to a video's file, albums) and three admin tools (start the sign-in, answer the SMS code,
-  // forget the session). Nothing deletes, uploads or edits a photo, so eight is
+  // one-time link to a video's file, albums) and three admin tools (start the
+  // sign-in, answer the SMS code, forget the session). Nothing deletes, uploads or edits a photo, so eight is
   // also the claim that no write has crept in.
   "icloud-photos": 8,
   // iCloud Notes: five reads (status, folders, the newest notes, a search, one

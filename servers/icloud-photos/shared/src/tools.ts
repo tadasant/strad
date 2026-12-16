@@ -132,8 +132,9 @@ function listPhotosTool(service: ServiceFactory, now: () => number): ToolDefinit
         const cursor = parseCursor(optionalString(args, "cursor"));
         const sort = optionalString(args, "sort") ?? "taken";
         if (sort !== "taken" && sort !== "added") throw new ArgError("`sort` must be taken or added.");
+        const limit = boundedInt(args, "limit", 10, 100);
         const result = await service().listPhotos({
-          limit: boundedInt(args, "limit", 10, 100),
+          limit,
           sort,
           ...(cursor !== undefined ? { cursor } : {}),
           ...(albumId ? { albumId } : {}),
@@ -143,6 +144,9 @@ function listPhotosTool(service: ServiceFactory, now: () => number): ToolDefinit
           total: result.total,
           photos: result.photos.map((p) => presentPhoto(p, at)),
           ...(result.nextCursor !== undefined ? { next_cursor: String(result.nextCursor) } : {}),
+          ...(result.nextCursor !== undefined && result.photos.length < limit
+            ? { note: "This page is short: it skipped items this server does not show. Call again with next_cursor for the rest." }
+            : {}),
           ...(result.windowEmpty
             ? {
                 note:
@@ -229,7 +233,7 @@ function getVideoTool(service: ServiceFactory, links: LinksFactory): ToolDefinit
       "read text or see detail), `large` (Apple's full-size version, and the only full-size one that includes the owner's " +
       "edits) or `original` (the file as recorded, before any edit; can be hundreds of MB). Apple does not keep every size " +
       "of every video: when one is missing another is served and `requested` says what you asked for. `original` is never " +
-      "substituted.\n\n" +
+      "substituted, and never stands in for another size of an edited video.\n\n" +
       'Example: {"photo_id":"AXyz…","kind":"video","duration_seconds":184.2,"size":"small","bytes":9120344,' +
       '"video_width":640,"video_height":360,"filename":"IMG_4821-small.mp4","command":"curl -fsS -o \'IMG_4821-small.mp4\' ' +
       '\'https://…\'","expires_at":"2026-12-04T17:20:00.000Z"}\n\n' +

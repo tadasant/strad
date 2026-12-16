@@ -5714,9 +5714,12 @@ icloudpd, so Apple can break it without notice.
   rank, so a photo that arrives between two pages repeats one item. The trust
   lifetime, and the fields no read has used yet, are still unproven.
 - **Video downloads and `sort: "added"` have met only the fake.** The video field
-  names and the by-added-date index come from pyicloud and icloudpd. Which sizes
-  Apple keeps for a video, and whether that index ranks newest first, are
-  unproven. If a size is missing another is served and the result says so.
+  names come from pyicloud and icloudpd, and the by-added-date index from pyicloud
+  alone. Which sizes Apple keeps for a video, and whether that index ranks newest
+  first, are unproven. If a size is missing another is served and the result says
+  so. That index may also rank Hidden and Recently Deleted items: they are never
+  returned, but a cursor is a rank, so gaps between cursors can tell a caller how
+  many there are.
 - **A video link is single-use per process.** Spent links are remembered in
   memory, so a restart or a second bundle instance can honour one again within its
   fifteen minutes. A broken-off transfer cannot be resumed.

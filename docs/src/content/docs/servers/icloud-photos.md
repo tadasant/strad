@@ -58,7 +58,11 @@ or imported video keeps the date it was shot, so it lands wherever that date
 ranks, and `since: "1h"` stops long before reaching it. `sort: "added"` ranks by
 the date an item reached the library instead (CloudKit's `…ByAddedDate` index),
 and `since` then means added since. It lists the whole library only, so it does
-not combine with `album_id`. A `since` that comes back empty in the default order
+not combine with `album_id`. That index may rank hidden and deleted items too, so
+the server reads past them to fill a page, up to ten reads; a page that is still
+short carries a `note` to continue from `next_cursor`. Those items are never
+returned, but cursors are ranks, so gaps between them can show how many there are.
+A `since` that comes back empty in the default order
 says to try it.
 
 The list covers the account's own library. Anything in an **iCloud Shared Photo
@@ -182,8 +186,9 @@ one:
 
 Apple does not keep every size of every video. A missing one is replaced by the
 next size up, then down, and the result carries `requested`. `original` is never
-substituted. An edited video's transcodes are the edit's; when only the pre-edit
-file exists, a `note` says so. A Live Photo serves its motion half.
+substituted, and never stands in for another size while an edited file exists:
+it is the version from before the edit. When only the pre-edit file exists, a
+`note` says so. A Live Photo serves its motion half.
 
 The link is strad's, not Apple's:
 `{STRAD_PUBLIC_URL}/mcp-download/{ICLOUD_PHOTOS_PUBLIC_SLUG}/{token}`, served
@@ -191,8 +196,8 @@ through core to this mount. It needs no header, so it is a secret while it lives
 
 - **It works once, for 15 minutes.** Spent links are remembered in memory, so a
   restart, or a second instance of the bundle, can honour one again inside its
-  fifteen minutes. A link that produced no bytes (HTTP 502 or 503) is handed back
-  and can be retried. A transfer that breaks off part-way cannot be resumed.
+  fifteen minutes. A link that produced no bytes is handed back, and
+  HTTP 502 and 503 mean the same command can be run again in a minute. A transfer that breaks off part-way cannot be resumed.
 - **It says nothing.** The token is AES-256-GCM sealed under a key derived from
   the component's `STRAD_INTERNAL_TOKEN`, the slug and the Apple ID. No item id or
   filename is in the URL, which an access log would keep.
@@ -201,7 +206,7 @@ through core to this mount. It needs no header, so it is a secret while it lives
   through without storing them. An item hidden or deleted since the link was made
   is refused.
 
-Apple's host has 60 seconds to start sending, and a transfer has an hour.
+A video has 60 seconds to start, lookups included, and an hour to finish.
 
 ## Configuration
 
@@ -279,8 +284,8 @@ three are fixed, and the first two were read off the live library.
 
 Not proven yet: how long the trust lasts in practice, and the CloudKit fields
 the first reads have not exercised (an edited photo's renditions, `large`). Two
-more rest on pyicloud and icloudpd and have met only the fake: the video fields
+more rest on other clients' source and have met only the fake: the video fields
 (`resVidSmall`, `resVidMed`, `resVidFull`, `resOriginalVidCompl`), including
 which sizes Apple really keeps for a given video and that an edit's sit on the
-asset; and the `CPLAssetAndMasterByAddedDate` index behind `sort: "added"`,
+asset; and the `CPLAssetAndMasterByAddedDate` index behind `sort: "added"` (from pyicloud),
 including that it ranks the newest first. See [limitation #183](/limitations/#183-icloud-photos-signs-in-the-way-a-browser-does-and-its-reads-have-barely-met-apple).
