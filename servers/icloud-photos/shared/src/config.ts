@@ -28,7 +28,17 @@ export const ENV = {
   encryptionKey: "ICLOUD_PHOTOS_STATE_ENCRYPTION_KEY",
   /** Optional. This account's folder in the shared bucket. Default `icloud-photos`. */
   prefix: "ICLOUD_PHOTOS_STATE_PREFIX",
+  /**
+   * Optional. The GATEWAY slug video download links are addressed to. Several
+   * slugs share `path: /icloud-photos`, so this process cannot know one of
+   * their names. Unset means no download links.
+   */
+  publicSlug: "ICLOUD_PHOTOS_PUBLIC_SLUG",
 } as const;
+
+/** Rendered onto every bundle component by strad's renderer. */
+const STRAD_PUBLIC_URL = "STRAD_PUBLIC_URL";
+const STRAD_INTERNAL_TOKEN = "STRAD_INTERNAL_TOKEN";
 
 /** This server's top-level folder in the shared state bucket. */
 export const STATE_ROOT = "icloud-photos";
@@ -75,6 +85,33 @@ export class ConfigError extends Error {
     super(message);
     this.name = "ConfigError";
   }
+}
+
+/** What a download link is made of (`download-link.ts`). */
+export interface DownloadLinkConfig {
+  publicSlug: string;
+  /** Origin of the public gateway, no trailing slash. */
+  publicBaseUrl: string;
+  internalToken: string;
+}
+
+/** Throws a ConfigError naming what is missing: a link minted without it would be dead. */
+export function loadDownloadLink(env: NodeJS.ProcessEnv = process.env): DownloadLinkConfig {
+  const publicBaseUrl = read(env, STRAD_PUBLIC_URL);
+  const internalToken = read(env, STRAD_INTERNAL_TOKEN);
+  const publicSlug = read(env, ENV.publicSlug);
+  if (!publicBaseUrl || !internalToken || !publicSlug) {
+    const missing = [
+      ...(publicBaseUrl ? [] : [STRAD_PUBLIC_URL]),
+      ...(internalToken ? [] : [STRAD_INTERNAL_TOKEN]),
+      ...(publicSlug ? [] : [ENV.publicSlug]),
+    ];
+    throw new ConfigError(
+      `This deployment cannot make video download links: ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not set. ` +
+        `${ENV.publicSlug} is the gateway slug that serves this server, set in strad's config. See docs/servers/icloud-photos.`,
+    );
+  }
+  return { publicBaseUrl: publicBaseUrl.replace(/\/+$/, ""), internalToken, publicSlug };
 }
 
 const HOW_TO_SET_THEM =

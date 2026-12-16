@@ -2260,8 +2260,9 @@ async function loadLiveOak(): Promise<Mount> {
 
 /**
  * icloud-photos and icloud-notes — strad's own iCloud servers: the newest
- * photos in one Apple account's library (one of them as Apple's own JPEG),
- * read-only, and the account's notes (folders, newest-modified first, a search,
+ * photos in one Apple account's library (one of them as Apple's own JPEG, one
+ * video's file through a one-time link), read-only, and the account's notes
+ * (folders, newest-modified first, a search,
  * one note as Markdown; create, append, replace, move, delete). TWO MOUNTS, ONE TREE, ONE SIGN-IN: both are built
  * from the same environment view — the `icloud-photos` one, on purpose — so
  * they read the same Apple ID, seal key and state prefix, which is the same
@@ -2277,7 +2278,9 @@ async function loadLiveOak(): Promise<Mount> {
  */
 async function loadICloud(): Promise<Mount[]> {
   const mod = (await loadFromTree("icloud-photos", "shared/build/index.js")) as {
-    createMCPServer: (options: { version: string; env: NodeJS.ProcessEnv; app: "photos" | "notes"; group: object }) => Created;
+    createMCPServer: (options: { version: string; env: NodeJS.ProcessEnv; app: "photos" | "notes"; group: object }) => Created & {
+      handleDownload: (token: string) => Promise<DownloadOutcome>;
+    };
     missingCredentials: (env?: NodeJS.ProcessEnv) => string[];
     newSessionGroup: () => object;
   };
@@ -2296,6 +2299,9 @@ async function loadICloud(): Promise<Mount[]> {
       capabilities: { tools: {} },
       degraded,
       register: (s) => created.registerHandlers(s),
+      // Photos only: the links `get_video_download_url` mints, addressed to
+      // the gateway slug named by `ICLOUD_PHOTOS_PUBLIC_SLUG`.
+      ...(app === "photos" ? { download: created.handleDownload } : {}),
     };
   });
 }

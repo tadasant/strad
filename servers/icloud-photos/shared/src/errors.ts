@@ -30,5 +30,8 @@ export class LoginStepError extends UserFacingError {}
 /** A download was refused or failed. */
 export class MediaError extends UserFacingError {}
 
+/** Apple's media host did not deliver this time: the same request may work in a minute. */
+export class MediaTransferError extends MediaError {}
+
 /** A write this server will not make: a locked or shared note, a note in the wrong place. Nothing was sent. */
 export class WriteRefusedError extends UserFacingError {}

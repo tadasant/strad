@@ -1,6 +1,6 @@
 ---
 title: iCloud Photos
-description: How strad reads one Apple account's iCloud Photos library — newest first, one photo at a time as Apple's own JPEG — with the Apple ID signed in once by a human and the trusted session sealed in strad's state store.
+description: How strad reads one Apple account's iCloud Photos library — newest first, one photo at a time as Apple's own JPEG, a video as a one-time download — with the Apple ID signed in once by a human and the trusted session sealed in strad's state store.
 ---
 
 Take a picture on the phone, and a minute or two later an agent can look at it.
@@ -19,8 +19,8 @@ out.
 
 :::caution
 Apple publishes no API for a personal photo library. This server signs in the way
-iCloud.com does in a browser, and Apple can change that at any time. Nothing here
-has run against Apple's real servers yet. See
+iCloud.com does in a browser, and Apple can change that at any time. Only part of
+it has run against Apple's real servers. See
 [What has and has not been proven](#what-has-and-has-not-been-proven).
 :::
 
@@ -29,8 +29,9 @@ has run against Apple's real servers yet. See
 | Tool                | Group    | What it does                                                                                           |
 | ------------------- | -------- | ------------------------------------------------------------------------------------------------------ |
 | `get_status`        | readonly | signed in or not, when the trust runs out, any code pending; `check: true` also asks Apple             |
-| `list_photos`       | readonly | newest first by when they were taken; `since` (`"30m"`, `"2h"`, an ISO time), `album_id`, a cursor      |
+| `list_photos`       | readonly | newest first by when they were taken, or added (`sort: "added"`); `since` (`"30m"`, `"2h"`, an ISO time), `album_id`, a cursor |
 | `get_photo`         | readonly | one photo as an image block — `thumb`, `medium` (default) or `large` — plus its details                  |
+| `get_video_download_url` | readonly | a one-time URL for a video's file — `small` (default), `medium`, `large` or `original` — to fetch with curl |
 | `list_albums`       | readonly | the library's own albums and folders                                                                   |
 | `start_login`       | admin    | sign in with the stored Apple ID and password; Apple texts a six-digit code                            |
 | `submit_login_code` | admin    | answer the code; the session is trusted for about two months                                           |
@@ -39,7 +40,8 @@ has run against Apple's real servers yet. See
 An item in `list_photos` carries `photo_id`, `taken_at` (UTC), `taken_at_local`,
 `minutes_ago`, `added_at`, `filename`, `kind` (`photo`, `live_photo`, `video`),
 the original's size, `favorite` and `edited`, and a video's `duration_seconds`.
-Hidden and Recently Deleted items are never listed, and `get_photo` refuses them.
+Hidden and Recently Deleted items are never listed, and `get_photo` and
+`get_video_download_url` refuse them.
 
 The list is newest first because that is how Apple ranks it. CloudKit's
 `…ByAssetDate` indexes, for the library and for an album alike, give the newest
@@ -50,6 +52,23 @@ next page repeats one item (a deletion skips one). `since` stops the list at the
 first item taken before it; the "nothing has reached iCloud yet" note appears
 only when the first page reaches an item older than `since` with nothing visible
 before it.
+
+**By date taken, an old capture date hides a new arrival.** An AirDropped, saved
+or imported video keeps the date it was shot, so it lands wherever that date
+ranks, and `since: "1h"` stops long before reaching it. `sort: "added"` ranks by
+the date an item reached the library instead (CloudKit's `…ByAddedDate` index),
+and `since` then means added since. It lists the whole library only, so it does
+not combine with `album_id`. That index may rank hidden and deleted items too, so
+the server reads past them to fill a page, up to ten reads; a page that is still
+short carries a `note` to continue from `next_cursor`. Those items are never
+returned, but cursors are ranks, so gaps between them can show how many there are.
+A `since` that comes back empty in the default order
+says to try it.
+
+The list covers the account's own library. Anything in an **iCloud Shared Photo
+Library** is in a different CloudKit zone, which this server does not read, so a
+photo or video moved there (or sent there by the camera) is missing from every
+list.
 
 ## Why cloud, and not the Mac
 
@@ -149,6 +168,46 @@ The download goes to the signed link iCloud hands out, on
 `*.icloud-content.com` only, with no cookies — the link is its own credential and
 never appears in a tool result or a log line.
 
+## Videos are a one-time download
+
+A phone video can be hundreds of megabytes, so its bytes never pass through an
+agent's context. `get_video_download_url` returns a ready-to-run `curl` command;
+the agent runs it, and the file, sound included, is on its disk.
+
+Apple keeps smaller transcodes beside the file the phone recorded. `size` picks
+one:
+
+| `size`     | CloudKit field | What                                                                      |
+| ---------- | -------------- | ------------------------------------------------------------------------- |
+| `small`    | `resVidSmall`  | the default, about 360p: enough to transcribe speech                        |
+| `medium`   | `resVidMed`    | about 720p                                                                  |
+| `large`    | `resVidFull`   | Apple's full-size version; for an edited video, the edit at full size       |
+| `original` | `resOriginal`  | the file as recorded, before any edit; a Live Photo's `resOriginalVidCompl` |
+
+Apple does not keep every size of every video. A missing one is replaced by the
+next size up, then down, and the result carries `requested`. `original` is never
+substituted, and never stands in for another size while an edited file exists:
+it is the version from before the edit. When only the pre-edit file exists, a
+`note` says so. A Live Photo serves its motion half.
+
+The link is strad's, not Apple's:
+`{STRAD_PUBLIC_URL}/mcp-download/{ICLOUD_PHOTOS_PUBLIC_SLUG}/{token}`, served
+through core to this mount. It needs no header, so it is a secret while it lives:
+
+- **It works once, for 15 minutes.** Spent links are remembered in memory, so a
+  restart, or a second instance of the bundle, can honour one again inside its
+  fifteen minutes. A link that produced no bytes is handed back, and
+  HTTP 502 and 503 mean the same command can be run again in a minute. A transfer that breaks off part-way cannot be resumed.
+- **It says nothing.** The token is AES-256-GCM sealed under a key derived from
+  the component's `STRAD_INTERNAL_TOKEN`, the slug and the Apple ID. No item id or
+  filename is in the URL, which an access log would keep.
+- **Apple's signed URL never leaves the process.** When the link is presented, the
+  server looks the item up again, gets a fresh signed URL, and streams the bytes
+  through without storing them. An item hidden or deleted since the link was made
+  is refused.
+
+A video has 60 seconds to start, lookups included, and an hour to finish.
+
 ## Configuration
 
 | Variable                             | Secret | What                                                                              |
@@ -157,15 +216,19 @@ never appears in a tool result or a log line.
 | `ICLOUD_PHOTOS_PASSWORD`             | yes    | the Apple ID's own password; an app-specific password cannot sign in to iCloud.com |
 | `ICLOUD_PHOTOS_STATE_ENCRYPTION_KEY` | yes    | 32 random bytes (`openssl rand -base64 32`); seals the session                    |
 | `ICLOUD_PHOTOS_STATE_PREFIX`         | no     | the folder in the state bucket, under `icloud-photos/`; default `icloud-photos`   |
+| `ICLOUD_PHOTOS_PUBLIC_SLUG`          | no     | the gateway slug video download links are addressed to; unset, there are no links |
 | `STRAD_STATE_GCS_*`                  | —      | the deployment's shared state store                                               |
 
-With any of them missing the mount still lists its seven tools, degraded, and
-every call names what is missing. One account per deployment: the conventional
+With a secret or the state store missing, the mount still lists its eight tools,
+degraded, and every call names what is missing. `ICLOUD_PHOTOS_PUBLIC_SLUG` has to
+be configured because several slugs share `path: /icloud-photos`, so the mount
+cannot tell which one the gateway calls it by; any of them works. Without it only
+`get_video_download_url` fails, and says why. One account per deployment: the conventional
 mount is one Apple ID. The `/icloud-notes` mount reads these same variables, on
 purpose — the same Apple ID, key and prefix are what make it the same session.
 
 A deployment that serves it gives agents a reader slug whose `tools:` allow list
-is the four readonly names, and humans an admin slug with no policy:
+is the five readonly names, and humans an admin slug with no policy:
 
 ```yaml
 servers:
@@ -181,11 +244,12 @@ servers:
       ICLOUD_PHOTOS_PASSWORD: "${ICLOUD_PHOTOS_PASSWORD}"
       ICLOUD_PHOTOS_STATE_ENCRYPTION_KEY: "${ICLOUD_PHOTOS_STATE_ENCRYPTION_KEY}"
       ICLOUD_PHOTOS_STATE_PREFIX: icloud-photos/prod
+      ICLOUD_PHOTOS_PUBLIC_SLUG: icloud-photos-tadas
       STRAD_STATE_GCS_BUCKET: "${STRAD_STATE_GCS_BUCKET}"
       STRAD_STATE_GCS_CLIENT_EMAIL: "${STRAD_STATE_GCS_CLIENT_EMAIL}"
       STRAD_STATE_GCS_PRIVATE_KEY: "${STRAD_STATE_GCS_PRIVATE_KEY}"
     tools:
-      allow: [get_status, list_photos, get_photo, list_albums]
+      allow: [get_status, list_photos, get_photo, get_video_download_url, list_albums]
   - slug: icloud-photos-tadas-admin
     kind: supplementary-image
     title: iCloud Photos (sign-in)
@@ -203,7 +267,8 @@ arithmetic (against vectors computed independently from pysrp's formulas, and
 against a fake identity service that holds only a verifier), the code answered on
 a different instance than the one that asked, a revoked trust stopping every
 instance without a text, the silent re-sign-in, the ADP key request, newest-first
-paging and `since`, rendition fallback, and that CloudKit receives only queries,
+paging and `since`, rendition fallback, the video link (single use, expiry, a
+foreign token, an item hidden after minting, a second instance), and that CloudKit receives only queries,
 lookups and counts. The fake ranks the library the way the live one does —
 newest at rank 0 — and honours the query's direction, so a server that walks it
 the wrong way lists the oldest photos first and fails.
@@ -218,4 +283,9 @@ list walked from the last rank started years back, and `since` found nothing),
 three are fixed, and the first two were read off the live library.
 
 Not proven yet: how long the trust lasts in practice, and the CloudKit fields
-the first reads have not exercised (an edited photo's renditions, `large`). See [limitation #183](/limitations/#183-icloud-photos-signs-in-the-way-a-browser-does-and-its-reads-have-barely-met-apple).
+the first reads have not exercised (an edited photo's renditions, `large`). Two
+more rest on other clients' source and have met only the fake: the video fields
+(`resVidSmall`, `resVidMed`, `resVidFull`, `resOriginalVidCompl`), including
+which sizes Apple really keeps for a given video and that an edit's sit on the
+asset; and the `CPLAssetAndMasterByAddedDate` index behind `sort: "added"` (from pyicloud),
+including that it ranks the newest first. See [limitation #183](/limitations/#183-icloud-photos-signs-in-the-way-a-browser-does-and-its-reads-have-barely-met-apple).

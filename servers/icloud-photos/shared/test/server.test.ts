@@ -9,9 +9,18 @@ import { randomBytes } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-import { createMCPServer, MemoryBlobStore, SEAL_FORMAT, toolNames, type ICloudPhotosConfig } from "../src/index.js";
+import { DownloadLinks } from "../src/download-link.js";
+import {
+  createMCPServer,
+  ICloudPhotosService,
+  MemoryBlobStore,
+  SEAL_FORMAT,
+  toolNames,
+  type ICloudPhotosConfig,
+  type ICloudSession,
+} from "../src/index.js";
 import { open as unseal } from "../src/state-store.js";
-import { ENDPOINTS, FakeApple, JPEG, photo } from "./fake-apple.js";
+import { ENDPOINTS, FakeApple, JPEG, MOVIE, photo } from "./fake-apple.js";
 
 const NOW0 = Date.parse("2026-12-04T17:00:00Z");
 
@@ -35,9 +44,14 @@ afterEach(async () => {
 interface Harness {
   call: (name: string, args?: Record<string, unknown>) => Promise<{ isError: boolean; text: string; json: any; images: Array<{ data: string; mimeType: string }> }>;
   list: () => Promise<string[]>;
+  /** What the bundle host does with `GET /icloud-photos/download/:token`. */
+  fetchLink: (command: string) => Promise<{ status: number; error?: string; filename?: string; contentType?: string; contentLength?: number; bytes?: Buffer }>;
 }
 
-async function connect(options: { apple: FakeApple; blobs: MemoryBlobStore; cfg: ICloudPhotosConfig; clock: { now: number }; groups?: ("readonly" | "admin")[] }): Promise<Harness> {
+const LINK = { publicSlug: "icloud-photos-x", publicBaseUrl: "https://gateway.test", internalToken: "internal-token" };
+const tokenOf = (command: string) => /\/mcp-download\/icloud-photos-x\/([A-Za-z0-9_-]+)'$/.exec(command)![1]!;
+
+async function connect(options: { apple: FakeApple; blobs: MemoryBlobStore; cfg: ICloudPhotosConfig; clock: { now: number }; groups?: ("readonly" | "admin")[]; link?: typeof LINK | null }): Promise<Harness> {
   const created = createMCPServer({
     version: "test",
     config: options.cfg,
@@ -45,6 +59,8 @@ async function connect(options: { apple: FakeApple; blobs: MemoryBlobStore; cfg:
     endpoints: ENDPOINTS,
     fetch: options.apple.fetch,
     now: () => options.clock.now,
+    env: {},
+    ...(options.link === null ? {} : { downloadLink: options.link ?? LINK }),
     ...(options.groups ? { toolGroups: options.groups } : {}),
   });
   await created.registerHandlers(created.server);
@@ -73,6 +89,12 @@ async function connect(options: { apple: FakeApple; blobs: MemoryBlobStore; cfg:
       };
     },
     list: async () => (await mcp.listTools()).tools.map((t) => t.name),
+    fetchLink: async (command) => {
+      const out = await created.handleDownload(tokenOf(command));
+      if (!out.ok) return { status: out.status, error: out.error };
+      const { body, ok: _ok, ...rest } = out;
+      return { status: 200, ...rest, bytes: Buffer.from(await new Response(body).arrayBuffer()) };
+    },
   };
 }
 
@@ -95,15 +117,15 @@ async function signIn(h: Harness, apple: FakeApple) {
 }
 
 describe("tool surface", () => {
-  it("lists seven tools, four of them readonly, and no write tool", async () => {
+  it("lists eight tools, five of them readonly, and no write tool", async () => {
     const s = setup();
     const h = await connect(s);
     expect((await h.list()).sort()).toEqual(
-      ["get_photo", "get_status", "list_albums", "list_photos", "logout", "start_login", "submit_login_code"].sort(),
+      ["get_photo", "get_status", "get_video_download_url", "list_albums", "list_photos", "logout", "start_login", "submit_login_code"].sort(),
     );
-    expect(toolNames(["readonly"])).toEqual(["get_status", "list_photos", "get_photo", "list_albums"]);
+    expect(toolNames(["readonly"])).toEqual(["get_status", "list_photos", "get_photo", "get_video_download_url", "list_albums"]);
     const ro = await connect({ ...s, groups: ["readonly"] });
-    expect(await ro.list()).toEqual(["get_status", "list_photos", "get_photo", "list_albums"]);
+    expect(await ro.list()).toEqual(["get_status", "list_photos", "get_photo", "get_video_download_url", "list_albums"]);
   });
 });
 
@@ -488,11 +510,23 @@ describe("reading", () => {
     const h = await connect(s);
     await signIn(h, s.apple);
     const page = await h.call("list_photos", { album_id: "ALB-1", since: "1h", limit: 2 });
-    expect(page.json.photos).toEqual([]);
+    // It reads past them to fill the page.
+    expect(page.json.photos.map((p: any) => p.photo_id)).toEqual(["ASSET-21"]);
     expect(page.json.note).toBeUndefined();
-    expect(page.json.next_cursor).toBe("2");
-    const next = await h.call("list_photos", { album_id: "ALB-1", since: "1h", limit: 2, cursor: page.json.next_cursor });
-    expect(next.json.photos.map((p: any) => p.photo_id)).toEqual(["ASSET-21"]);
+    expect(page.json.next_cursor).toBeUndefined();
+  });
+
+  it("says a page is short when a long run of hidden items outlasts its reads", async () => {
+    const s = setup({ photos: 0 });
+    for (let i = 0; i < 15; i++) s.apple.photos.push(photo(i, NOW0 - 60 * 60_000, { hidden: i > 2 }));
+    const h = await connect(s);
+    await signIn(h, s.apple);
+    const page = await h.call("list_photos", { sort: "added", limit: 1 });
+    expect(page.json.photos).toEqual([]);
+    expect(page.json.note).toMatch(/next_cursor/);
+    const next = await h.call("list_photos", { sort: "added", limit: 1, cursor: page.json.next_cursor });
+    expect(next.json.photos.map((p: any) => p.photo_id)).toEqual(["ASSET-2"]);
+    expect(next.json.note).toBeUndefined();
   });
 
   it("reports a video's length in seconds (CloudKit stores milliseconds)", async () => {
@@ -662,6 +696,247 @@ describe("reading", () => {
     await h.call("list_albums");
     const paths = new Set(s.apple.log.filter((r) => r.host.includes("ckdatabasews")).map((r) => r.path.split("/private")[1]));
     expect([...paths].sort()).toEqual(["/internal/records/query/batch", "/records/lookup", "/records/query"]);
+  });
+});
+
+describe("a recently added item with an old capture date", () => {
+  it("is found with sort: added, where the default order and `since` miss it", async () => {
+    const s = setup();
+    const day = 24 * 60 * 60_000;
+    s.apple.photos.push({
+      ...photo(99, 0),
+      takenAt: NOW0 - 400 * day,
+      addedAt: NOW0 - 5 * 60_000,
+      filename: "AIRDROPPED.MOV",
+      itemType: "com.apple.quicktime-movie",
+    });
+    s.apple.photos.push({ ...photo(98, 0), takenAt: NOW0 - day, addedAt: NOW0 - 60_000, hidden: true });
+    s.apple.photos.push({ ...photo(97, 0), takenAt: NOW0 - day, addedAt: NOW0 - 60_000, deleted: true });
+    const h = await connect(s);
+    await signIn(h, s.apple);
+
+    const taken = await h.call("list_photos", { since: "10m" });
+    expect(taken.json.photos).toEqual([]);
+    expect(taken.json.note).toMatch(/sort: "added"/);
+
+    const added = await h.call("list_photos", { since: "10m", sort: "added" });
+    expect(added.json.photos.map((p: any) => p.photo_id)).toEqual(["ASSET-99"]);
+    // Hidden and deleted items are neither listed nor counted.
+    expect(added.json.total).toBe(26);
+    expect(added.json.next_cursor).toBeUndefined();
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await h.call("list_photos", { sort: "added", limit: 10, ...(cursor ? { cursor } : {}) });
+      expect(page.isError, page.text).toBe(false);
+      seen.push(...page.json.photos.map((p: any) => p.photo_id));
+      cursor = page.json.next_cursor;
+    } while (cursor);
+    expect(seen).toEqual(["ASSET-99", ...Array.from({ length: 25 }, (_, i) => `ASSET-${24 - i}`)]);
+
+    const empty = await h.call("list_photos", { sort: "added", since: "1m" });
+    expect(empty.json.note).toMatch(/Nothing added/);
+    expect(empty.json.note).not.toMatch(/sort:/);
+    expect((await h.call("list_photos", { sort: "added", album_id: "ALB-1" })).text).toMatch(/cannot be combined/);
+    expect((await h.call("list_photos", { sort: "newest" })).text).toMatch(/taken or added/);
+  });
+
+  it("never calls a still image a video", async () => {
+    const types = ["org.webmproject.webp", "public.avif", "com.compuserve.gif", "public.png", "com.adobe.raw-image"];
+    const s = setup({ photos: types.length });
+    types.forEach((t, i) => Object.assign(s.apple.photos[i]!, { itemType: t, videos: ["Small"] }));
+    const h = await connect(s);
+    await signIn(h, s.apple);
+    const res = await h.call("list_photos");
+    expect(res.json.photos.map((p: any) => p.kind)).toEqual(types.map(() => "photo"));
+  });
+
+  it("calls every movie type a video", async () => {
+    const s = setup({ photos: 6 });
+    s.apple.photos[5]!.itemType = "public.avi";
+    s.apple.photos[4]!.itemType = "org.webmproject.webm";
+    s.apple.photos[3]!.itemType = "public.3gpp";
+    s.apple.photos[2]!.itemType = "com.example.unheard-of";
+    s.apple.photos[2]!.videos = ["Small"];
+    s.apple.photos[1]!.live = true;
+    s.apple.photos[1]!.videos = ["Small"];
+    const h = await connect(s);
+    await signIn(h, s.apple);
+    const res = await h.call("list_photos");
+    expect(res.json.photos.map((p: any) => p.kind)).toEqual(["video", "video", "video", "video", "live_photo", "photo"]);
+  });
+});
+
+describe("video download links", () => {
+  const VIDEO = { itemType: "com.apple.quicktime-movie", originalType: "com.apple.quicktime-movie", filename: "IMG_4821.MOV" };
+
+  async function withVideo(extra: object = {}) {
+    const s = setup({ photos: 3 });
+    const original = MOVIE("the original, hundreds of megabytes of it");
+    Object.assign(s.apple.photos[2]!, VIDEO, { originalBytes: original, videos: ["Small", "Med"], durationMs: 184_200 }, extra);
+    const h = await connect(s);
+    await signIn(h, s.apple);
+    return { ...s, h, original };
+  }
+
+  it("hands out the small file by default, once, without showing Apple's link", async () => {
+    const s = await withVideo();
+    const before = s.apple.log.length;
+    const got = await s.h.call("get_video_download_url", { photo_id: "ASSET-2" });
+    expect(got.isError, got.text).toBe(false);
+    expect(got.json).toMatchObject({
+      photo_id: "ASSET-2",
+      kind: "video",
+      duration_seconds: 184.2,
+      size: "small",
+      video_width: 640,
+      video_height: 360,
+      filename: "IMG_4821-small.mp4",
+      expires_at: "2026-12-04T17:15:00.000Z",
+    });
+    expect(got.json.requested).toBeUndefined();
+    expect(got.json.command).toMatch(/^curl -fsS -o 'IMG_4821-small.mp4' 'https:\/\/gateway\.test\/mcp-download\/icloud-photos-x\/[A-Za-z0-9_-]+'$/);
+    expect(got.text).not.toMatch(/icloud-content|ASSET-2'|signed/);
+    // Nothing was downloaded to make the link, and the link says nothing.
+    expect(s.apple.log.slice(before).some((r) => r.host.endsWith("icloud-content.com"))).toBe(false);
+    expect(Buffer.from(tokenOf(got.json.command), "base64url").toString("latin1")).not.toContain("ASSET");
+
+    const file = await s.h.fetchLink(got.json.command);
+    expect(file).toMatchObject({ status: 200, filename: "IMG_4821-small.mp4", contentType: "video/mp4", contentLength: got.json.bytes });
+    expect(file.bytes).toEqual(MOVIE("MASTER-2-vidSmall"));
+    expect(await s.h.fetchLink(got.json.command)).toMatchObject({ status: 410, error: expect.stringMatching(/already been used/) });
+  });
+
+  it("serves the original only when asked, and says when a size was substituted", async () => {
+    const s = await withVideo();
+    const original = await s.h.call("get_video_download_url", { photo_id: "ASSET-2", size: "original" });
+    expect(original.json).toMatchObject({ size: "original", filename: "IMG_4821.mov", bytes: s.original.length });
+    expect((await s.h.fetchLink(original.json.command)).bytes).toEqual(s.original);
+
+    const large = await s.h.call("get_video_download_url", { photo_id: "ASSET-2", size: "large" });
+    expect(large.json).toMatchObject({ size: "original", requested: "large" });
+
+    s.apple.photos[2]!.videos = ["Med"];
+    const small = await s.h.call("get_video_download_url", { photo_id: "ASSET-2" });
+    expect(small.json).toMatchObject({ size: "medium", requested: "small" });
+  });
+
+  it("serves an edited video as edited, and never mixes in the version from before the edit", async () => {
+    const s = await withVideo({ edited: true, editedVideos: ["Med"] });
+    const small = await s.h.call("get_video_download_url", { photo_id: "ASSET-2" });
+    expect(small.json).toMatchObject({ size: "medium", requested: "small" });
+    expect(small.json.note).toBeUndefined();
+    expect((await s.h.fetchLink(small.json.command)).bytes).toEqual(MOVIE("ASSET-2-vidMed"));
+    // The original is the pre-edit file: never a stand-in while the edit exists.
+    const large = await s.h.call("get_video_download_url", { photo_id: "ASSET-2", size: "large" });
+    expect(large.json).toMatchObject({ size: "medium", requested: "large" });
+    const original = await s.h.call("get_video_download_url", { photo_id: "ASSET-2", size: "original" });
+    expect(original.json.note).toMatch(/before the edit/);
+    s.apple.photos[2]!.editedVideos = ["Small"];
+    const medium = await s.h.call("get_video_download_url", { photo_id: "ASSET-2", size: "medium" });
+    expect(medium.json).toMatchObject({ size: "small", requested: "medium" });
+  });
+
+  it("serves a Live Photo's motion, and refuses a still photo", async () => {
+    const s = await withVideo();
+    s.apple.photos[1]!.live = true;
+    const live = await s.h.call("get_video_download_url", { photo_id: "ASSET-1" });
+    expect(live.json).toMatchObject({ kind: "live_photo", size: "original", requested: "small", filename: "IMG_1001.mov" });
+    expect((await s.h.fetchLink(live.json.command)).bytes).toEqual(MOVIE("MASTER-1-vidCompl"));
+    const still = await s.h.call("get_video_download_url", { photo_id: "ASSET-0" });
+    expect(still.isError).toBe(true);
+    expect(still.text).toMatch(/get_photo/);
+    expect(s.apple.originalDownloads).toEqual([]);
+  });
+
+  it("refuses hidden and deleted videos, including one hidden after the link was made", async () => {
+    const s = await withVideo();
+    const got = await s.h.call("get_video_download_url", { photo_id: "ASSET-2" });
+    for (const key of ["hidden", "deleted"] as const) {
+      s.apple.photos[2]![key] = true;
+      expect((await s.h.call("get_video_download_url", { photo_id: "ASSET-2" })).isError).toBe(true);
+      const refused = await s.h.fetchLink(got.json.command);
+      expect(refused.status).toBe(404);
+      expect(refused.error).not.toContain("ASSET-2");
+      s.apple.photos[2]![key] = false;
+    }
+    expect((await s.h.call("get_video_download_url", { photo_id: "NOPE" })).text).toMatch(/list_photos/);
+  });
+
+  it("expires after fifteen minutes, refuses a foreign token, and hands a link back when Apple fails", async () => {
+    const s = await withVideo();
+    const got = await s.h.call("get_video_download_url", { photo_id: "ASSET-2" });
+    s.apple.mediaStatus = 503;
+    expect(await s.h.fetchLink(got.json.command)).toMatchObject({ status: 503 });
+    s.apple.mediaStatus = 200;
+    s.apple.mediaFault = "network";
+    expect(await s.h.fetchLink(got.json.command)).toMatchObject({ status: 503 });
+    s.apple.mediaFault = undefined;
+    s.apple.mediaBase = "https://elsewhere.example";
+    expect(await s.h.fetchLink(got.json.command)).toMatchObject({ status: 409 });
+    expect(s.apple.log.some((r) => r.host === "elsewhere.example")).toBe(false);
+    s.apple.mediaBase = "https://cvws.icloud-content.com";
+
+    // Another slug's mount, and another account's, cannot open it.
+    const other = createMCPServer({ version: "t", config: s.cfg, blobs: s.blobs, env: {}, downloadLink: { ...LINK, publicSlug: "other" } });
+    expect(await other.handleDownload(tokenOf(got.json.command))).toMatchObject({ ok: false, status: 403 });
+    const stranger = createMCPServer({ version: "t", config: { ...s.cfg, appleId: "b@example.com" }, blobs: s.blobs, env: {}, downloadLink: LINK });
+    expect(await stranger.handleDownload(tokenOf(got.json.command))).toMatchObject({ ok: false, status: 403 });
+
+    expect((await s.h.fetchLink(got.json.command)).status).toBe(200);
+    const late = await s.h.call("get_video_download_url", { photo_id: "ASSET-2" });
+    s.clock.now += 15 * 60_000;
+    expect(await s.h.fetchLink(late.json.command)).toMatchObject({ status: 410, error: expect.stringMatching(/expired/) });
+  });
+
+  it("stays spent once bytes have flowed, and says when a human must sign in", async () => {
+    const s = await withVideo();
+    const cut = await s.h.call("get_video_download_url", { photo_id: "ASSET-2" });
+    s.apple.mediaFault = "cut";
+    await expect(s.h.fetchLink(cut.json.command)).rejects.toThrow();
+    s.apple.mediaFault = undefined;
+    expect((await s.h.fetchLink(cut.json.command)).status).toBe(410);
+
+    const orphan = await s.h.call("get_video_download_url", { photo_id: "ASSET-2" });
+    await s.h.call("logout");
+    expect(await s.h.fetchLink(orphan.json.command)).toMatchObject({ status: 409, error: expect.stringMatching(/signs in/) });
+  });
+
+  it("gives up on a stalled lookup inside its own deadline, and hands the link back", async () => {
+    const links = new DownloadLinks(LINK, "a@example.com");
+    const { url } = links.mint("ASSET-2", "small");
+    const token = url.split("/").at(-1)!;
+    const stalled = { withDatabase: () => new Promise(() => undefined) } as unknown as ICloudSession;
+    const service = new ICloudPhotosService(stalled, { videoOpenTimeoutMs: 20 });
+    expect(await links.serve(token, () => service)).toMatchObject({ ok: false, status: 503 });
+    expect(await links.serve(token, () => service)).toMatchObject({ ok: false, status: 503 });
+  });
+
+  it("is served by another instance with the same sealed session, and spends it once under a race", async () => {
+    const s = await withVideo();
+    const got = await s.h.call("get_video_download_url", { photo_id: "ASSET-2" });
+    const second = await connect(s);
+    const both = await Promise.all([second.fetchLink(got.json.command), second.fetchLink(got.json.command)]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 410]);
+  });
+
+  it("makes no link, and asks Apple nothing, when no gateway slug is configured", async () => {
+    const s = await withVideo();
+    const bare = await connect({ ...s, link: null });
+    const before = s.apple.log.length;
+    const res = await bare.call("get_video_download_url", { photo_id: "ASSET-2" });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/STRAD_PUBLIC_URL, STRAD_INTERNAL_TOKEN, ICLOUD_PHOTOS_PUBLIC_SLUG are not set/);
+    expect(s.apple.log).toHaveLength(before);
+  });
+
+  it("names the file safely for a shell and a disk", async () => {
+    const s = await withVideo({ filename: "../a'; rm -rf $HOME `x`.MOV" });
+    const got = await s.h.call("get_video_download_url", { photo_id: "ASSET-2" });
+    expect(got.json.filename).toMatch(/^[A-Za-z0-9 ._()-]+-small\.mp4$/);
+    expect(got.json.filename).not.toMatch(/^[.-]/);
+    expect(got.json.command.match(/'/g)).toHaveLength(4);
   });
 });
 
