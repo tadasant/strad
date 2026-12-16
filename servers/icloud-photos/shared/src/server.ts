@@ -1,6 +1,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 
-import { loadConfig, type AppleEndpoints, type ICloudPhotosConfig } from "./config.js";
+import { loadConfig, loadDownloadLink, type AppleEndpoints, type DownloadLinkConfig, type ICloudPhotosConfig } from "./config.js";
+import { DownloadLinks, type DownloadOutcome } from "./download-link.js";
 import type { FetchLike } from "./http.js";
 import { logWarning } from "./logging.js";
 import { ICloudNotesService } from "./notes-service.js";
@@ -41,6 +42,8 @@ export interface CreateMCPServerOptions {
   fetch?: FetchLike;
   now?: () => number;
   isMediaUrlAllowed?: (url: string) => boolean;
+  /** Injected in tests. Production reads the environment. */
+  downloadLink?: DownloadLinkConfig;
   /** Shared with the other app's factory call in this process. Default: a group of one. */
   group?: SessionGroup;
 }
@@ -99,14 +102,31 @@ export function createMCPServer(options: CreateMCPServerOptions) {
       ...(options.isMediaUrlAllowed ? { isMediaUrlAllowed: options.isMediaUrlAllowed } : {}),
     }));
 
+  // One for the life of the mount: it is what remembers which links were used.
+  // Throws a ConfigError when this deployment cannot serve a link.
+  let links: DownloadLinks | undefined;
+  const getLinks = (): DownloadLinks =>
+    (links ??= new DownloadLinks(options.downloadLink ?? loadDownloadLink(env), getSession().appleId, options.now));
+
+  /** The bundle host's `/icloud-photos/download/:token`. The Notes mount makes no links and has no such route. */
+  const handleDownload = async (token: string): Promise<DownloadOutcome> => {
+    let mine: DownloadLinks;
+    try {
+      mine = getLinks();
+    } catch {
+      return { ok: false, status: 404, error: "This deployment does not serve video downloads." };
+    }
+    return mine.serve(token, getPhotos);
+  };
+
   let notes: ICloudNotesService | undefined;
   const getNotes = (): ICloudNotesService => (notes ??= new ICloudNotesService(getSession(), options.now ? { now: options.now } : {}));
 
   const registerHandlers = async (target: Server): Promise<void> => {
     const groups = options.toolGroups ?? parseToolGroups(env.ENABLED_TOOLGROUPS);
     if (app === "notes") registerNotesTools(target, getNotes, groups, options.now);
-    else registerTools(target, getPhotos, groups, options.now);
+    else registerTools(target, getPhotos, groups, options.now, getLinks);
   };
 
-  return { server, registerHandlers };
+  return { server, registerHandlers, handleDownload };
 }

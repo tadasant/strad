@@ -11,7 +11,10 @@
  * THE RENDITIONS ARE THE POINT. Apple stores a JPEG thumbnail (~360 px) and a
  * JPEG medium (~1–2k px) beside every original, HEIC or not, and an edited
  * photo carries its edited renditions on the asset. So this server never
- * decodes HEIC: it hands an agent Apple's own JPEG.
+ * decodes HEIC: it hands an agent Apple's own JPEG. Videos are the same story:
+ * beside the file the phone recorded, Apple keeps smaller transcodes
+ * (`resVidSmall`, `resVidMed`, `resVidFull`), and an edited video carries the
+ * edit's own transcodes on the asset.
  *
  * READ-ONLY BY CONSTRUCTION: this file sends `records/query`,
  * `records/lookup` and the count batch, and nothing that modifies a record.
@@ -24,6 +27,13 @@ export const ZONE = { zoneName: "PrimarySync", zoneType: "REGULAR_CUSTOM_ZONE" }
 
 export const LIBRARY_INDEX = "CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted";
 export const LIBRARY_COUNT_ID = "CPLAssetByAssetDateWithoutHiddenOrDeleted";
+/**
+ * "All Photos" by the date an item reached the library, newest rank 0. Its name
+ * does not promise to leave Hidden and Recently Deleted out, so its count can
+ * include them and its caller filters them, as with an album.
+ */
+export const ADDED_INDEX = "CPLAssetAndMasterByAddedDate";
+export const ADDED_COUNT_ID = "CPLAssetByAddedDate";
 export const ALBUM_INDEX = "CPLContainerRelationLiveByAssetDate";
 export const albumCountId = (albumId: string) => `CPLContainerRelationNotDeletedByAssetDate:${albumId}`;
 
@@ -45,7 +55,22 @@ export const DESIRED_KEYS = [
   "resOriginalHeight",
   "resOriginalFileType",
   "resOriginalRes",
+  "resOriginalVidComplWidth",
+  "resOriginalVidComplHeight",
+  "resOriginalVidComplFileType",
   "resOriginalVidComplRes",
+  "resVidFullWidth",
+  "resVidFullHeight",
+  "resVidFullFileType",
+  "resVidFullRes",
+  "resVidMedWidth",
+  "resVidMedHeight",
+  "resVidMedFileType",
+  "resVidMedRes",
+  "resVidSmallWidth",
+  "resVidSmallHeight",
+  "resVidSmallFileType",
+  "resVidSmallRes",
   "itemType",
   "filenameEnc",
   "masterRef",
@@ -78,8 +103,19 @@ const PREFIX: Record<Served, string> = {
 /** Original file types worth downloading as an image; HEIC and movies are not. */
 const SERVABLE_ORIGINAL = /^public\.(png|jpeg)$/i;
 
-export interface RenditionRef {
-  rendition: Served;
+/**
+ * A video's files: Apple's three transcodes, and `original`, the file the
+ * camera recorded (for a Live Photo, its motion half).
+ */
+export type VideoSize = "small" | "medium" | "large" | "original";
+const VIDEO_PREFIX: Record<Exclude<VideoSize, "original">, string> = {
+  small: "resVidSmall",
+  medium: "resVidMed",
+  large: "resVidFull",
+};
+
+/** One stored file of an item. The URL is Apple's signed link: a credential, never shown or logged. */
+export interface FileRef {
   url: string;
   size?: number;
   width?: number;
@@ -87,6 +123,10 @@ export interface RenditionRef {
   fileType?: string;
   /** "edited" when it came off the asset (the photo was edited), else "original". */
   source: "edited" | "original";
+}
+
+export interface RenditionRef extends FileRef {
+  rendition: Served;
 }
 
 export interface PhotoItem {
@@ -108,7 +148,13 @@ export interface PhotoItem {
   durationSeconds?: number;
   originalType?: string;
   renditions: Partial<Record<Served, RenditionRef>>;
+  /** Empty for a still photo. */
+  videos: Partial<Record<VideoSize, FileRef>>;
 }
+
+/** Whether the owner edited it in Photos: an edit's files sit on the asset. */
+export const isEdited = (p: PhotoItem): boolean =>
+  [...Object.values(p.renditions), ...Object.values(p.videos)].some((ref) => ref?.source === "edited");
 
 export interface AlbumItem {
   id: string;
@@ -125,14 +171,59 @@ export function decodeText(v: unknown): string | undefined {
   return Buffer.from(decoded, "utf8").toString("base64").replace(/=+$/, "") === v.replace(/=+$/, "") ? decoded : v;
 }
 
-const MOVIE_TYPES = /movie|mpeg-4|video|avi/i;
+const MOVIE_TYPES = /movie|mpeg|video|avi|3gpp|matroska|webm|windows-media/i;
+
+/** The file stored under one field prefix (`resVidMed`, `resJPEGThumb`), or undefined. */
+function fileAt(fields: CkRecord["fields"], prefix: string, source: FileRef["source"]): FileRef | undefined {
+  const res = asRecord(fieldValue(fields, `${prefix}Res`));
+  if (typeof res?.downloadURL !== "string") return undefined;
+  const size = num(res.size);
+  const width = num(fieldValue(fields, `${prefix}Width`));
+  const height = num(fieldValue(fields, `${prefix}Height`));
+  const fileType = fieldValue(fields, `${prefix}FileType`);
+  return {
+    url: res.downloadURL,
+    ...(size !== undefined ? { size } : {}),
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+    ...(typeof fileType === "string" ? { fileType } : {}),
+    source,
+  };
+}
+
+/**
+ * The transcodes come from ONE record: the asset's when the video was edited,
+ * else the master's. Mixing them would hand out a pre-edit small beside an
+ * edited medium, two different videos under one id.
+ */
+function videoFiles(asset: CkRecord["fields"], master: CkRecord["fields"], originalPrefix: string): PhotoItem["videos"] {
+  const transcodes = (fields: CkRecord["fields"], source: FileRef["source"]): PhotoItem["videos"] => {
+    const out: PhotoItem["videos"] = {};
+    for (const size of Object.keys(VIDEO_PREFIX) as Array<keyof typeof VIDEO_PREFIX>) {
+      const ref = fileAt(fields, VIDEO_PREFIX[size], source);
+      if (ref) out[size] = ref;
+    }
+    return out;
+  };
+  const edited = transcodes(asset, "edited");
+  const original = fileAt(master, originalPrefix, "original");
+  return {
+    ...(Object.keys(edited).length > 0 ? edited : transcodes(master, "original")),
+    ...(original ? { original } : {}),
+  };
+}
 
 export function toPhoto(asset: CkRecord, master: CkRecord): PhotoItem {
   const a = asset.fields;
   const m = master.fields;
   const itemType = typeof fieldValue(m, "itemType") === "string" ? (fieldValue(m, "itemType") as string) : undefined;
-  const isVideo = itemType !== undefined && MOVIE_TYPES.test(itemType);
-  const isLive = !isVideo && fieldValue(m, "resOriginalVidComplRes") !== undefined;
+  const hasMotion = fieldValue(m, "resOriginalVidComplRes") !== undefined;
+  // A movie type this list does not name still has Apple's video transcodes,
+  // and a still photo has none unless it is a Live Photo.
+  const isVideo =
+    (itemType !== undefined && MOVIE_TYPES.test(itemType)) ||
+    (!hasMotion && Object.values(VIDEO_PREFIX).some((p) => fieldValue(m, `${p}Res`) !== undefined));
+  const isLive = !isVideo && hasMotion;
   const renditions: Partial<Record<Served, RenditionRef>> = {};
   for (const r of Object.keys(PREFIX) as Served[]) {
     const p = PREFIX[r];
@@ -140,17 +231,9 @@ export function toPhoto(asset: CkRecord, master: CkRecord): PhotoItem {
     const sources = r === "original" ? ([[m, "original"]] as const) : ([[a, "edited"], [m, "original"]] as const);
     for (const [fields, source] of sources) {
       if (r === "original" && !SERVABLE_ORIGINAL.test(String(fieldValue(fields, `${p}FileType`) ?? ""))) continue;
-      const res = asRecord(fieldValue(fields, `${p}Res`));
-      if (typeof res?.downloadURL !== "string") continue;
-      renditions[r] = {
-        rendition: r,
-        url: res.downloadURL,
-        ...(num(res.size) !== undefined ? { size: num(res.size)! } : {}),
-        ...(num(fieldValue(fields, `${p}Width`)) !== undefined ? { width: num(fieldValue(fields, `${p}Width`))! } : {}),
-        ...(num(fieldValue(fields, `${p}Height`)) !== undefined ? { height: num(fieldValue(fields, `${p}Height`))! } : {}),
-        ...(typeof fieldValue(fields, `${p}FileType`) === "string" ? { fileType: fieldValue(fields, `${p}FileType`) as string } : {}),
-        source,
-      };
+      const ref = fileAt(fields, p, source);
+      if (!ref) continue;
+      renditions[r] = { rendition: r, ...ref };
       break;
     }
   }
@@ -171,6 +254,7 @@ export function toPhoto(asset: CkRecord, master: CkRecord): PhotoItem {
     ...(num(fieldValue(a, "duration")) !== undefined ? { durationSeconds: Math.round(num(fieldValue(a, "duration"))! / 100) / 10 } : {}),
     ...(itemType !== undefined ? { originalType: itemType } : {}),
     renditions,
+    videos: isVideo || isLive ? videoFiles(a, m, isVideo ? "resOriginal" : "resOriginalVidCompl") : {},
   };
 }
 
@@ -231,7 +315,8 @@ export class PhotosClient {
   }
 
   /**
-   * One page of an index, newest first. Apple's `…ByAssetDate` indexes rank
+   * One page of an index, newest first. Apple's `…ByAssetDate` indexes (and
+   * `…ByAddedDate`, by date added) rank
    * the NEWEST item 0 and count up into the past — for the library and for an
    * album alike — so a page is `startRank`, `startRank + 1`, … walked
    * ASCENDING, the way pyicloud and icloudpd read it. `DESCENDING` from

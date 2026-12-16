@@ -9493,6 +9493,15 @@ linked, nothing copied but protocol facts).
   ranks and pages the way the live library does. A cursor is a rank, so a photo
   arriving mid-paging repeats one item on the next page. The trust lifetime and the
   fields no read has exercised yet (edited renditions, `large`) are unproven.
+- **Video downloads and `sort: "added"` have met only the fake.** The video field
+  names and the by-added-date index come from pyicloud and icloudpd. Which sizes
+  Apple keeps for a video, and whether that index ranks newest first, are
+  unproven. If a size is missing another is served and the result says so.
+- **A video link is single-use per process.** Spent links are remembered in
+  memory, so a restart or a second bundle instance can honour one again within its
+  fifteen minutes. A broken-off transfer cannot be resumed.
+- **An iCloud Shared Photo Library is not read.** Its items live in another
+  CloudKit zone, so a photo or video moved there is missing from every list.
 
 **Why.** Apple publishes no Photos API, and the alternative — strad-hostd reading
 the Photos library on the owner's Mac — is reachable only while the laptop is

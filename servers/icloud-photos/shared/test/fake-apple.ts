@@ -77,6 +77,10 @@ export interface FakePhoto {
   /** The original's UTI and bytes; default a HEIC the server must never download. */
   originalType?: string;
   originalBytes?: Buffer;
+  /** The video files Apple keeps beside the original, on the master. */
+  videos?: Array<"Small" | "Med" | "Full">;
+  /** The same on the asset: the owner edited the video. */
+  editedVideos?: Array<"Small" | "Med" | "Full">;
   /** CloudKit leaves the original's `size` out. */
   originalSizeUnknown?: boolean;
 }
@@ -92,7 +96,12 @@ export interface LoggedRequest {
 
 export const JPEG = (tag: string) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(tag, "utf8")]);
 
+/** What the media host serves for a video file: told apart by name. */
+export const MOVIE = (name: string) => Buffer.concat([Buffer.from([0, 0, 0, 0x14]), Buffer.from("ftypqt  "), Buffer.from(name, "utf8")]);
+
 export class FakeApple {
+  /** Answer every media request with this status. */
+  mediaStatus = 200;
   readonly appleId = "tadas@example.com";
   password = "correct horse battery staple";
   readonly salt = randomBytes(16);
@@ -315,14 +324,28 @@ export class FakeApple {
     return [...items].sort((a, b) => b.takenAt - a.takenAt);
   }
 
+  /** `CPLAssetAndMasterByAddedDate`: hidden and deleted items are in it, newest ADDED rank 0. */
+  private byAdded(): FakePhoto[] {
+    return [...this.photos].sort((a, b) => b.addedAt - a.addedAt);
+  }
+
   private visible(): FakePhoto[] {
     return FakeApple.newestFirst(this.photos.filter((p) => !p.hidden && !p.deleted));
   }
 
-  private records(p: FakePhoto): unknown[] {
+  private records(p: FakePhoto, desired?: string[]): unknown[] {
     const media = (name: string, size = 1000) => ({
       value: { downloadURL: `${MEDIA}/B/${name}/\${f}?o=signed`, size, fileChecksum: "x" },
     });
+    const videoFiles = (owner: string, sizes: Array<"Small" | "Med" | "Full"> = []) =>
+      Object.fromEntries(
+        sizes.flatMap((s) => [
+          [`resVid${s}Res`, media(`${owner}-vid${s}`, MOVIE(`${owner}-vid${s}`).length)],
+          [`resVid${s}FileType`, { value: "public.mpeg-4" }],
+          [`resVid${s}Width`, { value: { Small: 640, Med: 1280, Full: 1920 }[s] }],
+          [`resVid${s}Height`, { value: { Small: 360, Med: 720, Full: 1080 }[s] }],
+        ]),
+      );
     const master = {
       recordName: p.master,
       recordType: "CPLMaster",
@@ -347,7 +370,10 @@ export class FakeApple {
           ? { value: { downloadURL: `${MEDIA}/B/${p.master}-original/\${f}?o=signed`, fileChecksum: "x" } }
           : media(`${p.master}-original`, p.originalBytes?.length ?? 3000),
         resOriginalFileType: { value: p.originalType ?? "public.heic" },
-        ...(p.live ? { resOriginalVidComplRes: media(`${p.master}-mov`) } : {}),
+        ...(p.live
+          ? { resOriginalVidComplRes: media(`${p.master}-vidCompl`), resOriginalVidComplFileType: { value: "com.apple.quicktime-movie" } }
+          : {}),
+        ...videoFiles(p.master, p.videos),
       },
     };
     const asset = {
@@ -364,6 +390,7 @@ export class FakeApple {
         isDeleted: { value: p.deleted ? 1 : 0 },
         ...(p.edited
           ? {
+              ...videoFiles(p.asset, p.editedVideos),
               resJPEGMedRes: media(`${p.asset}-edited-medium`),
               resJPEGMedWidth: { value: 1024 },
               resJPEGMedHeight: { value: 768 },
@@ -372,7 +399,14 @@ export class FakeApple {
           : {}),
       },
     };
-    return [asset, master];
+    // CloudKit returns only the fields asked for: a field the server forgets to
+    // ask for is a field it does not get.
+    if (!desired) return [asset, master];
+    const pick = <T extends { fields: object }>(r: T): T => ({
+      ...r,
+      fields: Object.fromEntries(Object.entries(r.fields).filter(([key]) => desired.includes(key))),
+    });
+    return [pick(asset), pick(master)];
   }
 
   private ckdb(u: URL, h: Record<string, string>, body: string): Response {
@@ -399,7 +433,9 @@ export class FakeApple {
       const id: string = j.batch[0].query.filterBy.fieldValue.value[0];
       const count = id.startsWith("CPLContainerRelationNotDeletedByAssetDate:")
         ? this.photos.filter((x) => !x.deleted && (this.hiddenInAlbums || !x.hidden) && x.albums?.includes(id.split(":")[1]!)).length
-        : this.visible().length;
+        : id === "CPLAssetByAddedDate"
+          ? this.photos.length
+          : this.visible().length;
       return json(200, { batch: [{ records: [{ recordName: "count", recordType: "HyperionIndexCountLookup", fields: { itemCount: { value: count } } }] }] });
     }
     if (p === "/records/query") {
@@ -427,7 +463,8 @@ export class FakeApple {
       const parent = filters.find((f) => f.fieldName === "parentId")?.fieldValue.value as string | undefined;
       const perItem = parent ? 3 : 2;
       const inAlbum = FakeApple.newestFirst(this.photos.filter((x) => !x.deleted && (this.hiddenInAlbums || !x.hidden)));
-      const items = parent ? inAlbum.filter((x) => x.albums?.includes(parent)) : this.visible();
+      const byAdded = type === "CPLAssetAndMasterByAddedDate";
+      const items = parent ? inAlbum.filter((x) => x.albums?.includes(parent)) : byAdded ? this.byAdded() : this.visible();
       const n = Math.floor(j.resultsLimit / perItem);
       const out: unknown[] = [];
       // ASCENDING walks up the ranks (into the past), DESCENDING down them.
@@ -436,7 +473,7 @@ export class FakeApple {
         const item = items[r];
         if (!item) continue;
         if (parent) out.push({ recordName: `rel-${item.asset}`, recordType: "CPLContainerRelation", fields: {} });
-        out.push(...this.records(item));
+        out.push(...this.records(item, j.desiredKeys));
       }
       return json(200, { records: out, syncToken: "s" });
     }
@@ -448,7 +485,7 @@ export class FakeApple {
           out.push({ recordName, serverErrorCode: "NOT_FOUND", reason: "Record not found" });
           continue;
         }
-        const [asset, master] = this.records(ph);
+        const [asset, master] = this.records(ph, j.desiredKeys);
         out.push(ph.asset === recordName ? asset : master);
       }
       return json(200, { records: out });
@@ -646,6 +683,11 @@ export class FakeApple {
     const m = /^\/B\/([^/]+)\/([^/]+)$/.exec(u.pathname);
     if (!m || u.searchParams.get("o") !== "signed" || m[2].includes("%7Bf%7D")) return json(403, {});
     const name = m[1]!;
+    if (this.mediaStatus !== 200) return json(this.mediaStatus, {});
+    if (/-vid(Small|Med|Full|Compl)$/.test(name)) {
+      const movie = MOVIE(name);
+      return reply(200, movie, { "content-type": "video/mp4", "content-length": String(movie.length) });
+    }
     const ph = this.photos.find((x) => name.startsWith(`${x.master}-`) || name.startsWith(`${x.asset}-`));
     if (name.endsWith("-medium") && ph?.mediumBytes) return reply(200, ph.mediumBytes, {});
     if (name.endsWith("-original")) this.originalDownloads.push(name);

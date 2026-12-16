@@ -10,6 +10,7 @@ export {
   type AppleEndpoints,
   type ICloudPhotosConfig,
 } from "./config.js";
+export type { DownloadOutcome } from "./download-link.js";
 export { ICloudPhotosService, isAppleMediaUrl, isJpeg } from "./service.js";
 export { ICloudNotesService } from "./notes-service.js";
 export { ICloudSession } from "./session.js";

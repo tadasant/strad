@@ -129,11 +129,11 @@ const EXPECT = {
   // enrolment. There is no write tool to count — the API client sends GET and
   // nothing else — so five is also the claim that none has crept in.
   liveoak: 5,
-  // iCloud Photos: four reads (status, the newest photos, one photo as a JPEG,
-  // albums) and three admin tools (start the sign-in, answer the SMS code,
-  // forget the session). Nothing deletes, uploads or edits a photo, so seven is
+  // iCloud Photos: five reads (status, the newest photos, one photo as a JPEG, a
+  // one-time link to a video's file, albums) and three admin tools (start the sign-in, answer the SMS code,
+  // forget the session). Nothing deletes, uploads or edits a photo, so eight is
   // also the claim that no write has crept in.
-  "icloud-photos": 7,
+  "icloud-photos": 8,
   // iCloud Notes: five reads (status, folders, the newest notes, a search, one
   // note's text), five writes (create, append, replace, move, delete to Recently
   // Deleted), one destructive (delete from Recently Deleted for good) and the
@@ -399,16 +399,17 @@ for (const [slug, expected] of Object.entries(EXPECT)) {
   }
 }
 
-// google-drive's one-time links are served by a route beside its MCP mount, so a
-// mount that lists `create_download_url` with no route behind it passes every
-// check above and hands out dead links. A made-up token must be refused by the
+// google-drive's and icloud-photos' one-time links are served by a route beside
+// each MCP mount, so a mount that lists `create_download_url` or
+// `get_video_download_url` with no route behind it passes every check above and
+// hands out dead links. A made-up token must be refused by the
 // MOUNT, whose refusals are JSON with an `error`, not by express's HTML 404.
-{
-  const res = await fetch(`${BASE}/google-drive/download/not-a-token`, { headers: AUTH });
+for (const slug of ["google-drive", "icloud-photos"]) {
+  const res = await fetch(`${BASE}/${slug}/download/not-a-token`, { headers: AUTH });
   const refusal = await res.json().catch(() => undefined);
   const ok = !res.ok && typeof refusal?.error === "string";
   if (!ok) failed += 1;
-  console.log(`${ok ? "ok  " : "FAIL"} /google-drive/download: HTTP ${res.status} ${refusal?.error ?? "(no JSON refusal)"}`);
+  console.log(`${ok ? "ok  " : "FAIL"} /${slug}/download: HTTP ${res.status} ${refusal?.error ?? "(no JSON refusal)"}`);
 }
 
 if (failed) {
