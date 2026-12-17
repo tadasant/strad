@@ -323,9 +323,10 @@ From `images/bundle-google`, `npm test` runs:
 - `test/docs.test.ts` — strad's per-account layer, `src/docs.ts`: which mode
   an environment is in, which variables it is short of, the client cache, the
   per-mount tool-group toggle and the `invalid_grant` hint.
-- `test/docs-comments.test.ts` — `add_comment` and `reply_to_comment` through
-  the same layer, against a fake client: what each sends to Drive, the
-  resolve and reopen mapping, and that neither is listed in `readonly`.
+- `test/docs-comments.test.ts` — the four comment writes through the same
+  layer, against a fake client: what each sends to Drive, the resolve and
+  reopen mapping, the edits and deletes that are refused, the old text in a
+  result or a lost answer, and that none is listed in `readonly`.
 - `test/docs-suggest-anchor.test.ts` — suggest mode and anchored comments: the
   `writeControl` and `insertComment` bodies, the refusals, `commentUpdateState`
   failures, and the index arithmetic across tabs, tables and pending suggestions.
@@ -340,7 +341,7 @@ From `images/bundle-google`, `npm test` runs:
   `share_document` only in `readwrite_external`, comma-separated groups, a tool
   call that fails naming the missing variables in each mode, and exit 2 on an
   unknown group or a half-set OAuth trio beside a service account. With a fake
-  Google preloaded, it also makes suggestions, adds anchored comments and edits
-  by heading end to end.
+  Google preloaded, it also makes suggestions, adds anchored comments, edits and
+  deletes comments, and edits by heading end to end.
 
 Nothing in CI calls Google.

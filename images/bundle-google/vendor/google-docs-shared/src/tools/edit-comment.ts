@@ -2,7 +2,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
 import { parseDocumentId } from '../utils/parse-document-id.js';
-import { explainPostError, quoteText, readOwnPost } from '../utils/own-post.js';
+import { explainPostError, quoteText, readOwnPost, writeOwnPost } from '../utils/own-post.js';
 import { logError } from '../logging.js';
 
 const PARAM_DESCRIPTIONS = {
@@ -17,7 +17,9 @@ const PARAM_DESCRIPTIONS = {
     'comment that opened the thread. Example: "AAABcD3fGh8"',
 } as const;
 
-export const EditCommentSchema = z.object({
+// Strict: an unknown key is refused, because a misspelled `reply_id` dropped in
+// silence would overwrite the comment for a caller who meant one reply.
+export const EditCommentSchema = z.strictObject({
   document_id: z.string().min(1).describe(PARAM_DESCRIPTIONS.document_id),
   comment_id: z.string().trim().min(1).describe(PARAM_DESCRIPTIONS.comment_id),
   content: z
@@ -38,7 +40,8 @@ else's is refused, naming its author, and nothing changes; use
 The new text replaces the old, and Google keeps no earlier version this server
 can restore, so the result includes the old text. The passage the comment is
 attached to, the replies and the resolved state are not part of the request.
-To attach a comment to a different passage, delete it and add a new one.
+To attach a comment to a different passage, add a new one; deleting the old one
+takes its replies with it.
 
 **Parameters:**
 - document_id: Document ID or full Docs URL (required)
@@ -50,7 +53,10 @@ To attach a comment to a different passage, delete it and add a new one.
 
 **Examples:**
 - Fix a typo in a comment: \`{ comment_id, content: "Should this say Q3?" }\`
-- Correct a reply: \`{ comment_id, reply_id, content: "Yes, Q3 and Q4." }\``;
+- Correct a reply: \`{ comment_id, reply_id, content: "Yes, Q3 and Q4." }\`
+
+Google may notify the thread's participants, per their own Docs notification
+settings.`;
 
 export function editCommentTool(_server: Server, clientFactory: ClientFactory) {
   return {
@@ -65,6 +71,7 @@ export function editCommentTool(_server: Server, clientFactory: ClientFactory) {
         reply_id: { type: 'string', description: PARAM_DESCRIPTIONS.reply_id },
       },
       required: ['document_id', 'comment_id', 'content'],
+      additionalProperties: false,
     },
     handler: async (args: unknown) => {
       try {
@@ -73,10 +80,10 @@ export function editCommentTool(_server: Server, clientFactory: ClientFactory) {
         const client = clientFactory();
 
         const { post } = await readOwnPost(client, documentId, comment_id, reply_id);
-        const updated = await client.updateComment(documentId, comment_id, {
-          content,
-          replyId: reply_id,
-        });
+        const updated = await writeOwnPost(
+          () => client.updateComment(documentId, comment_id, { content, replyId: reply_id }),
+          quoteText(post.content)
+        );
 
         let output =
           reply_id === undefined

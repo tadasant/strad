@@ -26,8 +26,9 @@ resolved/open state, the anchored quoted text (the document text the comment
 refers to), the comment body, and any threaded replies (including replies that
 resolved or reopened the thread).
 
-Each comment has a "Comment ID" and each reply a "Reply ID", which
-\`reply_to_comment\`, \`edit_comment\` and \`delete_comment\` take. "(you)" marks
+Each comment has a "Comment ID", which \`reply_to_comment\`, \`edit_comment\` and
+\`delete_comment\` take. Each reply has a "Reply ID", which \`edit_comment\` and
+\`delete_comment\` also take, to act on that reply alone. "(you)" marks
 what the account this server signs in as wrote, which is all it can edit or
 delete.
 

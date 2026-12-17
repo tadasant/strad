@@ -49,17 +49,40 @@ export async function readOwnPost(
   return { post, thread };
 }
 
-/** Google's error, with the likely cause added where its own text does not give it. */
+/** An error's text, with where the IDs come from when Google could not find one. */
 export function explainPostError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  if (!(error instanceof GoogleApiError)) return message;
-  if (error.status === 403) {
-    return `${message}. If somebody else wrote this comment, that is why: ${OWN_ONLY}`;
-  }
-  if (error.status === 404) {
+  if (error instanceof GoogleApiError && error.status === 404) {
     return `${message}. The document or the comment was not found, or the comment is already deleted. Take the ID from list_comments.`;
   }
   return message;
+}
+
+/**
+ * Run the edit or the delete itself, and make its failure say what the caller
+ * needs: the author rule when Google refused (Drive documents no status for
+ * it; the Docs API's is a 400), and the old text when the outcome is unknown,
+ * because a write that lands and then loses its answer has destroyed the only
+ * other copy.
+ */
+export async function writeOwnPost<T>(write: () => Promise<T>, oldText: string): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    const status = error instanceof GoogleApiError ? error.status : undefined;
+    if (status === 400 || status === 403) {
+      throw new Error(
+        `${explainPostError(error)}. If somebody else wrote this, that is why: ${OWN_ONLY}`
+      );
+    }
+    if (status === undefined || status >= 500) {
+      throw new Error(
+        `${explainPostError(error)}. Whether the change was made is unknown: check with ` +
+          `list_comments before retrying. The text before the call:\n\n${oldText}`
+      );
+    }
+    throw error;
+  }
 }
 
 /** A post's text as an indented block, or a note that it had none. */

@@ -2,7 +2,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
 import { parseDocumentId } from '../utils/parse-document-id.js';
-import { explainPostError, quoteText, readOwnPost } from '../utils/own-post.js';
+import { explainPostError, quoteText, readOwnPost, writeOwnPost } from '../utils/own-post.js';
 import { logError } from '../logging.js';
 
 const PARAM_DESCRIPTIONS = {
@@ -15,11 +15,11 @@ const PARAM_DESCRIPTIONS = {
     'the rest of the thread. Example: "AAABcD3fGh8"',
 } as const;
 
-export const DeleteCommentSchema = z.object({
+// Strict, and a blank `reply_id` is refused: a misspelled or empty one read as
+// "no reply_id" would delete the whole thread for a caller who meant one reply.
+export const DeleteCommentSchema = z.strictObject({
   document_id: z.string().min(1).describe(PARAM_DESCRIPTIONS.document_id),
   comment_id: z.string().trim().min(1).describe(PARAM_DESCRIPTIONS.comment_id),
-  // A blank reply_id is refused, never read as "no reply_id": that would delete
-  // the whole thread for a caller who meant one reply.
   reply_id: z.string().trim().min(1).optional().describe(PARAM_DESCRIPTIONS.reply_id),
 });
 
@@ -62,6 +62,7 @@ export function deleteCommentTool(_server: Server, clientFactory: ClientFactory)
         reply_id: { type: 'string', description: PARAM_DESCRIPTIONS.reply_id },
       },
       required: ['document_id', 'comment_id'],
+      additionalProperties: false,
     },
     handler: async (args: unknown) => {
       try {
@@ -70,24 +71,22 @@ export function deleteCommentTool(_server: Server, clientFactory: ClientFactory)
         const client = clientFactory();
 
         const { post, thread } = await readOwnPost(client, documentId, comment_id, reply_id);
-        await client.deleteComment(documentId, comment_id, { replyId: reply_id });
-
-        let output: string;
-        if (reply_id !== undefined) {
-          output =
-            `Reply ${reply_id} in comment ${comment_id} on ${documentId} deleted. ` +
-            `The thread is still there.\n\n- **Deleted text:**\n${quoteText(post.content)}\n`;
-        } else {
+        let deleted = `- **Deleted text:**\n${quoteText(post.content)}\n`;
+        let summary = `Reply ${reply_id} in comment ${comment_id} on ${documentId} deleted. The thread is still there.`;
+        if (reply_id === undefined) {
           const replies = (thread.replies ?? []).filter((r) => !r.deleted);
-          output =
-            `Comment ${comment_id} on ${documentId} deleted` +
-            (replies.length > 0 ? `, with its ${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}` : '') +
-            `.\n\n- **Deleted text:**\n${quoteText(post.content)}\n`;
+          summary = `Comment ${comment_id} on ${documentId} deleted.`;
+          if (replies.length > 0) summary += ` Its thread had ${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}.`;
           for (const reply of replies) {
-            output += `- **Deleted reply from ${reply.author?.displayName ?? 'Unknown'}:**\n`;
-            output += `${quoteText(reply.content)}\n`;
+            deleted += `- **Reply from ${reply.author?.displayName ?? 'Unknown'}:**\n${quoteText(reply.content)}\n`;
           }
         }
+
+        await writeOwnPost(
+          () => client.deleteComment(documentId, comment_id, { replyId: reply_id }),
+          deleted.trimEnd()
+        );
+        const output = `${summary}\n\n${deleted}`;
 
         return { content: [{ type: 'text', text: output.trimEnd() }] };
       } catch (error) {

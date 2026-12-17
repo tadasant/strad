@@ -306,9 +306,9 @@ test("delete_comment deletes the thread, and returns every text that went with i
   });
   expect(isError, text).toBe(false);
   expect(calls[1]).toEqual({ method: "deleteComment", args: [DOC_ID, "c1", { replyId: undefined }] });
-  expect(text).toContain("with its 2 replies");
+  expect(text).toContain("Its thread had 2 replies");
   expect(text).toContain("> Old text");
-  expect(text).toContain("Deleted reply from Ada");
+  expect(text).toContain("Reply from Ada");
   expect(text).toContain("> Their reply");
 });
 
@@ -355,6 +355,33 @@ test("a blank reply_id is refused, not read as the whole thread; blank content i
   expect(calls).toEqual([]);
 });
 
+test("a misspelled reply_id is refused, not dropped: dropping it would hit the whole thread", async () => {
+  const { client, calls } = threadClient();
+  const base = { document_id: DOC_ID, comment_id: "c1", replyId: "r1" };
+  for (const [name, args] of [["delete_comment", base], ["edit_comment", { ...base, content: "x" }]] as const) {
+    const { text, isError } = await call(() => client, name, args);
+    expect(isError).toBe(true);
+    expect(text).toContain("replyId");
+  }
+  expect(calls).toEqual([]);
+});
+
+test.each([
+  ["a dropped connection", () => Promise.reject(new TypeError("fetch failed"))],
+  ["a 502", () => Promise.resolve(new Response("bad gateway", { status: 502 }))],
+])("%s during the write reports an unknown outcome and hands back the old text", async (_what, fail) => {
+  for (const [name, extra] of [["edit_comment", { content: "New" }], ["delete_comment", {}]] as const) {
+    const { client } = realClient(`comments-lost-${name}`, (method) =>
+      method === "GET" ? new Response(JSON.stringify(THREAD)) : fail(),
+    );
+    const { text, isError } = await call(() => client, name, { document_id: DOC_ID, comment_id: "c1", ...extra });
+    expect(isError).toBe(true);
+    expect(text).toContain("is unknown: check with list_comments");
+    expect(text).toContain("> Old text");
+    if (name === "delete_comment") expect(text).toContain("> Their reply");
+  }
+});
+
 test("both descriptions say only the author can, and delete_comment says it takes the thread", async () => {
   const mcp = await connect(() => threadClient().client);
   const { tools } = await mcp.listTools();
@@ -367,7 +394,7 @@ test("both descriptions say only the author can, and delete_comment says it take
 });
 
 /** The real client over a faked `fetch`, recording each request. */
-function realClient(id: string, respond: (method: string) => Response) {
+function realClient(id: string, respond: (method: string) => Response | Promise<Response>) {
   vi.spyOn(OAuth2Client.prototype, "getAccessToken").mockResolvedValue({ token: "stub-token", res: null } as never);
   const requests: Array<{ url: URL; method?: string; body?: string }> = [];
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
@@ -405,11 +432,11 @@ test("the real client PATCHes only content, and DELETEs, on the comment or the r
   expect(requests.slice(0, 3).every((r) => r.url.searchParams.get("fields"))).toBe(true);
 });
 
-test("when Drive leaves author.me out, the call goes ahead, and its refusal names the author rule", async () => {
-  const { client, requests } = realClient("comments-403", (method) =>
+test.each([400, 403])("when Drive leaves author.me out, the call goes ahead, and a %i names the author rule", async (status) => {
+  const { client, requests } = realClient(`comments-${status}`, (method) =>
     method === "GET"
       ? new Response(JSON.stringify({ id: "c1", author: { displayName: "Ada" }, content: "Hi" }))
-      : new Response(JSON.stringify({ error: { code: 403, message: "Insufficient permissions" } }), { status: 403 }),
+      : new Response(JSON.stringify({ error: { code: status, message: "Insufficient permissions" } }), { status }),
   );
   const { text, isError } = await call(() => client, "delete_comment", { document_id: DOC_ID, comment_id: "c1" });
   expect(requests.map((r) => r.method)).toEqual(["GET", "DELETE"]);

@@ -6982,20 +6982,21 @@ Six things about them are not obvious:
    `action: resolve` (or `reopen`) is how the editor does it, so
    `reply_to_comment` takes `resolve: true | false` and may be sent with no
    text.
-3. **Google sends the notifications.** A comment or reply may notify people
+3. **Google sends the notifications.** A comment, reply or edit may notify people
    who already have access to the document, per their own Docs notification
-   settings, as one made in the editor does. Neither tool grants anyone access,
-   which is why both sit on `-rw` beside the other edits and not on
+   settings, as one made in the editor does. No tool here grants anyone access,
+   which is why all four sit on `-rw` beside the other edits and not on
    `-rw-external` with `share_document`.
 4. **Only the author can edit or delete.** Google's guide: "only the creator of
    a comment or a reply can delete or edit a comment or a reply." Edit access
    to the document does not help. Both tools read the comment first and refuse
-   when `author.me` is false, naming the author, because Google's own refusal
-   is not documented and says nothing about what to do instead.
+   when `author.me` is false, naming the author, because the status and text of
+   Drive's own refusal are not documented.
 5. **Nothing undoes either.** The same read is the only copy of the old text,
    so the result carries it. `delete_comment` with no `reply_id` takes the whole
    thread, other people's replies included, and returns their text too. A blank
-   `reply_id` is refused instead of being read as "the thread".
+   or misspelled `reply_id` is refused instead of being read as "the thread".
+   A write whose answer is lost reports an unknown outcome, with the old text.
 6. **Edits go through Drive even for an anchored comment.** The Docs API has
    `updateCommentPost`, `deleteComment` and `deleteCommentReply`, but the first
    and last want a `postId` that only `documents.get` with
@@ -7011,8 +7012,9 @@ the Drive API, against the shapes its reference documents.
 comment keeps its highlight after `comments.update`, and that deleting it clears
 the highlight; that the ID an anchored `add_comment` returns works in Drive at
 all (#135), so the descriptions send the caller to `list_comments` for it; what
-status Drive gives a non-author; what `comments.delete` does to the replies in
-the thread; and whether Drive deletes a reply that resolved or reopened a
+status Drive gives a non-author; that `comments.delete` takes the thread's
+replies with it, as the Docs API's `deleteComment` is documented to (Drive says
+only that the comment is marked deleted); and whether Drive deletes a reply that resolved or reopened a
 thread, which the Docs API refuses.
 
 **Undo.** If upstream gains comment writes, re-vendor and drop the delta. Until

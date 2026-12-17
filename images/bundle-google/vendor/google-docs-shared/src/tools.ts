@@ -25,6 +25,7 @@ interface Tool {
     type: 'object';
     properties: Record<string, unknown>;
     required?: string[];
+    additionalProperties?: boolean;
   };
   handler: (args: unknown) => Promise<{
     content: Array<{ type: string; text: string }>;

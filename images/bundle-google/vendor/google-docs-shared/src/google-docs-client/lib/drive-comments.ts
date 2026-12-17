@@ -189,7 +189,7 @@ function postName(commentId: string, replyId?: string): string {
     : `reply ${replyId} to comment ${commentId}`;
 }
 
-/** Read one comment with its replies (`comments.get`). A deleted one is a 404. */
+/** Read one comment with its replies (`comments.get`), without asking for a deleted one. */
 export async function getComment(
   headers: Record<string, string>,
   fileId: string,
