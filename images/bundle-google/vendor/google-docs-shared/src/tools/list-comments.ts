@@ -26,6 +26,11 @@ resolved/open state, the anchored quoted text (the document text the comment
 refers to), the comment body, and any threaded replies (including replies that
 resolved or reopened the thread).
 
+Each comment has a "Comment ID" and each reply a "Reply ID", which
+\`reply_to_comment\`, \`edit_comment\` and \`delete_comment\` take. "(you)" marks
+what the account this server signs in as wrote, which is all it can edit or
+delete.
+
 **Parameters:**
 - document_id: Document ID or full Docs URL (required)
 - include_resolved: Include resolved threads (default true)
@@ -37,7 +42,8 @@ read comments on a document this app did not create.`;
 function formatAuthor(author?: DriveComment['author']): string {
   if (!author) return 'Unknown';
   const name = author.displayName || 'Unknown';
-  return author.emailAddress ? `${name} <${author.emailAddress}>` : name;
+  const who = author.emailAddress ? `${name} <${author.emailAddress}>` : name;
+  return author.me ? `${who} (you)` : who;
 }
 
 function formatReply(reply: DriveCommentReply, index: number): string {
@@ -45,6 +51,7 @@ function formatReply(reply: DriveCommentReply, index: number): string {
   if (reply.createdTime) out += ` (${reply.createdTime})`;
   if (reply.action) out += ` _[${reply.action}]_`;
   if (reply.deleted) out += ' _[deleted]_';
+  if (reply.id) out += ` — **Reply ID:** ${reply.id}`;
   out += '\n';
   const content = reply.content?.trim();
   if (content) {

@@ -5,19 +5,18 @@ import type { DriveComment, DriveCommentList, DriveCommentReply } from '../../ty
 const DRIVE_BASE_URL = 'https://www.googleapis.com/drive/v3/files';
 
 /**
- * Drive's `comments.list` requires an explicit `fields` mask — it returns a 400
- * if one is not supplied. We request the full comment + nested reply shape this
+ * Drive's `comments.list` and `comments.get` require an explicit `fields` mask —
+ * they return a 400 if one is not supplied. We request the full comment + nested reply shape this
  * server surfaces (author, body, timestamps, resolved state, anchored quote,
  * and replies including their resolve/reopen `action`).
  */
-const COMMENT_FIELDS =
-  'nextPageToken,comments(' +
+const SINGLE_COMMENT_FIELDS =
   'id,author(displayName,emailAddress,me),content,htmlContent,' +
   'createdTime,modifiedTime,resolved,deleted,anchor,' +
   'quotedFileContent(mimeType,value),' +
   'replies(id,author(displayName,emailAddress,me),content,htmlContent,' +
-  'createdTime,modifiedTime,action,deleted)' +
-  ')';
+  'createdTime,modifiedTime,action,deleted)';
+const COMMENT_FIELDS = `nextPageToken,comments(${SINGLE_COMMENT_FIELDS})`;
 
 /**
  * The fields `comments.create` and `replies.create` are asked to echo back.
@@ -27,6 +26,8 @@ const CREATED_COMMENT_FIELDS =
   'id,author(displayName,emailAddress,me),content,createdTime,resolved,' +
   'quotedFileContent(mimeType,value)';
 const CREATED_REPLY_FIELDS = 'id,author(displayName,emailAddress,me),content,createdTime,action';
+/** The same for `comments.update` and `replies.update`. */
+const UPDATED_POST_FIELDS = 'id,author(displayName,emailAddress,me),content,modifiedTime';
 
 /** Drive caps `pageSize` at 100 for comments.list. */
 const PAGE_SIZE = 100;
@@ -170,4 +171,90 @@ export async function createReply(
   }
 
   return (await response.json()) as DriveCommentReply;
+}
+
+/**
+ * The URL of one comment, or of one reply in its thread. `comments.*` and
+ * `replies.*` take the same verbs on these two paths, so each function below
+ * serves both: a `replyId` picks the reply.
+ */
+function postUrl(fileId: string, commentId: string, replyId?: string): string {
+  const comment = `${DRIVE_BASE_URL}/${encodeURIComponent(fileId)}/comments/${encodeURIComponent(commentId)}`;
+  return replyId === undefined ? comment : `${comment}/replies/${encodeURIComponent(replyId)}`;
+}
+
+function postName(commentId: string, replyId?: string): string {
+  return replyId === undefined
+    ? `comment ${commentId}`
+    : `reply ${replyId} to comment ${commentId}`;
+}
+
+/** Read one comment with its replies (`comments.get`). A deleted one is a 404. */
+export async function getComment(
+  headers: Record<string, string>,
+  fileId: string,
+  commentId: string
+): Promise<DriveComment> {
+  const params = new URLSearchParams({ fields: SINGLE_COMMENT_FIELDS });
+  const response = await fetch(`${postUrl(fileId, commentId)}?${params.toString()}`, {
+    method: 'GET',
+    headers,
+  });
+
+  if (!response.ok) {
+    await throwForGoogleApiError(response, `Read ${postName(commentId)} on ${fileId}`);
+  }
+
+  return (await response.json()) as DriveComment;
+}
+
+/**
+ * Change the text of a comment (`comments.update`) or of one reply
+ * (`replies.update`). Both are patches, and the body carries `content` alone,
+ * so a comment's anchor, quote and resolved state are not part of the request.
+ * Google allows it only for the post's own author.
+ */
+export async function updateComment(
+  headers: Record<string, string>,
+  fileId: string,
+  commentId: string,
+  options: { content: string; replyId?: string }
+): Promise<DriveComment | DriveCommentReply> {
+  const params = new URLSearchParams({ fields: UPDATED_POST_FIELDS });
+  const response = await fetch(
+    `${postUrl(fileId, commentId, options.replyId)}?${params.toString()}`,
+    { method: 'PATCH', headers, body: JSON.stringify({ content: options.content }) }
+  );
+
+  if (!response.ok) {
+    await throwForGoogleApiError(
+      response,
+      `Update ${postName(commentId, options.replyId)} on ${fileId}`
+    );
+  }
+
+  return (await response.json()) as DriveComment | DriveCommentReply;
+}
+
+/**
+ * Delete a comment (`comments.delete`) or one reply (`replies.delete`). There
+ * is no undelete. Google allows it only for the post's own author.
+ */
+export async function deleteComment(
+  headers: Record<string, string>,
+  fileId: string,
+  commentId: string,
+  options?: { replyId?: string }
+): Promise<void> {
+  const response = await fetch(postUrl(fileId, commentId, options?.replyId), {
+    method: 'DELETE',
+    headers,
+  });
+
+  if (!response.ok) {
+    await throwForGoogleApiError(
+      response,
+      `Delete ${postName(commentId, options?.replyId)} on ${fileId}`
+    );
+  }
 }

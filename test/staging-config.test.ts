@@ -365,7 +365,7 @@ describe("staging config", () => {
     "gmail-ro": 5,
     "gmail-rw": 10,
     "google-docs-ro": 4,
-    "google-docs-rw": 13,
+    "google-docs-rw": 15,
     "google-calendar-ro": 4,
     "onepassword-ro": 5,
     "telegram-ro": 5,

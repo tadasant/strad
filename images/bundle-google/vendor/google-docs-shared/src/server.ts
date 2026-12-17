@@ -27,7 +27,7 @@ import type { GetDocumentOptions } from './google-docs-client/lib/get-document.j
  *   which also carries anchored comments and suggest-mode edits).
  * - `drive`: full read/write access to the authenticated/impersonated user's Drive files,
  *   including files created outside this app. Required so the server can export and read
- *   comments (`comments.list`, `comments.create`, `replies.create`) on arbitrary existing docs — which the narrower `drive.file`
+ *   and write comments (`comments.*`, `replies.*`) on arbitrary existing docs — which the narrower `drive.file`
  *   scope cannot do for files the app never created or opened — and so create/trash/delete/
  *   share work across the user's whole Drive rather than only app-created files.
  *
@@ -68,6 +68,17 @@ export interface IGoogleDocsClient {
     commentId: string,
     options: CreateReplyOptions
   ): Promise<DriveCommentReply>;
+  getComment(documentId: string, commentId: string): Promise<DriveComment>;
+  updateComment(
+    documentId: string,
+    commentId: string,
+    options: { content: string; replyId?: string }
+  ): Promise<DriveComment | DriveCommentReply>;
+  deleteComment(
+    documentId: string,
+    commentId: string,
+    options?: { replyId?: string }
+  ): Promise<void>;
 }
 
 export interface ServiceAccountCredentials {
@@ -200,6 +211,32 @@ abstract class BaseGoogleDocsClient implements IGoogleDocsClient {
     const headers = await this.getHeaders();
     const { createReply } = await import('./google-docs-client/lib/drive-comments.js');
     return createReply(headers, documentId, commentId, options);
+  }
+
+  async getComment(documentId: string, commentId: string): Promise<DriveComment> {
+    const headers = await this.getHeaders();
+    const { getComment } = await import('./google-docs-client/lib/drive-comments.js');
+    return getComment(headers, documentId, commentId);
+  }
+
+  async updateComment(
+    documentId: string,
+    commentId: string,
+    options: { content: string; replyId?: string }
+  ): Promise<DriveComment | DriveCommentReply> {
+    const headers = await this.getHeaders();
+    const { updateComment } = await import('./google-docs-client/lib/drive-comments.js');
+    return updateComment(headers, documentId, commentId, options);
+  }
+
+  async deleteComment(
+    documentId: string,
+    commentId: string,
+    options?: { replyId?: string }
+  ): Promise<void> {
+    const headers = await this.getHeaders();
+    const { deleteComment } = await import('./google-docs-client/lib/drive-comments.js');
+    return deleteComment(headers, documentId, commentId, options);
   }
 }
 

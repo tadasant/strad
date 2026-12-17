@@ -20,19 +20,19 @@ standalone entrypoint, which hands that same layer to the shared runner.
 | Delta | Where | Defended by |
 | ----- | ----- | ----------- |
 | Every tab is read, not only the first: `documents.get` is asked for `includeTabsContent=true`, and `get_document` and `get_document_outline` take a `tab_id` (`HACKS.md` #129) | `src/utils/tabs.ts`, `src/types.ts` (`Tab`), `src/google-docs-client/lib/get-document.ts`, `src/server.ts` (`getDocument`'s options), `src/tools/get-document.ts`, `src/tools/get-document-outline.ts`, the tab notes in `src/tools/update-document.ts`, `src/tools/append-text.ts`, `src/tools/insert-text.ts` and `src/tools/export-document.ts` | `../../test/docs-tabs.test.ts`, `../../test/standalone.test.ts` |
-| Comments can be written: `add_comment` (Drive `comments.create`) and `reply_to_comment` (Drive `replies.create`, which also resolves and reopens), both in `readwrite` (`HACKS.md` #132) | `src/tools/add-comment.ts`, `src/tools/reply-to-comment.ts`, `src/google-docs-client/lib/drive-comments.ts` (`createComment`, `createReply`), `src/server.ts` (the two client methods), `src/tools.ts` (registration) | `../../test/docs-comments.test.ts`, `../../test/standalone.test.ts` |
+| Comments can be written: `add_comment` (Drive `comments.create`), `reply_to_comment` (Drive `replies.create`, which also resolves and reopens), `edit_comment` and `delete_comment` (Drive `update` and `delete` on a comment or a reply), all in `readwrite`, and `list_comments` prints reply IDs and marks the account's own posts (`HACKS.md` #132) | `src/tools/add-comment.ts`, `src/tools/reply-to-comment.ts`, `src/tools/edit-comment.ts`, `src/tools/delete-comment.ts`, `src/utils/own-post.ts`, `src/tools/list-comments.ts`, `src/google-docs-client/lib/drive-comments.ts` (`createComment`, `createReply`, `getComment`, `updateComment`, `deleteComment`), `src/server.ts` (the five client methods), `src/tools.ts` (registration) | `../../test/docs-comments.test.ts`, `../../test/standalone.test.ts` |
 | Edits go by heading, in any tab, and reads narrow to a section: a new `insert_content` tool with markdown input, `tab_id` on `append_text`, `insert_text` and `replace_text`, `heading`, `heading_id`, a range, `include_styles`, `skip_tables` and `format=outline_with_indices` on `get_document`, and indexes and heading ids in `get_document_outline`; `insert_content` refuses `suggest` where content would end on an existing newline it has to restyle (`HACKS.md` #136) | `src/tools/insert-content.ts`, `src/utils/markdown.ts`, `src/utils/content-requests.ts`, `src/utils/sections.ts`, `src/utils/document-view.ts`, `src/utils/extract-text.ts` (`HeadingPlace`), `src/tools.ts` (registration), `src/tools/get-document.ts`, `src/tools/get-document-outline.ts`, `src/tools/append-text.ts`, `src/tools/insert-text.ts`, `src/tools/replace-text.ts`, the pointers in `src/tools/update-document.ts` | `../../test/docs-anchored-edits.test.ts`, `../../test/standalone.test.ts` |
 | Edits can be suggestions, and comments attach to a passage: `suggest` on `append_text`, `insert_text`, `replace_text` and `update_document` (`writeControl.writeMode: SUGGEST`), `add_comment`'s `quoted_text` becomes a Docs `insertComment`, and `commentUpdateState` failures are errors (`HACKS.md` #135) | `src/utils/suggest.ts`, `src/utils/find-passage.ts`, `src/google-docs-client/lib/batch-update.ts`, `src/google-docs-client/lib/get-document.ts` (`suggestionsViewMode`), `src/server.ts` (`batchUpdate`'s `writeControl`), `src/types.ts`, `src/tools/add-comment.ts`, `src/tools/append-text.ts`, `src/tools/insert-text.ts`, `src/tools/replace-text.ts`, `src/tools/update-document.ts`, the suggestions note in `src/tools/get-document.ts` | `../../test/docs-suggest-anchor.test.ts`, `../../test/standalone.test.ts` |
 
 ## Tools
 
-Fourteen, in three groups. Each group holds the one before it:
+Sixteen, in three groups. Each group holds the one before it:
 
 | Group                | Tools                                                                                                                       |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `readonly`           | `get_document`, `get_document_outline`, `export_document`, `list_comments`                                                  |
-| `readwrite`          | the four above, plus `create_document`, `update_document`, `insert_content`, `append_text`, `insert_text`, `replace_text`, `delete_document`, `add_comment`, `reply_to_comment` |
-| `readwrite_external` | the thirteen above, plus `share_document`                                                                                     |
+| `readwrite`          | the four above, plus `create_document`, `update_document`, `insert_content`, `append_text`, `insert_text`, `replace_text`, `delete_document`, `add_comment`, `reply_to_comment`, `edit_comment`, `delete_comment` |
+| `readwrite_external` | the fifteen above, plus `share_document`                                                                                     |
 
 - `get_document` returns a document's title, heading outline and plain-text
   body, or the raw Docs API resource with `format=json`, or one line per
@@ -81,7 +81,8 @@ Fourteen, in three groups. Each group holds the one before it:
 - `export_document` exports through Drive: `markdown`, `html` and `txt` come
   back as text, `pdf`, `docx`, `odt`, `rtf` and `epub` as base64.
 - `list_comments` lists comments with their quoted text, replies and resolved
-  state, and each comment's ID.
+  state, and each comment's and reply's ID. "(you)" marks what the server's own
+  account wrote.
 - `add_comment` starts a comment thread. With `quoted_text` it attaches the
   comment to that passage, which it finds in the body of any tab (`tab_id`
   narrows it, `occurrence` picks one of several matches) and sends as a Docs
@@ -91,6 +92,11 @@ Fourteen, in three groups. Each group holds the one before it:
   by its ID; `resolve=true` resolves the thread and `resolve=false` reopens
   it. Google may notify people with access to the document, as it does for a
   comment made in the editor.
+- `edit_comment` replaces a comment's text, and `delete_comment` deletes a
+  comment with its whole thread. With `reply_id`, each acts on that one reply.
+  Google lets only a comment's own author do either, so a comment somebody else
+  wrote is refused, naming its author, and nothing changes. Neither can be
+  undone, so the result carries the old text.
 - `update_document` takes raw Docs `batchUpdate` requests: styling, tables,
   lists, deletions. `insert_content`, `append_text`, `insert_text` and
   `replace_text` are wrappers over it for the common cases.
@@ -330,7 +336,7 @@ From `images/bundle-google`, `npm test` runs:
   afterwards, around tables, lists, emoji and pending suggestions, and that
   accepting a suggestion in either order leaves the same document.
 - `test/standalone.test.ts` — both transports against the built entrypoint,
-  with no credentials set: all fourteen tools, each of the three groups,
+  with no credentials set: all sixteen tools, each of the three groups,
   `share_document` only in `readwrite_external`, comma-separated groups, a tool
   call that fails naming the missing variables in each mode, and exit 2 on an
   unknown group or a half-set OAuth trio beside a service account. With a fake

@@ -4287,14 +4287,24 @@ See `HACKS.md` #131.
 
 ---
 
-### 132. google-docs comments can notify people, with no gate in strad
+### 132. google-docs comments can notify people, and a delete is final
 
-`add_comment` and `reply_to_comment` write comments to a Google Doc as the
-slug's account. They are on the read-write tiers only.
+`add_comment`, `reply_to_comment`, `edit_comment` and `delete_comment` write
+comments on a Google Doc as the slug's account. They are on the read-write
+tiers only.
 
 - **Google may notify people.** A comment or reply can notify people who
   already have access to the document, per their own Docs settings, with no
-  gate in strad. Neither tool grants anyone access.
+  gate in strad. None of the tools grants anyone access.
+- **Only a comment's author can edit or delete it.** That is Google's rule, and
+  edit access to the document does not change it. The tools refuse somebody
+  else's comment by name and change nothing.
+- **Nothing undoes an edit or a delete.** The result carries the old text, and
+  that is the only copy. `delete_comment` without a `reply_id` deletes the whole
+  thread, other people's replies included.
+- **Edits and deletes of anchored comments are not yet seen live.** Whether the
+  highlight survives an edit and goes with a delete has not been checked on a
+  real document.
 - **strad added them, not upstream.** Re-copying the server from upstream
   removes them unless the change is applied again, and a test fails if it is
   not.

@@ -107,27 +107,68 @@ function passageAt({ startIndex, endIndex, tabId }) {
 }
 
 /**
- * Drive's `comments.create` and `replies.create`, for the comment-write tests
- * (`HACKS.md` #132). Each echoes what a real create returns for the request's
- * own body, and refuses a request without the `fields` mask Drive requires.
+ * Drive's `comments` and `replies`, for the comment-write tests (`HACKS.md`
+ * #132). One in-memory thread per comment, so an edit or a delete shows in the
+ * next `comments.list`. It answers as the reference documents: a 400 for any
+ * call but a delete without a `fields` mask, a 404 for a post that is not
+ * there, and a refusal for a post somebody else wrote. Google does not publish
+ * that refusal's status or text; the 403 here is a guess.
  */
+const STUB_USER = { displayName: "Stub User", emailAddress: "stub@example.com", me: true };
+const OTHER_USER = { displayName: "Another Editor", me: false };
+const STUB_TIME = "2026-10-30T12:00:00.000Z";
+const comments = new Map([
+  [
+    "AAAAtheirs",
+    { id: "AAAAtheirs", author: OTHER_USER, createdTime: STUB_TIME, content: "Not yours.", resolved: false, replies: [] },
+  ],
+]);
+
 const docsFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : input.url);
   if (url.hostname !== "www.googleapis.com") return docsFetch(input, init);
-  const match = url.pathname.match(/^\/drive\/v3\/files\/([^/]+)\/comments(?:\/([^/]+)\/replies)?$/);
-  if (!match || init?.method !== "POST" || !url.searchParams.get("fields")) {
-    return new Response(JSON.stringify({ error: { code: 400, message: "bad request" } }), {
-      status: 400,
+  const answer = (status, body) =>
+    new Response(body === undefined ? "" : JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
     });
+  const refuse = (code, message) => answer(code, { error: { code, message } });
+
+  const match = url.pathname.match(
+    /^\/drive\/v3\/files\/([^/]+)\/comments(?:\/([^/]+))?(\/replies(?:\/([^/]+))?)?$/,
+  );
+  const method = init?.method ?? "GET";
+  if (!match || (method !== "DELETE" && !url.searchParams.get("fields"))) return refuse(400, "bad request");
+  const [, fileId, commentId, inReplies, replyId] = match;
+  const thread = comments.get(commentId);
+
+  if (method === "POST") {
+    const body = JSON.parse(String(init.body));
+    if (inReplies) {
+      const reply = { id: `reply-to-${commentId}`, author: STUB_USER, createdTime: STUB_TIME, ...body };
+      thread?.replies.push(reply);
+      return answer(200, reply);
+    }
+    const created = { id: `comment-on-${fileId}`, author: STUB_USER, createdTime: STUB_TIME, resolved: false, ...body };
+    comments.set(created.id, { ...created, replies: [] });
+    return answer(200, created);
   }
-  const body = JSON.parse(String(init.body));
-  const author = { displayName: "Stub User", emailAddress: "stub@example.com", me: true };
-  const created = match[2]
-    ? { id: `reply-to-${match[2]}`, author, createdTime: "2026-10-30T12:00:00.000Z", ...body }
-    : { id: `comment-on-${match[1]}`, author, createdTime: "2026-10-30T12:00:00.000Z", resolved: false, ...body };
-  return new Response(JSON.stringify(created), {
-    status: 200,
-    headers: { "content-type": "application/json" },
-  });
+  if (!commentId) return answer(200, { comments: [...comments.values()] });
+
+  const post = replyId ? thread?.replies.find((r) => r.id === replyId) : thread;
+  if (!post) return refuse(404, `Comment not found: ${replyId ?? commentId}`);
+  if (method === "GET") return answer(200, post);
+  if (!post.author.me) return refuse(403, "The user does not have sufficient permissions.");
+  if (method === "PATCH") {
+    post.content = JSON.parse(String(init.body)).content;
+    post.modifiedTime = "2026-10-30T13:00:00.000Z";
+    return answer(200, post);
+  }
+  if (method === "DELETE") {
+    if (replyId) thread.replies = thread.replies.filter((r) => r !== post);
+    else comments.delete(commentId);
+    return answer(200);
+  }
+  return refuse(400, "bad request");
 };
