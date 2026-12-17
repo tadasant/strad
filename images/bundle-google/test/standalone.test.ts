@@ -44,7 +44,9 @@ const DOCS_WRITE_TOOLS = [
   "add_comment",
   "append_text",
   "create_document",
+  "delete_comment",
   "delete_document",
+  "edit_comment",
   "insert_content",
   "insert_text",
   "replace_text",
@@ -652,6 +654,56 @@ describe("google-docs standalone", () => {
     expect(repliedText).toContain("**Thread:** resolved");
   }
 
+  // Edits and deletes (`HACKS.md` #132), against the preload's in-memory
+  // threads, so each change is read back through list_comments.
+  async function editsAndDeletesComments(client: Client): Promise<void> {
+    const run = async (name: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: { document_id: TABBED_ID, ...args } });
+      const [{ text }] = result.content as Array<{ text: string }>;
+      return { text, isError: result.isError === true };
+    };
+    const comment_id = `comment-on-${TABBED_ID}`;
+    const reply_id = `reply-to-${comment_id}`;
+    await run("add_comment", { content: "Is this teh right date?" });
+    await run("reply_to_comment", { comment_id, content: "Yse." });
+    const before = await run("list_comments", {});
+    expect(before.text).toContain(`**Comment ID:** ${comment_id}`);
+    expect(before.text).toContain(`**Reply ID:** ${reply_id}`);
+    expect(before.text).toContain("Stub User <stub@example.com> (you)");
+    expect(before.text).not.toContain("Another Editor (you)");
+
+    const edited = await run("edit_comment", { comment_id, content: "Is this the right date?" });
+    expect(edited.isError, edited.text).toBe(false);
+    expect(edited.text).toContain("> Is this teh right date?");
+    expect(edited.text).toContain("> Is this the right date?");
+    expect((await run("edit_comment", { comment_id, reply_id, content: "Yes." })).isError).toBe(false);
+    const after = await run("list_comments", {});
+    expect(after.text).toContain("Is this the right date?");
+    expect(after.text).toContain("Yes.");
+    expect(after.text).not.toMatch(/teh|Yse/);
+
+    for (const [name, extra] of [
+      ["edit_comment", { content: "Mine now." }],
+      ["delete_comment", {}],
+    ] as const) {
+      const refused = await run(name, { comment_id: "AAAAtheirs", ...extra });
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toContain("written by Another Editor");
+    }
+
+    const replyGone = await run("delete_comment", { comment_id, reply_id });
+    expect(replyGone.isError, replyGone.text).toBe(false);
+    const withoutReply = await run("list_comments", {});
+    expect(withoutReply.text).toContain("Is this the right date?");
+    expect(withoutReply.text).not.toContain("Yes.");
+    const threadGone = await run("delete_comment", { comment_id });
+    expect(threadGone.isError, threadGone.text).toBe(false);
+    const left = await run("list_comments", {});
+    expect(left.text).not.toContain(comment_id);
+    expect(left.text).toContain("Not yours.");
+    expect((await run("delete_comment", { comment_id })).text).toContain("already deleted");
+  }
+
   // Suggest mode (`HACKS.md` #135): each text tool, against the preload's
   // `batchUpdate`, which answers a SUGGEST write with suggestion ids and a
   // direct one with none.
@@ -796,6 +848,28 @@ describe("google-docs standalone", () => {
     await client.connect(new StreamableHTTPClientTransport(url));
     try {
       await writesComments(client);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("edits and deletes comments over stdio", async () => {
+    const transport = new StdioClientTransport({ command: process.execPath, args: [DOCS], env: tabsEnv(), stderr: "pipe" });
+    const client = new Client({ name: "standalone-test", version: "0.0.0" });
+    await client.connect(transport);
+    try {
+      await editsAndDeletesComments(client);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("edits and deletes comments over Streamable HTTP", async () => {
+    const { url } = await startHttp([], tabsEnv(), DOCS);
+    const client = new Client({ name: "standalone-test", version: "0.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(url));
+    try {
+      await editsAndDeletesComments(client);
     } finally {
       await client.close();
     }

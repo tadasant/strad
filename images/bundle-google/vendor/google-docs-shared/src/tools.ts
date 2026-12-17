@@ -14,6 +14,8 @@ import { exportDocumentTool } from './tools/export-document.js';
 import { listCommentsTool } from './tools/list-comments.js';
 import { addCommentTool } from './tools/add-comment.js';
 import { replyToCommentTool } from './tools/reply-to-comment.js';
+import { editCommentTool } from './tools/edit-comment.js';
+import { deleteCommentTool } from './tools/delete-comment.js';
 import { shareDocumentTool } from './tools/share-document.js';
 
 interface Tool {
@@ -23,6 +25,7 @@ interface Tool {
     type: 'object';
     properties: Record<string, unknown>;
     required?: string[];
+    additionalProperties?: boolean;
   };
   handler: (args: unknown) => Promise<{
     content: Array<{ type: string; text: string }>;
@@ -37,7 +40,8 @@ type ToolFactory = (server: Server, clientFactory: ClientFactory) => Tool;
  *
  * - readonly: Pure read operations (get, outline, export, list comments). Cannot modify or share.
  * - readwrite: Read + edit operations on existing documents owned by the auth principal.
- *   Includes create/delete and adding or replying to comments; trashed docs are recoverable from Drive's trash.
+ *   Includes create/delete and adding, answering, editing or deleting comments; trashed docs are
+ *   recoverable from Drive's trash, deleted comments are not.
  * - readwrite_external: All readwrite operations + sharing with external users via
  *   Drive permissions (the most sensitive operation — grants others access).
  */
@@ -78,6 +82,8 @@ const ALL_TOOLS: ToolDefinition[] = [
   { factory: replaceTextTool, groups: ['readwrite', 'readwrite_external'] },
   { factory: addCommentTool, groups: ['readwrite', 'readwrite_external'] },
   { factory: replyToCommentTool, groups: ['readwrite', 'readwrite_external'] },
+  { factory: editCommentTool, groups: ['readwrite', 'readwrite_external'] },
+  { factory: deleteCommentTool, groups: ['readwrite', 'readwrite_external'] },
   // External-facing tools (only in readwrite_external)
   { factory: shareDocumentTool, groups: ['readwrite_external'] },
 ];

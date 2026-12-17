@@ -81,7 +81,7 @@
 #
 # The allow-lists below are derived from each upstream's own tool-group
 # definitions, so the counts stay honest: slack 10/17 · tailscale 7/15 ·
-# monarch 10/24 · gmail 5/10/11 · google-docs 4/13/14 · google-calendar 4/7 ·
+# monarch 10/24 · gmail 5/10/11 · google-docs 4/15/16 · google-calendar 4/7 ·
 # 1Password 5/9 · telegram 5/6 · bill-spend 4/5 · digitalocean 19/29 ·
 # hetzner 14/28.
 # test/staging-config.test.ts
@@ -1149,7 +1149,7 @@ servers:
     # No `tools:` — every tool this server has. The full set IS this tier.
 
   # ---------------------------------------------------------------------------
-  # Google Docs — 14 full, 13 read-write, 4 read-only.
+  # Google Docs — 16 full, 15 read-write, 4 read-only.
   # ---------------------------------------------------------------------------
   - slug: google-docs-ro
     kind: supplementary-image
@@ -1195,6 +1195,8 @@ servers:
         - replace_text
         - add_comment
         - reply_to_comment
+        - edit_comment
+        - delete_comment
 
   - slug: google-docs-rw-external
     kind: supplementary-image
@@ -1207,7 +1209,7 @@ servers:
       GOOGLE_DOCS_SERVICE_ACCOUNT_CLIENT_EMAIL: "${GOOGLE_DOCS_TADAS_SERVICE_ACCOUNT_CLIENT_EMAIL}"
       GOOGLE_DOCS_SERVICE_ACCOUNT_PRIVATE_KEY: "${GOOGLE_DOCS_TADAS_SERVICE_ACCOUNT_PRIVATE_KEY}"
       GOOGLE_DOCS_IMPERSONATE_EMAIL: "${GOOGLE_DOCS_IMPERSONATE_EMAIL}"
-    # No `tools:` — the full 14, including share_document (the external one).
+    # No `tools:` — the full 16, including share_document (the external one).
 
   # ---------------------------------------------------------------------------
   # Google Calendar — 7 full, 4 read-only. (No external tier exists.)

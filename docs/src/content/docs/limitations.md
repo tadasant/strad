@@ -4287,14 +4287,25 @@ See `HACKS.md` #131.
 
 ---
 
-### 132. google-docs comments can notify people, with no gate in strad
+### 132. google-docs comments can notify people, and a delete is final
 
-`add_comment` and `reply_to_comment` write comments to a Google Doc as the
-slug's account. They are on the read-write tiers only.
+`add_comment`, `reply_to_comment`, `edit_comment` and `delete_comment` write
+comments on a Google Doc as the slug's account. They are on the read-write
+tiers only.
 
-- **Google may notify people.** A comment or reply can notify people who
+- **Google may notify people.** A comment, reply or edit can notify people who
   already have access to the document, per their own Docs settings, with no
-  gate in strad. Neither tool grants anyone access.
+  gate in strad. None of the tools grants anyone access.
+- **Only a comment's author can edit or delete it.** That is Google's rule, and
+  edit access to the document does not change it. The tools refuse somebody
+  else's comment by name and change nothing.
+- **Nothing undoes an edit or a delete.** The result carries the old text, and
+  that is the only copy. `delete_comment` without a `reply_id` deletes the whole
+  thread, so count other people's replies as gone with it. Drive's reference does
+  not spell out what happens to them.
+- **Edits and deletes of anchored comments are not yet seen live.** Whether the
+  highlight survives an edit and goes with a delete has not been checked on a
+  real document.
 - **strad added them, not upstream.** Re-copying the server from upstream
   removes them unless the change is applied again, and a test fails if it is
   not.
@@ -4393,7 +4404,8 @@ human to review.
   reference. #462 ran against real Google on 0.4.154 with nothing failing, and on
   0.4.155 suggestions with `tab_id` each stayed in their tab. Not yet seen on a real
   document:
-  how `replace_text` splits into suggestions and what count it reports, whether `reply_to_comment` accepts an anchored comment's ID, and
+  how `replace_text` splits into suggestions and what count it reports, whether `reply_to_comment`, `edit_comment` and `delete_comment` accept an
+  anchored comment's ID, and
   whether a comment-only account can write this way at all. The tests fake both
   APIs.
 - **strad added it, not upstream.** Re-copying the server from upstream removes

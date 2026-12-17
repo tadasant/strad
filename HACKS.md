@@ -6961,16 +6961,17 @@ and stops advertising the extension. Removing the feature is deleting
 `src/gateway/events.ts`, its hooks in `mcpServer.ts`, `router.ts` and the HTTP
 adapter, and `fork/slack/src/events/`.
 
-## 132. google-docs adds and answers comments, a strad delta on a vendored tree
+## 132. google-docs adds, answers, edits and deletes comments, a strad delta on a vendored tree
 
-**What.** `add_comment` and `reply_to_comment` are strad's additions to
+**What.** `add_comment`, `reply_to_comment`, `edit_comment` and
+`delete_comment` are strad's additions to
 `images/bundle-google/vendor/google-docs-shared`, a PATCHED VENDOR (#129). They
-call Drive's `comments.create` and `replies.create`. Both are in the
-`readwrite` group, so a `-ro` slug never lists them and a `-rw` slug lists them
-beside `update_document`. They write as the mount's account, which is the
-author Docs shows.
+call Drive's `create`, `update` and `delete` on `comments` and `replies`. All
+are in the `readwrite` group, so a `-ro` slug never lists them and a `-rw` slug
+lists them beside `update_document`. They write as the mount's account, which is
+the author Docs shows.
 
-Three things about them are not obvious:
+Six things about them are not obvious:
 
 1. **Drive cannot attach a comment to text.** Google Docs does not honour an
    `anchor` sent to Drive's `comments.create`, so a comment made there shows in
@@ -6981,15 +6982,40 @@ Three things about them are not obvious:
    `action: resolve` (or `reopen`) is how the editor does it, so
    `reply_to_comment` takes `resolve: true | false` and may be sent with no
    text.
-3. **Google sends the notifications.** A comment or reply may notify people
+3. **Google sends the notifications.** A comment, reply or edit may notify people
    who already have access to the document, per their own Docs notification
-   settings, as one made in the editor does. Neither tool grants anyone access,
-   which is why both sit on `-rw` beside the other edits and not on
+   settings, as one made in the editor does. No tool here grants anyone access,
+   which is why all four sit on `-rw` beside the other edits and not on
    `-rw-external` with `share_document`.
+4. **Only the author can edit or delete.** Google's guide: "only the creator of
+   a comment or a reply can delete or edit a comment or a reply." Edit access
+   to the document does not help. Both tools read the comment first and refuse
+   when `author.me` is false, naming the author, because the status and text of
+   Drive's own refusal are not documented.
+5. **Nothing undoes either.** The same read is the only copy of the old text,
+   so the result carries it. `delete_comment` with no `reply_id` takes the whole
+   thread, other people's replies included, and returns their text too. A blank
+   or misspelled `reply_id` is refused instead of being read as "the thread".
+   A write whose answer is lost reports an unknown outcome, with the old text.
+6. **Edits go through Drive even for an anchored comment.** The Docs API has
+   `updateCommentPost`, `deleteComment` and `deleteCommentReply`, but the first
+   and last want a `postId` that only `documents.get` with
+   `commentsViewMode` returns. Drive's IDs are what `list_comments` prints, for
+   anchored comments and whole-document ones alike, and Drive's update is a
+   patch that sends `content` alone, so the anchor is not in the request.
 
 No scope changed: the read-write tiers already consent the full `drive` scope,
-which covers both calls. No request has reached Google from CI. The tests fake
+which covers every call. No request has reached Google from CI. The tests fake
 the Drive API, against the shapes its reference documents.
+
+**Unverified against Google** for the edit and the delete: that an anchored
+comment keeps its highlight after `comments.update`, and that deleting it clears
+the highlight; that the ID an anchored `add_comment` returns works in Drive at
+all (#135), so the descriptions send the caller to `list_comments` for it; what
+status Drive gives a non-author; that `comments.delete` takes the thread's
+replies with it, as the Docs API's `deleteComment` is documented to (Drive says
+only that the comment is marked deleted); and whether Drive deletes a reply that resolved or reopened a
+thread, which the Docs API refuses.
 
 **Undo.** If upstream gains comment writes, re-vendor and drop the delta. Until
 then a re-vendor has to re-apply the row in the tree's README, and
@@ -7141,7 +7167,8 @@ Seven things about them are not obvious:
 `commentUpdateState`, that `documents.batchUpdate` accepts the `documents` scope.
 Not seen on a live document: whether a `replaceAllText` makes one suggestion or
 many and what `occurrencesChanged` then says; whether a comment-only account can call `batchUpdate` at all; and whether `insertComment`'s `commentId` is an ID Drive's
-`replies.create` accepts, which `reply_to_comment` depends on. The tests fake
+`replies.create` accepts, which `reply_to_comment` depends on, as `edit_comment`
+and `delete_comment` do on `comments.get` (#132). The tests fake
 both APIs.
 
 **Seen live, on 0.4.154 (session 27002).** All of it on one account's own
