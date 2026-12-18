@@ -5351,7 +5351,7 @@ strad's now, and both are derived from config rather than from a request
   before its connector's config merged was created unbound, and its first
   Connect paged as `client_unreadable` (strad#671). Connect makes the grant
   itself: `readClientRepairing()` in `src/ui/connector.ts`, on a 403 only, at
-  the connect POST and the callback of both connector kinds, through the same
+  the connect POST and the callback of both connector kinds, on the one path being read, through the same
   `grantClientRead()` and its fence. A repair that cannot take leaves the
   refusal at ERROR, with `strad.connector_client_grant_failed` beside it.
 

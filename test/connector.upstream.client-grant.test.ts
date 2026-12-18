@@ -422,29 +422,11 @@ describe("an oauthRefresh: client is granted at create and repaired from the ups
     // was created before the config declaring the connector had merged.
     await seedUngranted(h);
 
-    // Connect binds the console on both halves itself, then reads them back.
+    // The POST binds the console on the client id it reads, and only that.
     const begin = await connect(h);
     expect(begin.status).toBe(302);
     expect(consoleCanReach(h, `${NS}${CLIENT_ID_VAR}`)).toBe(true);
-    expect(consoleCanReach(h, `${NS}${CLIENT_SECRET_VAR}`)).toBe(true);
-    const granted = exported("strad.connector_client_granted").map(
-      (r) => r.attributes,
-    );
-    expect(granted).toEqual([
-      {
-        "strad.evt": "strad.connector_client_granted",
-        slug: SLUG,
-        variable: CLIENT_ID_VAR,
-        result: "granted",
-      },
-      {
-        "strad.evt": "strad.connector_client_granted",
-        slug: SLUG,
-        variable: CLIENT_SECRET_VAR,
-        result: "granted",
-      },
-    ]);
-    expect(exported("strad.connector_connect_failed")).toHaveLength(0);
+    expect(consoleCanReach(h, `${NS}${CLIENT_SECRET_VAR}`)).toBe(false);
 
     // AND IT CARRIES THROUGH, the consent and the callback, which reads the
     // client secret this repair made readable.
@@ -462,6 +444,25 @@ describe("an oauthRefresh: client is granted at create and repaired from the ups
     });
     expect(callback.status).toBe(302);
     expect(callback.headers.get("location")).toBe(`/ui/${SLUG}?connected=1`);
+    // The callback repaired the secret half on the read that needed it.
+    expect(consoleCanReach(h, `${NS}${CLIENT_SECRET_VAR}`)).toBe(true);
+    expect(
+      exported("strad.connector_client_granted").map((r) => r.attributes),
+    ).toEqual([
+      {
+        "strad.evt": "strad.connector_client_granted",
+        slug: SLUG,
+        variable: CLIENT_ID_VAR,
+        result: "granted",
+      },
+      {
+        "strad.evt": "strad.connector_client_granted",
+        slug: SLUG,
+        variable: CLIENT_SECRET_VAR,
+        result: "granted",
+      },
+    ]);
+    expect(exported("strad.connector_connect_failed")).toHaveLength(0);
     // The refresh token it stored stays out of the console's reach.
     expect(consoleCanReach(h, `${ns(SLUG, "oauth")}${REFRESH_VAR}`)).toBe(
       false,

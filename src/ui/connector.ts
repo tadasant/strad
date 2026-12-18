@@ -371,14 +371,12 @@ async function handleConnect(
   const clientIdVariable = entry.oauth.clientIdVariable;
   let clientId: string;
   try {
-    const store = resolved.store;
-    clientId = await readClientRepairing(
+    clientId = await readOwnVariable(
       opts,
-      store,
-      entry.server.slug,
-      clientTargets(opts, entry, state.presence),
-      () =>
-        readOwnVariable(opts, store, entry, state.presence, clientIdVariable),
+      resolved.store,
+      entry,
+      state.presence,
+      clientIdVariable,
     );
   } catch (err) {
     const read = clientReadFailure(
@@ -621,15 +619,22 @@ async function handleCallback(
   let reading = entry.oauth.clientIdVariable;
   // The same self-repair as the connect POST's, for a client whose secret half
   // lost its binding (or never had one) after the POST read the id.
-  const targets = clientTargets(opts, entry, state.presence);
-  const readClient = (variable: string): Promise<string> =>
-    readClientRepairing(opts, store, entry.server.slug, targets, () =>
-      readOwnVariable(opts, store, entry, state.presence, variable),
-    );
   try {
-    const clientId = await readClient(reading);
+    const clientId = await readOwnVariable(
+      opts,
+      store,
+      entry,
+      state.presence,
+      reading,
+    );
     reading = entry.oauth.clientSecretVariable;
-    const clientSecret = await readClient(reading);
+    const clientSecret = await readOwnVariable(
+      opts,
+      store,
+      entry,
+      state.presence,
+      reading,
+    );
     client = { clientId, clientSecret };
   } catch (err) {
     const read = clientReadFailure(
@@ -884,7 +889,8 @@ export async function grantClientRead(
 
 /**
  * Read one value of a connector's OAuth client, and when the store DENIES the
- * read, make the grant the repair button would make — then read once more.
+ * read, make the grant the repair button would make on THAT path — then read
+ * once more.
  *
  * ## Why Connect repairs its own grant
  *
@@ -892,19 +898,25 @@ export async function grantClientRead(
  * ALREADY declares the slug's connector, and the bring-up order for a new
  * connector is seed, deploy, Connect: a client deposited by strad-hostd custody
  * (or created on the console) before the config naming it has merged is created
- * without the binding, and nothing applied it afterwards. The first human to
- * press Connect met `client_unreadable` and a button to press. That is the
- * state this closes — for every connector seeded before its declaration, not
- * one slug at a time.
+ * without the binding, and nothing applies it afterwards. Without this, the
+ * first human to press Connect meets `client_unreadable` and a button to press
+ * (strad#671).
  *
- * The authority is the button's exactly. Connect is the same SSO-gated POST on
- * the same slug, `grantClientRead` puts every target through the same
- * checked-in-config fence before binding anything, and it reads each value back.
- * So a client under `oauth/`, a variable a runtime roster write nominated, or a
- * deployment with the `strad-console-no-read` deny policy is still refused, and
- * the caller's `client_unreadable` — at ERROR — is still what it reports. A
- * repair that did not take is evented as `strad.connector_client_grant_failed`
- * beside it, so the log says the console tried.
+ * The authority is the button's. Both ends of Connect are behind the console
+ * gate — the POST on the slug, and the callback only once its sealed
+ * transaction, state, session and env have all matched — and `grantClientRead`
+ * puts the target through the same checked-in-config fence before binding
+ * anything, and reads it back. So a client under `oauth/`, a variable a runtime
+ * roster write nominated, or a deployment with the `strad-console-no-read` deny
+ * policy is still refused, and the caller's `client_unreadable` — at ERROR — is
+ * still what it reports. A repair that did not take is evented as
+ * `strad.connector_client_grant_failed` beside it, so the log says the console
+ * tried.
+ *
+ * THE PATH BEING READ, AND ONLY IT. Not "this slug's client": a repair aimed at
+ * a different copy (a `static/` one beside the `oauth/` one actually read)
+ * would bind one secret, report it granted, and re-read the other. One half at
+ * a time also means an ineligible half cannot block the eligible one.
  *
  * ONLY A 403. A 404, a timeout or a store outage is not a missing binding, and
  * binding the console on a secret the store could not read for some other
@@ -914,20 +926,22 @@ export async function readClientRepairing(
   opts: ConnectorUiOptions,
   store: ParameterStore,
   slug: string,
-  targets: readonly { variable: string; path: string }[],
-  read: () => Promise<string>,
+  target: { variable: string; path: string },
 ): Promise<string> {
   try {
-    return await read();
+    return await store.reveal(target.path);
   } catch (err) {
     if (!(err instanceof ParameterStoreError) || err.status !== 403) throw err;
-    if (!store.grantConsoleRead || targets.length === 0) throw err;
-    const granted = await grantClientRead(opts, store, slug, targets);
+    if (!store.grantConsoleRead) {
+      grantFailed(slug, "unsupported", { variable: target.variable });
+      throw err;
+    }
+    const granted = await grantClientRead(opts, store, slug, [target]);
     if (!granted.ok) {
       grantFailed(slug, granted.reason, granted.detail);
       throw err;
     }
-    return await read();
+    return await store.reveal(target.path);
   }
 }
 
@@ -1030,7 +1044,13 @@ async function handleGrantClient(
     await refuse("no_store", resolved.reason, state);
     return;
   }
-  const targets = clientTargets(opts, entry, state.presence);
+  // The two CLIENT variables, from config, in the order the flow reads them —
+  // the client id first, because that is the one the connect POST needs and the
+  // one whose failure a human sees before consenting.
+  const targets = connectorClientVariables(entry.oauth).map((variable) => ({
+    variable,
+    path: connectorVariablePath(opts.config, entry, state.presence, variable),
+  }));
   const granted = await grantClientRead(
     opts,
     resolved.store,
@@ -1066,6 +1086,9 @@ async function handleGrantClient(
  * `${NAME}` and wrong for a credential a connector claims to own. See the header
  * of src/connectors/index.ts.
  *
+ * Through `readClientRepairing`, so a 403 on that path is met with the repair
+ * button's grant on that path before it surfaces.
+ *
  * The caller has already established, via `readConnectorState`, that the
  * parameter exists; a store failure here surfaces as a refusal.
  */
@@ -1076,26 +1099,10 @@ function readOwnVariable(
   presence: ConnectorPresence,
   variable: string,
 ): Promise<string> {
-  return store.reveal(
-    connectorVariablePath(opts.config, entry, presence, variable),
-  );
-}
-
-/**
- * The two CLIENT variables of an `oauth:` connector, from config, at the copy
- * presence found — the client id first, because that is the one the connect
- * POST needs and the one whose failure a human sees before consenting. What the
- * repair button and Connect's own self-repair both hand `grantClientRead`.
- */
-function clientTargets(
-  opts: ConnectorUiOptions,
-  entry: ConnectorServer,
-  presence: ConnectorPresence,
-): { variable: string; path: string }[] {
-  return connectorClientVariables(entry.oauth).map((variable) => ({
+  return readClientRepairing(opts, store, entry.server.slug, {
     variable,
     path: connectorVariablePath(opts.config, entry, presence, variable),
-  }));
+  });
 }
 
 /** What went wrong reading the OAuth client, as a word from a closed set. */

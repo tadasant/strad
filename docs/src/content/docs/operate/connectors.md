@@ -36,7 +36,7 @@ typed. See [the two kinds](/operate/secrets/#the-two-kinds-static-and-oauth).
    those two secrets only** — the connector reads its OAuth client through the
    console, and without that grant **Connect** refuses. Creating either value
    from the console makes that binding as part of the create, so seeding a
-   connector today needs no extra step. A client seeded before the config
+   connector after its config has merged needs no extra step. A client seeded before the config
    declaring its connector had merged — the usual order, seed then deploy — is
    created without it, and **Connect** makes the binding itself the first time
    it is pressed; see
@@ -513,12 +513,14 @@ nominates the path. The bring-up order for a new connector is seed, deploy,
 Connect, so a client seeded first — from the console, or deposited by
 strad-hostd custody — is created without it. **Connect repairs that itself.** A
 connect POST or callback whose client read comes back **403** makes the same
-grant the button below makes, through the same config fence, reads both values
-back, and carries on; the human sees Google's consent screen and the log shows
+grant the button below makes — on the one secret it was reading, through the
+same config fence — reads it back, and carries on. The POST repairs the client
+id and the callback the client secret, each on the read that needs it; the
+human sees the consent screen and the log shows
 `strad.connector_client_granted`. Only a 403 triggers it: a 404, a timeout or a
 store outage is not a missing binding. When the repair cannot take — the deny
 policy, a client under `oauth/`, a store that cannot express the grant — the
-refusal stands exactly as before, `strad.connector_connect_failed` at ERROR,
+refusal stands, `strad.connector_connect_failed` at ERROR,
 with `strad.connector_client_grant_failed` beside it to say the console tried.
 
 The refusal carries a **Grant read on this client** button. Pressing it binds

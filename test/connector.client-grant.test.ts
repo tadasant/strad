@@ -668,25 +668,19 @@ describe("a connector whose client is present but unreadable is repaired from it
       "accounts.google.com/o/oauth2/v2/auth",
     );
 
-    // The binding landed on both halves, and on nothing else.
+    // The binding landed on the half the POST reads, and on nothing else: the
+    // secret half is the callback's to repair, on the read that needs it.
     expect(consoleCanReach(`${NS}${CLIENT_ID_VAR}`)).toBe(true);
-    expect(consoleCanReach(`${NS}${CLIENT_SECRET_VAR}`)).toBe(true);
     expect(await readable(`${NS}${CLIENT_ID_VAR}`)).toBe(true);
-    expect(await readable(`${NS}${CLIENT_SECRET_VAR}`)).toBe(true);
+    expect(consoleCanReach(`${NS}${CLIENT_SECRET_VAR}`)).toBe(false);
+    expect(consoleCanReach(`${ns(OTHER_SLUG)}${CLIENT_ID_VAR}`)).toBe(false);
 
-    // Two records, one per half, naming the config's variable and nothing else.
     const records = exported("strad.connector_client_granted");
     expect(records.map((r) => r.attributes)).toEqual([
       {
         "strad.evt": "strad.connector_client_granted",
         slug: SLUG,
         variable: CLIENT_ID_VAR,
-        result: "granted",
-      },
-      {
-        "strad.evt": "strad.connector_client_granted",
-        slug: SLUG,
-        variable: CLIENT_SECRET_VAR,
         result: "granted",
       },
     ]);
@@ -750,6 +744,34 @@ describe("a connector whose client is present but unreadable is repaired from it
       reason: "denied",
       variable: CLIENT_ID_VAR,
     });
+  });
+
+  it("Connect makes no grant on a read that failed for any reason but a 403", async () => {
+    await seedUngranted();
+    const notFound = new ParameterStoreError("gone", 404);
+    const missing: ParameterStore = {
+      ...consoleStore,
+      reveal: () => Promise.reject(notFound),
+    };
+    pick = () => missing;
+
+    expect((await connect()).status).toBe(409);
+    expect(consoleCanReach(`${NS}${CLIENT_ID_VAR}`)).toBe(false);
+    expect(exported("strad.connector_client_granted")).toHaveLength(0);
+    expect(exported("strad.connector_client_grant_failed")).toHaveLength(0);
+    expect(exported("strad.connector_connect_failed")).toHaveLength(1);
+  });
+
+  it("Connect on a store that cannot express a grant says so beside the refusal", async () => {
+    await seedUngranted();
+    const { grantConsoleRead: _dropped, ...rest } = consoleStore;
+    pick = () => rest as ParameterStore;
+
+    expect((await connect()).status).toBe(409);
+    expect(
+      exported("strad.connector_client_grant_failed")[0]?.attributes,
+    ).toMatchObject({ reason: "unsupported", variable: CLIENT_ID_VAR });
+    expect(exported("strad.connector_connect_failed")).toHaveLength(1);
   });
 
   it("Connect does not grant itself a client held under oauth/: the fence still refuses", async () => {

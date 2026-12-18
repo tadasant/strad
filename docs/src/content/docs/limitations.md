@@ -1371,7 +1371,7 @@ withholds. So every connector needs `roles/secretmanager.secretAccessor` for the
 console's service account, **on that slug's two client secrets and nothing
 else**.
 
-**✅ The grant is no longer a human step.** Creating either client value from the
+**✅ The grant is not a human step.** Creating either client value from the
 console makes the binding as part of the create. A client seeded before the
 config declaring its connector had merged — custody's deposit included, since
 seed-then-deploy is the bring-up order — is created without it, and **Connect**
