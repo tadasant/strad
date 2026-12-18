@@ -617,6 +617,8 @@ async function handleCallback(
   // deployment that can read that one secret and not this one gets exactly here.
   let client: { clientId: string; clientSecret: string };
   let reading = entry.oauth.clientIdVariable;
+  // The same self-repair as the connect POST's, for a client whose secret half
+  // lost its binding (or never had one) after the POST read the id.
   try {
     const clientId = await readOwnVariable(
       opts,
@@ -886,6 +888,64 @@ export async function grantClientRead(
 }
 
 /**
+ * Read one value of a connector's OAuth client, and when the store DENIES the
+ * read, make the grant the repair button would make on THAT path — then read
+ * once more.
+ *
+ * ## Why Connect repairs its own grant
+ *
+ * `create({ consoleReadable })` only binds the console when the checked-in config
+ * ALREADY declares the slug's connector, and the bring-up order for a new
+ * connector is seed, deploy, Connect: a client deposited by strad-hostd custody
+ * (or created on the console) before the config naming it has merged is created
+ * without the binding, and nothing applies it afterwards. Without this, the
+ * first human to press Connect meets `client_unreadable` and a button to press
+ * (strad#671).
+ *
+ * The authority is the button's. Both ends of Connect are behind the console
+ * gate — the POST on the slug, and the callback only once its sealed
+ * transaction, state, session and env have all matched — and `grantClientRead`
+ * puts the target through the same checked-in-config fence before binding
+ * anything, and reads it back. So a client under `oauth/`, a variable a runtime
+ * roster write nominated, or a deployment with the `strad-console-no-read` deny
+ * policy is still refused, and the caller's `client_unreadable` — at ERROR — is
+ * still what it reports. A repair that did not take is evented as
+ * `strad.connector_client_grant_failed` beside it, so the log says the console
+ * tried.
+ *
+ * THE PATH BEING READ, AND ONLY IT. Not "this slug's client": a repair aimed at
+ * a different copy (a `static/` one beside the `oauth/` one actually read)
+ * would bind one secret, report it granted, and re-read the other. One half at
+ * a time also means an ineligible half cannot block the eligible one.
+ *
+ * ONLY A 403. A 404, a timeout or a store outage is not a missing binding, and
+ * binding the console on a secret the store could not read for some other
+ * reason would be a write made on a guess.
+ */
+export async function readClientRepairing(
+  opts: ConnectorUiOptions,
+  store: ParameterStore,
+  slug: string,
+  target: { variable: string; path: string },
+): Promise<string> {
+  try {
+    return await store.reveal(target.path);
+  } catch (err) {
+    if (!(err instanceof ParameterStoreError) || err.status !== 403) throw err;
+    if (!store.grantConsoleRead) {
+      grantFailed(slug, "unsupported", { variable: target.variable });
+      throw err;
+    }
+    const granted = await grantClientRead(opts, store, slug, [target]);
+    if (!granted.ok) {
+      grantFailed(slug, granted.reason, granted.detail);
+      throw err;
+    }
+    return await store.reveal(target.path);
+  }
+}
+
+/**
  * Bind this console's own service account `secretAccessor` on ONE slug's OAuth
  * client id and client secret, and then prove it worked by reading them.
  *
@@ -1026,6 +1086,9 @@ async function handleGrantClient(
  * `${NAME}` and wrong for a credential a connector claims to own. See the header
  * of src/connectors/index.ts.
  *
+ * Through `readClientRepairing`, so a 403 on that path is met with the repair
+ * button's grant on that path before it surfaces.
+ *
  * The caller has already established, via `readConnectorState`, that the
  * parameter exists; a store failure here surfaces as a refusal.
  */
@@ -1036,9 +1099,10 @@ function readOwnVariable(
   presence: ConnectorPresence,
   variable: string,
 ): Promise<string> {
-  return store.reveal(
-    connectorVariablePath(opts.config, entry, presence, variable),
-  );
+  return readClientRepairing(opts, store, entry.server.slug, {
+    variable,
+    path: connectorVariablePath(opts.config, entry, presence, variable),
+  });
 }
 
 /** What went wrong reading the OAuth client, as a word from a closed set. */

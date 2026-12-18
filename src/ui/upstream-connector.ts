@@ -64,6 +64,7 @@ import {
   grantClientRead,
   grantFailed,
   notice,
+  readClientRepairing,
   type ConnectorUiOptions,
   type ConnectRefusal,
   type GrantRefusal,
@@ -468,7 +469,10 @@ export async function handleUpstreamConnect(
     }
     if (source.kind === "seeded") {
       try {
-        clientId = await state.store.reveal(source.path);
+        clientId = await readClientRepairing(opts, state.store, slug, {
+          variable: source.variable,
+          path: source.path,
+        });
       } catch (err) {
         const read = clientReadFailure(err, source.variable, source.path);
         await refuse(
@@ -715,7 +719,10 @@ export async function handleUpstreamCallback(
       return;
     }
     try {
-      clientSecret = await state.store.reveal(path);
+      clientSecret = await readClientRepairing(opts, state.store, slug, {
+        variable,
+        path,
+      });
     } catch (err) {
       const read = clientReadFailure(err, variable, path);
       connectFailed(
