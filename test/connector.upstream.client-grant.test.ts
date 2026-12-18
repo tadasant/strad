@@ -416,32 +416,17 @@ describe("an oauthRefresh: client is granted at create and repaired from the ups
     expect(begin.status).toBe(302);
   });
 
-  it("refuses Connect with the repair beside it, the repair works, and Connect then begins", async () => {
+  it("Connect repairs a client seeded before its connector was declared, and carries through", async () => {
     const h = await harness();
+    // THE BUG (strad#671): a seeded client the console cannot read, because it
+    // was created before the config declaring the connector had merged.
     await seedUngranted(h);
 
-    // THE BUG: a seeded client the console cannot read.
-    const refused = await connect(h);
-    expect(refused.status).toBe(409);
-    const refusedHtml = await refused.text();
-    expect(flashOf(refusedHtml)).toContain(
-      "strad cannot read this server's client id",
-    );
-    expect(offersRepair(refusedHtml)).toBe(true);
-    expect(refusedHtml).toContain(`<code>${CLIENT_ID_VAR}</code>`);
-    expect(refusedHtml).toContain(`<code>${CLIENT_SECRET_VAR}</code>`);
-
-    // THE REPAIR.
-    const repaired = await grantClient(h);
-    expect(repaired.status).toBe(200);
-    const html = await repaired.text();
-    expect(flashOf(html)).toContain(
-      "strad can now read this server's OAuth client",
-    );
+    // Connect binds the console on both halves itself, then reads them back.
+    const begin = await connect(h);
+    expect(begin.status).toBe(302);
     expect(consoleCanReach(h, `${NS}${CLIENT_ID_VAR}`)).toBe(true);
     expect(consoleCanReach(h, `${NS}${CLIENT_SECRET_VAR}`)).toBe(true);
-    assertNoCanary(html + refusedHtml);
-
     const granted = exported("strad.connector_client_granted").map(
       (r) => r.attributes,
     );
@@ -459,11 +444,10 @@ describe("an oauthRefresh: client is granted at create and repaired from the ups
         result: "granted",
       },
     ]);
+    expect(exported("strad.connector_connect_failed")).toHaveLength(0);
 
-    // AND CONNECT BEGINS, all the way through the consent and the callback,
-    // which reads the client secret this repair made readable.
-    const begin = await connect(h);
-    expect(begin.status).toBe(302);
+    // AND IT CARRIES THROUGH, the consent and the callback, which reads the
+    // client secret this repair made readable.
     const cookie = begin.headers
       .getSetCookie()
       .find((c) => c.startsWith(`${CONNECTOR_TX_COOKIE}=`))!

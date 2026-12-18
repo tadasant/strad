@@ -1372,9 +1372,12 @@ console's service account, **on that slug's two client secrets and nothing
 else**.
 
 **✅ The grant is no longer a human step.** Creating either client value from the
-console makes the binding as part of the create, and a connector seeded before
-that offers **Grant read on this client** on its own page, beside the refusal
-that diagnosed it. Which paths qualify is derived from the checked-in config's
+console makes the binding as part of the create. A client seeded before the
+config declaring its connector had merged — custody's deposit included, since
+seed-then-deploy is the bring-up order — is created without it, and **Connect**
+makes the same grant itself on its first 403, then reads the value back. A
+refusal that survives that offers **Grant read on this client** on its own
+page, beside the refusal that diagnosed it. Which paths qualify is derived from the checked-in config's
 `oauth:` blocks and `remote-http` `oauthRefresh:` blocks (`clientId` and
 `clientSecret`, each one `${NAME}`) — no field on any form can ask for it — and the `oauth/` kind is never
 granted, so the credential strad mints and stores there stays unreadable to the

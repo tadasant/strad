@@ -258,9 +258,10 @@ console; the rest happen in strad's own.
    `roles/secretmanager.secretAccessor` for the console's service account, bound
    on that secret alone. Creating either value from the console makes that
    binding as part of the create, so seeding a slug here needs no extra step. A
-   slug seeded **before** strad did that — every `google-sheets-*` slug in
-   production today — shows **Grant read on this client** on its own page, beside
-   the refusal, and one press does the same thing. Either way strad reads the
+   client seeded before the config declaring the slug merged has no binding,
+   and **Connect** makes it itself the first time it is pressed. A refusal that
+   survives that shows **Grant read on this client** on its own page, and one
+   press does the same thing. Either way strad reads the
    value back and tells you whether it worked, because a project deny policy
    overrides the binding: see
    [Secrets IAM](/operate/secrets-iam/#an-oauth-connector-reads-its-own-oauth-client),

@@ -251,6 +251,8 @@ beforeEach(async () => {
   pick = () => fake.store;
   fake.parameters.clear();
   fake.secrets.clear();
+  fake.secretPolicies.clear();
+  fake.denied.clear();
   // Both halves of the OAuth application are SECRET, which is how production
   // seeded them — and why the connect POST's first read goes to Secret Manager.
   await fake.store.create({
@@ -370,6 +372,9 @@ async function refusal(
 describe("the connect POST refuses with a 409 the edge passes through, says why, and says so in the logs", () => {
   it("client_unreadable: a console credential with no secretmanager.versions.access — the production case", async () => {
     pick = () => fake.storeAs(WRITE_ONLY_CONSOLE);
+    // Under the deny policy, so Connect's own self-repair cannot take either:
+    // without it the POST would bind itself and begin (connector.client-grant).
+    fake.denied.add("secretmanager.versions.access");
 
     const flash = await refusal(await connect(), {
       reason: "client_unreadable",
@@ -602,6 +607,9 @@ describe("the callback", () => {
       value: CLIENT_ID,
     });
     pick = () => fake.storeAs(WRITE_ONLY_CONSOLE);
+    // The deny policy, so the callback's self-repair cannot take: what is under
+    // test is how a refusal that survives it is named.
+    fake.denied.add("secretmanager.versions.access");
     const { cookie, state } = await begin();
 
     const res = await callback(cookie, state);
@@ -645,6 +653,36 @@ describe("the callback", () => {
       ...streams,
     ].join("\n");
     for (const canary of CANARIES) expect(everything).not.toContain(canary);
+  });
+
+  it("repairs an unreadable client SECRET itself, then spends the code", async () => {
+    // The same split as above with no deny policy: the callback binds the
+    // console on the secret half and reads it back, so the code reaches the
+    // provider (whose fake answers invalid_grant — the exchange, not the read,
+    // is what refuses here).
+    await fake.store.destroy(`${NS}${CLIENT_ID_VAR}`);
+    await fake.store.create({
+      path: `${NS}${CLIENT_ID_VAR}`,
+      secret: false,
+      value: CLIENT_ID,
+    });
+    pick = () => fake.storeAs(WRITE_ONLY_CONSOLE);
+    const { cookie, state } = await begin();
+
+    const res = await callback(cookie, state);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).not.toContain("client_unreadable");
+    expect(tokenRequests).toBe(1);
+    expect(
+      exported("strad.connector_client_granted").map(
+        (r) => r.attributes?.variable,
+      ),
+    ).toContain(CLIENT_SECRET_VAR);
+    expect(
+      exported("strad.connector_connect_failed").filter(
+        (r) => r.attributes?.reason === "client_unreadable",
+      ),
+    ).toEqual([]);
   });
 
   it("answers a store that stopped listing mid-flow with a 409, not a 503", async () => {

@@ -534,9 +534,13 @@ too.
   blocks — no field on the create form can ask for it — so a connector seeded
   from `/ui/<secrets-slug>` is connectable without anyone opening a
   terminal.
-- **On the connector's own page.** Every connector that already exists was
-  seeded before that, so a slug whose client is present and unreadable gets a
-  **Grant read on this client** button beside the refusal it just produced —
+- **At Connect.** The create can only grant what the checked-in config already
+  declares, and a client is usually seeded before the config naming its
+  connector merges. So a connect POST or callback whose client read is refused
+  with a 403 makes the same grant itself, through the same fence, and reads the
+  values back before it carries on. Nothing for a human to press.
+- **On the connector's own page.** A refusal that survives that gets a
+  **Grant read on this client** button beside it —
   the `oauth:` page and the `oauthRefresh:` page alike, both through
   `POST /ui/<slug>/grant-client`. It binds the same member on the same secrets,
   and then **reads the values back** before it claims anything.

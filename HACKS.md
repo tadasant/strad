@@ -5346,6 +5346,14 @@ strad's now, and both are derived from config rather than from a request
   read on this client** beside the `client_unreadable` refusal:
   `POST /ui/<slug>/grant-client`, which is `grantConsoleRead()` on the client
   paths, through one shared `grantClientRead()` in `src/ui/connector.ts`.
+- A create can only grant what the checked-in config ALREADY declares, and the
+  bring-up order is seed, deploy, Connect — so a client deposited by custody
+  before its connector's config merged was created unbound, and its first
+  Connect paged as `client_unreadable` (strad#671). Connect makes the grant
+  itself: `readClientRepairing()` in `src/ui/connector.ts`, on a 403 only, at
+  the connect POST and the callback of both connector kinds, through the same
+  `grantClientRead()` and its fence. A repair that cannot take leaves the
+  refusal at ERROR, with `strad.connector_client_grant_failed` beside it.
 
 **The grant is VERIFIED, not assumed**, and that is the whole reason the repair
 is worth having rather than a doc paragraph. The §1 deny policy (#31) is

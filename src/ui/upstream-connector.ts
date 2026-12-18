@@ -64,6 +64,7 @@ import {
   grantClientRead,
   grantFailed,
   notice,
+  readClientRepairing,
   type ConnectorUiOptions,
   type ConnectRefusal,
   type GrantRefusal,
@@ -468,7 +469,14 @@ export async function handleUpstreamConnect(
     }
     if (source.kind === "seeded") {
       try {
-        clientId = await state.store.reveal(source.path);
+        const path = source.path;
+        clientId = await readClientRepairing(
+          opts,
+          state.store,
+          slug,
+          upstreamClientTargets(opts, entry, state),
+          () => state.store.reveal(path),
+        );
       } catch (err) {
         const read = clientReadFailure(err, source.variable, source.path);
         await refuse(
@@ -715,7 +723,13 @@ export async function handleUpstreamCallback(
       return;
     }
     try {
-      clientSecret = await state.store.reveal(path);
+      clientSecret = await readClientRepairing(
+        opts,
+        state.store,
+        slug,
+        upstreamClientTargets(opts, entry, state),
+        () => state.store.reveal(path),
+      );
     } catch (err) {
       const read = clientReadFailure(err, variable, path);
       connectFailed(
@@ -786,6 +800,30 @@ export async function handleUpstreamCallback(
 // ---------------------------------------------------------------------------
 
 /**
+ * The configured client variables that are actually seeded, at the copy a
+ * human seeded: the `static/` one when there is one, which is the copy Connect
+ * reads for a hand-seeded client even when an earlier registration left one
+ * under `oauth/`. Only without a `static/` copy is the `oauth/` one the target
+ * — and `grantClientRead`'s fence then refuses it, as it should. What the
+ * repair button and Connect's own self-repair both hand `grantClientRead`.
+ */
+function upstreamClientTargets(
+  opts: ConnectorUiOptions,
+  entry: UpstreamConnector,
+  state: { metas: readonly ParameterMeta[]; held: Map<string, ParameterMeta> },
+): { variable: string; path: string }[] {
+  const staticNs = staticNamespace(opts.config.gateway.env, entry.server.slug);
+  return upstreamClientVariables(entry.oauth).flatMap((variable) => {
+    const seeded = state.metas.find(
+      (m) =>
+        m.hasValue && m.variable === variable && m.path.startsWith(staticNs),
+    );
+    const meta = seeded ?? state.held.get(variable);
+    return meta ? [{ variable, path: meta.path }] : [];
+  });
+}
+
+/**
  * The read-access repair for a `remote-http` server's seeded client — the
  * button behind this page's `client_unreadable` refusal, dispatched here by
  * `handleGrantClient` in src/ui/connector.ts.
@@ -835,22 +873,11 @@ export async function handleUpstreamGrantClient(
     return;
   }
 
-  // The configured client variables that are actually seeded, at the copy a
-  // human seeded: the `static/` one when there is one, which is the copy
-  // Connect reads for a hand-seeded client even when an earlier registration
-  // left one under `oauth/`. Only without a `static/` copy is the `oauth/` one
-  // the target — and the fence then refuses it, as it should. One the config
-  // names and nobody seeded has nothing to bind, and is named in the answer.
+  // One the config names and nobody seeded has nothing to bind, and is named
+  // in the answer.
   const staticNs = staticNamespace(opts.config.gateway.env, slug);
   const declared = upstreamClientVariables(entry.oauth);
-  const targets = declared.flatMap((variable) => {
-    const seeded = state.metas.find(
-      (m) =>
-        m.hasValue && m.variable === variable && m.path.startsWith(staticNs),
-    );
-    const meta = seeded ?? state.held.get(variable);
-    return meta ? [{ variable, path: meta.path }] : [];
-  });
+  const targets = upstreamClientTargets(opts, entry, state);
   const unseeded = declared.filter(
     (variable) => !targets.some((t) => t.variable === variable),
   );

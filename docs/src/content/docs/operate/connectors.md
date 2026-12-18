@@ -36,8 +36,10 @@ typed. See [the two kinds](/operate/secrets/#the-two-kinds-static-and-oauth).
    those two secrets only** — the connector reads its OAuth client through the
    console, and without that grant **Connect** refuses. Creating either value
    from the console makes that binding as part of the create, so seeding a
-   connector today needs no extra step. A connector seeded before that offers
-   **Grant read on this client** on its own page, beside the refusal; see
+   connector today needs no extra step. A client seeded before the config
+   declaring its connector had merged — the usual order, seed then deploy — is
+   created without it, and **Connect** makes the binding itself the first time
+   it is pressed; see
    [When the console cannot read the client](#when-the-console-cannot-read-the-client).
 
 2. Open `/ui/<slug>` in the console. It states which provider, which account the
@@ -505,15 +507,29 @@ grant. The console never grants itself read on `oauth/`, so a client Connect
 registered itself (written there) is refused by the button; a client the
 console must read has to be seeded under `static/`.
 
-So the refusal carries a **Grant read on this client** button. Pressing it binds
+**When the grant is missing.** A create only makes the binding when the
+checked-in config already declares the connector, because that config is what
+nominates the path. The bring-up order for a new connector is seed, deploy,
+Connect, so a client seeded first — from the console, or deposited by
+strad-hostd custody — is created without it. **Connect repairs that itself.** A
+connect POST or callback whose client read comes back **403** makes the same
+grant the button below makes, through the same config fence, reads both values
+back, and carries on; the human sees Google's consent screen and the log shows
+`strad.connector_client_granted`. Only a 403 triggers it: a 404, a timeout or a
+store outage is not a missing binding. When the repair cannot take — the deny
+policy, a client under `oauth/`, a store that cannot express the grant — the
+refusal stands exactly as before, `strad.connector_connect_failed` at ERROR,
+with `strad.connector_client_grant_failed` beside it to say the console tried.
+
+The refusal carries a **Grant read on this client** button. Pressing it binds
 `roles/secretmanager.secretAccessor` for the console's own service account on
 this slug's client-id and client-secret secrets, under its `static/` namespace,
 and on nothing else. Never at project level, and never on the `oauth/` kind: a
 client hand-seeded there is refused with a sentence saying so, because `oauth/`
 holds the credential strad minted and no person has seen, and the console being
 unable to read it back is the whole meaning of that kind. A create from the
-console makes the same binding on its own, so this button is for the connectors
-that predate it.
+console makes the same binding on its own, and Connect makes it when the create
+could not, so the button is what is left for a refusal that survived both.
 
 **It verifies rather than assumes.** After the binding, strad reads both values
 back. An IAM deny policy — §1 recommends `strad-console-no-read` — is evaluated
@@ -1038,9 +1054,10 @@ session, deployment), then refuses a transaction whose upstream URL or
 `?error=exchange_failed`, `exchange_timed_out`, `no_refresh_token`,
 `client_unreadable` or `store_failed`.
 
-A seeded client the console cannot read — `client_unreadable` at the connect
-POST, or back from the callback — gets the same **Grant read on this client**
-button the `oauth:` page has, behind the same `POST /ui/<slug>/grant-client`,
+A seeded client the console cannot read is repaired by Connect itself on a
+403, exactly as on the `oauth:` page. One that is still refused —
+`client_unreadable` at the connect POST, or back from the callback — gets the
+same **Grant read on this client** button the `oauth:` page has, behind the same `POST /ui/<slug>/grant-client`,
 binding and reading back `oauthRefresh.clientId` and `clientSecret` only. See
 [When the console cannot read the client](#when-the-console-cannot-read-the-client).
 Creating either from the console's secrets page makes the binding as part of

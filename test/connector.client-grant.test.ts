@@ -653,27 +653,20 @@ describe("the binding survives a rotate and is rebuilt by a re-seed", () => {
 // ---------------------------------------------------------------------------
 
 describe("a connector whose client is present but unreadable is repaired from its own page", () => {
-  it("the refusal offers the repair, the repair works, and Connect then begins", async () => {
+  it("Connect itself repairs a client seeded before its connector was declared, and begins", async () => {
+    // The production state behind strad#671: the client was deposited (by
+    // custody, or the create form) before the config naming the connector had
+    // merged, so `create()` had no connector to grant the console read for.
+    // Listed as ready, refused on the read.
     await seedUngranted();
+    expect(await readable(`${NS}${CLIENT_ID_VAR}`)).toBe(false);
 
-    // The production state: listed as ready, refused on the read.
-    const refusal = await connect();
-    expect(refusal.status).toBe(409);
-    const refusalHtml = await refusal.text();
-    expect(flashOf(refusalHtml)).toContain(
-      "strad cannot read this server's OAuth client",
+    // One press of Connect, and no button between it and Google.
+    const began = await connect();
+    expect(began.status).toBe(302);
+    expect(began.headers.get("location")).toContain(
+      "accounts.google.com/o/oauth2/v2/auth",
     );
-    expect(offersRepair(refusalHtml)).toBe(true);
-    assertNoCanary(refusalHtml);
-
-    // One press.
-    const repaired = await grantClient();
-    expect(repaired.status).toBe(200);
-    const repairedHtml = await repaired.text();
-    expect(flashOf(repairedHtml)).toContain(
-      "strad can now read this server's OAuth client",
-    );
-    assertNoCanary(repairedHtml);
 
     // The binding landed on both halves, and on nothing else.
     expect(consoleCanReach(`${NS}${CLIENT_ID_VAR}`)).toBe(true);
@@ -683,7 +676,6 @@ describe("a connector whose client is present but unreadable is repaired from it
 
     // Two records, one per half, naming the config's variable and nothing else.
     const records = exported("strad.connector_client_granted");
-    expect(records).toHaveLength(2);
     expect(records.map((r) => r.attributes)).toEqual([
       {
         "strad.evt": "strad.connector_client_granted",
@@ -698,14 +690,89 @@ describe("a connector whose client is present but unreadable is repaired from it
         result: "granted",
       },
     ]);
+    // And nothing at ERROR: the state that paged never surfaced.
+    expect(exported("strad.connector_connect_failed")).toHaveLength(0);
+    expect(exported("strad.connector_client_grant_failed")).toHaveLength(0);
+    expect(streams.join("\n")).not.toContain(CLIENT_ID);
+  });
 
-    // And now the button the human pressed in the first place carries through:
-    // a 302 to Google, which is as far as this suite lets it go.
+  it("the repair button still works on its own, and Connect then begins", async () => {
+    await seedUngranted();
+
+    const repaired = await grantClient();
+    expect(repaired.status).toBe(200);
+    const repairedHtml = await repaired.text();
+    expect(flashOf(repairedHtml)).toContain(
+      "strad can now read this server's OAuth client",
+    );
+    assertNoCanary(repairedHtml);
+    expect(consoleCanReach(`${NS}${CLIENT_ID_VAR}`)).toBe(true);
+    expect(consoleCanReach(`${NS}${CLIENT_SECRET_VAR}`)).toBe(true);
+
     const began = await connect();
     expect(began.status).toBe(302);
-    expect(began.headers.get("location")).toContain(
-      "accounts.google.com/o/oauth2/v2/auth",
+    expect(exported("strad.connector_connect_failed")).toHaveLength(0);
+  });
+
+  it("Connect under a deny policy: the self-repair cannot take, and the refusal stays at ERROR with the button", async () => {
+    await seedUngranted();
+    fake.denied.add(ACCESS_PERMISSION);
+
+    const refusal = await connect();
+    expect(refusal.status).toBe(409);
+    const html = await refusal.text();
+    expect(flashOf(html)).toContain(
+      "strad cannot read this server's OAuth client",
     );
+    expect(offersRepair(html)).toBe(true);
+    assertNoCanary(html);
+
+    // The binding was attempted and is there — a deny policy is the only thing
+    // a binding cannot get round.
+    expect(consoleCanReach(`${NS}${CLIENT_ID_VAR}`)).toBe(true);
+
+    const failed = exported("strad.connector_connect_failed");
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.severityNumber).toBe(SeverityNumber.ERROR);
+    expect(failed[0]!.attributes).toMatchObject({
+      slug: SLUG,
+      stage: "begin",
+      reason: "client_unreadable",
+      variable: CLIENT_ID_VAR,
+      failure: "denied",
+      status: 403,
+    });
+    // And the log says the console tried to repair it first.
+    const tried = exported("strad.connector_client_grant_failed");
+    expect(tried).toHaveLength(1);
+    expect(tried[0]!.attributes).toMatchObject({
+      slug: SLUG,
+      reason: "denied",
+      variable: CLIENT_ID_VAR,
+    });
+  });
+
+  it("Connect does not grant itself a client held under oauth/: the fence still refuses", async () => {
+    for (const [variable, value] of [
+      [CLIENT_ID_VAR, CLIENT_ID],
+      [CLIENT_SECRET_VAR, CLIENT_SECRET],
+    ] as const) {
+      await consoleStore.create({
+        path: `${ns(SLUG, "oauth")}${variable}`,
+        secret: true,
+        value,
+      });
+    }
+    const refusal = await connect();
+    expect(refusal.status).toBe(409);
+    expect(consoleCanReach(`${ns(SLUG, "oauth")}${CLIENT_ID_VAR}`)).toBe(false);
+    expect(consoleCanReach(`${ns(SLUG, "oauth")}${CLIENT_SECRET_VAR}`)).toBe(
+      false,
+    );
+    expect(exported("strad.connector_connect_failed")).toHaveLength(1);
+    expect(
+      exported("strad.connector_client_grant_failed")[0]?.attributes,
+    ).toMatchObject({ reason: "not_eligible" });
   });
 
   it("a second press is idempotent and says the policy already said so", async () => {
