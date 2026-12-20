@@ -141,6 +141,14 @@ makes each edit the way iCloud.com was observed to make it:
 - **At the end only.** An append inserts one node in the end sentinel's place,
   and a replace tombstones every live node and then does the same. No existing
   node moves and no existing link changes.
+- **Forks that join.** Nodes link to what comes after them. One device's typing
+  is a chain. When two devices edit the same place before syncing, such as strad
+  replacing a note while a phone still holds new lines, the merged body forks
+  into two branches that join again at a later node, often the end sentinel.
+  That shape is inferred, not observed
+  ([limitation #190](/limitations/#190-icloud-notes-writes-apples-crdt-body-format-from-observation-and-the-macs-merge-is-unconfirmed)).
+  strad writes to that shape like any other: a new node in the sentinel's place
+  follows every branch.
 - **Apple's bookkeeping passed back.** The record's
   `ReplicaIDToNotesVersionDataEncrypted` is sent back unchanged with every body
   edit; a client observed dropping it had the Mac duplicate the body. The title
@@ -161,9 +169,10 @@ the failure transient. A read-back that fails after the write was accepted says
 the write was made.
 
 A body strad cannot account for is **refused before anything is sent**: more than
-one version, no end sentinel or one that is not last, nodes the tree walk misses
-or reaches twice, live nodes whose lengths do not add up to the text, or a slot
-with no clock. That includes any body in a newer shape than this one.
+one version, no end sentinel or one that is not last, links that loop or repeat,
+a node nothing links to or that does not lead to the sentinel, live nodes whose
+lengths do not add up to the text, or a slot with no clock. That includes any
+body in a newer shape than this one.
 
 A move edits only the note's `Folder` reference (and its `Folders` list and
 `FoldersModificationDate`, when the note carries them), copying the shape of the
@@ -360,8 +369,8 @@ decoder, so a wrong field number in one is not mirrored by the other.
 Proven for writes, against the same fake: every tool through a real MCP client;
 the body a write stores checked by an independent topotext reader and by a model
 of the Mac's replica (every character it knew still there under the same id and
-in the same place, new ids never reused, the sentinel last), on chain-shaped and
-branching trees, through repeated edits by strad and by another device; slot
+in the same place, new ids never reused, the sentinel last), on chains and on
+forks that join, through repeated edits by strad and by another device; slot
 promotion and its renumbering; fresh tombstone stamps; the checklist append;
 an attachment left alone by an append; a `CONFLICT` replayed onto the other
 device's newer body with neither edit lost; a write that reads back wrong
@@ -369,13 +378,14 @@ reported as such; every refusal (locked, shared, unknown shapes, a replace with
 attachments, a purge outside Recently Deleted) sending nothing.
 
 Proven against Apple: the sign-in, the session and CloudKit's `Origin` rule, by
-iCloud Photos.
+iCloud Photos; a title search and `get_note`; and creating, replacing, appending
+to and deleting a note, each accepted and, for text, read back as written.
 
-Not proven yet: every Notes read, and every write. The record and field names (`Note`, `Folder`,
-`TitleEncrypted`, `SnippetEncrypted`, `TextDataEncrypted`, `Folder`,
-`ModificationDate`, the lock fields) and the body's field numbers come from
-public reverse-engineering, not from a live answer; so do the attachment record's
-fields and the `ParentFolder` reference a nested folder is read from. See
+Not proven yet: how the Mac merges each write; a write to a forked body; a
+permanent delete; and the attachment record's fields and the `ParentFolder`
+reference a nested folder is read from. The names and field numbers all come
+from public reverse-engineering, so one that a note has not exercised may still
+be wrong. See
 [limitation #188](/limitations/#188-icloud-notes-reads-a-format-apple-does-not-publish-and-has-not-met-apple-yet).
 
 The write rules are a second-hand record of what iCloud.com does, and the Mac's
@@ -383,4 +393,4 @@ merge is what judges them, possibly minutes after a write, on its next sync. The
 first live writes should be to a scratch note made with `create_note`, checked in
 the Notes app on the Mac and on iCloud.com, then appended to, replaced, deleted
 and purged, before any write touches a note that matters. See
-[limitation #190](/limitations/#190-icloud-notes-writes-apples-crdt-body-format-from-observation-and-has-not-met-apple-yet).
+[limitation #190](/limitations/#190-icloud-notes-writes-apples-crdt-body-format-from-observation-and-the-macs-merge-is-unconfirmed).

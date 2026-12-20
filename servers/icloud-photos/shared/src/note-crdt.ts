@@ -16,8 +16,13 @@
  *
  * A substring's replica is a 1-BASED SLOT in the vector timestamp's clock
  * list, not a UUID; slot 0 belongs to the two fixed nodes, doc-start (0,0)
- * and the end sentinel (0, 0xFFFFFFFF). The substrings form a tree through
- * `child`; the visible text is the live substrings in walk order.
+ * and the end sentinel (0, 0xFFFFFFFF). `child` names a substring's SUCCESSORS,
+ * so the substrings form a partial order, not a tree: a directed graph with no
+ * loops, from doc-start to the sentinel. Text typed on one device is a chain,
+ * one successor each. Two devices that insert at the same place before seeing
+ * each other leave a FORK (one substring, two successors) that JOINS again (two
+ * substrings, one successor), often at the sentinel itself. The visible text is
+ * the live substrings, each after everything that leads to it.
  *
  * THE RULES BELOW ARE OBSERVED, NOT PUBLISHED. They are what iCloud.com
  * itself does, as recorded by an independent iCloud Notes client that
@@ -34,17 +39,20 @@
  *     not an event, and the Mac ignores it.
  *   - inserts at the END only, in the sentinel's array slot (the sentinel moves
  *     up one and stays last), so no existing node is moved or renumbered and
- *     no parent's `child` changes. A replace tombstones every live substring
- *     and inserts the new text there; an append inserts and tombstones nothing.
+ *     no parent's `child` changes. However many substrings led to the sentinel,
+ *     all of them lead to the new one, so it follows every branch of a fork. A
+ *     replace tombstones every live substring and inserts the new text there; an
+ *     append inserts and tombstones nothing.
  *
  * Its own replica UUID is FIXED per Apple ID (`replicaUuid`): a client that
  * mints a fresh one per write grows every note's clock list without bound.
  * It is an RFC 4122 v4 UUID because the Mac trashes notes whose replica is not.
  *
  * Anything this module cannot account for is REFUSED, never guessed at: more
- * than one version, no sentinel or not last, a substring the walk misses or
- * reaches twice, live lengths that do not add up to the text, a slot with no
- * clock. A refusal costs one write; a guess can cost a note.
+ * than one version, no sentinel or not last, links that loop or repeat, a
+ * substring nothing links to or that does not lead to the sentinel, live lengths
+ * that do not add up to the text, a slot with no clock. A refusal costs one
+ * write; a guess can cost a note.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { deflateSync, gunzipSync, gzipSync, inflateSync } from "node:zlib";
@@ -347,6 +355,32 @@ export function parseBody(base64: string): ParsedBody {
   return { doc, envelope: { outer, version, string, compression } };
 }
 
+/**
+ * The links are a partial order from doc-start to the sentinel: no loops,
+ * nothing unreachable, no dead ends. A substring with several predecessors is
+ * a join and is fine (see the file header). Together these put every substring
+ * BEFORE the sentinel however the branches of a fork are ordered, which is what
+ * makes an insert in the sentinel's slot land after the whole text.
+ */
+function checkOrder(subs: Substring[]): void {
+  const last = subs.length - 1;
+  const waiting = subs.map(() => 0); // predecessors not yet placed
+  subs.forEach((s, i) => {
+    if (new Set(s.children).size !== s.children.length) throw new NoteShapeError("The note body has a node that links to the same node twice.");
+    if (s.children.length === 0 && i !== last) throw new NoteShapeError("The note body has a node that does not lead to the end of its text.");
+    for (const c of s.children) waiting[c]!++;
+  });
+  if (waiting.some((n, i) => n === 0 && i !== 0)) throw new NoteShapeError("The note body has nodes nothing links to.");
+  // Place each node once all its predecessors are; a loop never gets placed.
+  const ready = [0];
+  let placed = 0;
+  while (ready.length > 0) {
+    placed++;
+    for (const c of subs[ready.pop()!]!.children) if (--waiting[c]! === 0) ready.push(c);
+  }
+  if (placed !== subs.length) throw new NoteShapeError("The note body's nodes link in a loop.");
+}
+
 /** The invariants every edit relies on. */
 export function check(doc: TopoString): void {
   const { subs, clocks } = doc;
@@ -367,24 +401,11 @@ export function check(doc: TopoString): void {
       if (r > clocks.length) throw new NoteShapeError(`The note body names replica slot ${r}, but has ${clocks.length} clocks.`);
     }
     for (const c of s.children) {
-      if (c <= 0 || c >= subs.length) throw new NoteShapeError("The note body has a link to a node that is not there.");
+      if (c === 0) throw new NoteShapeError("The note body's nodes link in a loop, back to its start.");
+      if (c >= subs.length) throw new NoteShapeError("The note body has a link to a node that is not there.");
     }
   });
-  // The walk: depth-first from doc-start, children in order. It must reach
-  // every node exactly once and end at the sentinel.
-  const seen = new Set<number>();
-  const order: number[] = [];
-  const stack = [0];
-  while (stack.length > 0) {
-    const i = stack.pop()!;
-    if (seen.has(i)) throw new NoteShapeError("The note body's nodes do not form a tree.");
-    seen.add(i);
-    order.push(i);
-    const kids = subs[i]!.children;
-    for (let k = kids.length - 1; k >= 0; k--) stack.push(kids[k]!);
-  }
-  if (seen.size !== subs.length) throw new NoteShapeError("The note body has nodes nothing links to.");
-  if (order[order.length - 1] !== subs.length - 1) throw new NoteShapeError("The note body's end sentinel is not the end of its text.");
+  checkOrder(subs);
   const live = subs.reduce((n, s) => n + (s.tombstone ? 0 : s.length), 0);
   if (live !== doc.text.length) {
     throw new NoteShapeError(`The note body's nodes cover ${live} characters but its text has ${doc.text.length}.`);

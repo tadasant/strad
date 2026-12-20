@@ -9831,7 +9831,7 @@ on the bundle container. A broken sign-in stops new weigh-ins arriving; every
 bullet once a token refresh and a reading with body composition have run for
 real, and the units bullet once a real row confirms them.
 
-## 190. iCloud Notes writes Apple's CRDT body format from observation, and has not met Apple yet
+## 190. iCloud Notes writes Apple's CRDT body format from observation, and the Mac's merge is unconfirmed
 
 **What.** `icloud-notes` writes (`create_note`, `append_to_note`,
 `replace_note_body`, `move_note`, `delete_note`, `delete_note_permanently`).
@@ -9849,14 +9849,23 @@ back. A move edits only the `Folder` reference (and `Folders` and
 
 - **The rules are second-hand.** They are what iCloud.com was observed to send,
   as recorded by an independent iCloud Notes client (Notes-Of-Fruit), whose own
-  README says its create path was not yet confirmed end to end. Nothing here
-  has written to Apple. The Mac judges a write on its next sync, possibly
-  minutes later: a rule this server has wrong shows up there as a duplicated
-  body or a note moved to Recently Deleted, not as an error to the caller.
+  README says its create path was not yet confirmed end to end. Apple accepts
+  these writes and they read back as written. What is not confirmed is the Mac,
+  which judges a write on its next sync, possibly minutes later: a rule this
+  server has wrong shows up there as a duplicated body or a note moved to
+  Recently Deleted, not as an error to the caller.
 - **The counters are a guess where the record is unclear.** The second
   `replicaClock` of strad's own clock is kept at one past its highest style
   timestamp, as that client's notes describe, not as its code does. If the Mac
   disagrees, edits after the first are where it would show.
+- **The shape of a merged body is inferred.** Bodies published with other
+  parsers' test suites, written by macOS 12 to 26 on one device, are all chains.
+  That concurrent edits leave a fork whose branches JOIN comes from another
+  reverse-engineer's notes (dunhamsteve/notesutils: the links form "a DAG") and
+  from a real note that was refused as "not a tree". `get_note` does not expose
+  the links, so that note's graph has not been looked at. `checkOrder` accepts
+  any loop-free order from doc-start to the sentinel and refuses the rest, with
+  a different message for each reason.
 - **Folder and field shapes are copied, not known.** A new note copies an
   existing note's `Folder` reference and field types; a move copies the note's
   own. A moved-to-trash note carries no record of where it was, so Notes'
@@ -9884,7 +9893,9 @@ back. A move edits only the `Folder` reference (and `Folders` and
 
 **Undo.** Once a scratch note has been created, appended to, replaced, moved,
 deleted and purged on the real account, and the Mac and iCloud.com have shown
-each step correctly after a sync, drop the first two bullets.
+each step correctly after a sync, drop the first two bullets. Once a note two
+devices edited at once has been replaced and shown correctly on the Mac, drop the
+third.
 
 ## 191. A refused render is covered for fifteen minutes, so a secret destroyed outside strad outlives it by that much
 
