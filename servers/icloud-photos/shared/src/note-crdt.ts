@@ -401,7 +401,8 @@ export function check(doc: TopoString): void {
       if (r > clocks.length) throw new NoteShapeError(`The note body names replica slot ${r}, but has ${clocks.length} clocks.`);
     }
     for (const c of s.children) {
-      if (c <= 0 || c >= subs.length) throw new NoteShapeError("The note body has a link to a node that is not there.");
+      if (c === 0) throw new NoteShapeError("The note body's nodes link in a loop, back to its start.");
+      if (c >= subs.length) throw new NoteShapeError("The note body has a link to a node that is not there.");
     }
   });
   checkOrder(subs);

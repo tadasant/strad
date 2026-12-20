@@ -5893,16 +5893,16 @@ See `HACKS.md` #189.
 
 ---
 
-### 190. iCloud Notes writes Apple's CRDT body format from observation, and has not met Apple yet
+### 190. iCloud Notes writes Apple's CRDT body format from observation, and the Mac's merge is unconfirmed
 
 [iCloud Notes](/servers/icloud-notes/) creates, appends to, replaces, moves and
 deletes notes by editing Apple's note-body CRDT the way iCloud.com was observed
 to.
 
-- **The rules are second-hand and unproven against Apple.** The Mac judges a
-  write on its next sync: a wrong rule shows up as a duplicated body or a note in
-  Recently Deleted, not as an error. The first live writes belong on a scratch
-  note.
+- **The rules are second-hand.** Apple accepts the writes and they read back as
+  written. The Mac judges a write on its own next sync, and that is unconfirmed:
+  a wrong rule shows up as a duplicated body or a note in Recently Deleted, not
+  as an error. Try a new kind of write on a scratch note first.
 - **A note two devices edited at once is written from an inferred shape.** strad
   accepts a body whose branches fork and join, and refuses links that loop,
   repeat or lead nowhere.

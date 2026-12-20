@@ -480,8 +480,9 @@ slop behind when you fix a stale fact.
   Apple's topotext CRDT in `note-crdt.ts` the way iCloud.com was observed to:
   its own fixed v4 replica promoted to slot 1, fresh clocks, inserts only at the
   end, every write read back. Locked and shared notes are never written. A
-  reader slug allows five tools, a writer slug adds the rest. Reads and writes
-  have met only the fake — `HACKS.md` #188, #190.
+  reader slug allows five tools, a writer slug adds the rest. Its core
+  reads and writes have met Apple; how the Mac merges a write is unconfirmed —
+  `HACKS.md` #188, #190.
 - `servers/airtable/`, `servers/flightaware/`, `servers/digitalocean/` — strad's
   own servers over three HTTPS APIs, one static key each, mounted through one
   host loader. airtable keeps the npx package's sixteen tool and argument names;

@@ -267,7 +267,7 @@ describe("a note two devices edited at once: forks that join", () => {
     expect(known.check(readDoc(body))).toEqual([]);
   });
 
-  it("a long run of forks is checked in linear time", () => {
+  it("a long run of forks does not take exponential time", () => {
     // 60 diamonds: 2^60 paths from start to end.
     const chunks = Array.from({ length: 180 }, (_, i) => ({ text: "x", slot: 1, clock: i }));
     const links: Record<number, number[]> = {};
@@ -286,6 +286,7 @@ describe("refusals: shapes a write cannot account for", () => {
 
   it("links that are not an order from start to end", () => {
     refuse(mergedNote({ 1: [2], 2: [3], 3: [2, 4] }).body, /link in a loop/);
+    refuse(mergedNote({ 1: [2], 2: [0, 3] }).body, /loop, back to its start/);
     refuse(mergedNote({ 1: [2, 2], 2: [3] }).body, /links to the same node twice/);
     refuse(mergedNote({ 1: [2, 3], 2: [], 3: [4] }).body, /does not lead to the end/);
     refuse(mergedNote({ 1: [3], 2: [4], 3: [4] }).body, /nothing links to/);

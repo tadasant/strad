@@ -285,6 +285,11 @@ export class MacReplica {
     const slotName = (slot: number) => (slot === 0 ? "" : (uuidName.get(written.clocks[slot - 1]?.uuid ?? "") ?? `new:${written.clocks[slot - 1]?.uuid}`));
     const order = walk(written);
     if (order.length !== written.nodes.length) problems.push("the walk misses nodes");
+    // Every node leads on, once to each successor, until the sentinel.
+    written.nodes.forEach((nd, i) => {
+      if (new Set(nd.children).size !== nd.children.length) problems.push(`node ${i} links twice to one node`);
+      if (nd.children.length === 0 && nd.clock !== 0xffffffff) problems.push(`node ${i} leads nowhere`);
+    });
     const last = written.nodes[order[order.length - 1]!]!;
     if (last.clock !== 0xffffffff) problems.push("the walk does not end at the sentinel");
     if (written.nodes[written.nodes.length - 1]!.clock !== 0xffffffff) problems.push("the sentinel is not the last node");
