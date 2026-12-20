@@ -14,7 +14,7 @@ import { createMCPServer, MemoryBlobStore, type ICloudPhotosConfig, type ToolGro
 import { replicaUuid } from "../src/note-crdt.js";
 import { ENDPOINTS, FakeApple, photo } from "./fake-apple.js";
 import { plainBody } from "./note-proto.js";
-import { MacReplica, macNote, readDoc, uuidOf } from "./topotext.js";
+import { MacReplica, macNote, mergedNote, readDoc, uuidOf } from "./topotext.js";
 
 const NOW0 = Date.parse("2026-12-07T09:00:00Z");
 const H = 3_600_000;
@@ -303,6 +303,18 @@ describe("replace_note_body", () => {
     expect(w.mac.check(doc)).toEqual([]);
     expect(Buffer.from(stored(w, "N-GROCERIES").fields.TitleEncrypted.value, "base64").toString()).toBe("Shopping");
     expect(ok(await w.call("list_notes", { limit: 1 })).notes[0].title).toBe("Shopping");
+  });
+
+  it("clears a note two devices edited at once, whose branches join again", async () => {
+    const w = await world();
+    const merged = mergedNote();
+    w.apple.addNote({ id: "N-MERGED", title: "List", folder: DEFAULT, createdAt: NOW0 - 9 * H, modifiedAt: NOW0 - H, body: merged.body });
+    expect(ok(await w.call("get_note", { note_id: "N-MERGED" })).text).toBe("# List\nkept\ntyped");
+    ok(await w.call("replace_note_body", { note_id: "N-MERGED", text: "List\nkept" }));
+    expect(ok(await w.call("get_note", { note_id: "N-MERGED" })).text).toBe("# List\nkept");
+    expect(new MacReplica(["web", "phone"], merged.known).check(storedBody(w, "N-MERGED"))).toEqual([]);
+    ok(await w.call("append_to_note", { note_id: "N-MERGED", text: "next" }));
+    expect(ok(await w.call("get_note", { note_id: "N-MERGED" })).text).toBe("# List\nkept\nnext");
   });
 
   it("refuses a note with attachments, which a replace would orphan", async () => {

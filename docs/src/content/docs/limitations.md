@@ -5903,6 +5903,9 @@ to.
   write on its next sync: a wrong rule shows up as a duplicated body or a note in
   Recently Deleted, not as an error. The first live writes belong on a scratch
   note.
+- **A note two devices edited at once is written from an inferred shape.** strad
+  accepts a body whose branches fork and join, and refuses links that loop,
+  repeat or lead nowhere.
 - **A replace rewrites formatting from Markdown** (underline, colours and fonts
   are lost) and is refused on a note with attachments. An append leaves existing
   formatting alone.

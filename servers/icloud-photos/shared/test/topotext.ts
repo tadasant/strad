@@ -3,7 +3,7 @@
  * reader (no import from `src/`), and a model of the Mac's replica.
  *
  * `macNote` builds a body the way another device leaves one — doc-start, the
- * device's substrings (some tombstoned, optionally branching), the sentinel,
+ * device's substrings (some tombstoned, optionally forking), the sentinel,
  * its clock — and records which characters each node holds. `MacReplica`
  * then checks a body this server WROTE against that knowledge: every node it
  * knew is still there under the same (replica UUID, clock), every live one
@@ -138,10 +138,15 @@ export function readDoc(base64: string): TDoc {
   };
 }
 
-/** Node indices in walk order: depth-first from doc-start, children in order. */
+/**
+ * Node indices in text order: each node once, after every node that links to
+ * it, the branches of a fork in child order. A node in a loop is never emitted.
+ */
 export function walk(doc: TDoc): number[] {
   const out: number[] = [];
+  const parentsOf = doc.nodes.map((_, i) => doc.nodes.flatMap((p, j) => (p.children.includes(i) ? [j] : [])));
   const visit = (i: number) => {
+    if (out.includes(i) || !parentsOf[i]!.every((p) => out.includes(p))) return;
     out.push(i);
     for (const c of doc.nodes[i]!.children) visit(c);
   };
@@ -177,15 +182,16 @@ export interface Paragraph {
 
 /**
  * A body as another device leaves one. `chunks` are in visible order; a
- * tombstoned chunk's text is what WAS there. `branch` puts the second live
- * chunk under doc-start as a sibling of the first rather than its child — the
- * shape a concurrent insert leaves — while keeping walk order.
+ * tombstoned chunk's text is what WAS there. Nodes are numbered 0 doc-start,
+ * 1..n the chunks, n+1 the sentinel, and are a chain unless `links` gives some
+ * of them other children: `{ 1: [2, 3], 2: [4] }` forks after the first chunk
+ * and joins at node 4, the shape two devices typing at one place leave.
  */
 export function macNote(options: {
   replicas: string[];
   chunks: Chunk[];
   paragraphs: Paragraph[];
-  branch?: boolean;
+  links?: Record<number, number[]>;
   compression?: "gzip" | "zlib";
   /** A String field this server does not model (Apple's attachment table, 6), to check it survives. */
   extraField?: boolean;
@@ -196,7 +202,6 @@ export function macNote(options: {
   const paraText = options.paragraphs.map((p) => p.text).join("");
   if (paraText !== text && options.textOverride === undefined) throw new Error(`paragraphs "${paraText}" != chunks "${text}"`);
   const n = options.chunks.length;
-  // Nodes: 0 doc-start, 1..n chunks, n+1 sentinel; a chain unless branch.
   const node = (replica: number, clock: number, length: number, tsR: number, tsC: number, tomb: boolean, children: number[]) =>
     blob(
       3,
@@ -209,18 +214,10 @@ export function macNote(options: {
       ]),
     );
   const nodes: Buffer[] = [];
-  if (options.branch && n >= 2) {
-    // doc-start → [1, 2]: 1 is a leaf, 2 continues the chain to the sentinel.
-    nodes.push(node(0, 0, 0, 0, 0, false, [1, 2]));
-    options.chunks.forEach((c, i) => {
-      const children = i === 0 ? [] : [i + 2];
-      nodes.push(node(c.slot, c.clock, c.text.length, c.slot, c.tsClock ?? c.clock, !!c.tombstone, children));
-    });
-  } else {
-    nodes.push(node(0, 0, 0, 0, 0, false, [1]));
-    options.chunks.forEach((c, i) => nodes.push(node(c.slot, c.clock, c.text.length, c.slot, c.tsClock ?? c.clock, !!c.tombstone, [i + 2])));
-  }
-  nodes.push(node(0, 0xffffffff, 0, 0, 0xffffffff, false, []));
+  const childrenOf = (i: number) => options.links?.[i] ?? (i <= n ? [i + 1] : []);
+  nodes.push(node(0, 0, 0, 0, 0, false, childrenOf(0)));
+  options.chunks.forEach((c, i) => nodes.push(node(c.slot, c.clock, c.text.length, c.slot, c.tsClock ?? c.clock, !!c.tombstone, childrenOf(i + 1))));
+  nodes.push(node(0, 0xffffffff, 0, 0, 0xffffffff, false, childrenOf(n + 1)));
   const maxClock = Math.max(...options.chunks.map((c) => c.clock + c.text.length));
   const maxTs = Math.max(...options.chunks.map((c) => c.tsClock ?? c.clock));
   const vt = blob(
@@ -254,6 +251,25 @@ export function macNote(options: {
 }
 
 /**
+ * A list rewritten by one device while another, not yet synced, typed more
+ * lines at the same place. The merge keeps both: the old text (1, tombstoned by
+ * the rewrite) has two successors, the rewrite (2) and the typed lines (3), and
+ * both lead to the sentinel (4), which is therefore linked to twice.
+ */
+export function mergedNote(links: Record<number, number[]> = { 1: [2, 3], 2: [4], 3: [4] }) {
+  return macNote({
+    replicas: ["web", "phone"],
+    chunks: [
+      { text: "List\nold line", slot: 2, clock: 0, tombstone: true, tsClock: 30 },
+      { text: "List\nkept", slot: 1, clock: 13 },
+      { text: "\ntyped", slot: 2, clock: 13 },
+    ],
+    paragraphs: [{ text: "List\n", kind: 0 }, { text: "kept\n" }, { text: "typed" }],
+    links,
+  });
+}
+
+/**
  * The other device, receiving a body this server wrote. `check` returns the
  * problems an RGA merge would hit; empty means it merges cleanly.
  */
@@ -268,7 +284,7 @@ export class MacReplica {
     const uuidName = new Map(this.replicas.map((r) => [uuidOf(r).toString("hex"), r]));
     const slotName = (slot: number) => (slot === 0 ? "" : (uuidName.get(written.clocks[slot - 1]?.uuid ?? "") ?? `new:${written.clocks[slot - 1]?.uuid}`));
     const order = walk(written);
-    if (order.length !== written.nodes.length) problems.push("the walk misses or repeats nodes");
+    if (order.length !== written.nodes.length) problems.push("the walk misses nodes");
     const last = written.nodes[order[order.length - 1]!]!;
     if (last.clock !== 0xffffffff) problems.push("the walk does not end at the sentinel");
     if (written.nodes[written.nodes.length - 1]!.clock !== 0xffffffff) problems.push("the sentinel is not the last node");

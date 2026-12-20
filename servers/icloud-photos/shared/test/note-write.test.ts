@@ -10,7 +10,7 @@ import { decodeNoteBody, renderNote } from "../src/note-body.js";
 import { compose, parseInline, parseParagraphs, snippetOf, titleOf } from "../src/note-compose.js";
 import { editBody, newBody, newRecordName, NoteShapeError, parseBody, replicaUuid, runParagraphStyle } from "../src/note-crdt.js";
 import { plainBody } from "./note-proto.js";
-import { MacReplica, macNote, readDoc, uuidOf, walk } from "./topotext.js";
+import { MacReplica, macNote, mergedNote, readDoc, uuidOf, walk } from "./topotext.js";
 
 const ME = replicaUuid("someone@example.com");
 const md = (body: string) => renderNote(decodeNoteBody(body), "markdown").text;
@@ -18,7 +18,7 @@ const md = (body: string) => renderNote(decodeNoteBody(body), "markdown").text;
 const appendOf = (body: string, text: string, checklist = false) =>
   compose(parseParagraphs(text, { title: false, checklist }), { style: runParagraphStyle(parseBody(body).doc.runs.at(-1)!) });
 
-function grocery(options: { branch?: boolean; extraField?: boolean; compression?: "gzip" | "zlib" } = {}) {
+function grocery(options: { links?: Record<number, number[]>; extraField?: boolean; compression?: "gzip" | "zlib" } = {}) {
   return macNote({
     replicas: ["mac", "phone"],
     chunks: [
@@ -128,7 +128,8 @@ describe("a new note's body", () => {
 });
 
 describe("editing a note another device wrote", () => {
-  for (const shape of [{}, { branch: true }, { extraField: true, compression: "zlib" as const }]) {
+  // doc-start forks to the title and the tombstoned line; both join at "eggs".
+  for (const shape of [{}, { links: { 0: [1, 2], 1: [3], 2: [3] } }, { extraField: true, compression: "zlib" as const }]) {
     it(`append ${JSON.stringify(shape)}: ours promoted to slot 1, every known character kept, text at the end`, () => {
       const note = grocery(shape);
       const { body, text } = editBody(note.body, { clear: false, insert: appendOf(note.body, "butter", true) }, ME);
@@ -225,11 +226,71 @@ describe("editing a note another device wrote", () => {
   });
 });
 
+describe("a note two devices edited at once: forks that join", () => {
+  const replace = (body: string, text: string, replica = ME) => editBody(body, { clear: true, insert: compose(parseParagraphs(text, { title: true })) }, replica);
+  const known = new MacReplica(["web", "phone"], mergedNote().known);
+
+  it("a replace clears every branch and lands after all of them", () => {
+    const { body, text } = replace(mergedNote().body, "List\nkept");
+    const doc = readDoc(body);
+    expect(text).toBe("List\nkept");
+    expect(md(body)).toBe("# List\nkept");
+    expect(known.check(doc)).toEqual([]);
+    expect(doc.nodes.slice(1, 4).every((n) => n.tombstone)).toBe(true);
+    // Every link is as it was: the new node took the sentinel's slot, so both branches lead to it.
+    expect(doc.nodes.map((n) => n.children)).toEqual([[1], [2, 3], [4], [4], [5], []]);
+    expect(doc.nodes[4]).toMatchObject({ replica: 1, tombstone: false, length: "List\nkept".length });
+  });
+
+  it("an append keeps both branches' text and lands after it", () => {
+    const note = mergedNote();
+    const { body, text } = editBody(note.body, { clear: false, insert: appendOf(note.body, "more") }, ME);
+    const doc = readDoc(body);
+    expect(text).toBe("List\nkept\ntyped\nmore");
+    expect(md(body)).toBe("# List\nkept\ntyped\nmore");
+    expect(known.check(doc)).toEqual([]);
+    expect(doc.nodes.map((n) => n.children)).toEqual([[1], [2, 3], [4], [4], [5], []]);
+  });
+
+  it("a fork that joins in the middle, beside a direct link to the join", () => {
+    // 1 leads to 2 and 3, and 2 leads to 3 as well.
+    const { body } = replace(mergedNote({ 1: [2, 3], 2: [3] }).body, "List");
+    expect(md(body)).toBe("# List");
+    expect(known.check(readDoc(body))).toEqual([]);
+  });
+
+  it("stays editable: by another device, then by this server again", () => {
+    const once = replace(mergedNote().body, "List\na").body;
+    const other = editBody(once, { clear: false, insert: appendOf(once, "b") }, uuidOf("phone")).body;
+    const { body, text } = replace(other, "List");
+    expect(text).toBe("List");
+    expect(known.check(readDoc(body))).toEqual([]);
+  });
+
+  it("a long run of forks is checked in linear time", () => {
+    // 60 diamonds: 2^60 paths from start to end.
+    const chunks = Array.from({ length: 180 }, (_, i) => ({ text: "x", slot: 1, clock: i }));
+    const links: Record<number, number[]> = {};
+    for (let i = 1; i <= 180; i += 3) Object.assign(links, { [i]: [i + 1, i + 2], [i + 1]: [i + 3], [i + 2]: [i + 3] });
+    const note = macNote({ replicas: ["mac"], chunks, paragraphs: [{ text: "x".repeat(180) }], links });
+    expect(replace(note.body, "Done").text).toBe("Done");
+  });
+});
+
 describe("refusals: shapes a write cannot account for", () => {
   const refuse = (body: string, why: RegExp) => expect(() => editBody(body, { clear: false, insert: { text: "", runs: [] } }, ME)).toThrow(why);
 
   it("the reader's simplified bodies (no CRDT) are refused, not guessed at", () => {
     expect(() => parseBody(plainBody("hello"))).toThrow(NoteShapeError);
+  });
+
+  it("links that are not an order from start to end", () => {
+    refuse(mergedNote({ 1: [2], 2: [3], 3: [2, 4] }).body, /link in a loop/);
+    refuse(mergedNote({ 1: [2, 2], 2: [3] }).body, /links to the same node twice/);
+    refuse(mergedNote({ 1: [2, 3], 2: [], 3: [4] }).body, /does not lead to the end/);
+    refuse(mergedNote({ 1: [3], 2: [4], 3: [4] }).body, /nothing links to/);
+    refuse(mergedNote({ 1: [2, 9], 2: [3] }).body, /a node that is not there/);
+    refuse(mergedNote({ 4: [2] }).body, /end sentinel/);
   });
 
   it("no vector timestamp", () => {

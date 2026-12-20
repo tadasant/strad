@@ -141,6 +141,12 @@ makes each edit the way iCloud.com was observed to make it:
 - **At the end only.** An append inserts one node in the end sentinel's place,
   and a replace tombstones every live node and then does the same. No existing
   node moves and no existing link changes.
+- **Forks that join.** Nodes link to what comes after them. One device's typing
+  is a chain. When two devices edit the same place before syncing, such as strad
+  replacing a note while a phone still holds new lines, the merged body forks
+  into two branches that join again at a later node, often the end sentinel.
+  strad writes to that shape like any other: a new node in the sentinel's place
+  follows every branch.
 - **Apple's bookkeeping passed back.** The record's
   `ReplicaIDToNotesVersionDataEncrypted` is sent back unchanged with every body
   edit; a client observed dropping it had the Mac duplicate the body. The title
@@ -161,9 +167,9 @@ the failure transient. A read-back that fails after the write was accepted says
 the write was made.
 
 A body strad cannot account for is **refused before anything is sent**: more than
-one version, no end sentinel or one that is not last, nodes the tree walk misses
-or reaches twice, live nodes whose lengths do not add up to the text, or a slot
-with no clock. That includes any body in a newer shape than this one.
+one version, no end sentinel or one that is not last, links that loop or repeat,
+a node nothing links to or that does not lead to the sentinel, live nodes whose
+lengths do not add up to the text, or a slot with no clock. That includes any body in a newer shape than this one.
 
 A move edits only the note's `Folder` reference (and its `Folders` list and
 `FoldersModificationDate`, when the note carries them), copying the shape of the
@@ -360,8 +366,8 @@ decoder, so a wrong field number in one is not mirrored by the other.
 Proven for writes, against the same fake: every tool through a real MCP client;
 the body a write stores checked by an independent topotext reader and by a model
 of the Mac's replica (every character it knew still there under the same id and
-in the same place, new ids never reused, the sentinel last), on chain-shaped and
-branching trees, through repeated edits by strad and by another device; slot
+in the same place, new ids never reused, the sentinel last), on chains and on
+forks that join, through repeated edits by strad and by another device; slot
 promotion and its renumbering; fresh tombstone stamps; the checklist append;
 an attachment left alone by an append; a `CONFLICT` replayed onto the other
 device's newer body with neither edit lost; a write that reads back wrong
@@ -369,9 +375,11 @@ reported as such; every refusal (locked, shared, unknown shapes, a replace with
 attachments, a purge outside Recently Deleted) sending nothing.
 
 Proven against Apple: the sign-in, the session and CloudKit's `Origin` rule, by
-iCloud Photos.
+iCloud Photos; and creating, replacing, appending to and deleting a note, each
+accepted and read back as written.
 
-Not proven yet: every Notes read, and every write. The record and field names (`Note`, `Folder`,
+Not proven yet: how the Mac merges each write, and a write to a forked body (its
+shape is inferred, [limitation #190](/limitations/#190-icloud-notes-writes-apples-crdt-body-format-from-observation-and-has-not-met-apple-yet)). The record and field names (`Note`, `Folder`,
 `TitleEncrypted`, `SnippetEncrypted`, `TextDataEncrypted`, `Folder`,
 `ModificationDate`, the lock fields) and the body's field numbers come from
 public reverse-engineering, not from a live answer; so do the attachment record's
