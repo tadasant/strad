@@ -2,13 +2,16 @@ import { isUnhosted, unhostedRefFields } from "../config/schema.ts";
 import type { ServerConfig, StradConfig } from "../config/schema.ts";
 import type { ParameterMeta } from "../secrets/parameters/types.ts";
 import {
+  gatewayNamespace,
   isServerParamKind,
   serverKindNamespace,
+  serverNamespaces,
   SERVER_PARAM_KINDS,
   type ServerParamKind,
 } from "../secrets/parameters/namespace.ts";
+import { coreBootKeysFor } from "../secrets/provider/hydrate.ts";
 import { refsIn } from "../secrets/provider/resolve.ts";
-import { isSecretRef } from "../secrets/parameters/wire.ts";
+import { isSecretRef, variableOf } from "../secrets/parameters/wire.ts";
 
 /**
  * PER-SERVER SUBSTITUTION: where a server's `${NAME}` comes from.
@@ -366,6 +369,52 @@ export function declaredVariables(server: ServerConfig): Set<string> {
   if ("paramsRefresh" in server)
     for (const name of server.paramsRefresh) names.add(name);
   return names;
+}
+
+/** Stands in for a slug or a variable the config does not name. */
+export const NOT_CONFIGURED = "(not configured)";
+/** Stands in for the slug of a parameter in the gateway's own namespace. */
+export const GATEWAY_TARGET = "(gateway)";
+
+/**
+ * A stored parameter's slug and variable, in the CONFIG's own words.
+ *
+ * For telemetry about a path a human typed: everything returned is a string
+ * out of `declared` (or strad's own boot-key list) or one of the two fixed
+ * words above, never a piece of `path`. Pass the CHECKED-IN document; `null`,
+ * one that does not parse, names nothing.
+ *
+ * The slug and the variable are matched separately, so an undeclared variable
+ * on a configured slug still says which server it was for. A `params: true`
+ * server loads names its config never declares, and those come back as
+ * `(not configured)`. A name under the gateway namespace may be referenced from
+ * anywhere in the document, so the whole of it is searched.
+ */
+export function configuredParameter(
+  declared: StradConfig | null,
+  path: string,
+): { slug: string; variable: string } {
+  const named = (names: Iterable<string>): string =>
+    [...names].find((name) => name === variableOf(path)) ?? NOT_CONFIGURED;
+
+  if (declared) {
+    const env = declared.gateway.env;
+    if (path.startsWith(gatewayNamespace(env))) {
+      return {
+        slug: GATEWAY_TARGET,
+        variable: named([
+          ...coreBootKeysFor(declared),
+          ...refsIn(JSON.stringify(declared)),
+        ]),
+      };
+    }
+    for (const server of declared.servers) {
+      const own = serverNamespaces(env, server.slug);
+      if (!own.some((ns) => path.startsWith(ns))) continue;
+      return { slug: server.slug, variable: named(declaredVariables(server)) };
+    }
+  }
+  return { slug: NOT_CONFIGURED, variable: NOT_CONFIGURED };
 }
 
 /** A seeded parameter that no server on this render will read. */
