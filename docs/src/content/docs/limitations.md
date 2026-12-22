@@ -3950,8 +3950,9 @@ MenuStat data and from FatSecret, live.
   Legacy and FNDDS releases and MenuStat's NYC Open Data CSV are downloaded at
   build time, each checked against a SHA-256 pinned in the repo. A newer USDA
   release reaches the server through a PR that moves the pin. A file that
-  changes under its URL fails the bundle build until someone reviews it and
-  updates the digest.
+  changes under its URL, or a URL its host retires, fails the bundle build until
+  someone reviews it and updates the pin. CI's layer cache can hide a retired
+  URL until the layer is rebuilt.
 - **USDA Branded is live, and only with a key.** Its 449 MB release is too large
   to bake. With `USDA_FDC_API_KEY` unset, a brand lookup gets FatSecret's brand
   foods and USDA's local entries, and says Branded was not searched.

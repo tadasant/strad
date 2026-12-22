@@ -149,6 +149,31 @@ describe("buildMenuStat", () => {
     expect(items.find((i) => i.i === 181)).toMatchObject({ g: 150, s: "150 g" });
     expect(items.find((i) => i.i === 400)).toMatchObject({ g: null, s: "16 fl oz" });
   });
+
+  const [header, ...rows] = MENUSTAT_CSV.trimEnd().split("\n") as [string, ...string[]];
+
+  it("puts an id's latest year last, whatever order the rows arrive in", () => {
+    const pair = [
+      `600,2018,Sonic,Big Fish Sandwich,"",Sandwiches,,,,600,30,5,900,60,20,8,3`,
+      `600,2017,Sonic,Big Fish Sandwich w/ Tartar Sauce,"",Sandwiches,,,,640,31,5,1180,71,24,8,4`,
+    ];
+    for (const order of [pair, [...pair].reverse()]) {
+      const built = buildMenuStat([header, ...order].join("\n"));
+      expect(built.map((i) => [i.i, i.y])).toEqual([[600, 2017], [600, 2018]]);
+    }
+  });
+
+  it("refuses a thousands separator rather than dropping the value", () => {
+    const row = `601,2018,Sonic,Large Shake,"",Beverages,,,,"1,160",60,40,500,140,18,110,2`;
+    expect(() => buildMenuStat([header, row].join("\n"))).toThrow(
+      /"1,160" in column "calories" is not a number \(menu_item_id 601\)/,
+    );
+  });
+
+  it("refuses an export whose headers are spelled differently", () => {
+    const renamed = header.replace("calories", "Calories");
+    expect(() => buildMenuStat([renamed, ...rows].join("\n"))).toThrow(/no "calories" column/);
+  });
 });
 
 describe("pinned sources", () => {

@@ -40,7 +40,10 @@ writes two gzipped JSON files — about 2 MB together — into the tree:
 - `menustat.json.gz`: 43,177 items from NYC Open Data's copy of MenuStat
   (dataset `qgc5-ecnb`, 2017–2018, 96 chains). menustat.org itself sits behind
   a bot challenge a build cannot pass; NYC DOHMH maintains MenuStat and
-  publishes this copy as open data.
+  publishes this copy as open data. It is read through the portal's
+  `/resource/qgc5-ecnb.csv` API with an explicit row limit and order, so all
+  65,219 rows arrive in the same order every time. A missing column or a number
+  that does not parse fails the build instead of dropping items.
 
 Nothing large is in git, nothing is fetched at boot, and there is no volume.
 A download that changes under its URL fails the image build by name. Moving to
