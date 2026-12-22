@@ -36,8 +36,22 @@ const REPO_ROOT = path.resolve(
   "..",
 );
 
-/** The one range every package that declares Vitest must declare. */
-const RANGE = "^4.1.9";
+/**
+ * The one major every package that declares Vitest must declare, as a caret
+ * range at or above `FLOOR`. The minor and patch are free to differ: a
+ * Dependabot security update raises the range in the trees an advisory reaches
+ * and leaves the rest, and a rule on the exact string failed all four of the
+ * first ones it opened. What drifts between trees is a major.
+ */
+const MAJOR = 4;
+const FLOOR: readonly [number, number] = [1, 9];
+
+function converged(range: string): boolean {
+  const m = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(range);
+  if (!m || Number(m[1]) !== MAJOR) return false;
+  const [minor, patch] = [Number(m[2]), Number(m[3])];
+  return minor > FLOOR[0] || (minor === FLOOR[0] && patch >= FLOOR[1]);
+}
 
 /** The two options every `vitest.config.ts` must set. */
 const ENVIRONMENT = "node";
@@ -75,9 +89,18 @@ describe("one Vitest, everywhere", () => {
     expect(configs().length).toBeGreaterThan(10);
   });
 
-  it(`declares ${RANGE} in every package.json that declares vitest at all`, () => {
+  it("tells a converged range from one on another major, or a loose one", () => {
+    expect(["^4.1.9", "^4.1.12", "^4.2.0"].filter(converged)).toHaveLength(3);
+    expect(
+      ["^4.1.8", "^4.0.9", "^3.2.4", "^5.0.0", "4", "*", ">=4.1.9"].filter(
+        converged,
+      ),
+    ).toEqual([]);
+  });
+
+  it(`declares vitest ^${MAJOR} in every package.json that declares it at all`, () => {
     const off = declaringPackages()
-      .filter(([, range]) => range !== RANGE)
+      .filter(([, range]) => !converged(range))
       .map(([file, range]) => `${file}: ${range}`);
     expect(off).toEqual([]);
   });
@@ -95,7 +118,7 @@ describe("one Vitest, everywhere", () => {
       };
       const deps = { ...pkg.dependencies, ...pkg.devDependencies };
       for (const [name, range] of Object.entries(deps)) {
-        if (name.startsWith("@vitest/") && range !== RANGE) {
+        if (name.startsWith("@vitest/") && !converged(range)) {
           off.push(`${file}: ${name} ${range}`);
         }
       }
