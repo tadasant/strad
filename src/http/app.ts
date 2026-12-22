@@ -1021,6 +1021,8 @@ function mountConsole(
           sessionWindows(cfg),
           env,
         );
+        // The count and the time, and not who: `identity` stays out of it.
+        event({ evt: "console.login_succeeded" });
         // Back to the page they asked for, as a human expects — not JSON.
         res.redirect(302, sanitizeNext(tx.next));
       } catch (err) {

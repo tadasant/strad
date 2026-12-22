@@ -1,8 +1,27 @@
+import { logs, SeverityNumber } from "@opentelemetry/api-logs";
+import {
+  InMemoryLogRecordExporter,
+  LoggerProvider,
+  SimpleLogRecordProcessor,
+} from "@opentelemetry/sdk-logs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { tokenStoreFromConfig } from "../src/auth/index.ts";
-import type { GoogleIdentity, PendingAuth } from "../src/auth/google.ts";
+import {
+  AuthError,
+  type GoogleIdentity,
+  type PendingAuth,
+} from "../src/auth/google.ts";
 import { parseConfig } from "../src/config/load.ts";
 import { Registry } from "../src/gateway/registry.ts";
 import { createApp, type ConsoleOAuthProvider } from "../src/http/app.ts";
@@ -10,6 +29,11 @@ import {
   EnvSecretProvider,
   sharedSecretProviders,
 } from "../src/secrets/provider/index.ts";
+import {
+  disableEventExport,
+  enableEventExport,
+  resetEventThrottle,
+} from "../src/telemetry/index.ts";
 import { fakeGoogleGrant } from "./helpers/fake-google-grant.ts";
 
 /**
@@ -17,6 +41,9 @@ import { fakeGoogleGrant } from "./helpers/fake-google-grant.ts";
  * console's Google callback and `/oauth/token`. What is asserted is the line
  * `event()` writes, so the shape is the one an operator's ingestor sees, and
  * that no field carries what the caller sent.
+ *
+ * `console.login_succeeded` is here beside its refusals, asserted on the
+ * EXPORTED record: one per completed sign-in, and none for a refusal.
  */
 
 const CONFIG = parseConfig(`
@@ -44,6 +71,7 @@ const IDENTITY: GoogleIdentity = {
 
 class FakeGoogle implements ConsoleOAuthProvider {
   identity: GoogleIdentity = IDENTITY;
+  failure: Error | undefined;
   private n = 0;
   beginAuth(): PendingAuth {
     const state = `state-${++this.n}`;
@@ -54,6 +82,7 @@ class FakeGoogle implements ConsoleOAuthProvider {
     };
   }
   async completeAuth() {
+    if (this.failure) throw this.failure;
     return this.identity;
   }
 }
@@ -177,6 +206,114 @@ describe("console.login_refused", () => {
     } finally {
       google.identity = IDENTITY;
     }
+  });
+});
+
+describe("console.login_succeeded", () => {
+  const exporter = new InMemoryLogRecordExporter();
+  const provider = new LoggerProvider({
+    processors: [new SimpleLogRecordProcessor({ exporter })],
+  });
+
+  beforeAll(() => {
+    logs.setGlobalLoggerProvider(provider);
+    enableEventExport("strad", "test");
+  });
+  beforeEach(() => {
+    exporter.reset();
+    resetEventThrottle();
+  });
+  afterEach(() => {
+    google.identity = IDENTITY;
+    google.failure = undefined;
+  });
+  afterAll(async () => {
+    disableEventExport();
+    logs.disable();
+    await provider.shutdown();
+  });
+
+  /** Begin a sign-in and drive its callback; `state` overrides the sealed one. */
+  async function signIn(state?: string): Promise<Response> {
+    const begin = await fetch(`${base}/console/login?next=/ui`, {
+      redirect: "manual",
+    });
+    const sealed = new URL(begin.headers.get("location") ?? "").searchParams;
+    return fetch(
+      `${base}/console/oauth/callback?code=c&state=${state ?? sealed.get("state")}`,
+      { redirect: "manual", headers: { cookie: cookieJar(begin) } },
+    );
+  }
+
+  const exported = () =>
+    exporter.getFinishedLogRecords().map((r) => ({
+      body: r.body,
+      severityNumber: r.severityNumber,
+      attributes: r.attributes,
+    }));
+
+  it("exports one record per completed sign-in, with no account in it", async () => {
+    const record = {
+      body: "console.login_succeeded",
+      severityNumber: SeverityNumber.INFO,
+      attributes: { "strad.evt": "console.login_succeeded" },
+    };
+
+    const lines = await captured("console.login_succeeded", async () => {
+      const res = await signIn();
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toBe("/ui");
+    });
+    // stdout carries the full payload, so it is the stricter half: nothing was
+    // handed to `event()` for the allowlist to drop.
+    expect(lines).toEqual([{ evt: "console.login_succeeded" }]);
+    expect(exported()).toEqual([record]);
+
+    // A second one inside the throttle window still exports: it is a count.
+    await signIn();
+    expect(exported()).toEqual([record, record]);
+  });
+
+  it.each([
+    ["state_mismatch", 400, () => signIn("not-the-state")],
+    [
+      "unknown_state",
+      400,
+      () =>
+        fetch(`${base}/console/oauth/callback?code=c&state=s`, {
+          redirect: "manual",
+        }),
+    ],
+    [
+      "not_allowlisted",
+      403,
+      () => {
+        google.identity = { ...IDENTITY, email: "seat@example.com" };
+        return signIn();
+      },
+    ],
+    [
+      "google_refused",
+      403,
+      () => {
+        google.failure = new AuthError("refused");
+        return signIn();
+      },
+    ],
+    [
+      "sign_in_failed",
+      403,
+      () => {
+        google.failure = new Error("socket hang up");
+        return signIn();
+      },
+    ],
+  ])("is not exported for a refusal: %s", async (reason, status, attempt) => {
+    expect((await attempt()).status).toBe(status);
+    // The refusal alone, so an exporter that ships nothing cannot pass this.
+    expect(exported().map((r) => r.attributes)).toEqual([
+      { "strad.evt": "console.login_refused", reason },
+    ]);
   });
 });
 

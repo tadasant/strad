@@ -383,6 +383,20 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
     "console.login_refused": ["reason"],
     "console.token_login_refused": ["reason"],
     /**
+     * The other half of `console.login_refused`: a Google sign-in that passed
+     * every check and was issued a session cookie.
+     *
+     * THE EVENT NAME AND NOTHING ELSE. The one thing left to say is who, and
+     * that is a person's account identifier, which this channel never carries.
+     * Whether an allowlist applied is the deployment's config, the same on
+     * every record, so it is not a field either.
+     *
+     * It ships unthrottled: each one costs a completed sign-in at
+     * accounts.google.com, so it cannot starve the queue, and a throttle would
+     * break the count. A login token's success is `console.token_exchanged`.
+     */
+    "console.login_succeeded": [],
+    /**
      * A refusal on the far side of a completed Google sign-in: the Workspace
      * domain check, a human pressing Deny, or a grant Google will no longer
      * refresh.
@@ -1023,7 +1037,9 @@ export function eventExportEnabled(): boolean {
  * Events that fire on the REQUEST path, throttled per (evt, slug).
  *
  * EVERY exportable event a client can drive is here, and that is the rule rather
- * than a list of the noisy ones. `mcp.list_tools_failed` is emitted once per
+ * than a list of the noisy ones. The exceptions are the events that each cost a
+ * completed Google sign-in (`mcp_oauth.denied`, `console.login_succeeded`),
+ * which cannot be driven fast enough to matter. `mcp.list_tools_failed` is emitted once per
  * failing slug per listing, so a client polling a 27-slug gateway can produce 27
  * records a second; `mcp.policy_unmatched_tools` fires on every `tools/list` for
  * a slug with one typo in its `tools.allow`; `mcp.unavailable` fires on every
