@@ -35,6 +35,19 @@ export interface ServerAdapter {
   /** Tools this server offers, WITHOUT the `<slug>__` prefix. */
   listTools(): Promise<Tool[]>;
 
+  /**
+   * Is this bare name one the server is KNOWN to list?
+   *
+   * For telemetry, and for nothing else: it decides whether a caller's string
+   * may be the `mcp.tool` attribute (`toolLabel` in gateway/mcpServer.ts). It is
+   * synchronous and answers from what is already in memory, so it never costs an
+   * upstream a listing and never delays a call. `false` therefore also means
+   * "not listed yet", which is why nothing may authorize or refuse on it.
+   *
+   * OPTIONAL: absent reads as "no name is known".
+   */
+  knowsTool?(name: string): boolean;
+
   /** Call a tool by its bare (unprefixed) name. */
   callTool(
     name: string,

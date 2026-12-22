@@ -149,7 +149,7 @@ utilisation) is the OOM fingerprint.
 
 ```
 mcp.request                     (SERVER; mode, principal kind, requested vs selected servers)
-└── mcp.tools.call              (server slug, tool name, surface, arg count, byte sizes, outcome)
+└── mcp.tools.call              (server slug, listed tool name, surface, arg count, byte sizes, outcome)
     └── mcp.upstream.call_tool  (CLIENT; server slug, upstream kind, timeout, outcome)
 ```
 
@@ -171,7 +171,7 @@ serving fetchpet".
 and `mode`),
 `strad.mcp.unavailable` (424 fail-closed, by server), `strad.mcp.unlistable` (a
 `tools/list` that failed for a server the client named, by server),
-`strad.mcp.tool_calls` and `strad.mcp.tool_call.duration` (by server + tool),
+`strad.mcp.tool_calls` and `strad.mcp.tool_call.duration` (by server + [tool](#mcptool--a-listed-name-or-unlisted)),
 `strad.mcp.tool_denials` (**tools/call refusals by the capability policy, by
 server** — see below), `strad.mcp.source_networks` (**how many networks each
 caller used in the last hour** — see [whose request was it](#stradprincipal--whose-request-was-it)),
@@ -185,6 +185,32 @@ Timeouts get their own counter deliberately. The MCP SDK's request timeout
 defaults to **60s and applies at every hop**, so a slow tool behind the gateway
 dies at exactly 60s and presents as a mysterious platform failure. Counting them
 separately turns that into a one-glance diagnosis.
+
+### `mcp.tool` — a listed name, or `(unlisted)`
+
+The tool name on a `tools/call` is whatever the caller wrote after the `__`. On a
+slug with no `tools.allow` list any string passes the capability check and is
+forwarded, so recording it as it arrived would let any token holder mint a counter
+series and a set of histogram buckets per string.
+
+`mcp.tool` on `strad.mcp.tool_calls`, `strad.mcp.tool_call.duration` and the
+`mcp.tools.call` span is therefore one of these:
+
+- a name in the slug's `tools.allow`,
+- a name in the last listing its server answered (for a builtin, any tool its
+  module implements),
+- `troubleshoot_host`, when strad answers that tool itself for a `local-tunnel`,
+- `(unlisted)`, for everything else.
+
+The lookup reads memory and never asks the upstream for a listing. The names come
+from clients' own `tools/list` requests and from the tool-surface probe, which
+runs at boot and then every minute. A listing that fails leaves the last good
+one in place. A call that arrives after a restart or a roster reload, and before
+the slug's first listing completes, is counted as `(unlisted)` unless
+`tools.allow` names its tool.
+
+A steady `(unlisted)` count on a slug means a client is calling tools the server
+does not have. The name it asked for is in neither the metrics nor the trace.
 
 ### `strad.principal` — whose request was it?
 

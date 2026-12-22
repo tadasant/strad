@@ -1520,8 +1520,8 @@ nobody.
 **A call is real.** The tool runs against the real upstream with the real
 credentials — it sends the email, writes the row. The read-only variant of a slug
 is what to inspect when that matters. Arguments and results reach no ingestor:
-the tool-call span carries the slug, the tool name, the argument count and byte
-size and nothing else, tagged `strad.surface=playground` so a human poking at a
+the tool-call span carries the slug, the tool name (`(unlisted)` for one the
+server does not list), the argument count and byte size and nothing else, tagged `strad.surface=playground` so a human poking at a
 tool is not counted as an agent calling it.
 
 **A result is shown as it arrived**, one block per content item, then

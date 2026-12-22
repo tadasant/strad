@@ -326,6 +326,11 @@ beforeAll(async () => {
   await expect(
     denied.callTool({ name: `delta__${CANARY_TOOL}`, arguments: {} }),
   ).rejects.toThrow(/capability policy withholds it/);
+  // The same name on `alpha`, which has no `tools:` policy: nothing refuses it,
+  // so it is dispatched and counted on `strad.mcp.tool_calls` and the span.
+  await expect(
+    denied.callTool({ name: `alpha__${CANARY_TOOL}`, arguments: {} }),
+  ).rejects.toThrow(/has no tool/);
   await denied.close();
 
   await tracerProvider.forceFlush();
@@ -392,6 +397,14 @@ describe("telemetry never exports secrets", () => {
     // playground is the surface that reads it.
     expect(payload).not.toContain(CANARY_CONSOLE_TOKEN);
     expect(payload).not.toContain("Bearer ");
+  });
+
+  it("exports no TOOL NAME the server does not list, from a call it let through", () => {
+    const calls = findMetric("strad.mcp.tool_calls")!.dataPoints.map(
+      (d) => d.attributes["mcp.tool"],
+    );
+    expect(calls).toContain("(unlisted)");
+    expect(exportedPayload()).not.toContain(CANARY_TOOL);
   });
 
   it("exports no TOOL NAME from a call the capability policy refused", () => {

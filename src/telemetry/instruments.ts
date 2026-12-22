@@ -101,6 +101,11 @@ interface GatewayInstruments {
    */
   mountDegraded: Gauge;
 
+  /**
+   * tools/call by server, tool and outcome. `mcp.tool` here and on the duration
+   * histogram is a name the slug is known to list, or `(unlisted)` — never the
+   * caller's own string. See `toolLabel` in gateway/mcpServer.ts.
+   */
   toolCalls: Counter;
   toolCallDuration: Histogram;
   /**

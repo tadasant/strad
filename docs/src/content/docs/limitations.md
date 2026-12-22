@@ -1645,6 +1645,11 @@ find it:
   `pubid` through `/mcp` but a signed-in human's Google `sub` through the console
   playground — so both stay on the stream. "How often is this slug refusing
   calls" is a query; "which tool, and who" means reading the container console.
+- **A call to a tool the slug does not list is counted without its name.**
+  `mcp.tool` is `(unlisted)` for it on the metrics and the span, because the name
+  is the caller's own string. A real tool gets the same label if it is called
+  before the slug's first listing after a restart or a roster reload completes,
+  unless `tools.allow` names it.
 - **The lines that say the exporter is off are on the console only.**
   `telemetry.disabled`, `telemetry.start_failed`, `errors.started` and
   `errors.start_failed` each fire at a moment when the exporter that would carry
