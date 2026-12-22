@@ -41,6 +41,7 @@
  */
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
+  AttachmentUploads,
   createMCPServer as createVendoredMCPServer,
   createRegisterTools,
   GMAIL_SENDER_DISPLAY_NAME_ENV,
@@ -49,6 +50,7 @@ import {
   ServiceAccountGmailClient,
   type ClientFactory,
   type IGmailClient,
+  type ScopedUploads,
   type ServiceAccountCredentials,
 } from "gmail-workspace-mcp-server-shared";
 import { guardSends, withConfirmation } from "./confirm.js";
@@ -56,7 +58,7 @@ import { GMAIL_EVENTS_OWN_ENV_NAMES } from "./events/config.js";
 import { GmailEventsIngest } from "./events/ingest.js";
 import { registerGmailEventHandlers } from "./events/protocol.js";
 
-export { GMAIL_EVENTS_OWN_ENV_NAMES, GmailEventsIngest };
+export { AttachmentUploads, GMAIL_EVENTS_OWN_ENV_NAMES, GmailEventsIngest };
 
 export type EnvLike = Readonly<Record<string, string | undefined>>;
 
@@ -334,6 +336,13 @@ export interface CreateMCPServerOptions {
    * a lease and a Pub/Sub pull. Absent: no events handlers at all.
    */
   events?: GmailEventsIngest;
+  /**
+   * Where local files wait to be attached, narrowed to the slug this request
+   * came through. The {@link AttachmentUploads} behind it is built ONCE per
+   * process, because its memory bound and its one-use links are only as good as
+   * its lifetime. Absent: `create_upload_url` says uploads cannot be taken.
+   */
+  uploads?: ScopedUploads;
 }
 
 /**
@@ -393,6 +402,7 @@ export function createMCPServer(options: CreateMCPServerOptions): {
     createRegisterTools(
       (): IGmailClient => guardSends(factory()),
       parseEnabledToolGroups(env.GMAIL_ENABLED_TOOLGROUPS),
+      { uploads: options.uploads },
     )(
       withConfirmation(target, {
         account: complete(env, GMAIL_OAUTH_ENV_NAMES)

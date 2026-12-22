@@ -5,7 +5,7 @@ and `google-sheets` MCP servers packaged into **one** container and served over
 Streamable HTTP, each on its own path.
 
 ```
-/gmail             -> gmail-workspace-mcp-server        (11 tools)
+/gmail             -> gmail-workspace-mcp-server        (12 tools)
 /google-calendar   -> google-calendar-workspace-mcp-server (7 tools)
 /google-docs       -> google-docs-workspace-mcp-server   (16 tools)
 /google-sheets     -> google-sheets-workspace-mcp-server  (11 tools)
@@ -109,7 +109,8 @@ injected downstream (tadasant-internal) as App Platform SECRET env vars.
     `get_email_conversation` returns, `delete_draft_email`, and attachments
     `download_email_attachments` returns as embedded resources rather than
     paths on the server's disk, a Drafts folder link on the draft tools, and
-    labels by name (`list_email_labels`, `create_email_label`).
+    labels by name (`list_email_labels`, `create_email_label`), and a local file
+    attached through a one-time upload URL (`create_upload_url`).
     `vendor/gmail-shared/FORK.md` lists every delta
     from upstream `0ed34de` and the tests that defend each one;
     `test/gmail-attachments.test.ts` is the main one. Its `README.md` is
@@ -185,10 +186,13 @@ call.
 | **MCP Events `message_received`** (optional; collapsed bundle only) | `GMAIL_EVENTS_STATE_ENCRYPTION_KEY` switches it on; `GMAIL_EVENTS_PUBSUB_TOPIC` + `GMAIL_EVENTS_PUBSUB_SUBSCRIPTION` for push; `GMAIL_EVENTS_STATE_PREFIX`, `GMAIL_EVENTS_RETENTION_DAYS`, `GMAIL_EVENTS_WEBHOOK_ACCESS_PREFIXES`. All read under the mount's own slug only. Plus the shared `STRAD_STATE_GCS_*`. See strad's `docs/servers/events` |
 
 **Attachments.** `send_email` and `upsert_draft_email` take `attachments`: up
-to 10 files, 17 MB decoded in total, each an HTTPS `url` the server downloads
-or `content_base64` with a `filename`. Through strad, `content_base64` is
-bounded by core's 4 MB `/mcp` request body, so a file over about 3 MB has to
-be a `url`. See `vendor/gmail-shared/FORK.md` and `HACKS.md` #117.
+to 10 files, 17 MB decoded in total, each the `upload_id` of a local file sent to
+a `create_upload_url` link, an HTTPS `url` the server downloads, or
+`content_base64` with a `filename`. Through strad, `content_base64` is bounded by
+core's 4 MB `/mcp` request body, about 3 MB of file. Uploads need the collapsed
+bundle behind a strad with a `publicUrl`; this image and the standalone entrypoint
+list `create_upload_url`, and it says it cannot take them. See
+`vendor/gmail-shared/FORK.md`, `HACKS.md` #117 and #196.
 
 Scopes (service-account mode must have these authorized for DWD):
 `gmail.readonly`, `gmail.modify`, `gmail.compose`, `gmail.send`.

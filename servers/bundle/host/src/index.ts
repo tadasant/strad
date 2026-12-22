@@ -115,8 +115,10 @@ import {
   instanceSyncSeconds,
   type InstanceTree,
 } from "./param-route.js";
+import { PUBLIC_SLUG_HEADER } from "./public-slug.js";
 import { startTailnet } from "./tailnet.js";
 import { loadFromTree, treeSdk, type TreeName } from "./trees.js";
+import { serveUpload, type UploadOutcome, type UploadRequest } from "./upload-route.js";
 import {
   WATCHDOG_DEFAULTS,
   createWatchdog,
@@ -160,6 +162,17 @@ interface Created {
   close?: () => Promise<void>;
 }
 
+/** What one request tells a mount beyond the request itself. */
+interface RegisterOptions {
+  appUi: boolean;
+  /**
+   * The GATEWAY slug core made this call for, off {@link PUBLIC_SLUG_HEADER}.
+   * Several slugs can share one mount, and this is the only thing that says
+   * which. Absent when the caller is not a core that sends it.
+   */
+  publicSlug?: string;
+}
+
 interface Mount {
   /** URL path segment. Matches the `path:` of the strad servers that select it. */
   slug: string;
@@ -167,7 +180,7 @@ interface Mount {
   serverName: string;
   capabilities: Record<string, unknown>;
   /** Register this server's handlers onto a fresh Server for one request. */
-  register: (server: unknown, opts: { appUi: boolean }) => Promise<void>;
+  register: (server: unknown, opts: RegisterOptions) => Promise<void>;
   /**
    * good-eggs alone is SESSION-ful: whether a connection gets the MCP-App
    * (`ui://`) surface is decided from the client's initialize capabilities, and
@@ -195,6 +208,15 @@ interface Mount {
     content: Array<{ type: "text"; text: string }>;
     isError?: boolean;
   }>;
+  /**
+   * The same endpoint for a mount that takes the body unread, with the gateway
+   * slug the link was presented to. A mount has this or `upload`, never both.
+   */
+  uploadStream?: (
+    token: string,
+    request: UploadRequest,
+    publicSlug: string | undefined,
+  ) => Promise<UploadOutcome>;
   /**
    * Optional non-MCP download endpoint exposed beside this mount — the mirror
    * of `upload`, and the other half of the same idea: bytes that are too big,
@@ -449,12 +471,13 @@ async function buildMounts(): Promise<Mount[]> {
   // reason spelled out over google-sheets below: the token is minted after the
   // deploy, by a human clicking Connect on the slug's console page, and that
   // page only exists once the slug is mounted.
-  mounts.push(loadGmail(google.gmail, "gmail", false));
+  const gmailUploads = createGmailUploads(google.gmail);
+  mounts.push(loadGmail(google.gmail, "gmail", false, gmailUploads));
   for (const slug of extraSlugs(
     "gmail",
     google.gmail.GMAIL_OAUTH_APP_ENV_NAMES,
   ))
-    deferred.push({ slug, load: async () => loadGmail(google.gmail, slug, true) });
+    deferred.push({ slug, load: async () => loadGmail(google.gmail, slug, true, gmailUploads) });
 
   // google-calendar: the conventional mount, exactly as it always was — the
   // vendored factory, reading `process.env`, in whichever mode the bare
@@ -819,6 +842,16 @@ interface GmailModule {
   GMAIL_EVENTS_OWN_ENV_NAMES: readonly string[];
   /** The mount's events ingest, built once per mount; inert unless the mount's own key is set. */
   createGmailEvents: (opts: { env: Record<string, string | undefined>; slug: string }) => GmailEventsIngestLike;
+  /** Files waiting to be attached, for every gmail mount in the process. */
+  AttachmentUploads: new (opts: { publicBaseUrl: string }) => AttachmentUploadsLike;
+}
+
+/** What this host needs of the gmail tree's upload store (`vendor/gmail-shared/src/attachment-uploads.ts`). */
+interface AttachmentUploadsLike {
+  scoped(
+    mount: string,
+    publicSlug: string,
+  ): { receive(token: string, request: UploadRequest): Promise<UploadOutcome> };
 }
 
 /** What this host needs of a gmail mount's events ingest (`images/bundle-google/src/events/ingest.ts`). */
@@ -1201,6 +1234,29 @@ async function loadGoogleTree(): Promise<GoogleTree> {
 }
 
 /**
+ * The ONE store every gmail mount's uploaded attachments wait in, or undefined
+ * when this deployment cannot serve an upload link.
+ *
+ * One for the process, not one per mount: it holds files in memory, and its
+ * bound is only a bound if every mailbox counts against the same one.
+ *
+ * The renderer puts both variables on every bundle component (the first when
+ * the config declares `gateway.publicUrl`). Without them a link would be dead,
+ * so the tool says it cannot make one.
+ */
+function createGmailUploads(gmail: GmailModule): AttachmentUploadsLike | undefined {
+  const publicBaseUrl = process.env.STRAD_PUBLIC_URL;
+  if (!publicBaseUrl || !process.env.STRAD_INTERNAL_TOKEN) {
+    logWarn(
+      `gmail: ${publicBaseUrl ? "STRAD_INTERNAL_TOKEN" : "STRAD_PUBLIC_URL"} is not set; ` +
+        `create_upload_url will report that this deployment cannot take uploads`,
+    );
+    return undefined;
+  }
+  return new gmail.AttachmentUploads({ publicBaseUrl });
+}
+
+/**
  * gmail: the conventional mount, plus one mount per Google ACCOUNT the
  * environment carries an OAuth app for.
  *
@@ -1230,7 +1286,7 @@ async function loadGoogleTree(): Promise<GoogleTree> {
  * joins either mode.
  *
  * The READ/WRITE half of a slug's name is NOT decided here. This mount serves
- * all eleven tools and strad's gateway withholds from a `-ro` slug
+ * all twelve tools and strad's gateway withholds from a `-ro` slug
  * (src/gateway/toolPolicy.ts) — the same trade every capability variant in this
  * container makes. A deployment that wants Google to enforce it too can consent
  * the `-ro` slug for `gmail.readonly` alone; because the credential is per slug,
@@ -1243,8 +1299,23 @@ async function loadGoogleTree(): Promise<GoogleTree> {
  * environment does not reach it until a restart — which is what leaving that
  * flag unset already tells `startParamRefresh` to warn about, and no config
  * declares `paramsRefresh:` on a gmail slug today.
+ *
+ * AN UPLOAD LINK NAMES THE SLUG THE CALL CAME THROUGH, which on `/gmail` is one
+ * of three this process cannot tell apart by path. Core names it in a header. A
+ * discovered mount falls back to its own slug, which is the gateway's name for
+ * it too; the conventional one has no gateway slug of its own name to fall back
+ * to, so without the header it makes no links.
  */
-function loadGmail(gmail: GmailModule, slug: string, perSlug: boolean): Mount {
+function loadGmail(
+  gmail: GmailModule,
+  slug: string,
+  perSlug: boolean,
+  uploads: AttachmentUploadsLike | undefined,
+): Mount {
+  const uploadsFor = (publicSlug: string | undefined) => {
+    const name = publicSlug ?? (perSlug ? slug : undefined);
+    return name ? uploads?.scoped(slug, name) : undefined;
+  };
   const view = slugEnvView(process.env, slug);
   if (perSlug) {
     const app = new Set<string>(gmail.GMAIL_OAUTH_APP_ENV_NAMES);
@@ -1292,9 +1363,16 @@ function loadGmail(gmail: GmailModule, slug: string, perSlug: boolean): Mount {
     // and a slug has to be mounted for its console page to offer the Connect
     // button that mints one.
     degraded: missingCredentialsDegraded(missing),
-    register: async (s) => {
-      await gmail.createMCPServer({ version: VERSION, env, events }).registerHandlers(s);
+    register: async (s, { publicSlug }) => {
+      await gmail
+        .createMCPServer({ version: VERSION, env, events, uploads: uploadsFor(publicSlug) })
+        .registerHandlers(s);
     },
+    uploadStream: async (token, request, publicSlug) =>
+      (await uploadsFor(publicSlug)?.receive(token, request)) ?? {
+        status: 404,
+        body: { error: "This server does not take uploads." },
+      },
     // Flushes the event buffer and the webhook watermarks on SIGTERM.
     close: () => events.close(),
   };
@@ -2908,7 +2986,10 @@ function statelessHandler(mount: Mount) {
         { name: mount.serverName, version: VERSION },
         { capabilities: mount.capabilities },
       );
-      await mount.register(server, { appUi: false });
+      await mount.register(server, {
+        appUi: false,
+        publicSlug: req.get(PUBLIC_SLUG_HEADER) || undefined,
+      });
 
       const transport = new sdk.StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
@@ -3159,6 +3240,21 @@ async function main(): Promise<void> {
           });
       },
     );
+  }
+
+  // The streamed upload, for a mount that holds what it is sent in memory and so
+  // has to be able to refuse before a byte is read. No body parser at all.
+  for (const mount of mounts) {
+    if (!mount.uploadStream) continue;
+    app.post(`/${mount.slug}/upload/:token`, internalOnly, (req, res) => {
+      const publicSlug = req.get(PUBLIC_SLUG_HEADER) || undefined;
+      void serveUpload(
+        mount.slug,
+        (request) => mount.uploadStream!(req.params.token!, request, publicSlug),
+        req,
+        res,
+      );
+    });
   }
 
   // The download half, mirroring the upload routes above. Registered in the same

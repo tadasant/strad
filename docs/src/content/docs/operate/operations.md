@@ -324,7 +324,7 @@ failure:
 - **`bundle_image`** — builds `servers/bundle/Dockerfile`, **boots the container**,
   and runs `scripts/smoke.mjs` against every mount of the running image, asserting
   the full-capability tool count for each (slack 17, tailscale 15, monarch-money 24,
-  gmail 11, google-docs 16, google-calendar 7, 1Password 9, secrets 4, …). Those
+  gmail 12, google-docs 16, google-calendar 7, 1Password 9, secrets 4, …). Those
   counts are the numbers the gateway's read-only allow-lists are carved out of, so
   if an upstream grows or renames a tool, this is where it surfaces. For `secrets`
   the count of 4 is a security assertion: a fifth tool on a server whose contract is
@@ -1511,9 +1511,11 @@ which property a call reads. `src/gmail.ts` is the
 per-account layer over the gmail tree; it decides which MAILBOX a mount reads,
 and a smoke test that counts tools would never see it read the wrong one.
 `src/docs.ts` is the same layer over the google-docs tree, deciding whose Drive.
-`vendor/gmail-shared` is a fork, and two suites cover its deltas:
+`vendor/gmail-shared` is a fork, and these suites cover its deltas, among others:
 `test/gmail-attachments.test.ts` covers the MIME an attachment is sent as, the
-input it refuses, and what a download URL may reach, and
+input it refuses, and what a download URL may reach,
+`test/gmail-uploads.test.ts` covers an uploaded file from its link to the message
+it is attached to, and
 `test/gmail-from-name.test.ts` covers the display name a `From` header carries.
 The three `vendor/` packages that are still copies get no tests here — one
 written inside a copy is a merge conflict on the next re-vendor and belongs

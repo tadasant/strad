@@ -363,13 +363,16 @@ export class Registry {
               endpoint: async () =>
                 resolving(server.slug, async () => ({
                   url: joinUrl(base, server.path),
-                  headers: withInternalToken(
-                    await resolveMapAsync(
-                      server.headers,
-                      providerFor(server.slug),
+                  headers: withPublicSlug(
+                    withInternalToken(
+                      await resolveMapAsync(
+                        server.headers,
+                        providerFor(server.slug),
+                      ),
+                      env,
+                      server.bundle,
                     ),
-                    env,
-                    server.bundle,
+                    server.slug,
                   ),
                 })),
               timeoutMs: server.timeoutMs,
@@ -710,6 +713,32 @@ export function withInternalToken(
   return declared
     ? headers
     : { ...internalHeaders(env, component), ...headers };
+}
+
+/**
+ * The header that tells a supplementary image which GATEWAY slug a request is
+ * for. The bundle host reads it (`servers/bundle/host/src/public-slug.ts`).
+ *
+ * Several slugs can share one mount (`gmail-ro`, `gmail-rw` and
+ * `gmail-rw-external` are all `path: /gmail`), so the path does not say. A mount
+ * needs to know when it makes a URL that has to come back through the gateway,
+ * and when it keeps something that belongs to one slug.
+ */
+export const PUBLIC_SLUG_HEADER = "x-strad-slug";
+
+/** The slug is core's word: a configured header of the same name is dropped. */
+export function withPublicSlug(
+  headers: Record<string, string>,
+  slug: string,
+): Record<string, string> {
+  return {
+    ...Object.fromEntries(
+      Object.entries(headers).filter(
+        ([name]) => name.toLowerCase() !== PUBLIC_SLUG_HEADER,
+      ),
+    ),
+    [PUBLIC_SLUG_HEADER]: slug,
+  };
 }
 
 /**

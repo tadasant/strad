@@ -24,12 +24,21 @@ export {
   type AttachmentInput,
 } from './utils/attachments.js';
 
+export {
+  AttachmentUploads,
+  ScopedUploads,
+  UPLOAD_LIMITS,
+  type UploadOutcome,
+  type UploadRequest,
+} from './attachment-uploads.js';
+
 // Tools and tool groups
 export {
   createRegisterTools,
   registerTools,
   parseEnabledToolGroups,
   getAvailableToolGroups,
+  type ToolContext,
   type ToolGroup,
 } from './tools.js';
 

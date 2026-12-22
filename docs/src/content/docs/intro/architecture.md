@@ -295,6 +295,11 @@ that container's `/<mount>/upload/<tok>` or `/<mount>/download/<tok>` on that
 component's internal token, and otherwise stays out of the way. Nothing about either route
 knows which mount is behind it.
 
+Every request core proxies to a supplementary image, these two and `/mcp` alike,
+carries `x-strad-slug`: the gateway slug it is for. Several slugs can share one
+mount, so the path does not say, and a mount that hands out a URL has to know
+which slug's route the URL comes back through.
+
 **Neither is authenticated by a header, and that is the design.** The caller is
 an agent session that holds no strad API key and cannot be given one, so the
 token in the path is the whole credential. The mount that minted it is the only
@@ -318,7 +323,9 @@ after a failure is a truncated file delivered under a `200`, and a half-written
 archive that looks whole is worse than an obvious error. See `streamFailure` in
 `src/http/async-route.ts`.
 
-The six users of this today are the artifact store's `get_upload_url` (in),
+The seven users of this today are the artifact store's `get_upload_url` (in),
+Gmail's `create_upload_url` (in), under
+[Gmail attachments](/servers/gmail-attachments/),
 Slack's `slack_download_file` (out), described in
 [the Slack attachment flow](/servers/slack-attachments/), WhatsApp's
 `whatsapp_get_attachment` (out), described under

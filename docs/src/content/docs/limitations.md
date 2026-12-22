@@ -3762,13 +3762,14 @@ See `HACKS.md` #116.
 ### 117. gmail attachments: inline files are capped near 3 MB, and a URL's host is checked before the fetch
 
 `send_email` and `upsert_draft_email` take `attachments`, up to 10 files and
-17 MB decoded, each an HTTPS `url` the server downloads or `content_base64`
-with a `filename`.
+17 MB decoded, each the `upload_id` of an uploaded local file, an HTTPS `url` the
+server downloads, or `content_base64` with a `filename`.
 
 - **Inline files stop at about 3 MB.** Core reads a `/mcp` request with a 4 MB
   body limit, and base64 inside JSON costs a third more. A bigger inline file is
-  a `413` at core. Upload it to the [artifact store](/servers/artifact-store/)
-  and pass the signed link as `url` instead; that route goes to the full 17 MB.
+  a `413` at core. Upload it with
+  [`create_upload_url`](/servers/gmail-attachments/) and pass the `upload_id`
+  instead; that route goes to the full 17 MB.
 - **Private destinations are refused before the fetch, not by it.** Every
   redirect hop is checked: a private literal address (loopback, RFC 1918,
   carrier-grade NAT, link-local, and the IPv6 forms that carry them),
@@ -6011,3 +6012,24 @@ staging slug drives the bundle's Chromium.
 has the steps for switching a family on with a test account.
 
 See `HACKS.md` #195.
+
+### 196. A file uploaded for a Gmail attachment lives in one process's memory
+
+`create_upload_url` takes a file over a one-time URL and holds it in the bundle's
+memory until a draft or a send attaches it. See
+[Gmail attachments](/servers/gmail-attachments/).
+
+- **A restart or a deploy loses it**, and the tool then says to upload the file
+  again. It never drafts without it.
+- **It assumes the bundle runs at one instance**, the default. At two, an upload
+  and its draft can land on different ones, with the same error.
+- **At most 64 MB waits at once, across every mailbox.** Past that an upload is a
+  `503` until something is attached or expires, 15 minutes at most. The 500 links
+  that can be outstanding are shared the same way.
+- **The upload has to finish inside the slug's `timeoutMs`**, 120 seconds by
+  default. A slower one is a `502`.
+
+**How you would know.** `Upload "upl_…" is not here` from a draft whose `curl`
+succeeded moments before.
+
+See `HACKS.md` #196.

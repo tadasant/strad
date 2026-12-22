@@ -163,7 +163,7 @@ otherwise show only the draft's id, which a human cannot judge, so the layer
 reads the draft and adds its recipients, subject and attachment names. If the
 draft cannot be read, the prompt says so and advises declining.
 
-A send with `attachments` downloads or decodes them before the prompt, so bad
+A send with `attachments` downloads, decodes or claims them before the prompt, so bad
 input fails without asking anyone and the prompt lists the filenames that will
 actually go out. A message over 5 MB goes to Gmail's upload URI rather than as
 inline JSON; the send-request gate matches that URL too, and two tests in

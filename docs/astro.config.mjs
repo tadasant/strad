@@ -114,6 +114,7 @@ export default defineConfig({
             },
             { label: "The artifact store", slug: "servers/artifact-store" },
             { label: "Slack attachments", slug: "servers/slack-attachments" },
+            { label: "Gmail attachments", slug: "servers/gmail-attachments" },
             { label: "Telegram", slug: "servers/telegram" },
             { label: "WhatsApp", slug: "servers/whatsapp" },
             { label: "Messenger", slug: "servers/messenger" },

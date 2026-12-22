@@ -1,6 +1,7 @@
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 import { z } from 'zod';
+import type { UploadClaims } from '../attachment-uploads.js';
 import type { MimeAttachment } from '../gmail-client/lib/mime-utils.js';
 
 /**
@@ -16,20 +17,26 @@ export const ATTACHMENT_FETCH_TIMEOUT_MS = 60_000;
 const MAX_REDIRECTS = 5;
 const MAX_FILENAME_LENGTH = 255;
 
-const MIME_TYPE_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*\/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*$/;
+export const MIME_TYPE_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*\/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*$/;
 const GENERIC_MIME_TYPES = new Set(['application/octet-stream', 'binary/octet-stream']);
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
 
 export const ATTACHMENTS_DESCRIPTION =
   'Files to attach (optional, max ' +
   `${MAX_ATTACHMENTS}, ${MAX_TOTAL_ATTACHMENT_BYTES / (1024 * 1024)} MB total decoded). ` +
-  'Each item provides exactly one of: `url` — an HTTPS URL the server downloads ' +
+  'Each item provides exactly one of: `upload_id` — a file on your own disk, uploaded first ' +
+  'through create_upload_url (use this for any local file); `url` — an HTTPS URL the server downloads ' +
   '(e.g. a signed artifact-store link; must be publicly fetchable without extra auth; ' +
   `all downloads share one ${ATTACHMENT_FETCH_TIMEOUT_MS / 1000} s budget), or ` +
   '`content_base64` — the file bytes as standard base64. ' +
-  '`filename` is required with content_base64 and defaults to the last URL path segment with url. ' +
-  '`mime_type` defaults to the URL response Content-Type, then a guess from the filename extension, ' +
+  '`filename` is required with content_base64, and defaults to the uploaded name with upload_id ' +
+  'and to the last URL path segment with url. ' +
+  '`mime_type` defaults to the upload\'s type, the URL response Content-Type, then a guess from the filename extension, ' +
   'then application/octet-stream.';
+
+const UPLOAD_ID_DESCRIPTION =
+  'ID of a file uploaded through create_upload_url, e.g. "upl_9f2kQ0x7bT1mZs4c". ' +
+  'The curl upload must have succeeded first. Each upload attaches once.';
 
 export const AttachmentInputSchema = z
   .object({
@@ -44,14 +51,15 @@ export const AttachmentInputSchema = z
       .regex(MIME_TYPE_PATTERN, 'mime_type must look like "type/subtype"')
       .optional()
       .describe('MIME type, e.g. "application/pdf".'),
+    upload_id: z.string().min(1).optional().describe(UPLOAD_ID_DESCRIPTION),
     content_base64: z.string().min(1).optional().describe('File content as standard base64.'),
     url: z.string().url().optional().describe('HTTPS URL to download the file from.'),
   })
   .superRefine((data, ctx) => {
-    if (Boolean(data.content_base64) === Boolean(data.url)) {
+    if ([data.upload_id, data.content_base64, data.url].filter(Boolean).length !== 1) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'Each attachment must provide exactly one of content_base64 or url.',
+        message: 'Each attachment must provide exactly one of upload_id, url or content_base64.',
       });
     }
     if (data.content_base64 && !data.filename) {
@@ -86,6 +94,7 @@ export const ATTACHMENTS_JSON_SCHEMA = {
   items: {
     type: 'object',
     properties: {
+      upload_id: { type: 'string', description: UPLOAD_ID_DESCRIPTION },
       filename: {
         type: 'string',
         maxLength: 255,
@@ -341,11 +350,14 @@ async function fetchAttachment(
 }
 
 /**
- * Resolves attachment inputs (base64 content or HTTPS URLs) into decoded
- * attachments, enforcing the total size limit across all of them.
+ * Resolves attachment inputs (uploads, base64 content or HTTPS URLs) into
+ * decoded attachments, enforcing the total size limit across all of them.
+ *
+ * An `upload_id` is claimed from `uploads`, and the caller settles the claim.
  */
 export async function resolveAttachments(
-  inputs: AttachmentInput[] | undefined
+  inputs: AttachmentInput[] | undefined,
+  uploads?: UploadClaims
 ): Promise<MimeAttachment[]> {
   if (!inputs || inputs.length === 0) {
     return [];
@@ -363,8 +375,24 @@ export async function resolveAttachments(
     let content: Buffer;
     let filename: string;
     let fetchedType: string | undefined;
+    let uploadType: string | undefined;
 
-    if (input.content_base64) {
+    if (input.upload_id) {
+      if (!uploads) {
+        throw new Error(
+          'This server cannot take uploads, so it has no upload_id to attach. ' +
+            'Use url or content_base64.'
+        );
+      }
+      const upload = uploads.take(input.upload_id);
+      content = upload.content;
+      // Chosen or guessed when the link was made, so it is final.
+      uploadType = upload.mimeType;
+      filename = sanitizeFilename(input.filename ?? upload.filename);
+      if (content.length > remaining) {
+        throw new Error(`Attachment "${filename}" exceeds the remaining size limit (${remaining} bytes).`);
+      }
+    } else if (input.content_base64) {
       filename = sanitizeFilename(input.filename!);
       content = decodeBase64(input.content_base64, filename, remaining);
     } else {
@@ -386,7 +414,8 @@ export async function resolveAttachments(
       fetchedType &&
       MIME_TYPE_PATTERN.test(fetchedType) &&
       !GENERIC_MIME_TYPES.has(fetchedType.toLowerCase());
-    const mimeType = input.mime_type ?? (useFetchedType ? fetchedType! : guessMimeType(filename));
+    const mimeType =
+      input.mime_type ?? uploadType ?? (useFetchedType ? fetchedType! : guessMimeType(filename));
 
     resolved.push({ filename, mimeType, content });
   }

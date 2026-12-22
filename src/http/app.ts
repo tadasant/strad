@@ -102,6 +102,13 @@ import {
 } from "../secrets/param-route.ts";
 import { errorText } from "../util/error-text.ts";
 
+/**
+ * The largest body `/mcp-upload` proxies: what the bundle host's own upload
+ * routes accept or discard (`servers/bundle/host/src/upload-route.ts`). A mount's
+ * limit may be lower.
+ */
+const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+
 export interface AppOptions {
   config: StradConfig;
   registry: Registry;
@@ -293,6 +300,17 @@ export function createApp(opts: AppOptions): Express {
           !token
         ) {
           res.status(404).json({ error: "not_found" });
+          return;
+        }
+        // Refused here, from the declared length. A mount that refuses while
+        // the body is still arriving closes the hop under core, and the caller
+        // would read a broken pipe instead of the reason.
+        if (Number(req.get("content-length")) > MAX_UPLOAD_BYTES) {
+          res.setHeader("connection", "close");
+          res.status(413).json({
+            error: "too_large",
+            message: `This upload is over ${MAX_UPLOAD_BYTES / 1024 ** 2} MB, the most strad proxies in one request.`,
+          });
           return;
         }
         await adapter.postRaw(`/upload/${encodeURIComponent(token)}`, req, res);

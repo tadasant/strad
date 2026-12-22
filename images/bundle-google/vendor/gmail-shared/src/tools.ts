@@ -12,6 +12,8 @@ import { searchEmailConversationsTool } from './tools/search-email-conversations
 import { downloadEmailAttachmentsTool } from './tools/download-email-attachments.js';
 import { listEmailLabelsTool } from './tools/list-email-labels.js';
 import { createEmailLabelTool } from './tools/create-email-label.js';
+import { createUploadUrlTool } from './tools/create-upload-url.js';
+import type { ScopedUploads } from './attachment-uploads.js';
 
 /**
  * Generic tool interface
@@ -43,14 +45,20 @@ type ToolContent =
         | { uri: string; mimeType?: string; blob: string };
     };
 
-type ToolFactory = (server: Server, clientFactory: ClientFactory) => Tool;
+/** What a host gives the tools beyond a mailbox. */
+export interface ToolContext {
+  /** Where local files wait to be attached. Absent when no gateway can serve an upload link. */
+  uploads?: ScopedUploads;
+}
+
+type ToolFactory = (server: Server, clientFactory: ClientFactory, context: ToolContext) => Tool;
 
 /**
  * Available tool groups for Gmail MCP server
  * - readonly: Read-only Gmail operations (list, get, search, download_attachments)
  *   Note: download_email_attachments returns attachment bytes in the response and does not modify mailbox state
- * - readwrite: Read and write operations (includes readonly + modify, draft, delete draft,
- *   list and create labels)
+ * - readwrite: Read and write operations (includes readonly + modify, upload an attachment, draft,
+ *   delete draft, list and create labels)
  * - readwrite_external: External communication operations (includes readwrite + send_email)
  */
 export type ToolGroup = 'readonly' | 'readwrite' | 'readwrite_external';
@@ -66,7 +74,7 @@ interface ToolDefinition {
  * All available tools with their group assignments
  *
  * readonly: list_email_conversations, get_email_conversation, search_email_conversations, download_email_attachments, list_draft_emails
- * readwrite: all readonly tools + change_email_conversation, upsert_draft_email, delete_draft_email,
+ * readwrite: all readonly tools + change_email_conversation, create_upload_url, upsert_draft_email, delete_draft_email,
  *   list_email_labels, create_email_label
  * readwrite_external: all readwrite tools + send_email (external communication)
  */
@@ -86,6 +94,8 @@ const ALL_TOOLS: ToolDefinition[] = [
   { factory: listDraftEmailsTool, groups: ['readonly', 'readwrite', 'readwrite_external'] },
   // Write tools (available in readwrite and readwrite_external)
   { factory: changeEmailConversationTool, groups: ['readwrite', 'readwrite_external'] },
+  // Takes a file to attach; touches no mailbox (strad FORK.md delta 10)
+  { factory: createUploadUrlTool, groups: ['readwrite', 'readwrite_external'] },
   { factory: upsertDraftEmailTool, groups: ['readwrite', 'readwrite_external'] },
   // Deletes a draft only — never a sent or received message, never a thread
   { factory: deleteDraftEmailTool, groups: ['readwrite', 'readwrite_external'] },
@@ -135,14 +145,18 @@ export function getAvailableToolGroups(): ToolGroup[] {
 /**
  * Creates a function to register tools with the server based on enabled groups
  */
-export function createRegisterTools(clientFactory: ClientFactory, enabledGroups?: ToolGroup[]) {
+export function createRegisterTools(
+  clientFactory: ClientFactory,
+  enabledGroups?: ToolGroup[],
+  context: ToolContext = {}
+) {
   // Parse enabled groups from environment or use provided array
   const groups = enabledGroups || parseEnabledToolGroups(process.env.GMAIL_ENABLED_TOOLGROUPS);
 
   return (server: Server) => {
     // Filter tools by enabled groups and create instances
     const tools = ALL_TOOLS.filter((def) => def.groups.some((g) => groups.includes(g))).map((def) =>
-      def.factory(server, clientFactory)
+      def.factory(server, clientFactory, context)
     );
 
     // List available tools

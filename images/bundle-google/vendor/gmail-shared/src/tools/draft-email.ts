@@ -1,6 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
+import type { ToolContext } from '../tools.js';
 import { buildGmailDraftsUrl, draftsAccountEmail, getHeader } from '../utils/email-helpers.js';
 import {
   ATTACHMENTS_DESCRIPTION,
@@ -67,7 +68,7 @@ const TOOL_DESCRIPTION = `Create or update a draft email.
 - bcc: BCC recipients (optional)
 - thread_id: Thread ID to reply to an existing conversation (optional)
 - reply_to_email_id: Email ID to reply to, sets proper reply headers (optional)
-- attachments: Files to attach, each given as an HTTPS \`url\` or as \`content_base64\` + \`filename\` (optional)
+- attachments: Files to attach, each given as an \`upload_id\` from create_upload_url (a local file), an HTTPS \`url\`, or \`content_base64\` + \`filename\` (optional)
 
 **Body content:**
 At least one of plaintext_body or html_body must be provided. If both are provided, a multipart email is sent with both plain text and HTML versions; if only plaintext_body is, an HTML rendering of it is sent beside it.
@@ -77,7 +78,7 @@ At least one of plaintext_body or html_body must be provided. If both are provid
 In plaintext_body, write each paragraph as one line and put a blank line between paragraphs — do not hard-wrap at 72-80 columns. Lines that look hard-wrapped are joined back into paragraphs before sending, and a plaintext_body sent alone also goes out as HTML, so the email reads normally on a phone; list items, \`>\` quotes, indented lines and fenced code keep their line breaks.
 
 **Attachments:**
-Each attachment provides exactly one of \`url\` (an HTTPS link the server downloads, such as a signed artifact-store URL) or \`content_base64\` (the file bytes, with a required \`filename\`). \`mime_type\` is optional and inferred when omitted. Limits: up to 10 files, 17 MB total, one 60-second budget for every download. Updating a draft replaces its attachments too — include every attachment the draft should keep.
+For a file on your own disk, call create_upload_url first, run the curl command it returns, and attach the file as \`{"upload_id": "upl_..."}\`: no other server is needed and the bytes stay out of this conversation. Otherwise give \`url\` (an HTTPS link the server downloads) or \`content_base64\` (the bytes of a very small file, with a required \`filename\`). Exactly one of the three per attachment. \`mime_type\` is optional and inferred when omitted. Limits: up to 10 files, 17 MB total, one 60-second budget for every download. Updating a draft replaces its attachments too — include every attachment the draft should keep.
 
 **Creating a reply:**
 To create a draft reply to an existing email:
@@ -98,7 +99,11 @@ Use delete_draft_email with the draft_id. Do not leave a superseded draft behind
 
 **Note:** The draft will be saved in Gmail's Drafts folder. The response names the account and links that account's Drafts folder (\`https://mail.google.com/mail/?authuser=<email>#drafts\`); pass the link on to the user so they reach the draft in one click. Use send_email with from_draft_id to send it.`;
 
-export function upsertDraftEmailTool(server: Server, clientFactory: ClientFactory) {
+export function upsertDraftEmailTool(
+  server: Server,
+  clientFactory: ClientFactory,
+  context: ToolContext = {}
+) {
   return {
     name: 'upsert_draft_email',
     description: TOOL_DESCRIPTION,
@@ -146,6 +151,7 @@ export function upsertDraftEmailTool(server: Server, clientFactory: ClientFactor
       required: [],
     },
     handler: async (args: unknown) => {
+      const uploads = context.uploads?.claims();
       try {
         // Zod strips an unknown key, so a caller still sending upstream's
         // `delete: true` with a full draft would get an update instead.
@@ -157,7 +163,7 @@ export function upsertDraftEmailTool(server: Server, clientFactory: ClientFactor
         const parsed = UpsertDraftEmailSchema.parse(args ?? {});
         const client = clientFactory();
 
-        const attachments = await resolveAttachments(parsed.attachments);
+        const attachments = await resolveAttachments(parsed.attachments, uploads);
 
         let inReplyTo: string | undefined;
         let references: string | undefined;
@@ -196,6 +202,7 @@ export function upsertDraftEmailTool(server: Server, clientFactory: ClientFactor
         const draft = isUpdate
           ? await client.updateDraft(parsed.draft_id!, draftOptions)
           : await client.createDraft(draftOptions);
+        uploads?.commit();
 
         const action = isUpdate ? 'updated' : 'created';
         const accountEmail = await draftsAccountEmail(client);
@@ -252,6 +259,8 @@ export function upsertDraftEmailTool(server: Server, clientFactory: ClientFactor
           ],
           isError: true,
         };
+      } finally {
+        uploads?.release();
       }
     },
   };
