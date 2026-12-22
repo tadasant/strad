@@ -50,6 +50,7 @@ import {
   toolAllowed,
   unmatchedAllowEntries,
   type ToolPolicies,
+  type ToolPolicy,
 } from "./toolPolicy.ts";
 import { errorText } from "../util/error-text.ts";
 import { pinViolation, type ArgumentPins } from "../config/reach.ts";
@@ -281,7 +282,7 @@ export function buildGatewayServer(opts: GatewayServerOptions): Server {
       // by the slug (and the bounded `strad.principal`, never the raw principal
       // id), which is what makes "how often is this slug refusing calls"
       // answerable without the name. It is deliberately not an `outcome`
-      // on `toolCalls`, whose attributes include `mcp.tool`.
+      // on `toolCalls`, which counts calls that were dispatched.
       //
       // It comes BEFORE the throw for the reason this counter exists at all: the
       // `strad.mcp.tool_calls` block below is past the refusal and never runs.
@@ -358,16 +359,24 @@ export function buildGatewayServer(opts: GatewayServerOptions): Server {
 
     // The tool-call span.
     //
-    // NOTE WHAT IS AND IS NOT HERE. The server slug and the tool name are
-    // identifiers from our own config and the tool's own schema, so they are
-    // recorded. The ARGUMENTS are not — only their count and byte size — and
-    // neither is the RESULT. `args` for a 1Password tool call is a vault item
-    // reference; the result is its contents. Both are one `setAttribute` away
-    // from being sitting in an ingestor forever. See src/telemetry/redact.ts,
-    // and test/telemetry.redaction.test.ts, which fails if this changes.
+    // NOTE WHAT IS AND IS NOT HERE. The server slug is an identifier from our
+    // own config. The tool name is NOT ours as it arrives: a slug with no
+    // `tools.allow` lets any string through the capability check, so `toolLabel`
+    // records a name the server is known to list and one fixed value for the
+    // rest. The span carries the same bounded value as the metrics: a trace has
+    // no series to mint, but these are still the caller's own bytes, and those
+    // stay on the box.
+    //
+    // The ARGUMENTS are not here — only their count and byte size — and neither
+    // is the RESULT. `args` for a 1Password tool call is a vault item reference;
+    // the result is its contents. Both are one `setAttribute` away from being
+    // sitting in an ingestor forever. See src/telemetry/redact.ts, and
+    // test/telemetry.redaction.test.ts, which fails if this changes.
     const toolAttrs = {
       "mcp.server": parsed.slug,
-      "mcp.tool": parsed.tool,
+      "mcp.tool": isTroubleshoot
+        ? TROUBLESHOOT_TOOL
+        : toolLabel(adapter, policies.get(parsed.slug), parsed.tool),
       "strad.mode": mode,
       "strad.surface": surface,
     };
@@ -467,6 +476,32 @@ export function buildGatewayServer(opts: GatewayServerOptions): Server {
   );
 
   return server;
+}
+
+/** `mcp.tool` for a call whose tool name is not one the slug is known to list. */
+const UNLISTED_TOOL = "(unlisted)";
+
+/**
+ * The tool name as telemetry may carry it: a name from a bounded set, or
+ * `(unlisted)`.
+ *
+ * Two sources bound it. A name in the slug's own `tools.allow` is a word from
+ * the config. Otherwise the adapter says whether its server listed the name,
+ * from memory, so a label never costs an upstream round trip. The gap is a call
+ * that arrives before the slug's first listing completes: with no allow list to
+ * vouch for it, it is counted as `(unlisted)`.
+ *
+ * It decides a LABEL. The call is dispatched under the name the caller sent
+ * whatever this returns, and an upstream that has no such tool says so itself.
+ */
+function toolLabel(
+  adapter: ServerAdapter,
+  policy: ToolPolicy | undefined,
+  tool: string,
+): string {
+  return policy?.allow?.has(tool) || adapter.knowsTool?.(tool)
+    ? tool
+    : UNLISTED_TOOL;
 }
 
 /**

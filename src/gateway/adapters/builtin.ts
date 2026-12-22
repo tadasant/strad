@@ -53,6 +53,15 @@ export class BuiltinServerAdapter implements ServerAdapter {
     );
   }
 
+  /**
+   * Every tool the module implements, whether or not this process offers it.
+   * The set is fixed at build time, so it is bounded without asking
+   * `visibleTools`, and it is right before anything has listed.
+   */
+  knowsTool(name: string): boolean {
+    return this.mod.tools.some((t) => t.name === name);
+  }
+
   async callTool(
     name: string,
     args: Record<string, unknown>,

@@ -1623,7 +1623,7 @@ text, and the whole point is to keep it out of an external ingestor. Most event
 types are on the allowlist and the rest are deliberately off it, each with its
 reason written beside it in `NOT_EXPORTED`.
 
-Five consequences worth knowing before you go looking for something and do not
+Six consequences worth knowing before you go looking for something and do not
 find it:
 
 - **An authentication failure exports once per reason per minute.**
@@ -1645,6 +1645,12 @@ find it:
   `pubid` through `/mcp` but a signed-in human's Google `sub` through the console
   playground — so both stay on the stream. "How often is this slug refusing
   calls" is a query; "which tool, and who" means reading the container console.
+- **A call to a tool the slug does not list is counted without its name.**
+  `mcp.tool` is `(unlisted)` for it on the metrics and the span, because the name
+  is the caller's own string. A real tool gets the same label while strad holds no
+  listing for the slug, unless `tools.allow` names it: from a restart or a roster
+  reload until the slug first answers one, which for a machine that is off or an
+  upstream that is down is as long as that lasts.
 - **The lines that say the exporter is off are on the console only.**
   `telemetry.disabled`, `telemetry.start_failed`, `errors.started` and
   `errors.start_failed` each fire at a moment when the exporter that would carry

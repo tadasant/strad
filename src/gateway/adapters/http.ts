@@ -279,6 +279,12 @@ export class HttpServerAdapter implements ServerAdapter {
   private epoch = 0;
   /** Set by close(), so a late attempt cannot revive a shut-down adapter. */
   private closed = false;
+  /**
+   * The bare names in the last listing this upstream answered. Replaced whole,
+   * so it never outgrows one listing; kept when a listing fails, so an upstream
+   * that is down does not lose the names of the calls failing against it.
+   */
+  private listed: ReadonlySet<string> = new Set();
 
   constructor(
     private readonly opts: {
@@ -930,8 +936,20 @@ export class HttpServerAdapter implements ServerAdapter {
       const res = await this.lease(conn, "list_tools", (client) =>
         requestToolList(client, { timeout: this.opts.timeoutMs }),
       );
-      return res.tools.map((t) => ({ ...t, name: this.strip(t.name) }));
+      const tools = res.tools.map((t) => ({ ...t, name: this.strip(t.name) }));
+      this.listed = new Set(tools.map((t) => t.name));
+      return tools;
     });
+  }
+
+  /**
+   * Learned from every listing that crosses this adapter: a client's
+   * `tools/list`, and the `ToolSurfaceMonitor` probe that runs at boot and every
+   * minute after. The second is what covers a client that calls from a listing
+   * it cached before this process started.
+   */
+  knowsTool(name: string): boolean {
+    return this.listed.has(name);
   }
 
   async callTool(

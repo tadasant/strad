@@ -332,6 +332,9 @@ function translatingFailures(
     callTool: guarded((name, args, ctx) => adapter.callTool(name, args, ctx)),
     close: () => adapter.close(),
   };
+  // Not translated: it is synchronous, reads memory and cannot fail. Dropping it
+  // would label every call on an `oauth:` slug `(unlisted)`.
+  if (adapter.knowsTool) wrapped.knowsTool = adapter.knowsTool.bind(adapter);
   if (adapter.listResources) {
     wrapped.listResources = guarded(() => adapter.listResources!());
   }

@@ -101,13 +101,18 @@ interface GatewayInstruments {
    */
   mountDegraded: Gauge;
 
+  /**
+   * tools/call by server, tool and outcome. `mcp.tool` here and on the duration
+   * histogram is a name the slug is known to list, or `(unlisted)` — never the
+   * caller's own string. See `toolLabel` in gateway/mcpServer.ts.
+   */
   toolCalls: Counter;
   toolCallDuration: Histogram;
   /**
    * tools/call refusals by the capability policy, by server.
    *
-   * Deliberately NOT an outcome on `toolCalls`: that counter is attributed by
-   * `mcp.tool` as well as `mcp.server`, and the tool name on a refusal is
+   * Deliberately NOT an outcome on `toolCalls`: that counter is of calls strad
+   * dispatched, and a refusal never was one. The tool name on a refusal is
    * whatever the caller wrote after the `__` — an unbounded series any token
    * holder could mint, and a client-authored string in an ingestor. So the
    * refusal gets its own counter, carrying the config's own slug and the

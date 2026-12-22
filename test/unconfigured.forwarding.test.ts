@@ -59,6 +59,7 @@ const FULL: Omit<Required<ServerAdapter>, "host"> = {
   slug: "s",
   kind: "supplementary-image",
   listTools: async () => [],
+  knowsTool: () => true,
   callTool: async () => ({ content: [] }),
   listResources: async () => [],
   readResource: async () => ({ contents: [] }),
