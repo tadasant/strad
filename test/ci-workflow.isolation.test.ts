@@ -119,6 +119,24 @@ describe("ci.yml cannot collide with a concurrent job on the shared daemon", () 
       ).toMatch(/^"\$[A-Z_]+"$/);
     }
   });
+
+  it("cleans up on any runner that outlives the job, even after a failure", () => {
+    // Skipping cleanup is right only where the VM is deleted with the job. An
+    // inverted comparison, or a lost `always()`, would leak one image per run
+    // onto a runner box that never goes away, and nothing else would say so.
+    const persistent = "runner.environment != 'github-hosted'";
+    const teardowns = [
+      ...code().matchAll(/- name: Tear down\n\s+if: (.+)/g),
+    ].map((m) => m[1]!);
+    const cleanups = [...code().matchAll(/^\s+cleanup: (.+)$/gm)].map(
+      (m) => m[1]!,
+    );
+
+    expect(teardowns.filter((c) => c !== "always()")).toEqual(
+      Array(2).fill(`always() && ${persistent}`),
+    );
+    expect(cleanups).toEqual(Array(2).fill(`\${{ ${persistent} }}`));
+  });
 });
 
 /** Every `docker rm -f <x>` / `docker rmi -f <x>` target in the workflow. */

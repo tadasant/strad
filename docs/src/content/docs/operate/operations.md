@@ -434,6 +434,11 @@ it), and each job opens by pruning anything labelled `strad-ci` that a run over 
 day old left behind — far longer than any job here runs, so the sweep can never
 reach a concurrent one.
 
+In `bundle_image` and `build_image`, teardown and buildx's own removal of the
+builder run only where `runner.environment` is not `github-hosted`. A hosted
+runner's VM is deleted when the job ends, so there they would only spend a pull
+request's time emptying a disk nobody will read. `dev_env` always tears down.
+
 `bundle-google-ci.yml`, the [second CI workflow](#the-image-workflows), names its
 container and its image the same way, for the same reasons. It publishes no host
 port, so only the other two failures apply there.
@@ -1545,8 +1550,8 @@ probe is node's `fetch` and the smoke client both run inside the container.
 
 What per-run names cost is the fixed names' one accidental virtue: a leaked
 `bundle-google-ci` was reaped by the next run that wanted that name, and nothing
-will ever want `bundle-google-ci-<run>`. So teardown deletes this run's container
-and this run's image (buildx's cache is not the daemon's image store, so nothing
+will ever want `bundle-google-ci-<run>`. So on a runner that outlives the job,
+teardown deletes this run's container and this run's image (buildx's cache is not the daemon's image store, so nothing
 rebuilds slower for it), and the job opens by sweeping anything labelled
 `strad-ci` that a run over a day old left behind — far longer than any job here
 runs, so the sweep can never reach a concurrent one. The sweep is in two halves,

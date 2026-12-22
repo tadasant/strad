@@ -96,6 +96,8 @@ jobs:
         id: buildx
         with:
           use: false
+          # For the reason spelled out on `bundle_image` in ci.yml.
+          cleanup: ${{ runner.environment != 'github-hosted' }}
 
       # Per-run names never collide, so nothing else will ever clean one up. A day
       # is far longer than any run here, so nothing below can reach a concurrent
@@ -163,8 +165,9 @@ jobs:
       # job's. Deleting the image matters too: per-run tags would otherwise pile up
       # one per CI run on any runner box that outlives the job. buildx's cache is
       # not the daemon's image store, so nothing rebuilds slower for this.
+      # Skipped on a hosted runner, where the VM itself is the teardown.
       - name: Tear down
-        if: always()
+        if: always() && runner.environment != 'github-hosted'
         run: |
           docker rm -f "$BUNDLE_GOOGLE_CONTAINER" 2>/dev/null || true
           docker rmi -f "$BUNDLE_GOOGLE_IMAGE" 2>/dev/null || true
