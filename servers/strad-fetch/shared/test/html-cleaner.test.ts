@@ -23,13 +23,15 @@ describe('HtmlCleaner', () => {
     expect(out).not.toMatch(/<\w/);
   });
 
-  it('cleans a page full of unpaired surrogates in bounded time', async () => {
-    const start = Date.now();
+  // parse5 before 8.1.1 throws on two low surrogates in a row
+  // (GHSA-wp8c-jm64-5g84), and the fallback then returns the page as it came.
+  // The absence of markup is what says the page was parsed.
+  it('cleans a page that holds consecutive low surrogates', async () => {
     const out = await cleaner.clean(
-      `<main><p>${'\udc00'.repeat(50_000)}</p><p>end</p></main>`,
+      '<main><p>\udc00\udc00</p><p>end</p></main>',
       url
     );
     expect(out).toContain('end');
-    expect(Date.now() - start).toBeLessThan(10_000);
+    expect(out).not.toMatch(/<\w/);
   });
 });

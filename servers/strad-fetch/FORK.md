@@ -335,9 +335,9 @@ release patches it. `HACKS.md` #194.
 
 **Here.** `jsdom: ^30.1.3`, which parses with parse5 8.1.1 or later.
 
-**Why.** parse5 up to 8.1.0 can be stalled by a page of unpaired surrogates
-(GHSA-wp8c-jm64-5g84), and this server parses pages a caller names. jsdom 30
-needs Node 22.22.2 or 24.15; the bundle image runs 24.
+**Why.** parse5 up to 8.1.0 throws on two low surrogates in a row
+(GHSA-wp8c-jm64-5g84). The cleaner catches that and returns the page's raw HTML,
+so any page could opt out of being cleaned. jsdom 30 needs Node 22.22.2 or 24.15; the bundle image runs 24.
 `shared/test/html-cleaner.test.ts` covers the conversion.
 
 ## Re-vendoring
