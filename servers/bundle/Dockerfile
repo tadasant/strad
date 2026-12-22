@@ -633,68 +633,75 @@ ENV NODE_ENV=production
 WORKDIR /app
 
 # The thirty-three trees, each with the node_modules it was built against.
-COPY --from=build-api /src /app/trees/bundle-api
-COPY --from=build-google /src /app/trees/bundle-google
-COPY --from=build-op /src /app/trees/onepassword
-COPY --from=build-secrets /src /app/trees/secrets
-COPY --from=build-remotefs /src /app/trees/remote-filesystem
-COPY --from=build-goodeggs /src /app/trees/good-eggs
-COPY --from=build-fetchpet /src /app/trees/fetchpet
-COPY --from=build-pointsyeah /src /app/trees/pointsyeah
-COPY --from=build-x-twitter /src /app/trees/x-twitter
-COPY --from=build-telegram /src /app/trees/telegram
-COPY --from=build-whatsapp /src /app/trees/whatsapp
-COPY --from=build-messenger /src /app/trees/messenger
+#
+# `--link` on every COPY below. Without it a layer is keyed on the one under it,
+# so editing one server rebuilds, re-exports and re-uploads the layer of every
+# tree listed after it. With it each tree is its own layer, reused until that
+# tree changes. A linked layer cannot see the filesystem beneath it: it would
+# replace a symlinked destination directory rather than follow it, and none of
+# these destinations is one.
+COPY --link --from=build-api /src /app/trees/bundle-api
+COPY --link --from=build-google /src /app/trees/bundle-google
+COPY --link --from=build-op /src /app/trees/onepassword
+COPY --link --from=build-secrets /src /app/trees/secrets
+COPY --link --from=build-remotefs /src /app/trees/remote-filesystem
+COPY --link --from=build-goodeggs /src /app/trees/good-eggs
+COPY --link --from=build-fetchpet /src /app/trees/fetchpet
+COPY --link --from=build-pointsyeah /src /app/trees/pointsyeah
+COPY --link --from=build-x-twitter /src /app/trees/x-twitter
+COPY --link --from=build-telegram /src /app/trees/telegram
+COPY --link --from=build-whatsapp /src /app/trees/whatsapp
+COPY --link --from=build-messenger /src /app/trees/messenger
 # Where the messenger tree's supervisor looks for it (DEFAULT_BINARY in
 # servers/messenger/shared/src/sidecar.ts), next to the tree that runs it.
-COPY --from=build-messenger-bridge /out/strad-messenger-bridge /app/trees/messenger/bin/strad-messenger-bridge
-COPY --from=build-bill-spend /src /app/trees/bill-spend
-COPY --from=build-aws-device-farm /src /app/trees/aws-device-farm
-COPY --from=build-liveoak /src /app/trees/liveoak
-COPY --from=build-icloud-photos /src /app/trees/icloud-photos
-COPY --from=build-ssh /src /app/trees/ssh
-COPY --from=build-airtable /src /app/trees/airtable
-COPY --from=build-flightaware /src /app/trees/flightaware
-COPY --from=build-digitalocean /src /app/trees/digitalocean
-COPY --from=build-hetzner /src /app/trees/hetzner
-COPY --from=build-glitchtip /src /app/trees/glitchtip
-COPY --from=build-yunmai /src /app/trees/yunmai
-COPY --from=build-vendor-billing /src /app/trees/vendor-billing
-COPY --from=build-postgres /src /app/trees/postgres
-COPY --from=build-hatchbox /src /app/trees/hatchbox
-COPY --from=build-image-tools /src /app/trees/image-tools
-COPY --from=build-nutrition-facts /src /app/trees/nutrition-facts
-COPY --from=build-diet-tracker /src /app/trees/diet-tracker
-COPY --from=build-pulse-subregistry /src /app/trees/pulse-subregistry
-COPY --from=build-strad-fetch /src /app/trees/strad-fetch
-COPY --from=build-grafana /src /app/trees/grafana
-COPY --from=build-victorialogs /src /app/trees/victorialogs
+COPY --link --from=build-messenger-bridge /out/strad-messenger-bridge /app/trees/messenger/bin/strad-messenger-bridge
+COPY --link --from=build-bill-spend /src /app/trees/bill-spend
+COPY --link --from=build-aws-device-farm /src /app/trees/aws-device-farm
+COPY --link --from=build-liveoak /src /app/trees/liveoak
+COPY --link --from=build-icloud-photos /src /app/trees/icloud-photos
+COPY --link --from=build-ssh /src /app/trees/ssh
+COPY --link --from=build-airtable /src /app/trees/airtable
+COPY --link --from=build-flightaware /src /app/trees/flightaware
+COPY --link --from=build-digitalocean /src /app/trees/digitalocean
+COPY --link --from=build-hetzner /src /app/trees/hetzner
+COPY --link --from=build-glitchtip /src /app/trees/glitchtip
+COPY --link --from=build-yunmai /src /app/trees/yunmai
+COPY --link --from=build-vendor-billing /src /app/trees/vendor-billing
+COPY --link --from=build-postgres /src /app/trees/postgres
+COPY --link --from=build-hatchbox /src /app/trees/hatchbox
+COPY --link --from=build-image-tools /src /app/trees/image-tools
+COPY --link --from=build-nutrition-facts /src /app/trees/nutrition-facts
+COPY --link --from=build-diet-tracker /src /app/trees/diet-tracker
+COPY --link --from=build-pulse-subregistry /src /app/trees/pulse-subregistry
+COPY --link --from=build-strad-fetch /src /app/trees/strad-fetch
+COPY --link --from=build-grafana /src /app/trees/grafana
+COPY --link --from=build-victorialogs /src /app/trees/victorialogs
 
 # The two upstream MCP servers in this image that are Go binaries. Each goes on
 # PATH because that is where its tree's supervisor looks for it
 # (DEFAULT_BINARY), and each is spawned per mount with an allowlisted
 # environment — see servers/grafana/shared/src/config.ts and
 # servers/victorialogs/shared/src/config.ts for what each is and is not handed.
-COPY --from=fetch-mcp-grafana /out/mcp-grafana /usr/local/bin/mcp-grafana
-COPY --from=fetch-mcp-victorialogs /out/mcp-victorialogs /usr/local/bin/mcp-victorialogs
+COPY --link --from=fetch-mcp-grafana /out/mcp-grafana /usr/local/bin/mcp-grafana
+COPY --link --from=fetch-mcp-victorialogs /out/mcp-victorialogs /usr/local/bin/mcp-victorialogs
 
 # tailscaled + tailscale, on PATH where src/tailnet.ts spawns them. Inert unless
 # the component was rendered with `tailnet:`.
-COPY --from=fetch-tailscale /out/tailscaled /usr/local/bin/tailscaled
-COPY --from=fetch-tailscale /out/tailscale /usr/local/bin/tailscale
+COPY --link --from=fetch-tailscale /out/tailscaled /usr/local/bin/tailscaled
+COPY --link --from=fetch-tailscale /out/tailscale /usr/local/bin/tailscale
 
 # The host: the only new code in this image.
-COPY --from=build-host /src/node_modules /app/host/node_modules
-COPY --from=build-host /src/dist /app/host/dist
-COPY servers/bundle/host/package.json /app/host/package.json
-COPY servers/bundle/scripts /app/scripts
+COPY --link --from=build-host /src/node_modules /app/host/node_modules
+COPY --link --from=build-host /src/dist /app/host/dist
+COPY --link servers/bundle/host/package.json /app/host/package.json
+COPY --link servers/bundle/scripts /app/scripts
 
 # The telemetry bootstrap, vendored from telemetry/bundle by `npm run
 # telemetry:sync` (CI fails if the copies drift). It lives INSIDE the host tree
 # so its bare `@opentelemetry/*` imports resolve from /app/host/node_modules.
 # With no OTEL_EXPORTER_OTLP_ENDPOINT it starts nothing and logs one line — the
 # image is identical whether or not anything is collecting.
-COPY servers/bundle/otel /app/host/otel
+COPY --link servers/bundle/otel /app/host/otel
 
 # App Platform sets PORT; 8080 is the internal_ports value strad binds.
 ENV PORT=8080
