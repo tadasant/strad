@@ -37,7 +37,9 @@ describe("the bundle image's build reuses what it can", () => {
 
   it("pulls the Dockerfile's own base before building, in the daemon", () => {
     const job = bundleJob();
-    const pull = job.indexOf("- name: Pull the base image from its registry");
+    const pull = job.indexOf(
+      "- name: Pull the base image from its registry, and install",
+    );
     const build = job.indexOf("- name: Build the bundle image");
 
     expect(pull).toBeGreaterThan(-1);

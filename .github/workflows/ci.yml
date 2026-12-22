@@ -750,7 +750,6 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-      - run: npm ci
 
       - name: Sweep what earlier runs leaked
         run: |
@@ -763,12 +762,17 @@ jobs:
       # daemon and fetches only what is on top. The reference is read out of the
       # Dockerfile so the two cannot disagree, and a failed or stalled pull is
       # a warning: the build then fetches the layer itself.
-      - name: Pull the base image from its registry
+      #
+      # `npm ci` installs what the allow-list check needs and has nothing to do with
+      # the pull, so the two overlap.
+      - name: Pull the base image from its registry, and install
         run: |
           set -euo pipefail
           base=$(sed -n 's/^ARG PW=//p' servers/bundle/Dockerfile)
           echo "base=${base}"
-          timeout 180 docker pull -q "$base" || echo "::warning::could not pull '${base}'; the build will fetch it more slowly"
+          timeout 180 docker pull -q "$base" & pull=$!
+          npm ci
+          wait "$pull" || echo "::warning::could not pull '${base}'; the build will fetch it more slowly"
 
       # Through the release path's own wrapper, with `push: false`. The build
       # itself would work either way; going through `.github/actions/build-push`
