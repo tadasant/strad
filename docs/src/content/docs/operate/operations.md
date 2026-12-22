@@ -361,7 +361,7 @@ failure:
   and the secrets tree — a different npm project, in a different image layer —
   reads it back, and nothing in either type system sees both ends, so a renamed
   field would otherwise be a green PR and a mount that declines to start.
-  Credential-free like the first container, so both stores fail closed and no
+  Credential-free like the main container, so both stores fail closed and no
   write tool or `get_secret_value` may appear.
 
   Another asserts the mounts' internal-token gate in the direction

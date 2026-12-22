@@ -682,7 +682,7 @@ jobs:
       # deploy bakes onto every supplementary component. The mounts are gated on
       # it (servers/bundle/host/src/internal-auth.ts), so a container booted
       # without one fails closed and smokes nothing — which is exactly what the
-      # "refuses to serve" step below boots a second container to prove.
+      # "refuses to serve" step below proves on its own container.
       STRAD_INTERNAL_TOKEN: ci-internal-token
     steps:
       - uses: actions/checkout@v4
@@ -777,9 +777,9 @@ jobs:
           # from the repository's 10GB quota. `main` writes the cache everyone reads.
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=bundle' || '' }}
 
-      # FOUR CONTAINERS FROM ONE IMAGE, started together. Each step below needs its
-      # own because what it asserts is an environment, and an environment is fixed
-      # when the process starts. Booting one takes several seconds, nearly all of it
+      # FOUR CONTAINERS FROM ONE IMAGE, started together. The steps below assert on
+      # four different environments, and an environment is fixed when the process
+      # starts. Booting one takes several seconds, nearly all of it
       # in a single Node process, so four boot at once in about the time of one. A
       # step waits for its own container and explains what is different about it.
       - name: Start the containers the steps below assert on
@@ -1077,6 +1077,16 @@ jobs:
 
       - name: The `op` CLI is really in the image
         run: docker exec "$BUNDLE_CONTAINER" op --version
+
+      # A container that never came up fails its step with a bare `docker exec`
+      # error, and the reason is only in its own log.
+      - name: Container logs, if anything above failed
+        if: failure()
+        run: |
+          for c in "$BUNDLE_CONTAINER" "$BUNDLE_CLOSED_CONTAINER" "$BUNDLE_GMAIL_CONTAINER" "$BUNDLE_MULTI_CONTAINER"; do
+            echo "--- $c"
+            docker logs --tail 100 "$c" 2>&1 || true
+          done
 
       # Names only this run's container and image, so it cannot reap a concurrent
       # job's. Deleting the image matters too: per-run tags would otherwise pile up
