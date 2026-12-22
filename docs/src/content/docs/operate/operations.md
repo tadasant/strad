@@ -331,7 +331,16 @@ failure:
   "no tool returns a secret value" is what CI should catch. It also asserts the `op`
   CLI is really in the image.
 
-  It then boots a **second** container, with `SECRETS_STORES` in place of the
+  It is the slowest check on most pull requests, so two things keep the build
+  short. Every `COPY` in the Dockerfile's final stage is a `COPY --link`, so no
+  layer depends on the ones beneath it: editing one server rebuilds that server's
+  layer and reuses the rest. And a pull request **reads** the `bundle` build cache but does not
+  write it, because its entries would be readable only by later pushes of the same
+  pull request, and exporting them takes 30 to 90 seconds a push. `main` writes
+  the cache everyone reads. A pull request that changes a layer the cache lacks
+  rebuilds it on each push.
+
+  The job then boots a **second** container, with `SECRETS_STORES` in place of the
   single-store `SECRETS_PROJECT_ID`, and asserts the `secrets` mount comes up
   under it with the read-only four. That is the only place the descriptor seam is
   exercised end to end: `renderAppSpec` composes that variable from `mcpStores:`

@@ -49,7 +49,7 @@ on:
       # serving the old code — so the fix is merged, believed shipped, and not
       # running. That is how a secret-value encoding fix would have reached
       # `main` while `/mcp` carried on writing unencoded values.
-      # Cross-check against `COPY --from=build-*` in servers/bundle/Dockerfile.
+      # Cross-check against `COPY --link --from=build-*` in servers/bundle/Dockerfile.
       # This list is READ by `src/deploy/imageTag.ts` — it is the answer to
       # "which commits owe a bundle image", so an entry removed here walks a
       # deploy back onto an older bundle rather than failing anything.
