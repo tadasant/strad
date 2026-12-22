@@ -157,7 +157,7 @@ const UnsubscribeParamsSchema = z
   .object({
     name: z.string(),
     arguments: z.record(z.string(), z.unknown()).nullish(),
-    delivery: z.object({ url: z.unknown() }).passthrough(),
+    delivery: z.object({ url: z.unknown().optional() }).passthrough(),
   })
   .passthrough();
 

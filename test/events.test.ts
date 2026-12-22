@@ -592,6 +592,21 @@ describe("events/subscribe and events/unsubscribe (webhook mode)", () => {
     ).toBe("string");
     await c.close();
   });
+
+  it("leaves a delivery with no url for the upstream to refuse", async () => {
+    // What the upstream owns, it checks: core forwards the delivery as it came.
+    const c = await client();
+    seen.unsubscribes.length = 0;
+    await c.request(
+      {
+        method: "events/unsubscribe",
+        params: { name: "feed__message_posted", delivery: {} },
+      },
+      Loose,
+    );
+    expect(seen.unsubscribes).toHaveLength(1);
+    await c.close();
+  });
 });
 
 describe("tools are unaffected", () => {
