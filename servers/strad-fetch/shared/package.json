@@ -12,7 +12,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "dom-to-semantic-markdown": "^1.5.0",
-    "jsdom": "^26.1.0",
+    "jsdom": "^31.3.0",
     "pdf-parse": "^1.1.1",
     "pngjs": "^7.0.0",
     "undici": "^7.30.1",
@@ -20,7 +20,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@types/jsdom": "^21.1.7",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^22.10.6",
     "@types/pngjs": "^6.0.5",
     "typescript": "^5.7.3",
