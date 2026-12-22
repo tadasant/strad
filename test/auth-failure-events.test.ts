@@ -43,7 +43,7 @@ import { fakeGoogleGrant } from "./helpers/fake-google-grant.ts";
  * that no field carries what the caller sent.
  *
  * `console.login_succeeded` is here beside its refusals, asserted on the
- * EXPORTED record, because a count of one is only useful against the other.
+ * EXPORTED record: one per completed sign-in, and none for a refusal.
  */
 
 const CONFIG = parseConfig(`
@@ -71,6 +71,7 @@ const IDENTITY: GoogleIdentity = {
 
 class FakeGoogle implements ConsoleOAuthProvider {
   identity: GoogleIdentity = IDENTITY;
+  failure: Error | undefined;
   private n = 0;
   beginAuth(): PendingAuth {
     const state = `state-${++this.n}`;
@@ -80,7 +81,6 @@ class FakeGoogle implements ConsoleOAuthProvider {
       url: `https://accounts.google.com/o/oauth2/v2/auth?state=${state}`,
     };
   }
-  failure: Error | undefined;
   async completeAuth() {
     if (this.failure) throw this.failure;
     return this.identity;

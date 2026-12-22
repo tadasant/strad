@@ -1037,7 +1037,9 @@ export function eventExportEnabled(): boolean {
  * Events that fire on the REQUEST path, throttled per (evt, slug).
  *
  * EVERY exportable event a client can drive is here, and that is the rule rather
- * than a list of the noisy ones. `mcp.list_tools_failed` is emitted once per
+ * than a list of the noisy ones. The exceptions are the events that each cost a
+ * completed Google sign-in (`mcp_oauth.denied`, `console.login_succeeded`),
+ * which cannot be driven fast enough to matter. `mcp.list_tools_failed` is emitted once per
  * failing slug per listing, so a client polling a 27-slug gateway can produce 27
  * records a second; `mcp.policy_unmatched_tools` fires on every `tools/list` for
  * a slug with one typo in its `tools.allow`; `mcp.unavailable` fires on every
