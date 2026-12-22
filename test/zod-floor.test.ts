@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /**
- * Every server tree under `servers/` and `images/` declares a zod outside
+ * Every `package.json` in this repo that declares zod declares one outside
  * GHSA-mrhx-c7xc-m3w5 (`< 4.6.6`), which no zod 3 release patches.
  *
  * Two reasons it is asserted here, at the repo root, and not per tree. Several
@@ -44,7 +44,7 @@ function atLeast(v: number[], floor: number[]): boolean {
 
 const declaring = execFileSync(
   "git",
-  ["ls-files", "servers/**/package.json", "images/**/package.json"],
+  ["ls-files", "package.json", "**/package.json"],
   { encoding: "utf8" },
 )
   .split("\n")
@@ -62,9 +62,12 @@ const declaring = execFileSync(
     });
   });
 
-describe("zod floor under servers/ and images/", () => {
+describe("zod floor, repo-wide", () => {
   it("finds the trees at all, so an empty walk cannot pass", () => {
     expect(declaring.length).toBeGreaterThan(20);
+    const files = declaring.map(([where]) => where.split(" ")[0]);
+    expect(files).toContain("package.json");
+    expect(files).toContain("hostd/package.json");
   });
 
   it("declares one plain zod range at or above 4.6.6 everywhere it declares zod", () => {

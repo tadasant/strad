@@ -64,9 +64,9 @@ const CapabilityConfig = z
         z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/i),
         z.string().min(MIN_KEY_LENGTH),
       )
-      .default({}),
+      .prefault({}),
   })
-  .default({ enabled: false });
+  .prefault({ enabled: false });
 
 const ConsentConfig = z
   .object({
@@ -96,7 +96,7 @@ const ConsentConfig = z
     idleMinutes: z.number().int().min(1).max(240).default(10),
     maxActiveGrants: z.number().int().min(1).max(20).default(4),
   })
-  .default({});
+  .prefault({});
 
 const ShellConfig = z
   .object({
@@ -110,7 +110,7 @@ const ShellConfig = z
     maxCapturedBytes: z.number().int().min(4096).default(2_000_000),
     maxConcurrent: z.number().int().min(1).max(64).default(8),
   })
-  .default({});
+  .prefault({});
 
 const BrowserConfig = z
   .object({
@@ -133,7 +133,7 @@ const BrowserConfig = z
       .array(z.string().min(1))
       .default([...DEFAULT_CREDENTIAL_PAGES]),
   })
-  .default({});
+  .prefault({});
 
 const NativeConfig = z
   .object({
@@ -161,14 +161,14 @@ const NativeConfig = z
     /** How long one helper request may take. A stuck app must not stick the daemon. */
     requestTimeoutMs: z.number().int().min(1000).max(120_000).default(20_000),
   })
-  .default({});
+  .prefault({});
 
 const ComputerConfig = z
   .object({
     /** Widest screenshot the foreground server returns, in pixels. */
     maxScreenshotWidth: z.number().int().min(320).max(4096).default(1280),
   })
-  .default({});
+  .prefault({});
 
 const MessagesConfig = z
   .object({
@@ -192,7 +192,7 @@ const MessagesConfig = z
       .max(50 * 1024 * 1024)
       .default(10 * 1024 * 1024),
   })
-  .default({});
+  .prefault({});
 
 /** https, or http on loopback: where a deposit may be sent at all. */
 const DepositUrl = z
@@ -252,13 +252,13 @@ const CustodyConfig = z
      */
     destinations: z
       .record(z.string().regex(DESTINATION_NAME), DestinationConfig)
-      .default({}),
+      .prefault({}),
     /** Where Chrome saves downloads, for `capture_download`. Defaults to ~/Downloads. */
     downloadsDir: z.string().min(1).optional(),
     /** How long a captured secret is held before it is dropped undeposited. */
     handleMinutes: z.number().int().min(1).max(120).default(15),
   })
-  .default({});
+  .prefault({});
 
 const TunnelConfig = z
   .object({
@@ -268,7 +268,7 @@ const TunnelConfig = z
     configPath: z.string().min(1).optional(),
     binary: z.string().min(1).default("cloudflared"),
   })
-  .default({});
+  .prefault({});
 
 export const ConfigSchema = z
   .object({
@@ -287,7 +287,7 @@ export const ConfigSchema = z
         messages: CapabilityConfig,
         custody: CapabilityConfig,
       })
-      .default({}),
+      .prefault({}),
     consent: ConsentConfig,
     shell: ShellConfig,
     browser: BrowserConfig,

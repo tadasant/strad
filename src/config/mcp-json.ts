@@ -171,7 +171,7 @@ const McpJsonEntry = z
     args: z.unknown().optional(),
     env: z.unknown().optional(),
     url: z.string().optional(),
-    headers: z.record(z.string()).optional(),
+    headers: z.record(z.string(), z.string()).optional(),
     oauth: z.unknown().optional(),
     strad: StradExtension.optional(),
   })
@@ -185,7 +185,7 @@ const McpJsonEntry = z
  * one message about the map. Each entry is parsed on its own, so a document with
  * two mistakes in it reports two.
  */
-const McpServersMap = z.record(z.unknown());
+const McpServersMap = z.record(z.string(), z.unknown());
 
 /** A slug the dialect attached that nothing can reach yet. */
 export interface DialectNotice {

@@ -120,7 +120,7 @@ const PollEventsRequestSchema = z.object({
 const PollEventsParamsSchema = z
   .object({
     name: z.string(),
-    arguments: z.record(z.unknown()).nullish(),
+    arguments: z.record(z.string(), z.unknown()).nullish(),
     cursor: z.string().nullish(),
     maxEvents: z.number().int().positive().optional(),
     maxAgeMs: z.number().nonnegative().optional(),
@@ -145,8 +145,8 @@ const UnsubscribeRequestSchema = z.object({
 const SubscribeParamsSchema = z
   .object({
     name: z.string(),
-    arguments: z.record(z.unknown()).nullish(),
-    delivery: z.record(z.unknown()),
+    arguments: z.record(z.string(), z.unknown()).nullish(),
+    delivery: z.record(z.string(), z.unknown()),
     cursor: z.string().nullish(),
     maxAgeMs: z.number().nonnegative().nullish(),
     ttlMs: z.number().nonnegative().nullable().optional(),
@@ -156,7 +156,7 @@ const SubscribeParamsSchema = z
 const UnsubscribeParamsSchema = z
   .object({
     name: z.string(),
-    arguments: z.record(z.unknown()).nullish(),
+    arguments: z.record(z.string(), z.unknown()).nullish(),
     delivery: z.object({ url: z.unknown() }).passthrough(),
   })
   .passthrough();

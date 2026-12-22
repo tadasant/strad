@@ -5983,8 +5983,8 @@ fails there, because the lockfile is at the workspace root. Each failed job
 pages #alerts as "Dependabot could not complete an update on `main`", one page
 per job, and Dependabot re-runs the jobs on every push to `main`.
 
-Every workspace member under `servers/` and `images/` declares zod 4, and
-`test/zod-floor.test.ts` keeps it there. Their alerts are
+Every `package.json` that declares zod declares zod 4, core's and `hostd/`'s
+included, and `test/zod-floor.test.ts` keeps it there. Their alerts are
 gone, so their jobs have nothing left to do. A validation error in them carries
 zod 4's wording rather than zod 3's. The merge that fixes an alert can still page
 once: Dependabot schedules that commit's jobs from the alerts as they stood
@@ -5996,8 +5996,7 @@ stealth plugin's `rimraf` 3 (fetchpet, good-eggs, `bundle/host`) were pinned by 
 parent to a version with no fix. Each tree now overrides it. The glob override
 leaves one path broken that strad does not take. rimraf 3 can no longer expand a
 pattern, and the stealth plugin only ever removes a `mkdtemp` directory with no
-pattern characters in it, unless `TMPDIR` has one. zod 3 in core and `hostd/` is a migration of its
-own, which Dependabot can open as a direct-dependency bump.
+pattern characters in it, unless `TMPDIR` has one.
 
 `onepassword/shared`, `pointsyeah/shared`, `fetchpet/shared`, the three
 `servers/bundle-api/upstream/*` and bundle-google's vendored Google trees are

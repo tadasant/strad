@@ -114,7 +114,7 @@ export const ServerOverlay = z.object({
       /** Slugs in the checked-in document to drop from the roster. */
       removals: z.array(z.string().min(1)).default([]),
     })
-    .default({ upserts: [], removals: [] }),
+    .prefault({ upserts: [], removals: [] }),
 });
 
 export type ServerOverlay = z.infer<typeof ServerOverlay>;
