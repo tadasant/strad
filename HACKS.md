@@ -1624,7 +1624,7 @@ off it, each with its reason beside it in `NOT_EXPORTED`; everything else strad
 writes — and every `console.log` in a vendored server — reaches the container
 console and stops there.
 
-**Why it matters.** Six consequences an operator will meet:
+**Why it matters.** Seven consequences an operator will meet:
 
 - **An authentication failure exports once per reason per minute.**
   `mcp.auth_failed` and the four other refusal events are emitted before
@@ -1641,6 +1641,12 @@ console and stops there.
 - **An upstream's error message is never in the ingestor.** `error` is on no
   allowlist; an event carrying one exports `errorKind()` instead. Diagnosing
   _what_ an upstream said still means reading the container console.
+- **A secrets-page action is recorded only when the store confirms it.**
+  `strad.console_secret_action` fires after the store call returns, so a write
+  that timed out and still landed has no record, and neither does a delete that
+  failed partway. A name the checked-in config does not declare is
+  `(not configured)`, including the undeclared names a `params: true` server
+  loads: the record says that something changed, not which parameter.
 - **A tool the capability policy withholds is a slug and a count, and no more.**
   `mcp.tool_denied` exports its slug, and `strad.mcp.tool_denials` counts the
   refusal per slug. The `tool` the caller asked for is free text a client writes;

@@ -660,7 +660,7 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      *
      * `action` is one of four words strad wrote: `created`, `rotated`,
      * `deleted`, `revealed`. `slug` and `variable` come from the CHECKED-IN
-     * config or are a fixed word, `(not configured)` or `(gateway)`
+     * config (or strad's own boot-key list) or are a fixed word, `(not configured)` or `(gateway)`
      * (`configuredParameter` in src/deploy/server-namespaces.ts). The path is
      * free text typed into a page that also takes credentials, so no part of it
      * is in the payload, and neither is the value, the note or the store's

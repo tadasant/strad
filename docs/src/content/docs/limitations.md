@@ -1641,10 +1641,10 @@ find it:
   said means reading the container console.
 - **A secrets-page action is recorded only when the store confirms it.**
   `strad.console_secret_action` fires after the store call returns, so a write
-  that timed out and still landed has no record. A name the checked-in config
-  does not declare is `(not configured)`, including the undeclared names a
-  `params: true` server loads: the record says that something changed, not which
-  parameter.
+  that timed out and still landed has no record, and neither does a delete that
+  failed partway. A name the checked-in config does not declare is
+  `(not configured)`, including the undeclared names a `params: true` server
+  loads: the record says that something changed, not which parameter.
 - **A refusal is a slug and a count, and no more.** `mcp.tool_denied` exports
   its slug and `strad.mcp.tool_denials` counts it per slug. The tool name the
   caller asked for is free text a client writes, and `principal` is a token
