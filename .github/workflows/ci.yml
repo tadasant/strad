@@ -676,6 +676,8 @@ jobs:
       # it is right to: a teardown target built by string concatenation is one
       # edit away from reaping a concurrent job's container.
       BUNDLE_CLOSED_CONTAINER: bundle-ci-closed-${{ github.run_id }}-${{ github.run_attempt }}
+      BUNDLE_GMAIL_CONTAINER: bundle-ci-gmail-${{ github.run_id }}-${{ github.run_attempt }}
+      BUNDLE_MULTI_CONTAINER: bundle-ci-multi-${{ github.run_id }}-${{ github.run_attempt }}
       # Not a secret: it is this job's throwaway stand-in for the token the
       # deploy bakes onto every supplementary component. The mounts are gated on
       # it (servers/bundle/host/src/internal-auth.ts), so a container booted
@@ -775,7 +777,12 @@ jobs:
           # from the repository's 10GB quota. `main` writes the cache everyone reads.
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=bundle' || '' }}
 
-      - name: Boot it and smoke every mount
+      # FOUR CONTAINERS FROM ONE IMAGE, started together. Each step below needs its
+      # own because what it asserts is an environment, and an environment is fixed
+      # when the process starts. Booting one takes several seconds, nearly all of it
+      # in a single Node process, so four boot at once in about the time of one. A
+      # step waits for its own container and explains what is different about it.
+      - name: Start the containers the steps below assert on
         run: |
           set -euo pipefail
           # Credential-free on purpose: listing tools never calls an upstream API.
@@ -785,7 +792,7 @@ jobs:
           # secrets refuses to mount without a project and a namespace — an
           # unscoped secrets server would see every parameter in the project — so CI
           # names both. Still credential-free: listing tools calls no API.
-          echo "image=$BUNDLE_IMAGE container=$BUNDLE_CONTAINER"
+          echo "image=$BUNDLE_IMAGE"
           docker run -d --name "$BUNDLE_CONTAINER" --label strad-ci=1 \
             -e STRAD_INTERNAL_TOKEN="$STRAD_INTERNAL_TOKEN" \
             -e GCS_PROJECT_ID=ci -e GCS_BUCKET=ci-bucket \
@@ -793,9 +800,49 @@ jobs:
             -e REMOTE_FILESYSTEM_TMP_PUBLIC_SENSITIVE_VIEWER_DOMAIN=ci.example \
             -e SECRETS_PROJECT_ID=ci -e SECRETS_NAMESPACES=/strad/staging/mcp/ \
             "$BUNDLE_IMAGE"
-          for _ in $(seq 1 60); do
+          # No STRAD_INTERNAL_TOKEN.
+          docker run -d --name "$BUNDLE_CLOSED_CONTAINER" --label strad-ci=1 \
+            -e GCS_PROJECT_ID=ci -e GCS_BUCKET=ci-bucket \
+            -e REMOTE_FILESYSTEM_TMP_PUBLIC_GCS_BUCKET=ci-rfs-bucket \
+            -e REMOTE_FILESYSTEM_TMP_PUBLIC_SENSITIVE_VIEWER_DOMAIN=ci.example \
+            -e SECRETS_PROJECT_ID=ci -e SECRETS_NAMESPACES=/strad/staging/mcp/ \
+            "$BUNDLE_IMAGE"
+          # A per-slug Gmail, Docs and 1Password beside the conventional ones.
+          docker run -d --name "$BUNDLE_GMAIL_CONTAINER" --label strad-ci=1 \
+            -e STRAD_INTERNAL_TOKEN="$STRAD_INTERNAL_TOKEN" \
+            -e GCS_PROJECT_ID=ci -e GCS_BUCKET=ci-bucket \
+            -e REMOTE_FILESYSTEM_TMP_PUBLIC_GCS_BUCKET=ci-rfs-bucket \
+            -e REMOTE_FILESYSTEM_TMP_PUBLIC_SENSITIVE_VIEWER_DOMAIN=ci.example \
+            -e SECRETS_PROJECT_ID=ci -e SECRETS_NAMESPACES=/strad/staging/mcp/ \
+            -e STRAD_PUBLIC_URL=https://ci.example \
+            -e GMAIL_SERVICE_ACCOUNT_CLIENT_EMAIL=ci-dwd@ci.iam.gserviceaccount.com \
+            -e GMAIL_SERVICE_ACCOUNT_PRIVATE_KEY=ci-placeholder-key \
+            -e GMAIL_IMPERSONATE_EMAIL=someone@ci.example \
+            -e GMAIL_CI_PERSONAL_RO__GMAIL_OAUTH_CLIENT_ID=ci-oauth-app \
+            -e GMAIL_CI_PERSONAL_RO__GMAIL_OAUTH_CLIENT_SECRET=ci-oauth-secret \
+            -e GOOGLE_DOCS_SERVICE_ACCOUNT_CLIENT_EMAIL=ci-dwd@ci.iam.gserviceaccount.com \
+            -e GOOGLE_DOCS_SERVICE_ACCOUNT_PRIVATE_KEY=ci-placeholder-key \
+            -e GOOGLE_DOCS_IMPERSONATE_EMAIL=someone@ci.example \
+            -e GOOGLE_DOCS_CI_PERSONAL_RO__GOOGLE_DOCS_OAUTH_CLIENT_ID=ci-oauth-app \
+            -e GOOGLE_DOCS_CI_PERSONAL_RO__GOOGLE_DOCS_OAUTH_CLIENT_SECRET=ci-oauth-secret \
+            -e ONEPASSWORD_CI_ALL__OP_SERVICE_ACCOUNT_TOKEN=ops_ci_placeholder \
+            -e ONEPASSWORD_CI_ALL__OP_ELICITATION_WRITE=false \
+            "$BUNDLE_IMAGE"
+          # SECRETS_STORES in place of the single-store variables.
+          docker run -d --name "$BUNDLE_MULTI_CONTAINER" --label strad-ci=1 \
+            -e STRAD_INTERNAL_TOKEN="$STRAD_INTERNAL_TOKEN" \
+            -e GCS_PROJECT_ID=ci -e GCS_BUCKET=ci-bucket \
+            -e REMOTE_FILESYSTEM_TMP_PUBLIC_GCS_BUCKET=ci-rfs-bucket \
+            -e REMOTE_FILESYSTEM_TMP_PUBLIC_SENSITIVE_VIEWER_DOMAIN=ci.example \
+            -e SECRETS_STORES='[{"project":"ci-staging","namespaces":["/strad/staging/mcp/"],"viewerKeyVar":"SECRETS_SERVICE_ACCOUNT_KEY_JSON"},{"project":"ci-prod","namespaces":["/strad/prod/mcp/"],"viewerKeyVar":"CI_PROD_VIEWER_KEY_JSON"}]' \
+            "$BUNDLE_IMAGE"
+
+      - name: Smoke every mount
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 240); do
             if docker exec "$BUNDLE_CONTAINER" node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))" 2>/dev/null; then break; fi
-            sleep 2
+            sleep 0.5
           done
           docker exec "$BUNDLE_CONTAINER" node /app/scripts/smoke.mjs
 
@@ -858,15 +905,9 @@ jobs:
       - name: With no STRAD_INTERNAL_TOKEN the host refuses to serve any mount
         run: |
           set -euo pipefail
-          docker run -d --name "$BUNDLE_CLOSED_CONTAINER" --label strad-ci=1 \
-            -e GCS_PROJECT_ID=ci -e GCS_BUCKET=ci-bucket \
-            -e REMOTE_FILESYSTEM_TMP_PUBLIC_GCS_BUCKET=ci-rfs-bucket \
-            -e REMOTE_FILESYSTEM_TMP_PUBLIC_SENSITIVE_VIEWER_DOMAIN=ci.example \
-            -e SECRETS_PROJECT_ID=ci -e SECRETS_NAMESPACES=/strad/staging/mcp/ \
-            "$BUNDLE_IMAGE"
-          for _ in $(seq 1 60); do
+          for _ in $(seq 1 240); do
             if docker exec "$BUNDLE_CLOSED_CONTAINER" node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))" 2>/dev/null; then break; fi
-            sleep 2
+            sleep 0.5
           done
           docker exec "$BUNDLE_CLOSED_CONTAINER" node /app/scripts/smoke.mjs --json > bundle-tools-closed.json
           # shellcheck disable=SC2016 # the quoted text is JavaScript, not shell
@@ -923,33 +964,12 @@ jobs:
       - name: Per-slug gmail, google-docs and 1Password mounts appear, serve every tool, and inherit no account
         run: |
           set -euo pipefail
-          GMAILSLUG="$BUNDLE_CONTAINER-gmail"
-          docker run -d --name "$GMAILSLUG" --label strad-ci=1 \
-            -e STRAD_INTERNAL_TOKEN="$STRAD_INTERNAL_TOKEN" \
-            -e GCS_PROJECT_ID=ci -e GCS_BUCKET=ci-bucket \
-            -e REMOTE_FILESYSTEM_TMP_PUBLIC_GCS_BUCKET=ci-rfs-bucket \
-            -e REMOTE_FILESYSTEM_TMP_PUBLIC_SENSITIVE_VIEWER_DOMAIN=ci.example \
-            -e SECRETS_PROJECT_ID=ci -e SECRETS_NAMESPACES=/strad/staging/mcp/ \
-            -e STRAD_PUBLIC_URL=https://ci.example \
-            -e GMAIL_SERVICE_ACCOUNT_CLIENT_EMAIL=ci-dwd@ci.iam.gserviceaccount.com \
-            -e GMAIL_SERVICE_ACCOUNT_PRIVATE_KEY=ci-placeholder-key \
-            -e GMAIL_IMPERSONATE_EMAIL=someone@ci.example \
-            -e GMAIL_CI_PERSONAL_RO__GMAIL_OAUTH_CLIENT_ID=ci-oauth-app \
-            -e GMAIL_CI_PERSONAL_RO__GMAIL_OAUTH_CLIENT_SECRET=ci-oauth-secret \
-            -e GOOGLE_DOCS_SERVICE_ACCOUNT_CLIENT_EMAIL=ci-dwd@ci.iam.gserviceaccount.com \
-            -e GOOGLE_DOCS_SERVICE_ACCOUNT_PRIVATE_KEY=ci-placeholder-key \
-            -e GOOGLE_DOCS_IMPERSONATE_EMAIL=someone@ci.example \
-            -e GOOGLE_DOCS_CI_PERSONAL_RO__GOOGLE_DOCS_OAUTH_CLIENT_ID=ci-oauth-app \
-            -e GOOGLE_DOCS_CI_PERSONAL_RO__GOOGLE_DOCS_OAUTH_CLIENT_SECRET=ci-oauth-secret \
-            -e ONEPASSWORD_CI_ALL__OP_SERVICE_ACCOUNT_TOKEN=ops_ci_placeholder \
-            -e ONEPASSWORD_CI_ALL__OP_ELICITATION_WRITE=false \
-            "$BUNDLE_IMAGE"
-          for _ in $(seq 1 60); do
-            if docker exec "$GMAILSLUG" node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))" 2>/dev/null; then break; fi
-            sleep 2
+          for _ in $(seq 1 240); do
+            if docker exec "$BUNDLE_GMAIL_CONTAINER" node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))" 2>/dev/null; then break; fi
+            sleep 0.5
           done
-          docker exec "$GMAILSLUG" node -e 'fetch("http://127.0.0.1:8080/healthz").then(r=>r.json()).then(h=>console.log(JSON.stringify(h)))' > bundle-health-gmail.json
-          docker exec "$GMAILSLUG" node /app/scripts/smoke.mjs --json > bundle-tools-gmail.json
+          docker exec "$BUNDLE_GMAIL_CONTAINER" node -e 'fetch("http://127.0.0.1:8080/healthz").then(r=>r.json()).then(h=>console.log(JSON.stringify(h)))' > bundle-health-gmail.json
+          docker exec "$BUNDLE_GMAIL_CONTAINER" node /app/scripts/smoke.mjs --json > bundle-tools-gmail.json
           # shellcheck disable=SC2016 # the quoted text is JavaScript, not shell
           node -e '
             const fs = require("fs");
@@ -1011,8 +1031,8 @@ jobs:
           '
           # An attachment upload, through the host's own wiring: the slug core names
           # in x-strad-slug is the one the link carries and the only one it opens for.
-          docker exec "$GMAILSLUG" node /app/scripts/gmail-upload-smoke.mjs
-          docker rm -f "$GMAILSLUG" >/dev/null
+          docker exec "$BUNDLE_GMAIL_CONTAINER" node /app/scripts/gmail-upload-smoke.mjs
+          docker rm -f "$BUNDLE_GMAIL_CONTAINER" >/dev/null
 
       # THE DESCRIPTOR SEAM, END TO END, IN A REAL CONTAINER.
       #
@@ -1030,13 +1050,11 @@ jobs:
       - name: The multi-store descriptor really mounts
         run: |
           set -euo pipefail
-          MULTI="$BUNDLE_CONTAINER-multi"
-          docker run -d --name "$MULTI" --label strad-ci=1             -e STRAD_INTERNAL_TOKEN="$STRAD_INTERNAL_TOKEN"             -e GCS_PROJECT_ID=ci -e GCS_BUCKET=ci-bucket             -e REMOTE_FILESYSTEM_TMP_PUBLIC_GCS_BUCKET=ci-rfs-bucket             -e REMOTE_FILESYSTEM_TMP_PUBLIC_SENSITIVE_VIEWER_DOMAIN=ci.example             -e SECRETS_STORES='[{"project":"ci-staging","namespaces":["/strad/staging/mcp/"],"viewerKeyVar":"SECRETS_SERVICE_ACCOUNT_KEY_JSON"},{"project":"ci-prod","namespaces":["/strad/prod/mcp/"],"viewerKeyVar":"CI_PROD_VIEWER_KEY_JSON"}]'             "$BUNDLE_IMAGE"
-          for _ in $(seq 1 60); do
-            if docker exec "$MULTI" node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))" 2>/dev/null; then break; fi
-            sleep 2
+          for _ in $(seq 1 240); do
+            if docker exec "$BUNDLE_MULTI_CONTAINER" node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))" 2>/dev/null; then break; fi
+            sleep 0.5
           done
-          docker exec "$MULTI" node /app/scripts/smoke.mjs --json > bundle-tools-multi.json
+          docker exec "$BUNDLE_MULTI_CONTAINER" node /app/scripts/smoke.mjs --json > bundle-tools-multi.json
           # The mount exists (a `loadConfig` throw would have skipped it), and it
           # names both stores rather than one. `node -e` over the dump rather than
           # grep, so a partial match cannot pass for a whole one.
@@ -1055,7 +1073,7 @@ jobs:
             if (tools.length !== 4) throw new Error(`expected the read-only 4 with no credential on either store, got ${tools.length}: ${tools.join(", ")}`);
             console.log(`secrets mounts under SECRETS_STORES with the read-only four: ${tools.join(", ")}`);
           '
-          docker rm -f "$MULTI" >/dev/null
+          docker rm -f "$BUNDLE_MULTI_CONTAINER" >/dev/null
 
       - name: The `op` CLI is really in the image
         run: docker exec "$BUNDLE_CONTAINER" op --version
@@ -1072,6 +1090,8 @@ jobs:
         run: |
           docker rm -f "$BUNDLE_CONTAINER" 2>/dev/null || true
           docker rm -f "$BUNDLE_CLOSED_CONTAINER" 2>/dev/null || true
+          docker rm -f "$BUNDLE_GMAIL_CONTAINER" 2>/dev/null || true
+          docker rm -f "$BUNDLE_MULTI_CONTAINER" 2>/dev/null || true
           docker rmi -f "$BUNDLE_IMAGE" 2>/dev/null || true
 
   verify_lockfile:
