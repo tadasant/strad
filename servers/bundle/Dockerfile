@@ -636,8 +636,8 @@ WORKDIR /app
 #
 # `--link` on every COPY below. Without it a layer is keyed on the one under it,
 # so editing one server rebuilds, re-exports and re-uploads the layer of every
-# tree listed after it. With it each tree is its own layer, reused until that
-# tree changes. A linked layer cannot see the filesystem beneath it: it would
+# tree listed after it. With it a layer does not depend on the ones beneath, and is
+# reused until its own tree changes. A linked layer cannot see the filesystem beneath it: it would
 # replace a symlinked destination directory rather than follow it, and none of
 # these destinations is one.
 COPY --link --from=build-api /src /app/trees/bundle-api
