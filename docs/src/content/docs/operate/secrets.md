@@ -3234,7 +3234,11 @@ reported as _unverified_ rather than as a denial, because "I could not find out"
 and "you are not allowed" send a reader to different pages.
 
 The hidden button is presentation. `POST /ui/:server/reveal` re-checks the same
-posture and refuses with a 403, so a hand-crafted form post gets nowhere.
+posture and refuses with a 403, so a hand-crafted form post gets nowhere. The
+refusal exports `strad.console_reveal_refused`, and a completed create, rotate,
+delete or reveal exports `strad.console_secret_action`. Both name the parameter
+only in the checked-in config's words
+([Telemetry](/operate/telemetry/)).
 
 ### The console's probe is bounded, and a page render cannot inherit a stall
 

@@ -654,6 +654,27 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      */
     "strad.param_refused": [],
     /**
+     * A human finished an action on the console's secrets page
+     * (`recordSecretAction` in src/ui/index.ts): one record per parameter, so
+     * a bulk add emits one per line it created.
+     *
+     * `action` is one of four words strad wrote: `created`, `rotated`,
+     * `deleted`, `revealed`. `slug` and `variable` come from the CHECKED-IN
+     * config or are a fixed word, `(not configured)` or `(gateway)`
+     * (`configuredParameter` in src/deploy/server-namespaces.ts). The path is
+     * free text typed into a page that also takes credentials, so no part of it
+     * is in the payload, and neither is the value, the note or the store's
+     * error. Nor is who did it: that is a person's account.
+     *
+     * A store call that failed emits nothing. Not throttled, because a bulk add
+     * is many records at once and each costs a signed-in session a store call.
+     *
+     * `_reveal_refused` is a reveal the deployment's posture turned down before
+     * the store was asked for the value. It costs no write, so it IS throttled.
+     */
+    "strad.console_secret_action": ["action", "slug", "variable"],
+    "strad.console_reveal_refused": ["slug", "variable"],
+    /**
      * strad-hostd's custody server deposited a secret through
      * `POST /_strad/deposit` (src/http/deposit.ts), or tried to.
      *
@@ -1051,6 +1072,9 @@ export function eventExportEnabled(): boolean {
  * no slug, so it keys on one global bucket, which is the right granularity for
  * it anyway.
  *
+ * `strad.console_secret_action` is left out on purpose: each one costs a
+ * signed-in session a completed store call, and it is one record per parameter.
+ *
  * stdout is never throttled. It has no queue to starve.
  */
 /**
@@ -1119,6 +1143,8 @@ const THROTTLED = new Set([
   "strad.connector_connect_failed",
   // The repair button beside it, pressed the same way by the same session.
   "strad.connector_client_grant_failed",
+  // A reveal this deployment withholds, POSTed by hand as often as they like.
+  "strad.console_reveal_refused",
   // A handler that rejects is a bug rather than a routine refusal, so this one
   // is expected to be silent — but the surface it guards is /mcp, whose input a
   // caller controls, and "a bug a client can drive on demand" is exactly the

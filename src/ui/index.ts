@@ -53,7 +53,8 @@ import { renderConnectors } from "./roster-page.ts";
 import { renderServerOverview } from "./server-overview.ts";
 import { originFor, playgroundAccess } from "./playground.ts";
 import { entitledServers } from "../gateway/entitlements.ts";
-import { forgetConsoleStores, storeFor } from "./store-client.ts";
+import { forgetConsoleStores, storeFor, storeForPath } from "./store-client.ts";
+import { configuredParameter } from "../deploy/server-namespaces.ts";
 import { mountTokensConsole } from "./tokens.ts";
 import { mountGrantsConsole } from "./grants.ts";
 import type { McpOAuth } from "../auth/mcp-oauth/index.ts";
@@ -143,9 +144,9 @@ import {
  * WHY NO SECRET VALUE IS EVER LOGGED. A value appears in exactly two places: the
  * body of a POST (create/rotate), and the one-shot reveal panel. It is never put
  * in a URL (so it cannot reach an access log, a proxy, a Referer header or a
- * bookmark), never interpolated into an error, and never handed to telemetry —
- * strad's telemetry records shape and identity only (src/telemetry/redact.ts),
- * and nothing here calls it.
+ * bookmark), never interpolated into an error, and never handed to telemetry:
+ * a completed action exports its kind and the config's own name for the
+ * parameter (`recordSecretAction`), and nothing the form carried.
  */
 
 /** A note may be at most this many bytes (kept small; it is metadata, not prose). */
@@ -812,6 +813,44 @@ async function describeClientGrant(
 }
 
 /**
+ * Which parameter an action touched, for its exported event.
+ *
+ * `path` is free text a person typed, so none of it is returned: see
+ * `configuredParameter`. A path in a store that does not own it (another
+ * project on the same page) names nothing, because the parameter of that name
+ * the config means was not the one touched.
+ */
+function eventTarget(
+  store: ParameterStore,
+  opts: ConsoleUiOptions,
+  path: string,
+): { slug: string; variable: string } {
+  const owner = storeForPath(opts.config, opts.secrets, path, opts).store;
+  return configuredParameter(
+    owner === store ? grantAuthority(opts) : null,
+    path,
+  );
+}
+
+/**
+ * Record one COMPLETED action. Called straight after the store call resolves
+ * and before anything else that can fail, so a store failure records nothing
+ * and a page that will not render does not lose the record.
+ */
+function recordSecretAction(
+  store: ParameterStore,
+  opts: ConsoleUiOptions,
+  action: "created" | "rotated" | "deleted" | "revealed",
+  path: string,
+): void {
+  event({
+    evt: "strad.console_secret_action",
+    action,
+    ...eventTarget(store, opts, path),
+  });
+}
+
+/**
  * A value as the console's textareas submit it, as the store should hold it.
  * See the comment where handleSecretAction reads `body.value`.
  */
@@ -848,6 +887,7 @@ async function createParameter(
     note: p.note || undefined,
     consoleReadable,
   });
+  recordSecretAction(store, opts, "created", p.path);
   // VERIFIED, NOT ASSUMED — the same rule the repair button follows, for the
   // same reason. An IAM deny policy is evaluated before any allow, so the
   // binding the create just wrote can land and grant nothing; a flash claiming
@@ -1245,6 +1285,7 @@ async function handleSecretAction(
         }
         assertWellFormed(path);
         await store.rotate(path, value);
+        recordSecretAction(store, opts, "rotated", path);
         forgetStoreReading(opts, { written: [path] });
         await renderSecretsPage(res, view, store_, opts, {
           signedInAs,
@@ -1302,6 +1343,10 @@ async function handleSecretAction(
           isSecret,
         );
         if (!posture.allowed) {
+          event({
+            evt: "strad.console_reveal_refused",
+            ...eventTarget(store, opts, path),
+          });
           await fail(
             `Reveal is not available on this deployment. ${posture.detail}`,
             403,
@@ -1309,6 +1354,7 @@ async function handleSecretAction(
           return;
         }
         const revealed = await store.reveal(path);
+        recordSecretAction(store, opts, "revealed", path);
         await renderSecretsPage(res, view, store_, opts, {
           signedInAs,
           namespace,
@@ -1320,6 +1366,7 @@ async function handleSecretAction(
       case "delete": {
         assertWellFormed(path);
         await store.destroy(path);
+        recordSecretAction(store, opts, "deleted", path);
         forgetStoreReading(opts, { written: [path] });
         await renderSecretsPage(res, view, store_, opts, {
           signedInAs,

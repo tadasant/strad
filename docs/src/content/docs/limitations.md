@@ -1623,7 +1623,7 @@ text, and the whole point is to keep it out of an external ingestor. Most event
 types are on the allowlist and the rest are deliberately off it, each with its
 reason written beside it in `NOT_EXPORTED`.
 
-Six consequences worth knowing before you go looking for something and do not
+Seven consequences worth knowing before you go looking for something and do not
 find it:
 
 - **An authentication failure exports once per reason per minute.**
@@ -1639,6 +1639,12 @@ find it:
 - **An upstream's error message is never in the ingestor.** `error` is on no
   allowlist; the classification ships instead. Finding out _what_ an upstream
   said means reading the container console.
+- **A secrets-page action is recorded only when the store confirms it.**
+  `strad.console_secret_action` fires after the store call returns, so a write
+  that timed out and still landed has no record. A name the checked-in config
+  does not declare is `(not configured)`, including the undeclared names a
+  `params: true` server loads: the record says that something changed, not which
+  parameter.
 - **A refusal is a slug and a count, and no more.** `mcp.tool_denied` exports
   its slug and `strad.mcp.tool_denials` counts it per slug. The tool name the
   caller asked for is free text a client writes, and `principal` is a token
