@@ -331,7 +331,7 @@ failure:
   "no tool returns a secret value" is what CI should catch. It also asserts the `op`
   CLI is really in the image.
 
-  It is the slowest check on most pull requests, so two things keep the build
+  It is the slowest check on most pull requests, so four things keep the build
   short. Every `COPY` in the Dockerfile's final stage is a `COPY --link`, so no
   layer depends on the ones beneath it: editing one server rebuilds that server's
   layer and reuses the rest. And a pull request **reads** the `bundle` build cache but does not
@@ -339,6 +339,16 @@ failure:
   pull request, and exporting them takes 30 to 90 seconds a push. `main` writes
   the cache everyone reads. A pull request that changes a layer the cache lacks
   rebuilds it on each push.
+
+  The other two are about the image's 3.9GB. The job pulls the Playwright base
+  from its own registry before building, in about 15 seconds; the build cache
+  serves the same 791MB layer in anything from 37 seconds to three minutes. And it
+  builds with buildx's `docker` driver, inside the daemon, so the finished image is
+  already where the smoke tests run it instead of being exported as a tarball and
+  loaded back. That driver reads the build cache only if the daemon uses the
+  containerd image store, and otherwise skips it in silence, so the job checks for
+  the store first and fails without it. The release build keeps the default driver: it pushes the image
+  and never runs it.
 
   The job then boots a **second** container, with `SECRETS_STORES` in place of the
   single-store `SECRETS_PROJECT_ID`, and asserts the `secrets` mount comes up
@@ -443,8 +453,8 @@ it), and each job opens by pruning anything labelled `strad-ci` that a run over 
 day old left behind — far longer than any job here runs, so the sweep can never
 reach a concurrent one.
 
-In `bundle_image` and `build_image`, teardown and buildx's own removal of the
-builder run only where `runner.environment` is not `github-hosted`. A hosted
+In `bundle_image` and `build_image`, teardown (and in `build_image` buildx's own
+removal of the builder) runs only where `runner.environment` is not `github-hosted`. A hosted
 runner's VM is deleted when the job ends, so there they would only spend a pull
 request's time emptying a disk nobody will read. `dev_env` always tears down.
 
@@ -466,6 +476,10 @@ whichever job created a builder most recently, and dies with `graceful_stop` whe
 post-cleanup removed it mid-stream. That took `main` red on 2026-08-11. A hosted
 runner gives each job its own `$HOME`, so the rule below guards nothing live —
 it is kept because it costs nothing and holds on a shared machine.
+
+`bundle_image` is the one job that sets up buildx without creating a builder: its `docker` driver is the
+daemon's own, which no job's post-cleanup removes. It names that builder all the
+same.
 
 The builder each job creates is a uuid and never collides, which is exactly what
 hid this: nothing collides, nothing errors until the unrelated job finishes. So

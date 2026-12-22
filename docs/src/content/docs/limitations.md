@@ -2889,7 +2889,9 @@ its prose nor its shell.
 `push: false`, so every pull request loads and runs it. What that covers: the
 manifest parses and LOADS, every input a call site passes is declared, the builder
 guard runs, and `docker/setup-buildx-action` → `builder:` → buildx holds together
-end to end.
+end to end. `build_image` does that on the driver every release uses;
+`bundle_image` builds on the daemon's own, so the bundle's Dockerfile first meets
+the release's driver at release.
 
 **What a pull request still cannot exercise**, deliberately — everything
 downstream of the push:
