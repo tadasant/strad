@@ -119,9 +119,6 @@ jobs:
       # Its own gha cache scope. This build is large enough to evict every
       # one-tree image out of the shared default scope.
       cache-scope: bundle
-      # `ci.yml`'s bundle_image job builds this same image on every push to
-      # `main` and is this scope's one writer.
-      cache-write: false
       # This pushes `strad-bundle:latest`, which live staging tracks. A branch
       # bundle belongs on a branch-scoped tag: dispatch deploy-staging.yml on
       # the branch with `build: true`, which builds and deploys the bundle
