@@ -597,14 +597,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # The bridge is small and its dependencies are not: compiling them, SQLite's
-      # C among them, is most of this job. They change only with go.sum. Go keys
+      # C among them, is most of this job. The key is what pins them. Go keys
       # each cached package on its own inputs, so a stale entry is a rebuild and
       # not a wrong result, and `-count=1` below runs the tests rather than recalling
       # them. A pull request can save an entry only for itself.
       - uses: actions/cache@v4
         with:
           path: ~/.cache/bridge-go
-          key: bridge-go-1.27-${{ hashFiles('servers/messenger/bridge/go.sum') }}
+          key: bridge-go-1.27-${{ hashFiles('servers/messenger/bridge/go.mod', 'servers/messenger/bridge/go.sum', 'servers/messenger/bridge/third_party/**') }}
+          restore-keys: bridge-go-1.27-
       - name: gofmt, vet, test
         run: |
           install -d ~/.cache/bridge-go/build ~/.cache/bridge-go/mod
