@@ -329,6 +329,17 @@ An invalid call still gets `Invalid arguments: <path>: <message>` back. The `<me
 **Why.** Every zod 3 is inside GHSA-mrhx-c7xc-m3w5 (`< 4.6.6`), and no zod 3
 release patches it. `HACKS.md` #194.
 
+## 14. jsdom 30
+
+**Upstream.** `jsdom: ^26.1.0`, which parses with parse5 7.
+
+**Here.** `jsdom: ^30.1.3`, which parses with parse5 8.1.1 or later.
+
+**Why.** parse5 up to 8.1.0 throws on two low surrogates in a row
+(GHSA-wp8c-jm64-5g84). The cleaner catches that and returns the page's raw HTML,
+so any page could opt out of being cleaned. jsdom 30 needs Node 22.22.2 or 24.15; the bundle image runs 24.
+`shared/test/html-cleaner.test.ts` covers the conversion.
+
 ## Re-vendoring
 
 `npm test` in this tree is what stops a re-vendor from silently reverting any of
