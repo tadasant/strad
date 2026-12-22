@@ -282,7 +282,7 @@ export function buildGatewayServer(opts: GatewayServerOptions): Server {
       // by the slug (and the bounded `strad.principal`, never the raw principal
       // id), which is what makes "how often is this slug refusing calls"
       // answerable without the name. It is deliberately not an `outcome`
-      // on `toolCalls`, whose attributes include `mcp.tool`.
+      // on `toolCalls`, which counts calls that were dispatched.
       //
       // It comes BEFORE the throw for the reason this counter exists at all: the
       // `strad.mcp.tool_calls` block below is past the refusal and never runs.

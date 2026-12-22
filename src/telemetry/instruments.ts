@@ -111,8 +111,8 @@ interface GatewayInstruments {
   /**
    * tools/call refusals by the capability policy, by server.
    *
-   * Deliberately NOT an outcome on `toolCalls`: that counter is attributed by
-   * `mcp.tool` as well as `mcp.server`, and the tool name on a refusal is
+   * Deliberately NOT an outcome on `toolCalls`: that counter is of calls strad
+   * dispatched, and a refusal never was one. The tool name on a refusal is
    * whatever the caller wrote after the `__` — an unbounded series any token
    * holder could mint, and a client-authored string in an ingestor. So the
    * refusal gets its own counter, carrying the config's own slug and the

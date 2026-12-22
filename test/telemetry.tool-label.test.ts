@@ -22,10 +22,12 @@ import {
 import express from "express";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config/load.ts";
+import { HttpServerAdapter } from "../src/gateway/adapters/http.ts";
 import { buildGatewayServer } from "../src/gateway/mcpServer.ts";
 import { ToolSurfaceMonitor } from "../src/gateway/reachability.ts";
 import { Registry } from "../src/gateway/registry.ts";
 import { compileToolPolicies } from "../src/gateway/toolPolicy.ts";
+import { awaitingConsent } from "../src/gateway/unconfigured.ts";
 import {
   EnvSecretProvider,
   sharedSecretProviders,
@@ -273,6 +275,30 @@ describe("mcp.tool on a slug with no tools.allow", () => {
     expect(await series()).toEqual(
       both(["(unlisted) error x1", "new_name ok x1"]),
     );
+  });
+});
+
+describe("knowsTool on the HTTP adapter", () => {
+  it("answers in bare names for a prefixed upstream, through the oauth wrapper", async () => {
+    // A strad bundle lists `srv__whoami`; the gateway calls it `whoami`. And an
+    // `oauth:` slug is wrapped, so the method has to keep its `this`.
+    const up = await upstream(["srv__whoami"]);
+    const adapter = awaitingConsent(
+      new HttpServerAdapter({
+        slug: "srv",
+        kind: "supplementary-image",
+        endpoint: async () => ({ url: up.url, headers: {} }),
+        timeoutMs: 5_000,
+        innerPrefix: "srv",
+      }),
+      "REFRESH",
+      async () => true,
+    );
+    cleanup.push(() => adapter.close());
+    expect(adapter.knowsTool!("whoami")).toBe(false);
+    await adapter.listTools();
+    expect(adapter.knowsTool!("whoami")).toBe(true);
+    expect(adapter.knowsTool!("srv__whoami")).toBe(false);
   });
 });
 

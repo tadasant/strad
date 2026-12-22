@@ -205,12 +205,15 @@ series and a set of histogram buckets per string.
 The lookup reads memory and never asks the upstream for a listing. The names come
 from clients' own `tools/list` requests and from the tool-surface probe, which
 runs at boot and then every minute. A listing that fails leaves the last good
-one in place. A call that arrives after a restart or a roster reload, and before
-the slug's first listing completes, is counted as `(unlisted)` unless
-`tools.allow` names its tool.
+one in place. After a restart or a roster reload, a slug that has not answered a
+listing yet has no names, so its calls are counted as `(unlisted)` unless
+`tools.allow` names the tool. That is normally seconds, and lasts as long as the
+listings fail: a laptop that is off, an upstream that is down.
 
-A steady `(unlisted)` count on a slug means a client is calling tools the server
-does not have. The name it asked for is in neither the metrics nor the trace.
+A steady `(unlisted)` count on a slug therefore has two readings. If
+`strad.mcp.tool_surface` is above zero for it, a client is calling tools the
+server does not have. If it is zero, strad may have no listing to check names against.
+The name the client asked for is in neither the metrics nor the trace.
 
 ### `strad.principal` — whose request was it?
 
@@ -532,9 +535,9 @@ all. It is answered by a pair instead, and the pair is the design:
   `strad.mode`, `strad.surface` and the bounded
   [`strad.principal`](#stradprincipal--whose-request-was-it) — and by nothing
   else. It is deliberately not
-  an `outcome` on `strad.mcp.tool_calls`, whose attributes include `mcp.tool`: a
-  refusal happens precisely because no such tool exists, so the name on it is an
-  unbounded series any token holder could mint.
+  an `outcome` on `strad.mcp.tool_calls`, which counts calls strad dispatched: a
+  refusal never was one. Nor does it carry `mcp.tool`, because the name on a
+  refusal is the caller's own string.
 - **the `mcp.tool_denied` record**, carrying `slug` and nothing else. By the
   line that logs it the slug has survived `selected.includes()` and
   `registry.get()`, so it is one of the config's own slugs rather than the raw

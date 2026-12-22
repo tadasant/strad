@@ -1624,7 +1624,7 @@ off it, each with its reason beside it in `NOT_EXPORTED`; everything else strad
 writes — and every `console.log` in a vendored server — reaches the container
 console and stops there.
 
-**Why it matters.** Five consequences an operator will meet:
+**Why it matters.** Six consequences an operator will meet:
 
 - **An authentication failure exports once per reason per minute.**
   `mcp.auth_failed` and the four other refusal events are emitted before
@@ -1648,6 +1648,12 @@ console and stops there.
   `sub` through the console playground, which builds the same server. Both stay
   on the stream. "How often is this slug refusing calls" is a query; "which tool,
   and who" is a read of the container console.
+- **A call to a tool the slug does not list is counted without its name.**
+  `mcp.tool` is `(unlisted)` for it on the metrics and the span, because the name
+  is the caller's own string. A real tool gets the same label while strad holds no
+  listing for the slug, unless `tools.allow` names it: from a restart or a roster
+  reload until the slug first answers one, which for a machine that is off or an
+  upstream that is down is as long as that lasts.
 - **The lines that would tell you the exporter is off are on the console only.**
   `telemetry.disabled`, `telemetry.start_failed`, `errors.started` and
   `errors.start_failed` all fire at a moment when the exporter that would carry
