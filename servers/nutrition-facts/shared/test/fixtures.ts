@@ -183,9 +183,9 @@ function zip(files: Record<string, string>): Uint8Array {
 }
 
 const MENUSTAT_HEADER = [
-  "Menu_Item_ID", "Year", "restaurant", "Item_Name", "Item_Description", "Food_Category",
-  "Serving_Size", "Serving_Size_Unit", "Serving_Size_household",
-  "Calories", "Total_Fat", "Saturated_Fat", "Sodium", "Carbohydrates", "Protein", "Sugar", "Dietary_Fiber",
+  "menu_item_id", "year", "restaurant", "item_name", "item_description", "food_category",
+  "serving_size", "serving_size_unit", "serving_size_household",
+  "calories", "total_fat", "saturated_fat", "sodium", "carbohydrates", "protein", "sugar", "dietary_fiber",
 ];
 
 /** MenuStat's export: quoted only where needed, a row per item per year. */

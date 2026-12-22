@@ -6531,10 +6531,13 @@ API, and each has an edge:
    pin. A download that changes under its URL fails the bundle build by name —
    a public host this repo does not control can therefore red a bundle build;
    the fix is reviewing the new file and updating the digest. MenuStat's pin is
-   the likeliest to trip: it is a SHA over a Socrata `rows.csv` export, which
-   is generated on request rather than stored, so a change in how NYC Open Data
-   renders the same rows would change the bytes. Mirroring the file to a bucket
-   strad controls would remove that exposure.
+   the likeliest to trip: it is a SHA over a Socrata `/resource/` CSV response,
+   which is generated on request rather than stored, so a change in how NYC Open
+   Data renders the same rows would change the bytes. The host can also retire
+   the URL: Socrata sunset its `rows.csv` export on 2026-12-22 (issue #675), and
+   CI stayed green because the stage's layer was cached. Only an uncached build
+   of `data-nutrition-facts` proves the URLs answer. Mirroring the file to a
+   bucket strad controls would remove that exposure.
 2. **USDA Branded is not local.** Its 449 MB release would add hundreds of MB to
    every bundle pull and an index the bundle could not hold beside Chromium. It
    is read live from the FDC API, with an optional `USDA_FDC_API_KEY`, and only

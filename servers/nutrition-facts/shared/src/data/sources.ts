@@ -49,10 +49,16 @@ export const USDA_SOURCES = {
  * itself sits behind a bot challenge a build cannot pass; NYC DOHMH maintains
  * MenuStat and publishes this copy as open data. 2018 is MenuStat's last data
  * year either way.
+ *
+ * The URL is Socrata's `/resource/` API, and both parameters are load-bearing:
+ * without `$limit` it returns 1,000 rows, and without `$order` the row order,
+ * and so the digest, is unspecified. The portal's other CSV export,
+ * `/api/v3/views/qgc5-ecnb/export.csv`, is not equivalent: it writes numbers
+ * of 1,000 and up with a thousands separator ("2,120").
  */
 export const MENUSTAT_SOURCE: PinnedSource = {
   name: "MenuStat (NYC DOHMH, via NYC Open Data qgc5-ecnb)",
-  url: "https://data.cityofnewyork.us/api/views/qgc5-ecnb/rows.csv?accessType=DOWNLOAD",
-  sha256: "85eb2b4737d3f1bb35f14a3dbc1b3ca460160e95c51b1b6497497809aa84e54a",
+  url: "https://data.cityofnewyork.us/resource/qgc5-ecnb.csv?$limit=100000&$order=:id",
+  sha256: "6df7be6371c1ec89f0ffd8323f81102ccbd13ffff433ad43a9478f04e81f638c",
   release: "2017–2018",
 };

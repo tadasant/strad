@@ -44,7 +44,7 @@ export interface UsdaRecord {
 }
 
 export interface MenuStatRecord {
-  /** MenuStat's Menu_Item_ID. */
+  /** MenuStat's menu_item_id. */
   i: number;
   /** Restaurant, as MenuStat spells it: "McDonald's". */
   r: string;
