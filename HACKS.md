@@ -10058,6 +10058,12 @@ image-tools never reaches it, because `potrace.trace` is only ever handed a
 `Buffer` (`shared/src/trace/index.ts`). `servers/bundle-api` overrides `uuid` to
 `^11.1.1` under `@google-cloud/storage`, the same as remote-filesystem.
 
+**`docs/` overrides three packages.** Their parents pin versions no fix reaches:
+`katex` to `^0.18.2` under mermaid 11, and `css-select` to `^7.0.0` and
+`css-what` to `^8.1.0` under svgo 4. mermaid 13 takes the patched katex itself,
+and draws with a renderer that ignores the site's palette. No diagram here uses
+math, and svgo runs only at build time.
+
 **`glob` under the stealth plugin.** `servers/{fetchpet,good-eggs,bundle/host}`
 reach `glob` 7.2.3 (GHSA-c6wh-w8c3-cv3g) through `puppeteer-extra-plugin-stealth`
 → `puppeteer-extra-plugin-user-data-dir` → `rimraf` 3, which asks for `glob ^7`.
