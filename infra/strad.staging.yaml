@@ -81,7 +81,7 @@
 #
 # The allow-lists below are derived from each upstream's own tool-group
 # definitions, so the counts stay honest: slack 10/17 · tailscale 7/15 ·
-# monarch 10/24 · gmail 5/10/11 · google-docs 4/15/16 · google-calendar 4/7 ·
+# monarch 10/24 · gmail 5/11/12 · google-docs 4/15/16 · google-calendar 4/7 ·
 # 1Password 5/9 · telegram 5/6 · bill-spend 4/5 · digitalocean 19/29 ·
 # hetzner 14/28.
 # test/staging-config.test.ts
@@ -1070,7 +1070,7 @@ servers:
       ZIMMER_SECRETS_SECRETS_ADMIN_SERVICE_ACCOUNT_KEY_JSON: "${ZIMMER_SECRETS_ADMIN_KEY_JSON}"
 
   # ---------------------------------------------------------------------------
-  # Gmail — 11 tools full, 10 read-write, 5 read-only. THREE slugs, ONE container.
+  # Gmail — 12 tools full, 11 read-write, 5 read-only. THREE slugs, ONE container.
   #
   # ALL THREE SHARE THE CONVENTIONAL /gmail MOUNT, which authenticates as a
   # SERVICE ACCOUNT impersonating one Workspace user. The only difference between
@@ -1128,6 +1128,7 @@ servers:
         - download_email_attachments
         - list_draft_emails
         - change_email_conversation
+        - create_upload_url
         - upsert_draft_email
         - delete_draft_email
         - list_email_labels

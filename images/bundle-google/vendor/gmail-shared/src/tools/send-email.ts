@@ -1,6 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
+import type { ToolContext } from '../tools.js';
 import { buildGmailUrl, getHeader } from '../utils/email-helpers.js';
 import {
   ATTACHMENTS_DESCRIPTION,
@@ -76,7 +77,7 @@ const TOOL_DESCRIPTION = `Send an email immediately or send a previously created
 - bcc: BCC recipients (optional)
 - thread_id: Thread ID to reply to an existing conversation (optional)
 - reply_to_email_id: Email ID to reply to, sets proper reply headers (optional)
-- attachments: Files to attach, each given as an HTTPS \`url\` or as \`content_base64\` + \`filename\` (optional)
+- attachments: Files to attach, each given as an \`upload_id\` from create_upload_url (a local file), an HTTPS \`url\`, or \`content_base64\` + \`filename\` (optional)
 
 **Option 2: Send a draft**
 - from_draft_id: ID of the draft to send (other parameters are ignored; attachments are refused, since the draft carries its own)
@@ -89,7 +90,7 @@ At least one of plaintext_body or html_body must be provided. If both are provid
 In plaintext_body, write each paragraph as one line and put a blank line between paragraphs — do not hard-wrap at 72-80 columns. Lines that look hard-wrapped are joined back into paragraphs before sending, and a plaintext_body sent alone also goes out as HTML, so the email reads normally on a phone; list items, \`>\` quotes, indented lines and fenced code keep their line breaks.
 
 **Attachments:**
-Each attachment provides exactly one of \`url\` (an HTTPS link the server downloads, such as a signed artifact-store URL) or \`content_base64\` (the file bytes, with a required \`filename\`). \`mime_type\` is optional and inferred when omitted. Limits: up to 10 files, 17 MB total, one 60-second budget for every download.
+For a file on your own disk, call create_upload_url first, run the curl command it returns, and attach the file as \`{"upload_id": "upl_..."}\`: no other server is needed and the bytes stay out of this conversation. Otherwise give \`url\` (an HTTPS link the server downloads) or \`content_base64\` (the bytes of a very small file, with a required \`filename\`). Exactly one of the three per attachment. \`mime_type\` is optional and inferred when omitted. Limits: up to 10 files, 17 MB total, one 60-second budget for every download.
 
 **Sending a reply:**
 To send a reply to an existing email:
@@ -103,7 +104,11 @@ To send a reply to an existing email:
 
 **Warning:** This action sends the email immediately and cannot be undone.`;
 
-export function sendEmailTool(server: Server, clientFactory: ClientFactory) {
+export function sendEmailTool(
+  server: Server,
+  clientFactory: ClientFactory,
+  context: ToolContext = {}
+) {
   return {
     name: 'send_email',
     description: TOOL_DESCRIPTION,
@@ -151,13 +156,14 @@ export function sendEmailTool(server: Server, clientFactory: ClientFactory) {
       required: [],
     },
     handler: async (args: unknown) => {
+      const uploads = context.uploads?.claims();
       try {
         const parsed = SendEmailSchema.parse(args ?? {});
         const client = clientFactory();
 
         // Download/decode attachments up front so bad input fails before confirmation.
         // A draft send has none: the schema refuses them alongside from_draft_id.
-        const attachments = await resolveAttachments(parsed.attachments);
+        const attachments = await resolveAttachments(parsed.attachments, uploads);
 
         // Build a human-readable summary for the elicitation prompt
         const elicitationConfig = readElicitationConfig();
@@ -291,6 +297,7 @@ export function sendEmailTool(server: Server, clientFactory: ClientFactory) {
           references,
           attachments,
         });
+        uploads?.commit();
 
         const accountEmail = await client.getAccountEmail();
         let responseText =
@@ -336,6 +343,8 @@ export function sendEmailTool(server: Server, clientFactory: ClientFactory) {
           ],
           isError: true,
         };
+      } finally {
+        uploads?.release();
       }
     },
   };

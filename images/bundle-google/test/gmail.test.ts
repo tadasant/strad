@@ -233,13 +233,14 @@ test("one account is one client, so its access token outlives a single request",
   );
 });
 
-test("a mount lists all eleven tools, and lists them with no credential at all", async () => {
+test("a mount lists all twelve tools, and lists them with no credential at all", async () => {
   // Credential-free boot is the property the whole image is built on, and it is
   // what lets an unconnected slug show a console page with a Connect button.
   const all = await toolsOf({});
   assert.deepEqual(all, [
     "change_email_conversation",
     "create_email_label",
+    "create_upload_url",
     "delete_draft_email",
     "download_email_attachments",
     "get_email_conversation",
@@ -278,6 +279,7 @@ test("GMAIL_ENABLED_TOOLGROUPS comes from the injected env, per mount", async ()
   assert.ok(rw.includes("delete_draft_email"));
   assert.ok(rw.includes("list_email_labels"));
   assert.ok(rw.includes("create_email_label"));
+  assert.ok(rw.includes("create_upload_url"));
   assert.ok(!rw.includes("send_email"));
 });
 

@@ -6307,13 +6307,14 @@ LiveOak issues one token for everything.
 **What.** `vendor/gmail-shared` in `images/bundle-google` is a fork
 (`images/bundle-google/vendor/gmail-shared/FORK.md`), and its first delta gives
 `send_email` and `upsert_draft_email` an `attachments` array: an HTTPS `url`
-the server downloads, or `content_base64`. Up to 10 files, 17 MB decoded.
+the server downloads, `content_base64`, or the `upload_id` of a file sent to a
+`create_upload_url` link (#196). Up to 10 files, 17 MB decoded.
 
 1. **`content_base64` is bounded at about 3 MB, not 17.** Core parses `/mcp`
    with `express.json({ limit: "4mb" })` (`src/http/app.ts`), and base64 inside
    JSON costs 4/3. A larger inline file is a `413` at core, before the bundle
-   sees it. `url` has no such bound, and it is the route for anything sizeable:
-   upload to the artifact store, pass the signed link.
+   sees it. `upload_id` and `url` have no such bound, and `upload_id` is the route
+   for a file on the caller's disk.
 2. **The private-address check runs before the fetch, not inside it.** Every
    hop is refused if its host is a private literal (loopback, RFC 1918, CGNAT,
    link-local, and the IPv6 forms that carry them), `localhost`, `*.internal`,
@@ -10105,3 +10106,34 @@ against it, and renders this config with the twenty-one switched on
 
 **Undo.** One family at a time, with a test account: the steps are in the header
 of `infra/strad.staging.yaml` and in `docs/src/content/docs/operate/operations.md`.
+
+## 196. A file uploaded for a Gmail attachment lives in one process's memory
+
+**What.** `create_upload_url` on the gmail mounts hands out a one-time
+`/mcp-upload/<slug>/<token>` URL, and the file sent to it waits in the bundle's
+memory until a draft or a send attaches it by `upload_id`
+(`images/bundle-google/vendor/gmail-shared/src/attachment-uploads.ts`).
+
+**Why.** Gmail has no upload session to hand out, as Drive does: a draft is one
+request on the account's bearer token. The alternative was a second server and a
+bucket, which left private documents in an unrelated store. The request was for
+memory, and memory leaves nothing behind.
+
+**What it costs.**
+
+- **A restart loses it.** So does every deploy. The upload and the draft are
+  usually seconds apart, and the tool's error says to upload again.
+- **It assumes one instance.** At `instanceCount: 2` the upload and the draft can
+  land on different processes, and about half would fail with that same error. A
+  link made on one instance is also unknown to the other.
+- **64 MB is shared by every mailbox.** One caller filling it makes another's
+  upload a `503` for up to 15 minutes. There is no per-slug share.
+- **The upload hop has a total timeout.** Core's `postRaw` aborts at the slug's
+  `timeoutMs`, 120 seconds by default, so 17 MB needs about 1.2 Mbit/s.
+- **An upload link without `x-strad-slug`.** The shared `/gmail` mount cannot
+  name its own gateway slug. A core that does not send the header gets the
+  tool's "cannot take uploads" error there; a per-slug mount uses its own name.
+
+**Undo.** Seal the file into the shared state store (`src/state/store.ts`) under
+the upload's id if the bundle ever runs at more than one instance. That puts
+private documents in a bucket, which is the thing this avoids.

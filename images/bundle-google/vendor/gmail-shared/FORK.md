@@ -500,3 +500,43 @@ live mailbox was labelled.
 `package.json` declares `zod: ^4.6.6`, not upstream's `^3.25.76`: every zod 3
 is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches. No source
 changed. A validation error's text follows zod 4's wording. `HACKS.md` #194.
+
+---
+
+## 10. A local file is attached through `create_upload_url`
+
+**Upstream.** No attachments at all. Delta 1 takes a `url` or `content_base64`.
+A caller with a file on its own disk has neither: base64 in a tool argument stops
+at about 3 MB through strad and costs the whole file in context, and a `url`
+needs a second server to host it.
+
+**Here.**
+
+- `create_upload_url` takes a `filename` (and optionally a `mime_type`) and
+  returns an `upload_id` and a `curl` with a one-time URL. An attachment is then
+  `{ "upload_id": "upl_..." }`, on `upsert_draft_email` and `send_email`. The two
+  existing ways to attach are unchanged.
+- The bytes are held in memory by one `AttachmentUploads` for the process, never
+  on disk: 17 MB per file, 64 MB in total, 15 minutes for the link and 15 for the
+  file. A declared length is reserved before the first byte is read.
+- An upload is claimed when a call resolves its attachments, dropped when Gmail
+  has the message, and handed back if the call fails or a human declines. A
+  missing one is an error before anything is written.
+- An upload belongs to a mount and a gateway slug. The URL's token and the
+  `upload_id` are different values.
+- It is in the `readwrite` and `readwrite_external` groups. It touches no mailbox
+  and asks no human. `send_email` still does, and its prompt lists the file.
+- The tree does not serve HTTP. A host passes `ToolContext.uploads`, and routes
+  `POST /<mount>/upload/:token` to `ScopedUploads.receive()`. With no host, as
+  standalone, the tool says uploads cannot be taken.
+
+What it costs is `HACKS.md` #196.
+
+**Files.** `src/attachment-uploads.ts` (new), `src/tools/create-upload-url.ts`
+(new), `src/utils/attachments.ts`, `src/tools.ts`, `src/tools/draft-email.ts`,
+`src/tools/send-email.ts`, `src/index.ts`.
+
+**Tests.** `images/bundle-google/test/gmail-uploads.test.ts`: the link's one use,
+expiry and scope, both memory bounds, the claim's release and commit, and both
+tools, a lost upload and a declined send included. The HTTP route is
+`servers/bundle/host/test/upload-route.test.ts`.
