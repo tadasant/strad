@@ -351,8 +351,9 @@ failure:
   and never runs it.
 
   The assertions need four containers, because each is about a different
-  environment. They all start together, right after the build, since a boot is
-  several seconds of one CPU; each step below waits for its own.
+  environment. They all start together, and list their tools together, because a
+  container's first listing loads every server and is several seconds of one CPU.
+  The steps below read those listings.
 
   One runs with `SECRETS_STORES` in place of the
   single-store `SECRETS_PROJECT_ID`, and asserts the `secrets` mount comes up

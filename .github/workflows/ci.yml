@@ -779,9 +779,7 @@ jobs:
 
       # FOUR CONTAINERS FROM ONE IMAGE, started together. The steps below assert on
       # four different environments, and an environment is fixed when the process
-      # starts. Booting one takes several seconds, nearly all of it
-      # in a single Node process, so four boot at once in about the time of one. A
-      # step waits for its own container and explains what is different about it.
+      # starts. What each step says about its own is why it needs one.
       - name: Start the containers the steps below assert on
         run: |
           set -euo pipefail
@@ -837,13 +835,32 @@ jobs:
             -e SECRETS_STORES='[{"project":"ci-staging","namespaces":["/strad/staging/mcp/"],"viewerKeyVar":"SECRETS_SERVICE_ACCOUNT_KEY_JSON"},{"project":"ci-prod","namespaces":["/strad/prod/mcp/"],"viewerKeyVar":"CI_PROD_VIEWER_KEY_JSON"}]' \
             "$BUNDLE_IMAGE"
 
+      # A container's first listing loads every server in it, which is several
+      # seconds of one CPU and most of what this job does after the build. So the
+      # four run side by side here and the steps below read what they dumped. A
+      # listing asserts nothing; a container that will not come up, or a listing
+      # that does not finish, fails this step.
+      - name: List every mount's tools, in all four at once
+        run: |
+          set -euo pipefail
+          list() {
+            for _ in $(seq 1 240); do
+              if docker exec "$1" node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))" 2>/dev/null; then break; fi
+              sleep 0.5
+            done
+            docker exec "$1" node /app/scripts/smoke.mjs --json > "$2"
+          }
+          pids=()
+          list "$BUNDLE_CONTAINER" bundle-tools.json & pids+=($!)
+          list "$BUNDLE_CLOSED_CONTAINER" bundle-tools-closed.json & pids+=($!)
+          list "$BUNDLE_GMAIL_CONTAINER" bundle-tools-gmail.json & pids+=($!)
+          list "$BUNDLE_MULTI_CONTAINER" bundle-tools-multi.json & pids+=($!)
+          # One at a time: a bare `wait` answers 0 whatever its children did.
+          for pid in "${pids[@]}"; do wait "$pid"; done
+
       - name: Smoke every mount
         run: |
           set -euo pipefail
-          for _ in $(seq 1 240); do
-            if docker exec "$BUNDLE_CONTAINER" node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))" 2>/dev/null; then break; fi
-            sleep 0.5
-          done
           docker exec "$BUNDLE_CONTAINER" node /app/scripts/smoke.mjs
 
       # BOTH DIRECTIONS OF THE GATE, against the real image.
@@ -905,11 +922,6 @@ jobs:
       - name: With no STRAD_INTERNAL_TOKEN the host refuses to serve any mount
         run: |
           set -euo pipefail
-          for _ in $(seq 1 240); do
-            if docker exec "$BUNDLE_CLOSED_CONTAINER" node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))" 2>/dev/null; then break; fi
-            sleep 0.5
-          done
-          docker exec "$BUNDLE_CLOSED_CONTAINER" node /app/scripts/smoke.mjs --json > bundle-tools-closed.json
           # shellcheck disable=SC2016 # the quoted text is JavaScript, not shell
           node -e '
             const dump = JSON.parse(require("fs").readFileSync("bundle-tools-closed.json", "utf8"));
@@ -935,7 +947,6 @@ jobs:
       - name: Every `tools:` entry names a tool the mount really serves
         run: |
           set -euo pipefail
-          docker exec "$BUNDLE_CONTAINER" node /app/scripts/smoke.mjs --json > bundle-tools.json
           configs=()
           for cfg in strad.config*.yaml infra/*.yaml; do configs+=(--config "$cfg"); done
           npm run --silent policy:check -- \
@@ -964,12 +975,7 @@ jobs:
       - name: Per-slug gmail, google-docs and 1Password mounts appear, serve every tool, and inherit no account
         run: |
           set -euo pipefail
-          for _ in $(seq 1 240); do
-            if docker exec "$BUNDLE_GMAIL_CONTAINER" node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))" 2>/dev/null; then break; fi
-            sleep 0.5
-          done
           docker exec "$BUNDLE_GMAIL_CONTAINER" node -e 'fetch("http://127.0.0.1:8080/healthz").then(r=>r.json()).then(h=>console.log(JSON.stringify(h)))' > bundle-health-gmail.json
-          docker exec "$BUNDLE_GMAIL_CONTAINER" node /app/scripts/smoke.mjs --json > bundle-tools-gmail.json
           # shellcheck disable=SC2016 # the quoted text is JavaScript, not shell
           node -e '
             const fs = require("fs");
@@ -1050,11 +1056,6 @@ jobs:
       - name: The multi-store descriptor really mounts
         run: |
           set -euo pipefail
-          for _ in $(seq 1 240); do
-            if docker exec "$BUNDLE_MULTI_CONTAINER" node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))" 2>/dev/null; then break; fi
-            sleep 0.5
-          done
-          docker exec "$BUNDLE_MULTI_CONTAINER" node /app/scripts/smoke.mjs --json > bundle-tools-multi.json
           # The mount exists (a `loadConfig` throw would have skipped it), and it
           # names both stores rather than one. `node -e` over the dump rather than
           # grep, so a partial match cannot pass for a whole one.
