@@ -96,7 +96,7 @@ jobs:
         id: buildx
         with:
           use: false
-          # For the reason spelled out on `bundle_image` in ci.yml.
+          # For the reason spelled out on `build_image` in ci.yml.
           cleanup: ${{ runner.environment != 'github-hosted' }}
 
       # Per-run names never collide, so nothing else will ever clean one up. A day
