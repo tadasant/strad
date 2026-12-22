@@ -44,6 +44,13 @@ describe("the bundle image's build reuses what it can", () => {
     expect(pull).toBeLessThan(build);
     // A pull into the daemon helps only a build that runs in the daemon.
     expect(job).toMatch(/^\s+driver: docker$/m);
+    // And that driver ignores the cache, silently, without the containerd store.
+    const check = job.indexOf(
+      "- name: The docker daemon can read the build cache",
+    );
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(build);
+    expect(job).toContain("*io.containerd.snapshotter*)");
 
     // The step reads the reference with this expression, so exactly one line has
     // to match it, or the pull is of nothing and the build is quietly slow.

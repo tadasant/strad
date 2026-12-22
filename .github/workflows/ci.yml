@@ -702,9 +702,23 @@ jobs:
           # its own. The image is then already where the steps below run it, so
           # nothing exports a 4GB tarball and loads it back, and nothing pulls and
           # boots buildkit first. It needs the daemon's containerd image store to
-          # read a gha cache, which hosted runners have on; without it the build
-          # fails and says so. There is no builder of this job's own to clean up.
+          # read a gha cache; the next step checks for it. There is no builder of this job's own to clean up.
           driver: docker
+      # Without the containerd store the `docker` driver skips `cache-from` in
+      # silence, and every pull request would build all of it from nothing and
+      # still go green. Hosted runners have it on because it is Docker 29's
+      # default; say so here if a runner image ever stops.
+      - name: The docker daemon can read the build cache
+        run: |
+          set -euo pipefail
+          status=$(docker info -f '{{.DriverStatus}}')
+          case "$status" in
+            *io.containerd.snapshotter*) echo "$status" ;;
+            *)
+              echo "::error::this daemon has no containerd image store (${status}), so buildx's docker driver cannot read the gha cache. Turn on the containerd-snapshotter feature, or drop 'driver: docker' above."
+              exit 1
+              ;;
+          esac
       # For the allow-list check below: it parses configs with the gateway's own
       # schema, so it needs the repo's dependency tree. Nothing else here does.
       - uses: actions/setup-node@v4
@@ -718,18 +732,18 @@ jobs:
           docker container prune -f --filter label=strad-ci --filter until=24h || true
           docker image prune -af --filter label=strad-ci --filter until=24h || true
 
-      # Every stage starts from this image, and one layer of it is 791MB. The gha
+      # All but one of the stages start from this image, and one layer of it is 791MB. The gha
       # cache serves that layer in anything from 37 seconds to three minutes; the
       # registry it came from takes about 15 seconds. The build finds it in the
       # daemon and fetches only what is on top. The reference is read out of the
-      # Dockerfile so the two cannot disagree, and a failed pull is a warning: the
-      # build then fetches the layer itself, and is only slower.
+      # Dockerfile so the two cannot disagree, and a failed or stalled pull is
+      # a warning: the build then fetches the layer itself.
       - name: Pull the base image from its registry
         run: |
           set -euo pipefail
           base=$(sed -n 's/^ARG PW=//p' servers/bundle/Dockerfile)
           echo "base=${base}"
-          docker pull -q "$base" || echo "::warning::could not pull '${base}'; the build will fetch it more slowly"
+          timeout 180 docker pull -q "$base" || echo "::warning::could not pull '${base}'; the build will fetch it more slowly"
 
       # Through the release path's own wrapper, with `push: false`. The build
       # itself would work either way; going through `.github/actions/build-push`

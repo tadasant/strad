@@ -345,8 +345,9 @@ failure:
   serves the same 791MB layer in anything from 37 seconds to three minutes. And it
   builds with buildx's `docker` driver, inside the daemon, so the finished image is
   already where the smoke tests run it instead of being exported as a tarball and
-  loaded back. That driver needs the daemon's containerd image store, which hosted
-  runners have on. The release build keeps the default driver: it pushes the image
+  loaded back. That driver reads the build cache only if the daemon uses the
+  containerd image store, and otherwise skips it in silence, so the job checks for
+  the store first and fails without it. The release build keeps the default driver: it pushes the image
   and never runs it.
 
   The job then boots a **second** container, with `SECRETS_STORES` in place of the
@@ -476,7 +477,7 @@ post-cleanup removed it mid-stream. That took `main` red on 2026-08-11. A hosted
 runner gives each job its own `$HOME`, so the rule below guards nothing live —
 it is kept because it costs nothing and holds on a shared machine.
 
-`bundle_image` is the one job that creates no builder: its `docker` driver is the
+`bundle_image` is the one job that sets up buildx without creating a builder: its `docker` driver is the
 daemon's own, which no job's post-cleanup removes. It names that builder all the
 same.
 

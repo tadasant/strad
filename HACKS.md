@@ -3973,7 +3973,9 @@ twenty seconds — eight `#alerts` posts from one merge — and it took #129, #1
 `actionlint` is green on). Every input a call site passes is declared, and one that
 is not is a runner warning on a step that ran rather than a surprise on `main`.
 The builder guard runs. `docker/setup-buildx-action` → `builder:` → buildx holds
-together end to end, twice.
+together end to end, on both drivers: `build_image` on the `docker-container` one
+every release uses, `bundle_image` on the daemon's own `docker` one. So the bundle's
+Dockerfile first meets the release's driver at release.
 
 **What it does NOT cover, deliberately.** Everything downstream of the push:
 
