@@ -10075,6 +10075,14 @@ image-tools never reaches it, because `potrace.trace` is only ever handed a
 and draws with a renderer that ignores the site's palette. No diagram here uses
 math, and svgo runs only at build time.
 
+**`domutils` under telegram's `htmlparser2`.** `telegram` 2 pins `htmlparser2` 6,
+which asks for `domutils ^2`, and nothing before 4.1.0 is patched. The tree
+overrides it to `^4.1.0`. domutils 4 is ESM and htmlparser2 6 is CommonJS, so it
+loads through Node's `require` of ES modules (22.12 and later; the bundle runs
+24). Only feed parsing in htmlparser2 calls it, and strad parses no feed.
+`servers/telegram/shared/test/domutils-override.test.ts` covers the load and
+Telegram's own HTML parsing.
+
 **`glob` under the stealth plugin.** `servers/{fetchpet,good-eggs,bundle/host}`
 reach `glob` 7.2.3 (GHSA-c6wh-w8c3-cv3g) through `puppeteer-extra-plugin-stealth`
 → `puppeteer-extra-plugin-user-data-dir` → `rimraf` 3, which asks for `glob ^7`.
