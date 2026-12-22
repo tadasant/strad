@@ -383,6 +383,20 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
     "console.login_refused": ["reason"],
     "console.token_login_refused": ["reason"],
     /**
+     * The other half of `console.login_refused`: a Google sign-in that passed
+     * every check and was issued a session cookie.
+     *
+     * THE EVENT NAME AND NOTHING ELSE. The one thing left to say is who, and
+     * that is a person's account identifier, which this channel never carries.
+     * Whether an allowlist applied is the deployment's config, the same on
+     * every record, so it is not a field either.
+     *
+     * It ships unthrottled: each one costs a completed sign-in at
+     * accounts.google.com, so it cannot starve the queue, and a throttle would
+     * break the count. A login token's success is `console.token_exchanged`.
+     */
+    "console.login_succeeded": [],
+    /**
      * A refusal on the far side of a completed Google sign-in: the Workspace
      * domain check, a human pressing Deny, or a grant Google will no longer
      * refresh.
