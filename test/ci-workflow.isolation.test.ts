@@ -135,7 +135,8 @@ describe("ci.yml cannot collide with a concurrent job on the shared daemon", () 
     expect(teardowns.filter((c) => c !== "always()")).toEqual(
       Array(2).fill(`always() && ${persistent}`),
     );
-    expect(cleanups).toEqual(Array(2).fill(`\${{ ${persistent} }}`));
+    // One: `bundle_image` builds in the daemon and creates no builder.
+    expect(cleanups).toEqual(Array(1).fill(`\${{ ${persistent} }}`));
   });
 });
 
