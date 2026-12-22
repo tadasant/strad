@@ -37,10 +37,10 @@ name: Release a supplementary image
 #
 # `release-bundle-image.yml` IS a caller, and it is the one to be careful around:
 # `strad-bundle:latest` is what live staging tracks, and the bundle is the one
-# image whose absence cannot heal itself. Three of the five inputs below exist
-# for it — `file:`, `cache-scope:` and `refuse-off-main:` — and each defaults to
+# image whose absence cannot heal itself. Four of the six inputs below exist
+# for it — `file:`, `cache-scope:`, `cache-write:` and `refuse-off-main:` — and each defaults to
 # the value that is wrong for it, silently. `test/workflow-release-callers.test.ts`
-# asserts all three on that caller for exactly that reason.
+# asserts all four on that caller for exactly that reason.
 #
 # `release-image.yml` (the core image) is deliberately not a caller: it does
 # considerably more than build and push. Neither is `release-onepassword-image.yml`,
@@ -74,6 +74,15 @@ on:
         type: string
         required: false
         default: ""
+      cache-write:
+        description: >-
+          Whether this release writes the buildx cache as well as reading it. An
+          image that CI on main also builds turns it off. Two writers of one
+          scope race, the last index written is the one everybody reads, and the
+          bundle release's was seen to lack the final stage's linked COPY layers.
+        type: boolean
+        required: false
+        default: true
       refuse-off-main:
         description: >-
           Fail immediately unless the caller ran on `main`. For an image whose
@@ -140,4 +149,4 @@ jobs:
             ${{ inputs.image }}:latest
             ${{ inputs.image }}:sha-${{ github.sha }}
           cache-from: type=gha${{ inputs.cache-scope != '' && format(',scope={0}', inputs.cache-scope) || '' }}
-          cache-to: type=gha,mode=max${{ inputs.cache-scope != '' && format(',scope={0}', inputs.cache-scope) || '' }}
+          cache-to: ${{ inputs.cache-write && format('type=gha,mode=max{0}', inputs.cache-scope != '' && format(',scope={0}', inputs.cache-scope) || '') || '' }}

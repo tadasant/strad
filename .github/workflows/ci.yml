@@ -772,7 +772,8 @@ jobs:
           # A pull request reads the cache and never writes it. Its entries would
           # be readable only by later pushes of the same pull request, and
           # exporting them costs every push 30 to 90 seconds and evicts `main`'s
-          # from the repository's 10GB quota. `main` writes the cache everyone reads.
+          # from the repository's 10GB quota. This job on `main` is
+          # the one writer of the cache everyone reads, releases included.
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=bundle' || '' }}
 
       - name: Boot it and smoke every mount

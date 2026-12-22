@@ -319,7 +319,10 @@ describe("the shared supplementary release body", () => {
       "${{ inputs.cache-scope != '' && format(',scope={0}', inputs.cache-scope) || '' }}";
 
     expect(build?.with?.["cache-from"]).toBe(`type=gha${scope}`);
-    expect(build?.with?.["cache-to"]).toBe(`type=gha,mode=max${scope}`);
+    expect(build?.with?.["cache-to"]).toBe(
+      "${{ inputs.cache-write && format('type=gha,mode=max{0}', " +
+        "inputs.cache-scope != '' && format(',scope={0}', inputs.cache-scope) || '') || '' }}",
+    );
   });
 
   it("refuses an off-main release only when a caller asks it to", () => {
@@ -354,8 +357,8 @@ describe("the shared supplementary release body", () => {
  * on hard-stops. The four supplementary images have no such property — the next
  * push to their tree republishes.
  *
- * Three of the shared body's five inputs exist for this caller alone, and all
- * three fail SILENTLY if they are dropped from it:
+ * Four of the shared body's six inputs exist for this caller alone, and all
+ * four fail SILENTLY if they are dropped from it:
  *
  *   - `refuse-off-main:` defaults to FALSE. Dropped, a `workflow_dispatch` on a
  *     branch publishes that branch's bundle to `:latest` — the tag live staging
@@ -364,6 +367,9 @@ describe("the shared supplementary release body", () => {
  *   - `cache-scope:` defaults to the SHARED gha scope. Dropped, this build —
  *     thirty-three trees and a Chromium — evicts every one-tree image out of it, and
  *     the symptom is four unrelated releases that got slower.
+ *   - `cache-write:` defaults to TRUE. Dropped, this build races `ci.yml`'s for
+ *     the scope's index, and losing linked layers there makes every pull
+ *     request's bundle build fetch and copy all thirty-three trees.
  *   - `file:` defaults to the context's own `Dockerfile`. Dropped, with a
  *     repo-root context, the build reads `./Dockerfile` — the CORE image's — and
  *     publishes it as `strad-bundle`. App Platform pulls it, every mount 404s,
@@ -384,6 +390,10 @@ describe("the bundle caller", () => {
       `${BUNDLE_RELEASE_WORKFLOW} does not call ${SHARED}, so every ` +
         `assertion below is vacuous.`,
     ).toBeDefined();
+  });
+
+  it("leaves writing the shared build cache to ci.yml", () => {
+    expect(bundle!.with["cache-write"]).toBe(false);
   });
 
   it("refuses to release from anything but main", () => {

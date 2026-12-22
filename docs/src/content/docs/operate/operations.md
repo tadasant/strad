@@ -336,8 +336,8 @@ failure:
   layer depends on the ones beneath it: editing one server rebuilds that server's
   layer and reuses the rest. And a pull request **reads** the `bundle` build cache but does not
   write it, because its entries would be readable only by later pushes of the same
-  pull request, and exporting them takes 30 to 90 seconds a push. `main` writes
-  the cache everyone reads. A pull request that changes a layer the cache lacks
+  pull request, and exporting them takes 30 to 90 seconds a push. This job on
+  `main` is the one writer of the cache everyone reads, the bundle release included. A pull request that changes a layer the cache lacks
   rebuilds it on each push.
 
   The other two are about the image's 3.9GB. The job pulls the Playwright base
@@ -1452,16 +1452,18 @@ filter, a concurrency group, and a call to **`release-supplementary-image.yml`**
 the reusable workflow that holds the shared body: checkout, isolate the docker
 config, log in to ghcr, create a job-scoped buildx builder, build and push
 `:latest` and `:sha-<commit>`. A caller passes `context:` and `image:`, plus
-`file:`, `cache-scope:` and `refuse-off-main:` when it needs them.
+`file:`, `cache-scope:`, `cache-write:` and `refuse-off-main:` when it needs them.
 
-The bundle is the caller that needs all three, and each of those three defaults
+The bundle is the caller that needs all four, and each of those four defaults
 to the value that is wrong for it: `refuse-off-main: true` because
 `strad-bundle:latest` is what live staging tracks, `cache-scope: bundle` because
 this build is large enough to evict every one-tree image out of the shared gha
-scope, and `file: servers/bundle/Dockerfile` because its `context:` is the repo
+scope, `cache-write: false` because `bundle_image` builds the same image on every
+push to `main` and writes that scope (with two writers the last index wins, and the
+release's was seen to lack the linked `COPY` layers), and `file: servers/bundle/Dockerfile` because its `context:` is the repo
 root — thirty-three trees, so the root is the only context that can `COPY` them all.
 Dropped, each of the three fails silently rather than loudly, which is why
-`test/workflow-release-callers.test.ts` asserts all three on that caller by
+`test/workflow-release-callers.test.ts` asserts all four on that caller by
 name.
 
 One copy of that body rather than one per server is the point. Every cross-cutting
