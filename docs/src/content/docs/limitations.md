@@ -6042,3 +6042,14 @@ memory until a draft or a send attaches it. See
 succeeded moments before.
 
 See `HACKS.md` #196.
+
+### 197. Nothing watches the binaries the build downloads
+
+mcp-grafana, mcp-victorialogs, tailscale and 1Password's `op` reach the bundle
+image as release archives, at a version written in its Dockerfile.
+CI's actionlint and Swift toolchain are pinned the same way. Dependabot reads
+none of them, so a new release opens no PR and an advisory opens no alert.
+Playwright is in the same position by choice, because its npm pin and its base
+image have to move together. Someone has to look.
+
+See `HACKS.md` #197.

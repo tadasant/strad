@@ -1,20 +1,26 @@
 # Dependabot for strad. Each dependency tree here has its own lockfile and is
 # built by its own image (AGENTS.md), so npm lists every directory that holds
 # a package-lock.json. A tree added under servers/** needs a line here, or
-# Dependabot never reads its lockfile.
+# Dependabot never reads its lockfile. test/dependabot.coverage.test.ts fails
+# when a manifest of any kind is neither listed here nor excluded there with a
+# reason.
 #
-# Version updates run monthly and are grouped per directory: one PR for a
-# tree's minor and patch bumps, one for its majors. Security updates are not on
-# this schedule: GitHub opens those when an advisory lands, and npm's are
-# grouped per directory too. test/dependabot.coverage.test.ts fails when a
-# lockfile directory is missing from the npm list.
+# Security updates are not on a schedule: GitHub opens them when an advisory
+# lands, one npm PR per group of trees. Version updates run weekly, on Monday,
+# for releases at least a week old, so a release pulled for being broken or
+# hostile is usually gone before Dependabot proposes it. Weekly and not daily,
+# because every merge to main cuts images and deploys staging. Minor and patch
+# bumps come as one PR. A major comes as one PR per dependency, across every
+# tree that has it, so a bad one is found and reverted alone. The exceptions
+# are packages that only work at matching versions: vitest with its
+# @vitest/* companions, and the OpenTelemetry packages.
 #
 # Playwright is ignored everywhere, for security updates as well, so a
 # Playwright advisory is an alert and not a PR. Its npm pin and the
 # mcr.microsoft.com/playwright base image tag have to move together (the
 # browser build ships in the image), and Dependabot bumps them separately.
 # Base images are held to their major: AGENTS.md pins Node 22, and the Go
-# toolchain builds the pinned mautrix-meta bridge.
+# toolchain builds the pinned mautrix-meta bridge. @types/node follows Node.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -57,18 +63,34 @@ updates:
       - "/servers/x-twitter"
       - "/servers/yunmai"
     schedule:
-      interval: monthly
-    open-pull-requests-limit: 5
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    # Majors are one PR each, so the limit has to hold a week of them.
+    open-pull-requests-limit: 10
     ignore:
       - dependency-name: playwright
       - dependency-name: playwright-core
       - dependency-name: "@playwright/*"
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
     groups:
       npm-minor-and-patch:
         applies-to: version-updates
         update-types: [minor, patch]
+      vitest-major:
+        applies-to: version-updates
+        patterns: [vitest, "@vitest/*"]
+        update-types: [major]
+      opentelemetry-major:
+        applies-to: version-updates
+        patterns: ["@opentelemetry/*"]
+        update-types: [major]
       npm-major:
         applies-to: version-updates
+        group-by: dependency-name
+        patterns: ["*"]
         update-types: [major]
       npm-security:
         applies-to: security-updates
@@ -79,14 +101,48 @@ updates:
       - "/"
       - "/.github/actions/*"
     schedule:
-      interval: monthly
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
     groups:
       actions:
+        patterns: ["*"]
+
+  # The Messenger bridge. mautrix-meta is a patched vendor copy at a pinned
+  # release (servers/messenger/bridge/third_party/README.md), and its own
+  # modules move with that pin by hand. `update-types` narrows version updates
+  # only, so a security update for one of them still opens.
+  - package-ecosystem: gomod
+    directory: "/servers/messenger/bridge"
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "go.mau.fi/*"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      - dependency-name: "maunium.net/go/mautrix"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+    groups:
+      go-version:
+        applies-to: version-updates
+        patterns: ["*"]
+      go-security:
+        applies-to: security-updates
         patterns: ["*"]
 
   - package-ecosystem: docker
     directories:
       - "/"
+      - "/.agent-containers"
       - "/images/bundle-google"
       - "/servers/bundle"
       - "/servers/bundle-api"
@@ -95,7 +151,10 @@ updates:
       - "/servers/onepassword"
       - "/servers/pointsyeah"
     schedule:
-      interval: monthly
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
     ignore:
       # Both spellings: which one Dependabot matches for a registry-qualified
       # image is not something this file can check.

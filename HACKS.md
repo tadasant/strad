@@ -10151,3 +10151,32 @@ memory, and memory leaves nothing behind.
 **Undo.** Seal the file into the shared state store (`src/state/store.ts`) under
 the upload's id if the bundle ever runs at more than one instance. That puts
 private documents in a bucket, which is the thing this avoids.
+
+## 197. Nothing watches the binaries the build downloads
+
+**What.** Some software reaches an image, or CI, as a release archive at a
+version written by hand, and not as an entry in a manifest:
+
+| What             | Pinned by                                                                        |
+| ---------------- | -------------------------------------------------------------------------------- |
+| mcp-grafana      | `MCP_GRAFANA_VERSION` in `servers/bundle/Dockerfile`                             |
+| mcp-victorialogs | `MCP_VICTORIALOGS_VERSION` in `servers/bundle/Dockerfile`                        |
+| tailscale        | `TAILSCALE_VERSION` in `servers/bundle/Dockerfile`                               |
+| 1Password `op`   | `OP_VERSION` in `servers/bundle/Dockerfile` and `servers/onepassword/Dockerfile` |
+| actionlint       | `ACTIONLINT_VERSION` in `.github/workflows/ci.yml` (CI only)                     |
+| Swift            | `STRAD_SWIFT_VERSION` in `ios/bin/install-swift-toolchain` (CI only)             |
+
+Dependabot has no ecosystem that reads these, so a new release opens no PR and an
+advisory against one opens no alert. The same goes for Playwright, which
+Dependabot can read and is told not to: its npm pin and its base image have to
+move in one change (`.github/dependabot.yml`).
+
+**Why.** Upstream publishes these as archives, and a pinned version is what makes
+a rebuild of an old commit produce the same image.
+
+**What it costs.** They age until a person looks. A bump is a version, its
+checksums where the Dockerfile checks one (`op` has none), and for the two MCP servers the tool count in
+`servers/bundle/scripts/smoke.mjs`.
+
+**Undo.** Renovate's regex manager can read a version out of a Dockerfile `ARG`.
+It cannot recompute the checksum beside it without a script of its own.

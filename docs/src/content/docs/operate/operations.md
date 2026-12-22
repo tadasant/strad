@@ -28,16 +28,23 @@ issue.
 
 Dependabot reads `.github/dependabot.yml`. It covers npm in every directory
 that holds a `package-lock.json` (each tree is its own image, so each is its
-own entry), the GitHub Actions in `.github/`, and the Dockerfiles' base
-images. Security updates open when an advisory lands. Version updates run
-monthly, grouped per directory (one PR for minor and patch bumps, one for
-majors). Base images stay on their major: Node is pinned at 22, and Go builds
-the pinned Messenger bridge. Playwright is ignored, security updates included,
+own entry), the GitHub Actions in `.github/`, the Messenger bridge's Go module,
+and the Dockerfiles' base images. Security updates open when an advisory lands.
+Version updates run weekly, on Monday, for releases at least a week old. Minor
+and patch bumps come as one PR across every tree. An npm major comes as one PR
+per dependency, so a bad one can be reverted alone. Vitest with its `@vitest/*`
+packages, and the OpenTelemetry packages, each move together. Base images stay
+on their major: Node is pinned at 22, and Go builds the pinned Messenger bridge,
+whose mautrix modules move with the vendored copy and not weekly. Playwright is ignored, security updates included,
 because its npm pin and the Playwright base image have to
 move together and Dependabot bumps them separately. A Playwright advisory is
 an alert, not a PR. A new tree under `servers/**` needs its directory added
-there, or Dependabot never reads its lockfile, and
-`test/dependabot.coverage.test.ts` fails until it is.
+there, or Dependabot never reads its lockfile.
+`test/dependabot.coverage.test.ts` fails until every tracked manifest is listed
+or excluded with a reason. The Swift packages and the Python scripts are not
+listed because they depend on nothing outside the platform. The binaries the
+bundle image downloads are not manifests, so
+[nothing proposes an update for them](/limitations/#197-nothing-watches-the-binaries-the-build-downloads).
 
 `alert-ci-failure.yml` pages #alerts for every failed, timed-out or
 never-started run on `main`, and a Dependabot update job counts as one. GitHub
