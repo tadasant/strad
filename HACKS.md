@@ -9443,6 +9443,11 @@ an in-memory fixture by `.github/workflows/ios.yml`, and uploaded to TestFlight 
   no Xcode. The project has only been read by `xcodebuild` on GitHub's hosted
   runner.
 
+The simulator tests run an iOS 26 SDK build on `macos-26`, and what ships is an
+iOS 27 SDK build that is compiled and archived but never launched in CI. A
+simulator booted on the `xcode-27` image overloads the runner until the job times
+out (actions/runner-images#15553). Move the `ui` job back when that is fixed.
+
 `ios/bin/ui-test` runs `xcodebuild test-without-building` a second time, on a
 rebooted simulator, when the first run started no test and failed with a test-runner
 bootstrap error `ios/tools/ui_test_bootstrap.py` names. Run 47593782483's runner

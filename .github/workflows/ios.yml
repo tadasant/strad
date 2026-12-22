@@ -38,7 +38,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The app, compiled by Xcode, archived for a device, and driven on a simulator.
+  # The app, compiled by Xcode and archived for a device. Nothing here boots a simulator.
   app:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     # The image whose Xcode has the iOS 27 SDK, which `ios/bin/testflight` requires of an
@@ -69,6 +69,23 @@ jobs:
         # The same script the Linux job runs; a difference between the two is the finding.
         # It also builds StradPlatform (the Keychain store) for macOS.
         run: ios/bin/ci-swift
+
+  # The app on a simulator. Not on `xcode-27`: on that image a booted simulator keeps the
+  # runner overloaded until the job times out or GitHub loses the runner
+  # (actions/runner-images#15553), which also loses the log. So these tests drive an iOS 26
+  # SDK build, while `app` compiles and archives against the iOS 27 SDK that ships. The
+  # Zimmer app splits its jobs the same way.
+  ui:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Report the toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
 
       - name: Build the app for the simulator and run its UI tests
         # THE ONLY STEP THAT RUNS THE APP. Against its Debug-only fixture (an in-memory

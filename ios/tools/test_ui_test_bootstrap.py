@@ -3,7 +3,7 @@
     python3 -m unittest discover -s ios/tools
 
 The outputs below are trimmed from real `xcodebuild test-without-building` runs of
-`StradUITests` on the `xcode-27` runner. The command-line tests run the script itself, the
+`StradUITests` on a hosted macOS runner. The command-line tests run the script itself, the
 way `ios/bin/ui-test` does, and check its exit code. `UiTestScriptTest` runs `ios/bin/ui-test`
 end to end against stand-in `xcodebuild`, `xcrun` and `plutil` on PATH, so the retry loop is
 proved on Linux and in CI without a simulator: a failing test still fails it.

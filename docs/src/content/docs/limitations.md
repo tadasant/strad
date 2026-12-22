@@ -5681,6 +5681,10 @@ login, a real server's app page, the console in Safari's in-app view. TestFlight
 uploads are skipped until the repository's `testflight` environment holds an App
 Store Connect key, and placing it is a human's step.
 
+The simulator tests run a build made with the iOS 26 SDK. The build that ships uses
+the iOS 27 SDK, and CI compiles it without launching it, because GitHub's Xcode 27
+image cannot keep a simulator running.
+
 The simulator run is run once more, on a rebooted simulator, when its test runner
 failed to start a single test, a hosted-runner flake (run 47593782483).
 A test that fails is never run again. A runner that cannot bootstrap at all fails

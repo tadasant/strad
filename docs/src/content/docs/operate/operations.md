@@ -595,15 +595,18 @@ is read only on the owner's Mac; [limitation
 ## `ios.yml` and `testflight.yml` — the iOS app
 
 [The iOS app](/operate/ios-app/) (`ios/`) is set up the way the Zimmer iOS app
-is, and its CI is two workflows on GitHub-hosted `xcode-27` runners, the image
-whose Xcode has the iOS 27 SDK App Store Connect requires.
+is, and its CI is two workflows on GitHub-hosted runners. What ships is built on
+`xcode-27`, the image whose Xcode has the iOS 27 SDK App Store Connect requires.
 
 **`ios.yml`** runs on a pull request and on `main` when `ios/**` or either
 workflow changes, and skips a fork's pull request. The `app` job runs the App
 Store Connect helper's tests, archives the app for a device signed ad hoc and
-checks it is uploadable in shape (`ios/bin/testflight check`), runs the StradKit
-tests against Xcode's Swift (`ios/bin/ci-swift`), then builds the app for the
-simulator and drives it against its in-memory fixture (`ios/bin/ui-test`). A UI
+checks it is uploadable in shape (`ios/bin/testflight check`), and runs the
+StradKit tests against Xcode's Swift (`ios/bin/ci-swift`). The `ui` job builds the
+app for the simulator and drives it against its in-memory fixture
+(`ios/bin/ui-test`). It runs on `macos-26`, with an iOS 26 simulator, because a
+simulator booted on `xcode-27` overloads the runner until the job times out
+([actions/runner-images#15553](https://github.com/actions/runner-images/issues/15553)). A UI
 test run whose test runner failed to start any test (run 47593782483) is run
 once more on a rebooted simulator, with a warning annotation; a failing test is
 never retried, so it still fails the job. The `ios-ui-test` artifact keeps the
