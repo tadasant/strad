@@ -6024,9 +6024,10 @@ memory until a draft or a send attaches it. See
 - **It assumes the bundle runs at one instance**, the default. At two, an upload
   and its draft can land on different ones, with the same error.
 - **At most 64 MB waits at once, across every mailbox.** Past that an upload is a
-  `503` until something is attached or expires, 15 minutes at most.
+  `503` until something is attached or expires, 15 minutes at most. The 500 links
+  that can be outstanding are shared the same way.
 - **The upload has to finish inside the slug's `timeoutMs`**, 120 seconds by
-  default.
+  default. A slower one is a `502`.
 
 **How you would know.** `Upload "upl_…" is not here` from a draft whose `curl`
 succeeded moments before.

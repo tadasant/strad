@@ -640,7 +640,7 @@ jobs:
   #
   # The smoke test is the honest half. It lists tools from every mount of the
   # RUNNING container and asserts the full-capability counts (slack 13, tailscale
-  # 15, monarch 24, gmail 11, docs 16, calendar 7, 1Password 9, secrets 4, …).
+  # 15, monarch 24, gmail 12, docs 16, calendar 7, 1Password 9, secrets 4, …).
   # Those are the numbers the gateway's read-only allow-lists are carved out of, so
   # if an upstream grows a tool, this is where we find out — not in production. For
   # secrets the count is a security assertion: a FIFTH tool on a server whose
@@ -892,6 +892,7 @@ jobs:
             -e REMOTE_FILESYSTEM_TMP_PUBLIC_GCS_BUCKET=ci-rfs-bucket \
             -e REMOTE_FILESYSTEM_TMP_PUBLIC_SENSITIVE_VIEWER_DOMAIN=ci.example \
             -e SECRETS_PROJECT_ID=ci -e SECRETS_NAMESPACES=/strad/staging/mcp/ \
+            -e STRAD_PUBLIC_URL=https://ci.example \
             -e GMAIL_SERVICE_ACCOUNT_CLIENT_EMAIL=ci-dwd@ci.iam.gserviceaccount.com \
             -e GMAIL_SERVICE_ACCOUNT_PRIVATE_KEY=ci-placeholder-key \
             -e GMAIL_IMPERSONATE_EMAIL=someone@ci.example \
@@ -925,7 +926,7 @@ jobs:
             // 2. It serves the full surface. A strad `-ro` slug is this same
             //    mount with tools withheld by the GATEWAY, not by the container.
             const tools = dump.mounts[`/${slug}`]?.tools ?? [];
-            if (tools.length !== 11) throw new Error(`per-slug gmail listed ${tools.length} tools, expected 11: ${tools.join(", ")}`);
+            if (tools.length !== 12) throw new Error(`per-slug gmail listed ${tools.length} tools, expected 12: ${tools.join(", ")}`);
 
             // 3. THE TRAP. It is degraded, and degraded on its TOKEN — not
             //    quietly serving the service-account mailbox sitting beside it.
@@ -935,11 +936,11 @@ jobs:
             for (const leaked of ["GMAIL_SERVICE_ACCOUNT_CLIENT_EMAIL", "GMAIL_SERVICE_ACCOUNT_PRIVATE_KEY", "GMAIL_IMPERSONATE_EMAIL"])
               if (degraded.includes(leaked)) throw new Error(`per-slug gmail is reporting ${leaked}, which belongs to the conventional mount`);
 
-            // 4. And the conventional mount is untouched: same 11 tools, and NOT
+            // 4. And the conventional mount is untouched: same 12 tools, and NOT
             //    degraded, because its service-account credential is right there.
             if (bySlug.gmail?.degraded) throw new Error(`the conventional /gmail mount went degraded: ${bySlug.gmail.degraded}`);
             const conventional = dump.mounts["/gmail"]?.tools ?? [];
-            if (conventional.length !== 11) throw new Error(`/gmail listed ${conventional.length} tools, expected 11`);
+            if (conventional.length !== 12) throw new Error(`/gmail listed ${conventional.length} tools, expected 12`);
 
             console.log(`/${slug}: ${tools.length} tools, degraded on "${degraded}"; /gmail: ${conventional.length} tools, not degraded`);
 
@@ -970,6 +971,9 @@ jobs:
               throw new Error(`the conventional /onepassword is not degraded on its token, so it inherited one: ${JSON.stringify(bySlug.onepassword)}`);
             console.log(`/${op}: ${opTools.length} tools, not degraded; /onepassword degraded on its own missing token`);
           '
+          # An attachment upload, through the host's own wiring: the slug core names
+          # in x-strad-slug is the one the link carries and the only one it opens for.
+          docker exec "$GMAILSLUG" node /app/scripts/gmail-upload-smoke.mjs
           docker rm -f "$GMAILSLUG" >/dev/null
 
       # THE DESCRIPTOR SEAM, END TO END, IN A REAL CONTAINER.

@@ -375,6 +375,7 @@ export async function resolveAttachments(
     let content: Buffer;
     let filename: string;
     let fetchedType: string | undefined;
+    let uploadType: string | undefined;
 
     if (input.upload_id) {
       if (!uploads) {
@@ -385,7 +386,8 @@ export async function resolveAttachments(
       }
       const upload = uploads.take(input.upload_id);
       content = upload.content;
-      fetchedType = upload.mimeType;
+      // Chosen or guessed when the link was made, so it is final.
+      uploadType = upload.mimeType;
       filename = sanitizeFilename(input.filename ?? upload.filename);
       if (content.length > remaining) {
         throw new Error(`Attachment "${filename}" exceeds the remaining size limit (${remaining} bytes).`);
@@ -412,7 +414,8 @@ export async function resolveAttachments(
       fetchedType &&
       MIME_TYPE_PATTERN.test(fetchedType) &&
       !GENERIC_MIME_TYPES.has(fetchedType.toLowerCase());
-    const mimeType = input.mime_type ?? (useFetchedType ? fetchedType! : guessMimeType(filename));
+    const mimeType =
+      input.mime_type ?? uploadType ?? (useFetchedType ? fetchedType! : guessMimeType(filename));
 
     resolved.push({ filename, mimeType, content });
   }

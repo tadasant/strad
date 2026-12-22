@@ -23,10 +23,11 @@ Upload for "q3-report.pdf" (application/pdf)
 
 **Upload ID:** upl_9f2kQ0x7bT1mZs4c
 
-curl -sS --fail-with-body -X POST --upload-file <path-to-file> 'https://strad.example.com/mcp-upload/gmail-rw/…'
+curl -sS --fail-with-body -X POST -g --upload-file '<path-to-file>' 'https://strad.example.com/mcp-upload/gmail-rw/…'
 ```
 
-Run the `curl` with the path filled in. It needs no header and no key, and the
+Run the `curl` with the path filled in between its quotes. `-g` stops curl reading
+`[` or `{` in a filename as a pattern. It needs no header and no key, and the
 bytes never pass through the conversation. It answers with what arrived:
 
 ```json
@@ -61,7 +62,8 @@ The file waits in the bundle's memory. It is never written to a disk or a bucket
   is refused from its declared length, before a byte is kept.
 - **All mailboxes together** hold at most 64 MB, counted from the moment an
   upload is accepted. Past that an upload is a `503`, and the same command works
-  once something is attached or expires.
+  once something is attached or expires. At most 500 links and files are
+  outstanding at once.
 
 ## Who can use an upload
 

@@ -1,6 +1,6 @@
 /**
- * The header core names the GATEWAY slug in, on every request it makes to a
- * supplementary image. The other end is `PUBLIC_SLUG_HEADER` in core's
+ * The header core names the GATEWAY slug in, on every request it proxies to
+ * a supplementary image: `/mcp`, uploads and downloads. The other end is `PUBLIC_SLUG_HEADER` in core's
  * `src/gateway/registry.ts`; `test/public-slug.test.ts` there holds the two to
  * one spelling.
  *

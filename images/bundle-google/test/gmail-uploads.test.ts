@@ -230,6 +230,31 @@ describe("the memory bound", () => {
     expect((await slow).status).toBe(200);
   });
 
+  it.each([undefined, 300_000])(
+    "costs what it counts for, however small the pieces (length declared: %s)",
+    async (contentLength) => {
+      const uploads = store();
+      const s = uploads.scoped("gmail", "gmail-rw");
+      const content = randomBytes(300_000);
+      let peak = 0;
+      const answer = await s.receive(tokenOf(s.create("a").url), {
+        contentLength,
+        body: (async function* () {
+          for (let i = 0; i < content.length; i++) {
+            yield Uint8Array.of(content[i]!);
+            if (i % 50_000 === 0) peak = Math.max(peak, uploads.heldBytes);
+          }
+        })(),
+      });
+      expect(answer.body.sha256).toBe(sha256(content));
+      expect(peak).toBeLessThanOrEqual(2 * content.length);
+      expect(uploads.heldBytes).toBe(content.length);
+      // Kept as one buffer of the file's size, not a view onto a larger one.
+      const { content: kept } = s.claims().take(String(answer.body.upload_id));
+      expect(kept.buffer.byteLength).toBe(content.length);
+    },
+  );
+
   it("lets go of a file nobody attached, with nobody calling", async () => {
     vi.useFakeTimers();
     const uploads = store();
@@ -321,6 +346,14 @@ describe("upload_id as an attachment", () => {
     expect(file).toMatchObject({ filename: "b_.csv", mimeType: "text/csv" });
   });
 
+  it("sends the type the upload was made with, a generic one included", async () => {
+    const s = store().scoped("gmail", "gmail-rw");
+    const link = s.create("a.pdf", "application/octet-stream");
+    await put(s, link.url, Buffer.from("x"));
+    const [file] = await resolveAttachments([{ upload_id: link.uploadId }], s.claims());
+    expect(file!.mimeType).toBe("application/octet-stream");
+  });
+
   it("counts toward the 17 MB one message carries", async () => {
     const s = store().scoped("gmail", "gmail-rw");
     const a = await uploaded(s, Buffer.alloc(10 * MB, 1));
@@ -375,7 +408,7 @@ describe("the tools", () => {
     });
     const text = result.content[0]!.text;
     const url = text.match(
-      /^curl -sS --fail-with-body -X POST --upload-file <path-to-file> '(\S+)'$/m,
+      /^curl -sS --fail-with-body -X POST -g --upload-file '<path-to-file>' '(\S+)'$/m,
     )![1]!;
     const id = text.match(/\*\*Upload ID:\*\* (\S+)/)![1]!;
     const content = randomBytes(2 * MB);

@@ -1,7 +1,7 @@
 import { sharedSecretProviders } from "../src/secrets/provider/index.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { createServer, type Server } from "node:http";
+import { createServer, request, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { tokenStoreFromConfig } from "../src/auth/index.ts";
 import { mintToken } from "../src/auth/tokens.ts";
@@ -287,6 +287,34 @@ servers:
         auth: undefined,
         body: '{"hello":true}',
       });
+
+      // Over 100 MB is refused from the declared length, with the reason, and
+      // the mount never hears of it.
+      seen.url = undefined;
+      const refused = await new Promise<{ status?: number; body: string }>(
+        (resolve, reject) => {
+          const req = request(
+            `http://127.0.0.1:${gatewayAddr.port}/mcp-upload/remote-filesystem-tmp-public/token123`,
+            {
+              method: "POST",
+              headers: { "content-length": 100 * 1024 * 1024 + 1 },
+            },
+            (res) => {
+              let body = "";
+              res.on("data", (chunk) => (body += chunk));
+              res.on("end", () => {
+                resolve({ status: res.statusCode, body });
+                req.destroy();
+              });
+            },
+          );
+          req.on("error", reject);
+          req.write("x");
+        },
+      );
+      expect(refused.status).toBe(413);
+      expect(refused.body).toContain("over 100 MB");
+      expect(seen.url).toBeUndefined();
     } finally {
       gateway.close();
       upstream.close();

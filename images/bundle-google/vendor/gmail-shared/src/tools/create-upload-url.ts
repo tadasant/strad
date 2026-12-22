@@ -47,7 +47,7 @@ Upload for "q3-report.pdf" (application/pdf)
 
 **Upload ID:** upl_9f2kQ0x7bT1mZs4c
 
-curl -sS --fail-with-body -X POST --upload-file <path-to-file> '<upload url>'
+curl -sS --fail-with-body -X POST -g --upload-file '<path-to-file>' '<upload url>'
 
 The URL works once, expires after ${LINK_MINUTES} minutes, and needs no token or header, so
 treat it as a secret. It can only deliver this one file: it reads nothing and
@@ -61,7 +61,8 @@ retried. Each upload attaches once, through the same Gmail server that made it.
 
 **Limits:** ${MAX_MB} MB per file, which is also the total for one email, and ${MAX_ATTACHMENTS} files
 per email. If curl fails, its output says why: on 503, or a transfer that broke
-off, run the same command again; on 409 or 410, call this tool again.
+off, run the same command again; on 409 or 410, call this tool again; on 413 the
+file is too big. A 502 means a file far over the limit, or a transfer too slow.
 
 **Use cases:**
 - Attach a PDF, image or spreadsheet you generated or were given on disk
@@ -104,8 +105,8 @@ export function createUploadUrlTool(
         const text =
           `Upload for ${JSON.stringify(link.filename)} (${link.mimeType})\n\n` +
           `**Upload ID:** ${link.uploadId}\n\n` +
-          'Send the file with this command, replacing <path-to-file> with its path:\n\n' +
-          `curl -sS --fail-with-body -X POST --upload-file <path-to-file> '${link.url}'\n\n` +
+          'Send the file with this command, replacing <path-to-file> with its path and keeping the quotes:\n\n' +
+          `curl -sS --fail-with-body -X POST -g --upload-file '<path-to-file>' '${link.url}'\n\n` +
           `Then attach it with \`attachments: [{"upload_id": "${link.uploadId}"}]\`.\n\n` +
           `The URL works once and expires at ${link.expiresAt}. It is a secret: do not share or ` +
           `log it. The file is held for ${HOLD_MINUTES} minutes after it arrives.`;

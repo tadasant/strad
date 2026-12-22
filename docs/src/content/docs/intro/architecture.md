@@ -295,7 +295,7 @@ that container's `/<mount>/upload/<tok>` or `/<mount>/download/<tok>` on that
 component's internal token, and otherwise stays out of the way. Nothing about either route
 knows which mount is behind it.
 
-Every request core makes to a supplementary image, these two and `/mcp` alike,
+Every request core proxies to a supplementary image, these two and `/mcp` alike,
 carries `x-strad-slug`: the gateway slug it is for. Several slugs can share one
 mount, so the path does not say, and a mount that hands out a URL has to know
 which slug's route the URL comes back through.

@@ -10127,9 +10127,12 @@ memory, and memory leaves nothing behind.
   land on different processes, and about half would fail with that same error. A
   link made on one instance is also unknown to the other.
 - **64 MB is shared by every mailbox.** One caller filling it makes another's
-  upload a `503` for up to 15 minutes. There is no per-slug share.
+  upload a `503` for up to 15 minutes. So is the cap of 500 links outstanding.
+  There is no per-slug share of either.
 - **The upload hop has a total timeout.** Core's `postRaw` aborts at the slug's
   `timeoutMs`, 120 seconds by default, so 17 MB needs about 1.2 Mbit/s.
+  A slower one is a `502`. So is an oversized body with no declared length once
+  the bundle has thrown away 100 MB of it.
 - **An upload link without `x-strad-slug`.** The shared `/gmail` mount cannot
   name its own gateway slug. A core that does not send the header gets the
   tool's "cannot take uploads" error there; a per-slug mount uses its own name.

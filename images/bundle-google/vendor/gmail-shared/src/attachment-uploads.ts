@@ -212,21 +212,37 @@ export class AttachmentUploads {
   private async read(upload: Upload, request: UploadRequest): Promise<Buffer> {
     const declared = request.contentLength;
     if (declared !== undefined) this.reserve(upload, declared);
-    const chunks: Uint8Array[] = [];
+    // One buffer, copied into, rather than a list of chunks: a Buffer costs far
+    // more than the byte it may hold, so a body sent in tiny pieces would take
+    // many times the memory it was counted for.
+    let buffer = Buffer.allocUnsafeSlow(declared ?? 0);
     let total = 0;
     for await (const chunk of request.body) {
-      total += chunk.byteLength;
-      if (total > upload.reserved) this.reserve(upload, total);
-      chunks.push(chunk);
+      const needed = total + chunk.byteLength;
+      if (needed > buffer.length) {
+        if (needed > this.limits.maxFileBytes) this.reserve(upload, needed);
+        const size = Math.min(Math.max(needed, buffer.length * 2, 64 * 1024), this.limits.maxFileBytes);
+        this.reserve(upload, size);
+        const grown = Buffer.allocUnsafeSlow(size);
+        buffer.copy(grown, 0, 0, total);
+        buffer = grown;
+      }
+      buffer.set(chunk, total);
+      total = needed;
     }
     if (total === 0) {
       throw new UploadRefused(400, 'The upload was empty. Check the path to the file and run the command again.');
     }
     if (declared !== undefined && total !== declared) throw new Error('short body');
-    return Buffer.concat(chunks, total);
+    if (total === buffer.length) return buffer;
+    // Grown past what arrived: keep, and count, only the file.
+    const exact = Buffer.allocUnsafeSlow(total);
+    buffer.copy(exact, 0, 0, total);
+    this.reserve(upload, total);
+    return exact;
   }
 
-  /** Raise this upload's reservation to `bytes`, or refuse. */
+  /** Set this upload's reservation to `bytes`, or refuse. */
   private reserve(upload: Upload, bytes: number): void {
     if (bytes > this.limits.maxFileBytes) {
       throw new UploadRefused(
