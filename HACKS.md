@@ -10157,14 +10157,16 @@ private documents in a bucket, which is the thing this avoids.
 **What.** Some software reaches an image, or CI, as a release archive at a
 version written by hand, and not as an entry in a manifest:
 
-| What             | Pinned by                                                                        |
-| ---------------- | -------------------------------------------------------------------------------- |
-| mcp-grafana      | `MCP_GRAFANA_VERSION` in `servers/bundle/Dockerfile`                             |
-| mcp-victorialogs | `MCP_VICTORIALOGS_VERSION` in `servers/bundle/Dockerfile`                        |
-| tailscale        | `TAILSCALE_VERSION` in `servers/bundle/Dockerfile`                               |
-| 1Password `op`   | `OP_VERSION` in `servers/bundle/Dockerfile` and `servers/onepassword/Dockerfile` |
-| actionlint       | `ACTIONLINT_VERSION` in `.github/workflows/ci.yml` (CI only)                     |
-| Swift            | `STRAD_SWIFT_VERSION` in `ios/bin/install-swift-toolchain` (CI only)             |
+| What                                       | Pinned by                                                                        |
+| ------------------------------------------ | -------------------------------------------------------------------------------- |
+| mcp-grafana                                | `MCP_GRAFANA_VERSION` in `servers/bundle/Dockerfile`                             |
+| mcp-victorialogs                           | `MCP_VICTORIALOGS_VERSION` in `servers/bundle/Dockerfile`                        |
+| tailscale                                  | `TAILSCALE_VERSION` in `servers/bundle/Dockerfile`                               |
+| 1Password `op`                             | `OP_VERSION` in `servers/bundle/Dockerfile` and `servers/onepassword/Dockerfile` |
+| actionlint                                 | `ACTIONLINT_VERSION` in `.github/workflows/ci.yml` (CI only)                     |
+| doctl                                      | `DOCTL_VERSION` in `deploy-staging.yml` and `teardown-staging.yml` (CI only)     |
+| Playwright, for the console's browser test | `npx playwright@…` in `.github/workflows/ci.yml` (CI only)                       |
+| Swift                                      | `STRAD_SWIFT_VERSION` in `ios/bin/install-swift-toolchain` (CI only)             |
 
 Dependabot has no ecosystem that reads these, so a new release opens no PR and an
 advisory against one opens no alert. The same goes for Playwright, which

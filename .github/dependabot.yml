@@ -10,8 +10,8 @@
 # for releases at least a week old, so a release pulled for being broken or
 # hostile is usually gone before Dependabot proposes it. Weekly and not daily,
 # because every merge to main cuts images and deploys staging. Minor and patch
-# bumps come as one PR. A major comes as one PR per dependency, across every
-# tree that has it, so a bad one is found and reverted alone. The exceptions
+# bumps come as one PR. An npm major comes as one PR per dependency, across
+# every tree that has it, so a bad one is found and reverted alone. The exceptions
 # are packages that only work at matching versions: vitest with its
 # @vitest/* companions, and the OpenTelemetry packages.
 #

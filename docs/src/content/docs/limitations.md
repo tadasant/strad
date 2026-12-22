@@ -6047,7 +6047,7 @@ See `HACKS.md` #196.
 
 mcp-grafana, mcp-victorialogs, tailscale and 1Password's `op` reach the bundle
 image as release archives, at a version written in its Dockerfile.
-CI's actionlint and Swift toolchain are pinned the same way. Dependabot reads
+CI's actionlint, doctl, Swift toolchain and one Playwright are pinned the same way. Dependabot reads
 none of them, so a new release opens no PR and an advisory opens no alert.
 Playwright is in the same position by choice, because its npm pin and its base
 image have to move together. Someone has to look.

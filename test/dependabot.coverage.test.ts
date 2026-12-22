@@ -42,7 +42,10 @@ interface Update {
   "package-ecosystem": string;
   directory?: string;
   directories?: string[];
-  groups?: Record<string, { patterns?: string[]; "update-types"?: string[] }>;
+  groups?: Record<
+    string,
+    { patterns?: string[]; "update-types"?: string[]; "group-by"?: string }
+  >;
 }
 
 const { updates } = parse(read(".github/dependabot.yml")) as {
@@ -76,9 +79,21 @@ describe(".github/dependabot.yml", () => {
     expect(listed("npm")).toEqual(trees);
   });
 
+  it("has no package.json outside a tree with a lockfile", () => {
+    const trees = listed("npm").map((d) => (d === "/" ? "" : `${d.slice(1)}/`));
+    const stray = tracked.filter(
+      (f) =>
+        basename(f) === "package.json" &&
+        !trees.some((t) => (t === "" ? f === "package.json" : f.startsWith(t))),
+    );
+    expect(stray).toEqual([]);
+  });
+
   it("lists every directory that holds a Dockerfile, and nothing else", () => {
-    const images = dirsOf((f) =>
-      /^Dockerfile(?!.*\.dockerignore$)/.test(basename(f)),
+    const images = dirsOf(
+      (f) =>
+        /dockerfile|containerfile/i.test(basename(f)) &&
+        !f.endsWith(".dockerignore"),
     ).sort();
     expect(images.length).toBeGreaterThan(5);
     expect(listed("docker")).toEqual(images);
@@ -151,5 +166,13 @@ describe(".github/dependabot.yml", () => {
       "opentelemetry-major",
       "npm-major",
     ]);
+    expect(npm?.groups?.["vitest-major"]?.patterns).toEqual([
+      "vitest",
+      "@vitest/*",
+    ]);
+    expect(npm?.groups?.["opentelemetry-major"]?.patterns).toEqual([
+      "@opentelemetry/*",
+    ]);
+    expect(npm?.groups?.["npm-major"]?.["group-by"]).toBe("dependency-name");
   });
 });
