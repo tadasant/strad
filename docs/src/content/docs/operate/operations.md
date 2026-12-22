@@ -71,7 +71,9 @@ failure:
   but one that is invisible at runtime (a widened union, a renamed field on a
   branch no suite walks) has nothing else to catch it, and without this job it
   would surface first in the deploy, against the real app.
-- **`test`** — `vitest`: unit tests plus a real-MCP-client, in-process E2E.
+- **`test (1/2)`**, **`test (2/2)`** — `vitest`: unit tests plus a real-MCP-client,
+  in-process E2E, split by file across two runners. Vitest puts every test file in
+  exactly one half.
 - **`servers`** — one matrix leg per server tree the bundle image bakes: `npm ci`
   in `servers/<tree>`, then `npm run build`, `npm test`, or both. `servers/**` is
   outside the core TypeScript program and the bundle image only cuts on a push to
