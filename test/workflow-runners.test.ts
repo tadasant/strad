@@ -27,13 +27,14 @@ const DIR = ".github/workflows";
 /**
  * The labels a job may run on. Hosted, and spelled out. `xcode-27` is GitHub's
  * hosted macOS image whose Xcode carries the iOS 27 SDK, which App Store
- * Connect requires of an upload; the iOS app's two workflows run on it, as the
- * Zimmer iOS app's do.
+ * Connect requires of an upload; the iOS app is archived on it, as the Zimmer
+ * iOS app is. `macos-26` runs its simulator tests, which that image cannot.
  */
 const HOSTED = new Set([
   "ubuntu-latest",
   "ubuntu-24.04",
   "macos-15",
+  "macos-26",
   "xcode-27",
 ]);
 

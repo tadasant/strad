@@ -2089,7 +2089,7 @@ not a hack. The debt is that `secrets-sync.yml` and `deploy-staging.yml` authent
 to GCP with a long-lived `GCP_SA_KEY`.
 
 **Undo:** provision Workload Identity Federation (a pool + provider bound to
-`tadasant/strad` and `tadasant/tadasant-internal`) so `google-github-actions/auth@v2`
+`tadasant/strad` and `tadasant/tadasant-internal`) so `google-github-actions/auth@v3`
 goes keyless, then delete `GCP_SA_KEY` from both repos.
 
 ### 51. Every image push is tried three times, and cannot tell a flake from a regression
@@ -2116,7 +2116,7 @@ The wrapper declares only the ten inputs its call sites pass, and a `with:` key
 it does not declare is dropped with a warning rather than an error. `builder:` is
 the one it refuses to run without — see #53.
 
-**Undo:** point the call sites back at `docker/build-push-action@v6` and delete
+**Undo:** point the call sites back at `docker/build-push-action@v7` and delete
 the wrapper. **Watch:** three `build/push attempt N failed` warnings carrying the
 same 403 mean the registry is refusing, not flaking — check the package's settings
 rather than re-running. Read #57 first, though: a credential a concurrent job had
@@ -5680,6 +5680,10 @@ has run on a phone yet: the Keychain, the sign-in sheet against a real Google
 login, a real server's app page, the console in Safari's in-app view. TestFlight
 uploads are skipped until the repository's `testflight` environment holds an App
 Store Connect key, and placing it is a human's step.
+
+The simulator tests run a build made with the iOS 26 SDK. The build that ships uses
+the iOS 27 SDK, and CI compiles it without launching it, because GitHub's Xcode 27
+image cannot keep a simulator running.
 
 The simulator run is run once more, on a rebooted simulator, when its test runner
 failed to start a single test, a hosted-runner flake (run 47593782483).
