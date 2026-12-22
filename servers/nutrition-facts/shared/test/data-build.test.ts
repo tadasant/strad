@@ -4,6 +4,7 @@ import { csvRows } from "../src/data/csv.js";
 import { buildMenuStat } from "../src/data/menustat-build.js";
 import { MENUSTAT_SOURCE, USDA_SOURCES } from "../src/data/sources.js";
 import { exactPortions } from "../src/data/usda-build.js";
+import { MenuStatIndex } from "../src/local/menustat.js";
 import { fromTuple } from "../src/nutrients.js";
 import { buildFixtureData, MENUSTAT_CSV } from "./fixtures.js";
 
@@ -160,6 +161,8 @@ describe("buildMenuStat", () => {
     for (const order of [pair, [...pair].reverse()]) {
       const built = buildMenuStat([header, ...order].join("\n"));
       expect(built.map((i) => [i.i, i.y])).toEqual([[600, 2017], [600, 2018]]);
+      const index = new MenuStatIndex({ version: 1, built_at: "", sources: [], items: built });
+      expect(index.get(600)?.name).toBe("Big Fish Sandwich");
     }
   });
 
@@ -170,6 +173,15 @@ describe("buildMenuStat", () => {
     );
   });
 
+  it("refuses a malformed id, a blank year and an empty export", () => {
+    const rest = `Sonic,Large Shake,"",Beverages,,,,900,60,40,500,140,18,110,2`;
+    const build = (...lines: string[]) => () => buildMenuStat([header, ...lines].join("\n"));
+    expect(build(`"170,040",2018,${rest}`)).toThrow(/"170,040" in column "menu_item_id"/);
+    expect(build(`,2018,${rest}`)).toThrow(/column "menu_item_id" is not an integer/);
+    expect(build(`602,,${rest}`)).toThrow(/column "year" is not an integer/);
+    expect(build()).toThrow(/no items/);
+  });
+
   it("refuses an export whose headers are spelled differently", () => {
     const renamed = header.replace("calories", "Calories");
     expect(() => buildMenuStat([renamed, ...rows].join("\n"))).toThrow(/no "calories" column/);
@@ -177,6 +189,12 @@ describe("buildMenuStat", () => {
 });
 
 describe("pinned sources", () => {
+  it("asks for every MenuStat row in a fixed order", () => {
+    const { searchParams } = new URL(MENUSTAT_SOURCE.url);
+    expect(Number(searchParams.get("$limit"))).toBeGreaterThan(65_219);
+    expect(searchParams.get("$order")).toBe(":id");
+  });
+
   it("pins every download by a 64-hex SHA-256 over https", () => {
     for (const s of [...Object.values(USDA_SOURCES), MENUSTAT_SOURCE]) {
       expect(s.url).toMatch(/^https:\/\//);

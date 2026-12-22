@@ -49,6 +49,14 @@ function num(r: Record<string, string>, column: string): number | null {
   return n;
 }
 
+function integer(r: Record<string, string>, column: string): number {
+  const n = num(r, column);
+  if (n === null || !Number.isInteger(n)) {
+    throw new Error(`MenuStat CSV: "${r[column]}" in column "${column}" is not an integer`);
+  }
+  return n;
+}
+
 export function buildMenuStat(csv: string): MenuStatRecord[] {
   const groups = new Map<string, MenuStatRecord[]>();
   for (const r of csvRecords(csv)) {
@@ -56,8 +64,8 @@ export function buildMenuStat(csv: string): MenuStatRecord[] {
     if (k[0] === null) continue;
     const name = cell(r, "item_name");
     const restaurant = cell(r, "restaurant");
-    const id = Number(cell(r, "menu_item_id"));
-    if (name === "" || restaurant === "" || !Number.isInteger(id)) continue;
+    const id = integer(r, "menu_item_id");
+    if (name === "" || restaurant === "") continue;
 
     const size = num(r, "serving_size");
     const unit = cell(r, "serving_size_unit").toLowerCase();
@@ -77,7 +85,7 @@ export function buildMenuStat(csv: string): MenuStatRecord[] {
       n: name,
       ds: cell(r, "item_description"),
       c: cell(r, "food_category"),
-      y: num(r, "year") ?? 0,
+      y: integer(r, "year"),
       g: grams === null ? null : Math.round(grams * 10) / 10,
       s: servingText,
       k,
@@ -92,6 +100,7 @@ export function buildMenuStat(csv: string): MenuStatRecord[] {
       group.push(rec);
     }
   }
+  if (groups.size === 0) throw new Error("MenuStat CSV: no items");
   // MenuStat reuses an id across years under a changed name, and a lookup by id
   // serves the last such record: year breaks the tie, so that is the latest.
   return [...groups.values()].flat().sort((a, b) => a.i - b.i || a.y - b.y);
