@@ -219,7 +219,7 @@ runs:
 
     - name: Build and push
       id: attempt-1
-      uses: docker/build-push-action@v6
+      uses: docker/build-push-action@v7
       continue-on-error: true
       with:
         builder: ${{ inputs.builder }}
@@ -260,7 +260,7 @@ runs:
     - name: Build and push (attempt 2)
       id: attempt-2
       if: steps.attempt-1.outcome == 'failure'
-      uses: docker/build-push-action@v6
+      uses: docker/build-push-action@v7
       continue-on-error: true
       with:
         builder: ${{ inputs.builder }}
@@ -286,7 +286,7 @@ runs:
     - name: Build and push (attempt 3)
       id: attempt-3
       if: steps.attempt-2.outcome == 'failure'
-      uses: docker/build-push-action@v6
+      uses: docker/build-push-action@v7
       with:
         builder: ${{ inputs.builder }}
         context: ${{ inputs.context }}

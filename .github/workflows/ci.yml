@@ -24,8 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -72,8 +72,8 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -90,8 +90,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -562,8 +562,8 @@ jobs:
             test: true
             skip-browser: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Install
@@ -595,13 +595,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The bridge is small and its dependencies are not: compiling them, SQLite's
       # C among them, is most of this job. The key is what pins them. Go keys
       # each cached package on its own inputs, so a stale entry is a rebuild and
       # not a wrong result, and `-count=1` below runs the tests rather than recalling
       # them. A pull request can save an entry only for itself.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/bridge-go
           key: bridge-go-1.27-${{ hashFiles('servers/messenger/bridge/go.mod', 'servers/messenger/bridge/go.sum', 'servers/messenger/bridge/third_party/**') }}
@@ -636,8 +636,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Install
@@ -709,7 +709,7 @@ jobs:
       # "refuses to serve" step below proves on its own container.
       STRAD_INTERNAL_TOKEN: ci-internal-token
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The builder is a shared resource too, and the sharpest one: every job on
       # a shared runner runs as the same user, so `docker buildx create --use` writes
       # ONE `~/.docker/buildx/current`, and a `docker buildx build` with no
@@ -720,7 +720,7 @@ jobs:
       #
       # So: `use: false` never writes the shared pointer, and every build below
       # names `steps.buildx.outputs.name` so it never reads it.
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
         id: buildx
         with:
           use: false
@@ -747,7 +747,7 @@ jobs:
           esac
       # For the allow-list check below: it parses configs with the gateway's own
       # schema, so it needs the repo's dependency tree. Nothing else here does.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -1147,8 +1147,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -1191,7 +1191,7 @@ jobs:
     # demands every hit be an unbound host port — which is the right guard, and
     # cannot tell `docker run -p` from `mkdir -p`. Long forms keep it strict.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # No sweep step here, unlike `bundle_image` and `build_image`. Those two
       # name their artifacts and label them `strad-ci`, so their sweep is scoped
@@ -1221,7 +1221,7 @@ jobs:
       # and already the runner's. It also makes the volume assertion below say
       # more: the host tree is populated, so a non-empty tree inside the
       # container is the volume rather than the bind mount showing through.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -1361,8 +1361,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -1387,10 +1387,10 @@ jobs:
       STRAD_IMAGE: strad:ci-${{ github.run_id }}-${{ github.run_attempt }}
       STRAD_CONTAINER: strad-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Job-scoped, for the reason spelled out on `bundle_image`: on a shared
       # runner, `~/.docker/buildx/current` is a box-wide name like any other.
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
         id: buildx
         with:
           use: false

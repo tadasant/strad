@@ -255,7 +255,7 @@ a long-lived service-account key.
 
 **Undo (the actual debt).** Provision **Workload Identity Federation** — a pool +
 provider bound to `tadasant/strad` and `tadasant/tadasant-internal` — so
-`google-github-actions/auth@v2` goes keyless. Then **delete `GCP_SA_KEY`** from
+`google-github-actions/auth@v3` goes keyless. Then **delete `GCP_SA_KEY`** from
 both repos.
 
 ---
@@ -1624,7 +1624,7 @@ off it, each with its reason beside it in `NOT_EXPORTED`; everything else strad
 writes — and every `console.log` in a vendored server — reaches the container
 console and stops there.
 
-**Why it matters.** Six consequences an operator will meet:
+**Why it matters.** Seven consequences an operator will meet:
 
 - **An authentication failure exports once per reason per minute.**
   `mcp.auth_failed` and the four other refusal events are emitted before
@@ -1641,6 +1641,12 @@ console and stops there.
 - **An upstream's error message is never in the ingestor.** `error` is on no
   allowlist; an event carrying one exports `errorKind()` instead. Diagnosing
   _what_ an upstream said still means reading the container console.
+- **A secrets-page action is recorded only when the store confirms it.**
+  `strad.console_secret_action` fires after the store call returns, so a write
+  that timed out and still landed has no record, and neither does a delete that
+  failed partway. A name the checked-in config does not declare is
+  `(not configured)`, including the undeclared names a `params: true` server
+  loads: the record says that something changed, not which parameter.
 - **A tool the capability policy withholds is a slug and a count, and no more.**
   `mcp.tool_denied` exports its slug, and `strad.mcp.tool_denials` counts the
   refusal per slug. The `tool` the caller asked for is free text a client writes;
@@ -2272,7 +2278,7 @@ first.
 
 ## 51. Every image push is tried three times, and cannot tell a flake from a regression
 
-**What.** `.github/actions/build-push` wraps `docker/build-push-action@v6` and runs
+**What.** `.github/actions/build-push` wraps `docker/build-push-action@v7` and runs
 the identical build up to three times, 15s and 45s apart, whenever the step fails.
 Every workflow step in this repo that pushes to ghcr goes through it.
 
@@ -2320,7 +2326,7 @@ action on a PR; `ci.yml`'s `build_image` and `bundle_image` jobs RUN it, with
 takes exactly one attempt: there is no registry to refuse it, so a failure is the
 `Dockerfile` and rebuilding it twice more would only spend a PR's wall clock.
 
-**Undo.** Point the fourteen call sites back at `docker/build-push-action@v6` (add
+**Undo.** Point the fourteen call sites back at `docker/build-push-action@v7` (add
 `push: true`, which the wrapper supplies) and delete `.github/actions/build-push`.
 
 ## 52. Two servers on ONE bundle still cannot hold two values for one name
@@ -4011,7 +4017,7 @@ build and `bundle-google-ci.yml`'s build went the same way, so "every image buil
 in this repo goes through `build-push`" holds without qualification — which is
 what makes the PR-time coverage hard to remove by accident.
 
-**Undo.** Point `ci.yml`'s two builds back at `docker/build-push-action@v6`. The
+**Undo.** Point `ci.yml`'s two builds back at `docker/build-push-action@v7`. The
 release path goes back to being unexecuted until it is merged.
 
 ## 74. strad-fetch decides a page was read by counting characters
@@ -9443,6 +9449,11 @@ an in-memory fixture by `.github/workflows/ios.yml`, and uploaded to TestFlight 
   no Xcode. The project has only been read by `xcodebuild` on GitHub's hosted
   runner.
 
+The simulator tests run an iOS 26 SDK build on `macos-26`, and what ships is an
+iOS 27 SDK build that is compiled and archived but never launched in CI. A
+simulator booted on the `xcode-27` image overloads the runner until the job times
+out (actions/runner-images#15553). Move the `ui` job back when that is fixed.
+
 `ios/bin/ui-test` runs `xcodebuild test-without-building` a second time, on a
 rebooted simulator, when the first run started no test and failed with a test-runner
 bootstrap error `ios/tools/ui_test_bootstrap.py` names. Run 47593782483's runner
@@ -10058,6 +10069,12 @@ image-tools never reaches it, because `potrace.trace` is only ever handed a
 `Buffer` (`shared/src/trace/index.ts`). `servers/bundle-api` overrides `uuid` to
 `^11.1.1` under `@google-cloud/storage`, the same as remote-filesystem.
 
+**`docs/` overrides three packages.** Their parents pin versions no fix reaches:
+`katex` to `^0.18.2` under mermaid 11, and `css-select` to `^7.0.0` and
+`css-what` to `^8.1.0` under svgo 4. mermaid 13 takes the patched katex itself,
+and draws with a renderer that ignores the site's palette. No diagram here uses
+math, and svgo runs only at build time.
+
 **`glob` under the stealth plugin.** `servers/{fetchpet,good-eggs,bundle/host}`
 reach `glob` 7.2.3 (GHSA-c6wh-w8c3-cv3g) through `puppeteer-extra-plugin-stealth`
 → `puppeteer-extra-plugin-user-data-dir` → `rimraf` 3, which asks for `glob ^7`.
@@ -10151,3 +10168,34 @@ memory, and memory leaves nothing behind.
 **Undo.** Seal the file into the shared state store (`src/state/store.ts`) under
 the upload's id if the bundle ever runs at more than one instance. That puts
 private documents in a bucket, which is the thing this avoids.
+
+## 197. Nothing watches the binaries the build downloads
+
+**What.** Some software reaches an image, or CI, as a release archive at a
+version written by hand, and not as an entry in a manifest:
+
+| What                                       | Pinned by                                                                        |
+| ------------------------------------------ | -------------------------------------------------------------------------------- |
+| mcp-grafana                                | `MCP_GRAFANA_VERSION` in `servers/bundle/Dockerfile`                             |
+| mcp-victorialogs                           | `MCP_VICTORIALOGS_VERSION` in `servers/bundle/Dockerfile`                        |
+| tailscale                                  | `TAILSCALE_VERSION` in `servers/bundle/Dockerfile`                               |
+| 1Password `op`                             | `OP_VERSION` in `servers/bundle/Dockerfile` and `servers/onepassword/Dockerfile` |
+| actionlint                                 | `ACTIONLINT_VERSION` in `.github/workflows/ci.yml` (CI only)                     |
+| doctl                                      | `DOCTL_VERSION` in `deploy-staging.yml` and `teardown-staging.yml` (CI only)     |
+| Playwright, for the console's browser test | `npx playwright@…` in `.github/workflows/ci.yml` (CI only)                       |
+| Swift                                      | `STRAD_SWIFT_VERSION` in `ios/bin/install-swift-toolchain` (CI only)             |
+
+Dependabot has no ecosystem that reads these, so a new release opens no PR and an
+advisory against one opens no alert. The same goes for Playwright, which
+Dependabot can read and is told not to: its npm pin and its base image have to
+move in one change (`.github/dependabot.yml`).
+
+**Why.** Upstream publishes these as archives, and a pinned version is what makes
+a rebuild of an old commit produce the same image.
+
+**What it costs.** They age until a person looks. A bump is a version, its
+checksums where the Dockerfile checks one (`op` has none), and for the two MCP servers the tool count in
+`servers/bundle/scripts/smoke.mjs`.
+
+**Undo.** Renovate's regex manager can read a version out of a Dockerfile `ARG`.
+It cannot recompute the checksum beside it without a script of its own.

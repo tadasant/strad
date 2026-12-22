@@ -38,7 +38,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The app, compiled by Xcode, archived for a device, and driven on a simulator.
+  # The app, compiled by Xcode and archived for a device. Nothing here boots a simulator.
   app:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     # The image whose Xcode has the iOS 27 SDK, which `ios/bin/testflight` requires of an
@@ -46,7 +46,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Report the toolchain
         run: |
@@ -70,6 +70,23 @@ jobs:
         # It also builds StradPlatform (the Keychain store) for macOS.
         run: ios/bin/ci-swift
 
+  # The app on a simulator. Not on `xcode-27`: on that image a booted simulator keeps the
+  # runner overloaded until the job times out or GitHub loses the runner
+  # (actions/runner-images#15553), which also loses the log. So these tests drive an iOS 26
+  # SDK build, while `app` compiles and archives against the iOS 27 SDK that ships. The
+  # Zimmer app splits its jobs the same way.
+  ui:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Report the toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+
       - name: Build the app for the simulator and run its UI tests
         # THE ONLY STEP THAT RUNS THE APP. Against its Debug-only fixture (an in-memory
         # strad: an agent cannot complete a Google sign-in), in the Staging configuration
@@ -90,7 +107,7 @@ jobs:
       - name: Keep what the run produced
         # `always()`: a red run is the one whose video and result bundle somebody needs.
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ios-ui-test
           path: |
@@ -110,11 +127,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The pinned toolchain from ios/bin/install-swift-toolchain, about 1 GB, cached and
       # keyed on the script that pins it.
       - name: Restore the pinned Swift toolchain
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/swift
           key: swift-${{ runner.os }}-${{ hashFiles('ios/bin/install-swift-toolchain') }}

@@ -434,7 +434,8 @@ On Linux: `STRAD_SWIFT_SHIM=$(ios/bin/install-swift-toolchain)/swift ios/bin/ci-
 
 CI is `.github/workflows/ios.yml`, path-filtered to `ios/**` and the two iOS
 workflows, with the fork-PR guard on every job: `app` (GitHub-hosted `xcode-27`)
-runs the App Store Connect helper's tests, `testflight check`, `ci-swift` and
+runs the App Store Connect helper's tests, `testflight check` and `ci-swift`; `ui`
+(`macos-26`, because a simulator overloads the `xcode-27` runner) runs
 `ui-test --configuration Staging --base-url https://ui-test.invalid`, and keeps
 the `ios-ui-test` artifact (the screenshots the tests attach, a video, the result
 bundle). `ui-test` runs the tests a second time, on a rebooted simulator, only

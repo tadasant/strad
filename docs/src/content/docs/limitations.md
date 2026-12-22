@@ -1623,7 +1623,7 @@ text, and the whole point is to keep it out of an external ingestor. Most event
 types are on the allowlist and the rest are deliberately off it, each with its
 reason written beside it in `NOT_EXPORTED`.
 
-Six consequences worth knowing before you go looking for something and do not
+Seven consequences worth knowing before you go looking for something and do not
 find it:
 
 - **An authentication failure exports once per reason per minute.**
@@ -1639,6 +1639,12 @@ find it:
 - **An upstream's error message is never in the ingestor.** `error` is on no
   allowlist; the classification ships instead. Finding out _what_ an upstream
   said means reading the container console.
+- **A secrets-page action is recorded only when the store confirms it.**
+  `strad.console_secret_action` fires after the store call returns, so a write
+  that timed out and still landed has no record, and neither does a delete that
+  failed partway. A name the checked-in config does not declare is
+  `(not configured)`, including the undeclared names a `params: true` server
+  loads: the record says that something changed, not which parameter.
 - **A refusal is a slug and a count, and no more.** `mcp.tool_denied` exports
   its slug and `strad.mcp.tool_denials` counts it per slug. The tool name the
   caller asked for is free text a client writes, and `principal` is a token
@@ -2089,7 +2095,7 @@ not a hack. The debt is that `secrets-sync.yml` and `deploy-staging.yml` authent
 to GCP with a long-lived `GCP_SA_KEY`.
 
 **Undo:** provision Workload Identity Federation (a pool + provider bound to
-`tadasant/strad` and `tadasant/tadasant-internal`) so `google-github-actions/auth@v2`
+`tadasant/strad` and `tadasant/tadasant-internal`) so `google-github-actions/auth@v3`
 goes keyless, then delete `GCP_SA_KEY` from both repos.
 
 ### 51. Every image push is tried three times, and cannot tell a flake from a regression
@@ -2116,7 +2122,7 @@ The wrapper declares only the ten inputs its call sites pass, and a `with:` key
 it does not declare is dropped with a warning rather than an error. `builder:` is
 the one it refuses to run without — see #53.
 
-**Undo:** point the call sites back at `docker/build-push-action@v6` and delete
+**Undo:** point the call sites back at `docker/build-push-action@v7` and delete
 the wrapper. **Watch:** three `build/push attempt N failed` warnings carrying the
 same 403 mean the registry is refusing, not flaking — check the package's settings
 rather than re-running. Read #57 first, though: a credential a concurrent job had
@@ -5681,6 +5687,10 @@ login, a real server's app page, the console in Safari's in-app view. TestFlight
 uploads are skipped until the repository's `testflight` environment holds an App
 Store Connect key, and placing it is a human's step.
 
+The simulator tests run a build made with the iOS 26 SDK. The build that ships uses
+the iOS 27 SDK, and CI compiles it without launching it, because GitHub's Xcode 27
+image cannot keep a simulator running.
+
 The simulator run is run once more, on a rebooted simulator, when its test runner
 failed to start a single test, a hosted-runner flake (run 47593782483).
 A test that fails is never run again. A runner that cannot bootstrap at all fails
@@ -6041,3 +6051,14 @@ memory until a draft or a send attaches it. See
 succeeded moments before.
 
 See `HACKS.md` #196.
+
+### 197. Nothing watches the binaries the build downloads
+
+mcp-grafana, mcp-victorialogs, tailscale and 1Password's `op` reach the bundle
+image as release archives, at a version written in its Dockerfile.
+CI's actionlint, doctl, Swift toolchain and one Playwright are pinned the same way. Dependabot reads
+none of them, so a new release opens no PR and an advisory opens no alert.
+Playwright is in the same position by choice, because its npm pin and its base
+image have to move together. Someone has to look.
+
+See `HACKS.md` #197.
