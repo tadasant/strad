@@ -58,9 +58,19 @@ jobs:
             | tar -xz -C "$tmp" actionlint
           "$tmp/actionlint" -color
 
+  # Two runners, each with half of the test FILES: vitest assigns every file it
+  # finds to exactly one shard, so a new test file cannot be left out of both.
+  # Most of the time here is a few suites starting the deploy scripts as real
+  # child processes, which is CPU and not something to trim.
   test:
+    name: test (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      # A failure in one half must not hide the other half's result.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -69,7 +79,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Test
-        run: npm test
+        run: npm test -- --shard=${{ matrix.shard }}/2
 
   # Every config this repo ships, through the same gate the internal repo runs
   # against strad.prod.yaml. It needs no secrets — check-config substitutes a
@@ -586,11 +596,25 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      # The bridge is small and its dependencies are not: compiling them, SQLite's
+      # C among them, is most of this job. The key is what pins them. Go keys
+      # each cached package on its own inputs, so a stale entry is a rebuild and
+      # not a wrong result, and `-count=1` below runs the tests rather than recalling
+      # them. A pull request can save an entry only for itself.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/bridge-go
+          key: bridge-go-1.27-${{ hashFiles('servers/messenger/bridge/go.mod', 'servers/messenger/bridge/go.sum', 'servers/messenger/bridge/third_party/**') }}
+          restore-keys: bridge-go-1.27-
       - name: gofmt, vet, test
         run: |
-          docker run --rm -v "$PWD/servers/messenger/bridge:/src:ro" -w /src \
-            -e GOFLAGS=-buildvcs=false -e GOCACHE=/tmp/gocache golang:1.27-bookworm \
-            sh -c 'test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt: the files above are not formatted"; exit 1; }; go vet ./... && go test ./...'
+          install -d ~/.cache/bridge-go/build ~/.cache/bridge-go/mod
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$PWD/servers/messenger/bridge:/src:ro" -w /src \
+            -v "$HOME/.cache/bridge-go:/gocache" \
+            -e GOCACHE=/gocache/build -e GOMODCACHE=/gocache/mod \
+            -e GOFLAGS="-buildvcs=false -modcacherw" golang:1.27-bookworm \
+            sh -c 'test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt: the files above are not formatted"; exit 1; }; go vet ./... && go test -count=1 ./...'
 
   # strad-hostd: the daemon that runs on a machine a person owns and serves the
   # shell and browser MCP servers behind a consent dialog. It is NOT a leg of the
@@ -727,7 +751,6 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-      - run: npm ci
 
       - name: Sweep what earlier runs leaked
         run: |
@@ -740,12 +763,17 @@ jobs:
       # daemon and fetches only what is on top. The reference is read out of the
       # Dockerfile so the two cannot disagree, and a failed or stalled pull is
       # a warning: the build then fetches the layer itself.
-      - name: Pull the base image from its registry
+      #
+      # `npm ci` installs what the allow-list check needs and has nothing to do with
+      # the pull, so the two overlap.
+      - name: Pull the base image from its registry, and install
         run: |
           set -euo pipefail
           base=$(sed -n 's/^ARG PW=//p' servers/bundle/Dockerfile)
           echo "base=${base}"
-          timeout 180 docker pull -q "$base" || echo "::warning::could not pull '${base}'; the build will fetch it more slowly"
+          timeout 180 docker pull -q "$base" & pull=$!
+          npm ci
+          wait "$pull" || echo "::warning::could not pull '${base}'; the build will fetch it more slowly"
 
       # Through the release path's own wrapper, with `push: false`. The build
       # itself would work either way; going through `.github/actions/build-push`

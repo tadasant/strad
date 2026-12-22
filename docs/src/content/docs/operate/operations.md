@@ -66,12 +66,14 @@ failure:
   program over `src/`, `test/` and `scripts/`. `scripts/` matters because those
   files run under `node --experimental-transform-types`, which strips types
   without checking them, and one of them — `render-spec.ts` — emits the App
-  Platform spec a deploy applies. The `test` job spawns that renderer end to end,
+  Platform spec a deploy applies. The `test` jobs spawn that renderer end to end,
   so a type error that is also a runtime fault on a covered path reddens there —
   but one that is invisible at runtime (a widened union, a renamed field on a
   branch no suite walks) has nothing else to catch it, and without this job it
   would surface first in the deploy, against the real app.
-- **`test`** — `vitest`: unit tests plus a real-MCP-client, in-process E2E.
+- **`test (1/2)`**, **`test (2/2)`** — `vitest`: unit tests plus a real-MCP-client,
+  in-process E2E, split by file across two runners. Vitest puts every test file in
+  exactly one half.
 - **`servers`** — one matrix leg per server tree the bundle image bakes: `npm ci`
   in `servers/<tree>`, then `npm run build`, `npm test`, or both. `servers/**` is
   outside the core TypeScript program and the bundle image only cuts on a push to
@@ -307,6 +309,9 @@ failure:
     so a dropped precedence inside one of the `degraded` verdicts is red here and
     green everywhere else.
 
+- **`messenger bridge (go)`** — gofmt, vet and the tests of the Go half of the
+  messenger tree, in the image the bundle builds it with. Its compiled dependencies
+  are cached; the tests always run.
 - **`hostd`** — `npm ci`, a Chromium, and `npm test` in `hostd/`, then the install
   script with `--no-agent`. [strad-hostd](/servers/hostd/) is not a leg of
   `servers`: that matrix is the set of trees the bundle image bakes, and this code
