@@ -9,7 +9,7 @@ description: >-
 # on a shared runner box there is exactly ONE of it. A self-hosted runner runs
 # every job as the same user, so nine workflows that all do
 #
-#   docker/login-action@v3  ->  docker login ghcr.io
+#   docker/login-action@v4  ->  docker login ghcr.io
 #
 # are all writing the same `auths["ghcr.io"]` entry, with their own job's
 # `GITHUB_TOKEN`, over each other. Worse, `docker/login-action` defaults to

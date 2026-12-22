@@ -255,7 +255,7 @@ a long-lived service-account key.
 
 **Undo (the actual debt).** Provision **Workload Identity Federation** — a pool +
 provider bound to `tadasant/strad` and `tadasant/tadasant-internal` — so
-`google-github-actions/auth@v2` goes keyless. Then **delete `GCP_SA_KEY`** from
+`google-github-actions/auth@v3` goes keyless. Then **delete `GCP_SA_KEY`** from
 both repos.
 
 ---
@@ -2272,7 +2272,7 @@ first.
 
 ## 51. Every image push is tried three times, and cannot tell a flake from a regression
 
-**What.** `.github/actions/build-push` wraps `docker/build-push-action@v6` and runs
+**What.** `.github/actions/build-push` wraps `docker/build-push-action@v7` and runs
 the identical build up to three times, 15s and 45s apart, whenever the step fails.
 Every workflow step in this repo that pushes to ghcr goes through it.
 
@@ -2320,7 +2320,7 @@ action on a PR; `ci.yml`'s `build_image` and `bundle_image` jobs RUN it, with
 takes exactly one attempt: there is no registry to refuse it, so a failure is the
 `Dockerfile` and rebuilding it twice more would only spend a PR's wall clock.
 
-**Undo.** Point the fourteen call sites back at `docker/build-push-action@v6` (add
+**Undo.** Point the fourteen call sites back at `docker/build-push-action@v7` (add
 `push: true`, which the wrapper supplies) and delete `.github/actions/build-push`.
 
 ## 52. Two servers on ONE bundle still cannot hold two values for one name
@@ -4011,7 +4011,7 @@ build and `bundle-google-ci.yml`'s build went the same way, so "every image buil
 in this repo goes through `build-push`" holds without qualification — which is
 what makes the PR-time coverage hard to remove by accident.
 
-**Undo.** Point `ci.yml`'s two builds back at `docker/build-push-action@v6`. The
+**Undo.** Point `ci.yml`'s two builds back at `docker/build-push-action@v7`. The
 release path goes back to being unexecuted until it is merged.
 
 ## 74. strad-fetch decides a page was read by counting characters

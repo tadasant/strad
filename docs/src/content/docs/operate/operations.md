@@ -1028,7 +1028,7 @@ the first anyone heard of it was the deploy failing.
 That split is deliberate: an automatic release shouldn't turn red just because the
 account isn't seeded yet, but a human asking for a deploy should hear "no." When
 prerequisites are present it: authenticates to GCP
-(`google-github-actions/auth@v2`, preferring Workload Identity Federation, falling
+(`google-github-actions/auth@v3`, preferring Workload Identity Federation, falling
 back to `GCP_SA_KEY`), installs `gcloud`, reads `strad-staging-*` from Secret
 Manager (masked, into `$GITHUB_ENV` — same skip-vs-error split if none are found),
 installs `doctl`, resolves both image tags, renders the spec to
