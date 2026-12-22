@@ -434,6 +434,12 @@ it), and each job opens by pruning anything labelled `strad-ci` that a run over 
 day old left behind — far longer than any job here runs, so the sweep can never
 reach a concurrent one.
 
+Teardown, and buildx's own removal of the builder, run only where
+`runner.environment` is not `github-hosted`. A hosted runner's VM is deleted when
+the job ends, so on one they would spend a pull request's time emptying a disk
+nobody will read: in `bundle_image` the two took 41 seconds at the median and 114 at
+the 90th percentile.
+
 `bundle-google-ci.yml`, the [second CI workflow](#the-image-workflows), names its
 container and its image the same way, for the same reasons. It publishes no host
 port, so only the other two failures apply there.

@@ -698,6 +698,10 @@ jobs:
         id: buildx
         with:
           use: false
+          # Removing the builder deletes gigabytes of buildkit state. That keeps
+          # a long-lived box tidy; on a hosted runner the VM is deleted the
+          # moment the job ends, so it is only time a pull request waits.
+          cleanup: ${{ runner.environment != 'github-hosted' }}
       # For the allow-list check below: it parses configs with the gateway's own
       # schema, so it needs the repo's dependency tree. Nothing else here does.
       - uses: actions/setup-node@v4
@@ -1026,8 +1030,11 @@ jobs:
       # job's. Deleting the image matters too: per-run tags would otherwise pile up
       # one per CI run on any runner box that outlives the job. buildx's cache is
       # not the daemon's image store, so nothing rebuilds slower for this.
+      #
+      # Skipped on a hosted runner, where the VM is the teardown: deleting a
+      # multi-gigabyte image from a disk that is about to be deleted is only time.
       - name: Tear down
-        if: always()
+        if: always() && runner.environment != 'github-hosted'
         run: |
           docker rm -f "$BUNDLE_CONTAINER" 2>/dev/null || true
           docker rm -f "$BUNDLE_CLOSED_CONTAINER" 2>/dev/null || true
@@ -1284,6 +1291,8 @@ jobs:
         id: buildx
         with:
           use: false
+          # For the reason spelled out on `bundle_image`.
+          cleanup: ${{ runner.environment != 'github-hosted' }}
 
       - name: Sweep what earlier runs leaked
         run: |
@@ -1358,9 +1367,9 @@ jobs:
           fi
           echo "OK: unauthenticated /mcp is 401"
 
-      # This run's container and image only, for the reason on `bundle_image`.
+      # This run's container and image only, for the reasons on `bundle_image`.
       - name: Tear down
-        if: always()
+        if: always() && runner.environment != 'github-hosted'
         run: |
           docker rm -f "$STRAD_CONTAINER" 2>/dev/null || true
           docker rmi -f "$STRAD_IMAGE" 2>/dev/null || true
