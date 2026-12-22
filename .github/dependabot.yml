@@ -75,6 +75,11 @@ updates:
       - dependency-name: "@playwright/*"
       - dependency-name: "@types/node"
         update-types: [version-update:semver-major]
+      # Mermaid 13 draws with a new renderer that ignores the docs site's
+      # palette (docs/src/components/Head.astro). It builds green and every
+      # diagram changes colour, so taking it is a design change made by hand.
+      - dependency-name: mermaid
+        update-types: [version-update:semver-major]
     groups:
       npm-minor-and-patch:
         applies-to: version-updates
