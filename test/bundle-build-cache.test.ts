@@ -26,11 +26,7 @@ describe("the bundle image's build reuses what it can", () => {
   });
 
   it("reads the shared cache everywhere and writes it only from main", () => {
-    const workflow = readFileSync(WORKFLOW, "utf8");
-    const job = workflow.slice(
-      workflow.indexOf("\n  bundle_image:\n"),
-      workflow.indexOf("\n  verify_lockfile:\n"),
-    );
+    const job = bundleJob();
 
     expect(job).toMatch(/^\s+cache-from: type=gha,scope=bundle$/m);
     // `push` on this workflow is `main` only; the other trigger is a pull request.
@@ -38,4 +34,30 @@ describe("the bundle image's build reuses what it can", () => {
       "cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=bundle' || '' }}",
     ]);
   });
+
+  it("pulls the Dockerfile's own base before building, in the daemon", () => {
+    const job = bundleJob();
+    const pull = job.indexOf("- name: Pull the base image from its registry");
+    const build = job.indexOf("- name: Build the bundle image");
+
+    expect(pull).toBeGreaterThan(-1);
+    expect(pull).toBeLessThan(build);
+    // A pull into the daemon helps only a build that runs in the daemon.
+    expect(job).toMatch(/^\s+driver: docker$/m);
+
+    // The step reads the reference with this expression, so exactly one line has
+    // to match it, or the pull is of nothing and the build is quietly slow.
+    expect(job).toContain("sed -n 's/^ARG PW=//p' servers/bundle/Dockerfile");
+    const bases = readFileSync(DOCKERFILE, "utf8").match(/^ARG PW=\S+$/gm);
+    expect(bases).toHaveLength(1);
+  });
 });
+
+/** `ci.yml`'s `bundle_image` job, as text. */
+function bundleJob(): string {
+  const workflow = readFileSync(WORKFLOW, "utf8");
+  return workflow.slice(
+    workflow.indexOf("\n  bundle_image:\n"),
+    workflow.indexOf("\n  verify_lockfile:\n"),
+  );
+}
