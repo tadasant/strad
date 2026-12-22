@@ -835,11 +835,12 @@ jobs:
             -e SECRETS_STORES='[{"project":"ci-staging","namespaces":["/strad/staging/mcp/"],"viewerKeyVar":"SECRETS_SERVICE_ACCOUNT_KEY_JSON"},{"project":"ci-prod","namespaces":["/strad/prod/mcp/"],"viewerKeyVar":"CI_PROD_VIEWER_KEY_JSON"}]' \
             "$BUNDLE_IMAGE"
 
-      # A container's first listing loads every server in it, which is several
-      # seconds of one CPU and most of what this job does after the build. So the
-      # four run side by side here and the steps below read what they dumped. A
-      # listing asserts nothing; a container that will not come up, or a listing
-      # that does not finish, fails this step.
+      # Waiting for a container and listing it for the first time takes several
+      # seconds, and one after another that is most of what this job does after
+      # the build. So the four run side by side here and the steps below read what
+      # they dumped. A container that will not come up, or a dump that is not
+      # written, fails this step. A single mount that would not list does not: the
+      # dump records its error, and the steps that read it are what refuse one.
       - name: List every mount's tools, in all four at once
         run: |
           set -euo pipefail
@@ -848,7 +849,8 @@ jobs:
               if docker exec "$1" node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))" 2>/dev/null; then break; fi
               sleep 0.5
             done
-            docker exec "$1" node /app/scripts/smoke.mjs --json > "$2"
+            docker exec "$1" node /app/scripts/smoke.mjs --json > "$2" ||
+              { echo "::error::could not list the tools of $1"; return 1; }
           }
           pids=()
           list "$BUNDLE_CONTAINER" bundle-tools.json & pids+=($!)
@@ -947,6 +949,14 @@ jobs:
       - name: Every `tools:` entry names a tool the mount really serves
         run: |
           set -euo pipefail
+          # check-tool-policy skips a mount whose dump holds an error, so one that
+          # failed to list would lose its check with nothing said.
+          # shellcheck disable=SC2016 # the quoted text is JavaScript, not shell
+          node -e '
+            const { mounts } = JSON.parse(require("fs").readFileSync("bundle-tools.json", "utf8"));
+            const failed = Object.entries(mounts).filter(([, m]) => m.error);
+            if (failed.length) throw new Error(`mounts that would not list: ${failed.map(([p, m]) => `${p}: ${m.error}`).join("; ")}`);
+          '
           configs=()
           for cfg in strad.config*.yaml infra/*.yaml; do configs+=(--config "$cfg"); done
           npm run --silent policy:check -- \

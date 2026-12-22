@@ -351,8 +351,8 @@ failure:
   and never runs it.
 
   The assertions need four containers, because each is about a different
-  environment. They all start together, and list their tools together, because a
-  container's first listing loads every server and is several seconds of one CPU.
+  environment. They all start together, and list their tools together, because
+  booting and first listing one takes several seconds.
   The steps below read those listings.
 
   One runs with `SECRETS_STORES` in place of the
