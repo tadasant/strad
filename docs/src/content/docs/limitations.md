@@ -6063,3 +6063,17 @@ Playwright is in the same position by choice, because its npm pin and its base
 image have to move together. Someone has to look.
 
 See `HACKS.md` #197.
+
+### 198. Pinning a Slack message needs two scopes an installed app may not have
+
+`slack_pin_message` and `slack_unpin_message` need the bot scope `pins:write`, and
+`slack_list_pins` needs `pins:read`. No other Slack tool uses either, so an app
+installed before these tools probably lacks both. The tools list anyway, and a
+call without its scope fails with an error naming it. Every other Slack tool
+keeps working.
+
+The app's admin adds the two scopes in Slack and reinstalls the app. If that
+issues a new token, rotate `SLACK_BOT_TOKEN`. The pin tools have been tested
+against fakes only, not a live workspace.
+
+See `HACKS.md` #198.

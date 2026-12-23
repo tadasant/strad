@@ -813,6 +813,9 @@ servers:
         # bounded text scan over history and threads. Both only read.
         - slack_list_files
         - slack_scan_channel
+        # What is pinned in a channel (`pins:read`). Pinning is a write, and is
+        # withheld here.
+        - slack_list_pins
         # The DM reads. `slack_get_dm` resolves an EXISTING conversation rather
         # than calling conversations.open, so nothing here creates anything.
         # Sending one is `slack_send_dm`, which this tier deliberately withholds.

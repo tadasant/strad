@@ -18,6 +18,7 @@ import type {
   DmList,
   FileList,
   Message,
+  PinnedItem,
   SlackFile,
   User,
   UserSearch,
@@ -94,6 +95,21 @@ export interface ISlackClient {
    * Add a reaction to a message
    */
   addReaction(channelId: string, timestamp: string, emoji: string): Promise<void>;
+
+  /**
+   * Pin a message to its channel. `changed` is false when it already was.
+   */
+  pinMessage(channelId: string, timestamp: string): Promise<{ changed: boolean }>;
+
+  /**
+   * Unpin a message. `changed` is false when it was not pinned.
+   */
+  unpinMessage(channelId: string, timestamp: string): Promise<{ changed: boolean }>;
+
+  /**
+   * List everything pinned in a channel
+   */
+  listPins(channelId: string): Promise<PinnedItem[]>;
 
   /**
    * Get file metadata from Slack
@@ -244,6 +260,21 @@ export class SlackClient implements ISlackClient {
   async addReaction(channelId: string, timestamp: string, emoji: string): Promise<void> {
     const { addReaction } = await import('./slack-client/lib/add-reaction.js');
     return addReaction(this.baseUrl, this.headers, channelId, timestamp, emoji);
+  }
+
+  async pinMessage(channelId: string, timestamp: string): Promise<{ changed: boolean }> {
+    const { pinMessage } = await import('./slack-client/lib/pins.js');
+    return pinMessage(this.baseUrl, this.headers, channelId, timestamp);
+  }
+
+  async unpinMessage(channelId: string, timestamp: string): Promise<{ changed: boolean }> {
+    const { unpinMessage } = await import('./slack-client/lib/pins.js');
+    return unpinMessage(this.baseUrl, this.headers, channelId, timestamp);
+  }
+
+  async listPins(channelId: string): Promise<PinnedItem[]> {
+    const { listPins } = await import('./slack-client/lib/pins.js');
+    return listPins(this.baseUrl, this.headers, channelId);
   }
 
   async getFileInfo(fileId: string): Promise<SlackFile> {

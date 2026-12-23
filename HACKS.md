@@ -10207,3 +10207,23 @@ checksums where the Dockerfile checks one (`op` has none), and for the two MCP s
 
 **Undo.** Renovate's regex manager can read a version out of a Dockerfile `ARG`.
 It cannot recompute the checksum beside it without a script of its own.
+
+## 198. Pinning a Slack message needs two scopes an installed app may not have
+
+**What.** The slack fork's pin tools call methods no other tool there uses:
+`slack_pin_message` and `slack_unpin_message` need `pins:write`, and
+`slack_list_pins` needs `pins:read`. Neither scope is in the installed app's last
+measured set (#59). All three tools list either way, and a call without its
+scope fails with `missing_scope — this call needs the OAuth scope: pins:write`
+(or `pins:read`). No other tool is affected.
+
+**Why.** Same as #59: a tool list that changes shape with a credential is harder
+to debug than a call that says what it needs.
+
+**What it costs.** An agent sees a pin tool it may not be able to use until the
+app's admin acts. The pin tools have met only fakes: no test here calls a live
+Slack workspace.
+
+**Undo.** Add `pins:write` and `pins:read` to the Slack app's bot token scopes and
+reinstall it to the workspace. If the reinstall issues a new token, rotate
+`SLACK_BOT_TOKEN`. No code changes.

@@ -64,8 +64,9 @@ ingest, inert until `SLACK_APP_TOKEN` is seeded, buffers `message_posted` for
 `events/poll` and for the webhooks it POSTs, and
 `slack_events_status` reports its state. `slack_list_files` and
 `slack_scan_channel` reach files and replies inside threads, and
-`slack_upload_file` posts an image or other binary file inline. Seventeen tools,
-ten of them read-only. Every delta, the recipient-naming rules and the OAuth scopes are in
+`slack_upload_file` posts an image or other binary file inline.
+`slack_pin_message`, `slack_unpin_message` and `slack_list_pins` manage a
+channel's pins. Twenty tools, eleven of them read-only. Every delta, the recipient-naming rules and the OAuth scopes are in
 [`fork/slack/FORK.md`](fork/slack/FORK.md).
 
 **`fork/google-flights`.** Three defects that each returned a confident, wrong
@@ -107,12 +108,13 @@ bundle only). Non-exhaustive, per server:
 
 - **slack** — `SLACK_BOT_TOKEN` (required). Bot-token OAuth scopes: `channels:read`,
   `channels:history`, `groups:read`, `groups:history`, `chat:write`,
-  `reactions:write`, `files:read`, `files:write` for the channel tools; the DM
+  `reactions:write`, `files:read`, `files:write` for the channel tools;
+  `pins:write` (pin and unpin) and `pins:read` (list pins); the DM
   tools additionally need `im:read` + `im:history` (list and read DMs),
   `im:write` (open a DM that does not exist yet), `users:read` (name a recipient
   by anything but an ID), and optionally `users:read.email` (address by email)
   and `mpim:read` (list group DMs). A missing scope fails the call, not the boot
-  — see [`fork/slack/FORK.md`](fork/slack/FORK.md) and HACKS.md #59.
+  — see [`fork/slack/FORK.md`](fork/slack/FORK.md) and HACKS.md #59 and #198.
 - **serpapi-hotels** — `SERPAPI_API_KEY` (required)
 - **tailscale** — `TAILSCALE_API_KEY` **or** `TAILSCALE_OAUTH_CLIENT_ID` + `TAILSCALE_OAUTH_CLIENT_SECRET`; optional `TAILSCALE_TAILNET`, `TAILSCALE_API_URL`
 - **monarch-money** — optional at boot (`MONARCH_SESSION_TOKEN`, or `MONARCH_EMAIL` + `MONARCH_PASSWORD` [+ `MONARCH_TOTP`/`MONARCH_EMAIL_OTP`]); `MONARCH_SESSION_PASSPHRASE`, `MONARCH_STATE_DIR`

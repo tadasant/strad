@@ -31,6 +31,7 @@ Creates a new message in the specified channel. The message appears as a new pos
   - Start a thread by replying with slack_reply_to_thread
   - Edit the message with slack_update_message
   - Add reactions with slack_react_to_message
+  - Pin it with slack_pin_message
 
 **Use cases:**
 - Share information with a channel

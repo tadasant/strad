@@ -9,6 +9,7 @@ import type {
   DmList,
   FileList,
   Message,
+  PinnedItem,
   SlackFile,
   User,
   UserMatch,
@@ -22,6 +23,7 @@ interface MockData {
   users?: User[];
   dms?: DirectMessage[]; // DM conversations, and the userId -> D… mapping
   files?: SlackFile[]; // files.list, newest first
+  pins?: Record<string, PinnedItem[]>; // channelId -> pins, changed by pin/unpin
   [key: string]: unknown;
 }
 
@@ -210,6 +212,30 @@ export function createIntegrationMockSlackClient(
 
     async addReaction(): Promise<void> {
       // No-op for mock
+    },
+
+    async pinMessage(channelId: string, timestamp: string): Promise<{ changed: boolean }> {
+      const pins = ((mockData.pins ??= {})[channelId] ??= []);
+      if (pins.some((p) => p.message?.ts === timestamp)) return { changed: false };
+      const message = mockData.messages?.[channelId]?.find((m) => m.ts === timestamp) ?? {
+        type: 'message',
+        text: 'Mock message',
+        ts: timestamp,
+      };
+      pins.unshift({ type: 'message', channel: channelId, created: 1234567890, message });
+      return { changed: true };
+    },
+
+    async unpinMessage(channelId: string, timestamp: string): Promise<{ changed: boolean }> {
+      const pins = mockData.pins?.[channelId] ?? [];
+      const index = pins.findIndex((p) => p.message?.ts === timestamp);
+      if (index === -1) return { changed: false };
+      pins.splice(index, 1);
+      return { changed: true };
+    },
+
+    async listPins(channelId: string): Promise<PinnedItem[]> {
+      return [...(mockData.pins?.[channelId] ?? [])];
     },
 
     async getFileInfo(fileId: string): Promise<SlackFile> {

@@ -663,7 +663,7 @@ jobs:
   # silently lost half its tools — is a failing PR.
   #
   # The smoke test is the honest half. It lists tools from every mount of the
-  # RUNNING container and asserts the full-capability counts (slack 13, tailscale
+  # RUNNING container and asserts the full-capability counts (slack 20, tailscale
   # 15, monarch 24, gmail 12, docs 16, calendar 7, 1Password 9, secrets 4, …).
   # Those are the numbers the gateway's read-only allow-lists are carved out of, so
   # if an upstream grows a tool, this is where we find out — not in production. For
