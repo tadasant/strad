@@ -1958,15 +1958,17 @@ produces the bug, and never mention the tilde. The fork rewrites those
 descriptions and appends a warning to the tool result when the text that was
 just sent contains a construct Slack will render differently.
 
-The fork also **adds eight tools** upstream does not have. Four are the DM
+The fork also **adds eleven tools** upstream does not have. Four are the DM
 surface — `slack_send_dm`, `slack_get_dm`, `slack_get_dms` and
 `slack_find_user`. Upstream can post to a
 channel and to a thread and cannot address a person at all, and Slack's own DM
 flow is two calls an agent should not have to know about. The OAuth scopes they
 need are [#59](#59-a-dm-needs-slack-scopes-the-channel-tools-never-asked-for).
-The other three are `slack_events_status` for the events feed, and `slack_list_files` and
+The other seven are `slack_events_status` for the events feed, `slack_list_files` and
 `slack_scan_channel`, which reach files and replies inside threads
-([#175](#175-slack-has-no-search-here-only-a-bounded-scan)), and
+([#175](#175-slack-has-no-search-here-only-a-bounded-scan)),
+`slack_pin_message`, `slack_unpin_message` and `slack_list_pins`
+([#198](#198-pinning-a-slack-message-needs-two-scopes-an-installed-app-may-not-have)), and
 `slack_upload_file`, which posts an image or other binary file inline —
 upstream's only upload is `slack_upload_snippet`, which takes a string. Its
 `source_url` is fetched from inside strad, so it goes through the webhook
@@ -1982,7 +1984,7 @@ drift test; this has neither, by construction. What stands in for one is
 `fork/slack/test/mrkdwn.test.ts` and `fork/slack/test/dm.test.ts`,
 run on every PR by `ci.yml`'s `servers (bundle-api)` leg. They fail if a write tool stops
 leading with the tilde rule, if the registered set is no longer exactly the
-seventeen expected names, or if the server starts rewriting a caller's text.
+twenty expected names, or if the server starts rewriting a caller's text.
 
 **The warning is after the fact.** It cannot stop the bad message — nothing
 errors, so there is no send to refuse — and it is heuristic: deliberately lenient

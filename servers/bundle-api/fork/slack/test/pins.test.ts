@@ -255,6 +255,13 @@ test('slack_list_pins gives each pin the ts to unpin it by, its people, text and
   assert.ok(text.includes('file: old.pdf — id: F0123ABCD'));
 });
 
+test('slack_list_pins does not cut an emoji in half', async () => {
+  const text = `${'x'.repeat(PIN_PREVIEW_CHARS - 1)}🎉 tail`;
+  stubSlack({ 'pins.list': { ok: true, items: [{ type: 'message', message: { text, ts: TS } }] } });
+  const result = await connect(['readonly']).call('slack_list_pins', { channel_id: CHANNEL });
+  assert.ok(result.text.includes('x… [cut'));
+});
+
 test('slack_list_pins says so when nothing is pinned', async () => {
   stubSlack({ 'pins.list': { ok: true, items: [] } });
   const result = await connect(['readonly']).call('slack_list_pins', { channel_id: CHANNEL });

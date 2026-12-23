@@ -60,7 +60,9 @@ function formatPin(item: PinnedItem): string {
   const text = msg.text ?? '';
   if (text) {
     const cut = text.length > PIN_PREVIEW_CHARS;
-    const shown = cut ? `${text.slice(0, PIN_PREVIEW_CHARS)}… [cut, ${text.length} characters]` : text;
+    // Drops half an emoji left by a cut through a surrogate pair.
+    const head = text.slice(0, PIN_PREVIEW_CHARS).replace(/[\uD800-\uDBFF]$/, '');
+    const shown = cut ? `${head}… [cut, ${text.length} characters]` : text;
     out += `   ${shown.replace(/\n/g, '\n   ')}\n`;
   } else {
     out += '   (no text: an attachment, file or blocks only)\n';
