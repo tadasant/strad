@@ -51,6 +51,19 @@ export interface Message {
   };
 }
 
+/** One entry of `pins.list`. `message` is set when `type` is `message`. */
+export interface PinnedItem {
+  type: string;
+  channel?: string;
+  /** When it was pinned, Unix seconds. */
+  created?: number;
+  /** Who pinned it. */
+  created_by?: string;
+  message?: Message & { permalink?: string };
+  /** Set on a file pinned before Slack stopped allowing that. */
+  file?: SlackFile;
+}
+
 export interface Reaction {
   name: string;
   count: number;

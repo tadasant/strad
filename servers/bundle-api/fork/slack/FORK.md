@@ -13,11 +13,12 @@ v0.0.7. At that commit the vendored copy was byte-identical to upstream.
 
 ## Why it is forked
 
-Six reasons, in the order they arrived: the message format upstream describes
+Seven reasons, in the order they arrived: the message format upstream describes
 wrongly, the conversation type upstream cannot address at all, the file
 download upstream reports as a success the caller cannot use, the feed of
 new messages upstream does not have, the history and thread content
-upstream cannot reach past one page, and the image upstream cannot post.
+upstream cannot reach past one page, the image upstream cannot post, and the pins
+upstream has no tool for.
 
 ### 1. mrkdwn is not Markdown
 
@@ -399,8 +400,37 @@ token already holds (HACKS.md #59's measured set). No scope change. A token
 without it fails the call with `missing_scope — this call needs the OAuth
 scope: files:write`.
 
-All seventeen tools are read-only apart from upstream's five writes,
-`slack_send_dm` and `slack_upload_file`.
+### 7. Upstream cannot pin a message
+
+An agent that posted a reference message and was asked to pin it could not, so a
+person did it by hand. Three tools, each one Slack call.
+
+| File | Change |
+| --- | --- |
+| `src/tools/pin-message.ts`, `src/tools/unpin-message.ts` | **New.** `slack_pin_message` and `slack_unpin_message`: `channel_id`, `message_ts`. In the `write` group. |
+| `src/tools/list-pins.ts` | **New.** `slack_list_pins`: `channel_id`. Per pin: `ts`, author, who pinned it and when, the text cut at 500 characters, the permalink. In both groups, and `slack-readonly` allows it. |
+| `src/slack-client/lib/pins.ts` | **New.** `pins.add`, `pins.remove`, `pins.list`. |
+| `src/server.ts`, `src/types.ts`, `src/tools.ts`, the mock | The interface, `PinnedItem`, the registration. |
+
+`test/pins.test.ts` pins it.
+
+**A repeat is a success that says so.** Slack answers a second pin with
+`already_pinned`, and an unpin of an unpinned message with `no_pin` or
+`not_pinned`. The message is already how the caller asked for it, so neither is
+an error. The result says nothing changed, and the unpin also points at
+`slack_list_pins`, because a mistyped `ts` gets the same answer.
+
+#### Scopes
+
+`pins.add` and `pins.remove` need `pins:write`; `pins.list` needs `pins:read`.
+Neither is in the token's last measured scope set, so an app installed before
+these tools needs both added and a reinstall. Until then the three calls fail
+with `missing_scope — this call needs the OAuth scope: pins:write` (or
+`pins:read`), and the other tools are unaffected. `HACKS.md` #198.
+
+All twenty tools are read-only apart from upstream's five writes,
+`slack_send_dm`, `slack_upload_file`, `slack_pin_message` and
+`slack_unpin_message`.
 
 ## zod 4
 

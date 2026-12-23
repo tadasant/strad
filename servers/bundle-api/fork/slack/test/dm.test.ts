@@ -909,7 +909,7 @@ async function registeredNames(groups) {
   return tools.map((t) => t.name).sort();
 }
 
-test('the read-only tier is exactly these ten, and slack_send_dm is not one', async () => {
+test('the read-only tier is exactly these eleven, and slack_send_dm is not one', async () => {
   // `slack-readonly` carves its allow-list out of this group, and every read
   // path here was built to justify it: slack_get_dm resolves an EXISTING DM
   // rather than calling conversations.open, which would create one.
@@ -923,6 +923,7 @@ test('the read-only tier is exactly these ten, and slack_send_dm is not one', as
     'slack_get_dms',
     'slack_get_thread',
     'slack_list_files',
+    'slack_list_pins',
     'slack_scan_channel',
   ]);
 

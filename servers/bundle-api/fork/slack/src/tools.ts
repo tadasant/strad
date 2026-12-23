@@ -11,6 +11,9 @@ import { postMessageTool } from './tools/post-message.js';
 import { replyToThreadTool } from './tools/reply-to-thread.js';
 import { updateMessageTool } from './tools/update-message.js';
 import { reactToMessageTool } from './tools/react-to-message.js';
+import { pinMessageTool } from './tools/pin-message.js';
+import { unpinMessageTool } from './tools/unpin-message.js';
+import { listPinsTool } from './tools/list-pins.js';
 import { downloadFileTool, type DownloadLinkConfig } from './tools/download-file.js';
 import { uploadSnippetTool } from './tools/upload-snippet.js';
 import { uploadFileTool } from './tools/upload-file.js';
@@ -106,6 +109,7 @@ const ALL_TOOLS: ToolDefinition[] = [
   { factory: getThreadTool, groups: ['readonly', 'write'] },
   { factory: listFilesTool, groups: ['readonly', 'write'] },
   { factory: scanChannelTool, groups: ['readonly', 'write'] },
+  { factory: listPinsTool, groups: ['readonly', 'write'] },
   { factory: downloadFileTool, groups: ['readonly', 'write'] },
   { factory: getDmsTool, groups: ['readonly', 'write'] },
   { factory: getDmTool, groups: ['readonly', 'write'] },
@@ -116,6 +120,8 @@ const ALL_TOOLS: ToolDefinition[] = [
   { factory: replyToThreadTool, groups: ['write'] },
   { factory: updateMessageTool, groups: ['write'] },
   { factory: reactToMessageTool, groups: ['write'] },
+  { factory: pinMessageTool, groups: ['write'] },
+  { factory: unpinMessageTool, groups: ['write'] },
   { factory: uploadSnippetTool, groups: ['write'] },
   { factory: uploadFileTool, groups: ['write'] },
   { factory: sendDmTool, groups: ['write'] },

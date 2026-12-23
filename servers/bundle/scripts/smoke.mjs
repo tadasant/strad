@@ -52,7 +52,7 @@ const AUTH = TOKEN ? { authorization: `Bearer ${TOKEN}` } : {};
 
 /** The mounts, and the tool count each should list at FULL capability. */
 const EXPECT = {
-  slack: 17, // upstream's 9, the fork's four DM tools, slack_events_status, slack_list_files, slack_scan_channel and slack_upload_file
+  slack: 20, // upstream's 9, the fork's four DM tools, slack_events_status, slack_list_files, slack_scan_channel, slack_upload_file and the three pin tools
   "serpapi-hotels": 3,
   tailscale: 15,
   "monarch-money": 24,

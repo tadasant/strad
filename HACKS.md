@@ -2636,7 +2636,8 @@ It also adds `slack_events_status`, and `slack_list_files` and
 `slack_upload_file`, which posts an image or other binary file inline from
 base64 or from an https URL it fetches behind the webhook transport's SSRF
 guard (public addresses only, 50 MB, held in memory for the one call;
-base64 is bounded by core's 4 MB `/mcp` body limit, about 3 MB of file).
+base64 is bounded by core's 4 MB `/mcp` body limit, about 3 MB of file), and
+`slack_pin_message`, `slack_unpin_message` and `slack_list_pins` (#198).
 
 **Why.** Two other vendored trees carry the same divergence risk (#15, #19, #45),
 and the rule everywhere else is that fixes go upstream and get re-vendored. This
@@ -2655,9 +2656,9 @@ nothing to say so. What stands in for the drift test is
 `servers/bundle-api/fork/slack/test/mrkdwn.test.ts`, run by `ci.yml`'s
 `servers (bundle-api)` leg: it asserts that every write tool leads with the tilde rule,
 that none of them still says "Supports Slack markdown formatting", that the
-registered tool set is exactly the expected seventeen names, and that the bytes
+registered tool set is exactly the expected twenty names, and that the bytes
 handed to `chat.postMessage` are the bytes the caller passed. `test/dm.test.ts`
-pins the DM tools' behaviour and asserts the read-only tier is exactly its ten
+pins the DM tools' behaviour and asserts the read-only tier is exactly its eleven
 names. A revert fails those. A revert that also deletes the tests does
 not — the same hole `check-tool-policy` has (#46), and the same answer: the test
 file is the artifact under review.
@@ -10207,3 +10208,23 @@ checksums where the Dockerfile checks one (`op` has none), and for the two MCP s
 
 **Undo.** Renovate's regex manager can read a version out of a Dockerfile `ARG`.
 It cannot recompute the checksum beside it without a script of its own.
+
+## 198. Pinning a Slack message needs two scopes an installed app may not have
+
+**What.** The slack fork's pin tools call methods no other tool there uses:
+`slack_pin_message` and `slack_unpin_message` need `pins:write`, and
+`slack_list_pins` needs `pins:read`. Neither scope is in the installed app's last
+measured set (#59). All three tools list either way, and a call without its
+scope fails with `missing_scope — this call needs the OAuth scope: pins:write`
+(or `pins:read`). No other tool is affected.
+
+**Why.** Same as #59: a tool list that changes shape with a credential is harder
+to debug than a call that says what it needs.
+
+**What it costs.** An agent sees a pin tool it may not be able to use until the
+app's admin acts. The pin tools have met only fakes: no test here calls a live
+Slack workspace.
+
+**Undo.** Add `pins:write` and `pins:read` to the Slack app's bot token scopes and
+reinstall it to the workspace. If the reinstall issues a new token, rotate
+`SLACK_BOT_TOKEN`. No code changes.
