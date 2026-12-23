@@ -10213,17 +10213,26 @@ It cannot recompute the checksum beside it without a script of its own.
 
 **What.** The slack fork's pin tools call methods no other tool there uses:
 `slack_pin_message` and `slack_unpin_message` need `pins:write`, and
-`slack_list_pins` needs `pins:read`. Neither scope is in the installed app's last
-measured set (#59). All three tools list either way, and a call without its
-scope fails with `missing_scope — this call needs the OAuth scope: pins:write`
-(or `pins:read`). No other tool is affected.
+`slack_list_pins` needs `pins:read`. An app installed before these tools has
+neither unless its admin adds them. All three tools list either way, and a call
+without its scope fails with
+`missing_scope — this call needs the OAuth scope: pins:write` (or `pins:read`).
+No other tool is affected.
 
 **Why.** Same as #59: a tool list that changes shape with a credential is harder
 to debug than a call that says what it needs.
 
 **What it costs.** An agent sees a pin tool it may not be able to use until the
-app's admin acts. The pin tools have met only fakes: no test here calls a live
-Slack workspace.
+app's admin acts. No test here calls a live Slack workspace, so CI does not
+notice an app that lacks a scope.
+
+**Measured, one app.** On 2026-12-23, on strad 0.4.329, after the admin added both
+scopes and reinstalled, the app behind production's `slack-zimmer` slug listed a
+channel's pins, pinned one of the bot's own thread replies, listed it, unpinned
+it and listed an empty channel again. The `SLACK_BOT_TOKEN` strad already held
+kept working after the reinstall. The app behind `slack` and `slack-readonly` is
+a different one with its own token, and neither its pin scopes nor its pin calls
+have been tested.
 
 **Undo.** Add `pins:write` and `pins:read` to the Slack app's bot token scopes and
 reinstall it to the workspace. If the reinstall issues a new token, rotate
