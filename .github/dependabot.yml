@@ -45,6 +45,7 @@ updates:
       - "/servers/hetzner"
       - "/servers/icloud-photos"
       - "/servers/image-tools"
+      - "/servers/linear"
       - "/servers/liveoak"
       - "/servers/messenger"
       - "/servers/nutrition-facts"

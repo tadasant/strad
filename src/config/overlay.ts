@@ -462,13 +462,16 @@ export const DEPLOY_ONLY_FIELDS = [
  * `skipConfirmations:` takes the human out of a confirmed tool entirely, which
  * is the same kind of decision. `depositStores:` decides which stores a
  * custody deposit may write into, and with which credential — the same
- * decision about where a credential goes.
+ * decision about where a credential goes. `inboundWebhook:` opens a route on
+ * core that takes no strad token, so what is reachable from the internet is
+ * decided in the same place.
  */
 export const CHECKED_IN_ONLY_FIELDS = [
   "confirmations",
   "confirmationHeaders",
   "skipConfirmations",
   "depositStores",
+  "inboundWebhook",
 ] as const;
 
 /** Set to anything but its default. */
@@ -536,7 +539,8 @@ export function assertCreatable(
       `A supplementary server added at runtime may not declare ` +
         `${checkedIn.join(", ")}: they decide who confirms a confirmed tool, ` +
         `and where a caller's approval URL and a credential resolved from the ` +
-        `store are sent off the box. That is set in the checked-in config and ` +
+        `store are sent off the box, and which mount the internet can reach ` +
+        `without a token. That is set in the checked-in config and ` +
         `shipped by a deploy.`,
     );
   }
@@ -692,7 +696,8 @@ export function assertEditable(
     (checkedIn.length > 0
       ? `${checkedIn.join(", ")} decide${checkedIn.length > 1 ? "" : "s"} ` +
         `who confirms a confirmed tool, and where a caller's approval URL and ` +
-        `a stored credential are sent off the box, which only the checked-in ` +
+        `a stored credential are sent off the box, or which mount the internet ` +
+        `can reach without a token, which only the checked-in ` +
         `config may say. `
       : "");
 

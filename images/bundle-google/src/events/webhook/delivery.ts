@@ -7,8 +7,9 @@
  * The engine knows events only as {@link DeliverableEvent}s in a sequenced
  * buffer and subscription arguments only as an opaque `A` the source filters
  * on, so one engine serves Slack's `message_posted`, Gmail's
- * `message_received` (`images/bundle-google/src/events/`) and WhatsApp's
- * `message_received` (`servers/whatsapp/shared/src/events/`). Each of those
+ * `message_received` (`images/bundle-google/src/events/`), WhatsApp's
+ * `message_received` (`servers/whatsapp/shared/src/events/`) and Linear's
+ * comment and issue events (`servers/linear/shared/src/events/`). Each of those
  * trees carries a copy of this directory made by `npm run eventswebhook:sync`.
  * Edit it here.
  *

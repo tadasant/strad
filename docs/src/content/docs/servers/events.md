@@ -1,17 +1,19 @@
 ---
 title: MCP Events (draft)
-description: How strad serves MCP Events — events/list, events/poll and webhook delivery through core, slug-prefixed and entitled like tools — and its three event sources, Slack's message_posted, Gmail's message_received and WhatsApp's message_received.
+description: How strad serves MCP Events — events/list, events/poll and webhook delivery through core, slug-prefixed and entitled like tools — and its four event sources, Slack's message_posted, Gmail's and WhatsApp's message_received, and Linear's comments and issues.
 ---
 
 A trigger that fires when something happens needs a feed of things that
 happened. MCP Events is that feed, as an MCP extension: a server lists event
 types, and a client either polls each one with a cursor or subscribes a webhook
 that the server POSTs to. strad serves **poll** and **webhook** delivery, not
-push (`events/stream`), and it has three event sources: Slack's
+push (`events/stream`), and it has four event sources: Slack's
 `message_posted`, behind `slack-zimmer`; Gmail's
 [`message_received`](#gmail-message_received), on any gmail mount given its
-own key; and WhatsApp's [`message_received`](#whatsapp-message_received), on a
-WhatsApp slug that switches it on.
+own key; WhatsApp's [`message_received`](#whatsapp-message_received), on a
+WhatsApp slug that switches it on; and Linear's
+[`comment_created`, `issue_created` and `issue_updated`](#linear-comments-and-issues),
+on a Linear slug given its own key.
 
 :::caution
 MCP Events is SEP-3415, an Extensions Track SEP. It merged on 2026-11-19, but it
@@ -44,8 +46,8 @@ Three things, all on the ordinary `/mcp` endpoint:
 - **`events/list`** `{cursor?}` returns `{events: [...]}`, the union over the
   selected slugs. Each name is prefixed `<slug>__`, like a tool:
   `slack-zimmer__message_posted`. There is one page and no `nextCursor`.
-  strad's three event types carry a `title` for display (`Slack message
-  posted`, `Gmail message received`, `WhatsApp message received`). Core passes
+  strad's event types carry a `title` for display (`Slack message
+  posted`, `Gmail message received`, `Linear comment created`). Core passes
   an upstream's `title` through unprefixed, and a client that gets none
   displays `name`.
 - **`events/poll`** `{name, arguments, cursor, maxEvents?, maxAgeMs?}` returns
@@ -321,9 +323,9 @@ x-mcp-subscription-id: sub_<32 hex>
   climb out of the prefix, and since no redirect is followed the headers cannot
   travel on.
 
-**One engine, three sources.** Subscribe, verification, signing, retries,
+**One engine, four sources.** Subscribe, verification, signing, retries,
 suspension and the watermark are one module, written once in the Slack tree
-(`fork/slack/src/events/webhook/`) and copied into the Gmail and WhatsApp
+(`fork/slack/src/events/webhook/`) and copied into the Gmail, WhatsApp and Linear
 trees by `npm run eventswebhook:sync`. CI fails if the copies drift. What differs per
 source is the buffer, the matching and the payload.
 
@@ -627,3 +629,130 @@ the event buffer with the chats; a cursor from before reads as `truncated`.
 Nothing else: the bridge's key and the shared state store are already on any
 slug that serves WhatsApp. A WhatsApp slug is one container's one mount, so
 the switch on its `env:` is per slug.
+
+## Linear: comments and issues
+
+The [Linear server](/servers/linear/) publishes three event types, once its slug
+has a key of its own:
+
+| Event             | Fires when                                                         | Event id |
+| ----------------- | ------------------------------------------------------------------ | -------- |
+| `comment_created` | somebody comments on an issue, a reply included                    | `linear:comment:<comment id>` |
+| `issue_created`   | somebody makes an issue                                            | `linear:issue:<issue id>` |
+| `issue_updated`   | somebody changes an issue                                          | `linear:issue_history:<entry id>:<entry's updatedAt, ms>` |
+
+**The app's own comments and changes are never events**, so a trigger cannot
+fire on its own reply. The server asks Linear which user the app is before it
+reads anything else. Linear sometimes credits a bot and no user, for a comment
+written under a name of the app's choosing. Those are matched on the app's client
+id, its record id and its name.
+
+Also never an event: an edited comment, a comment on a document, a project or an
+update, and anything from before the first time the events were switched on.
+
+### Hearing about a change
+
+| Way in | Configured by | How soon |
+| ------ | ------------- | -------- |
+| polling | the key alone | up to 30 seconds |
+| Linear's webhook | `LINEAR_WEBHOOK_SIGNING_SECRET`, and `inboundWebhook: true` on the slug | seconds, with a poll every 2 minutes behind it |
+
+**The webhook says that something changed, and the poll says what.** A delivery
+starts the same read the poll makes: comments created and issues updated since
+just before the last complete read. Nothing in the delivery becomes part of an
+event. So an event has one id and one shape whichever way it was heard about, a
+delivery Linear sends twice is one event, and a replayed one costs a read. The
+server reads once more five seconds later, in case the first read was ahead of
+Linear's own replicas.
+
+Linear retries a failed delivery three times, after a minute, an hour and six
+hours, and may then switch the webhook off. The poll is why that loses nothing.
+
+A read is two requests, and polling alone makes about 240 an hour of the 5,000
+Linear allows an app. At a rate limit the server waits as long as Linear says.
+After an outage it reads everything since the last complete read, back to the
+retention limit.
+
+**An issue update is a history entry.** Linear records who changed what in the
+issue's history, groups edits made close together into one entry, and revises
+the entry. A revised entry is a new event that lists every field the entry
+covers, so one field can be named by two events.
+
+### The payloads
+
+Both kinds carry the issue: `issue_id`, `issue_identifier`, `issue_url`,
+`issue_title` (**untrusted**, cut to 300 characters), `team_id`, `project_id` and
+`state_type` (`triage`, `backlog`, `unstarted`, `started`, `completed`,
+`canceled`). `state_type` is the state when the event was read.
+
+| `comment_created` adds | Notes |
+| ---------------------- | ----- |
+| `comment_id`, `comment_url`, `created_at` | |
+| `parent_comment_id` | the thread's first comment on a reply, otherwise `null` |
+| `author_id`, `author_type`, `author_name` | the type is `user`, `app` or `integration`, or `null` when Linear names nobody |
+| `body` | Markdown, cut to 4,000 characters. **Untrusted.** `body_truncated` says when it was cut. |
+
+| `issue_created` and `issue_updated` add | Notes |
+| --------------------------------------- | ----- |
+| `actor_id`, `actor_type`, `actor_name` | as `author_*` above |
+| `changed_at` | |
+| `changed_fields` | names, never values: `title`, `description`, `state`, `assignee`, `delegate`, `priority`, `estimate`, `due_date`, `project`, `project_milestone`, `cycle`, `team`, `parent`, `labels`, `sla`, `relations`, `attachment`, `releases`, `archived`, `trashed`, `converted_to_project`. Empty on `issue_created`. |
+
+**The arguments** are the same on all three. All optional, and an unknown one is
+refused.
+
+| Argument              | Default | Narrows to |
+| --------------------- | ------- | ---------- |
+| `author_ids`          | —       | these Linear user ids |
+| `team_ids`            | —       | issues in these teams |
+| `project_ids`         | —       | issues in these projects |
+| `issue_ids`           | —       | these issues, by UUID or identifier |
+| `include_app_authors` | `true`  | `false` keeps what a member of the workspace did, and drops other apps, integrations and unknown authors |
+
+### The buffer and webhooks
+
+Slack's rules apply as written above: a sealed 7-day buffer, a sequence-number
+cursor, one reading process by lease, and the same delivery engine and
+edge-credential rule. The three types share one buffer and one cursor space. The
+folder is `linear-events/<slug>` in the [state store](/operate/state-store/).
+Subscriptions are one object per event type, `webhooks-<event>.bin`.
+
+### Turning it on
+
+| Variable                             | Read under               | What |
+| ------------------------------------ | ------------------------ | ---- |
+| `LINEAR_EVENTS_STATE_ENCRYPTION_KEY` | the slug's own name only | 32 random bytes, base64 or hex. Switches the events on. |
+| `STRAD_STATE_GCS_BUCKET`, `_CLIENT_EMAIL`, `_PRIVATE_KEY` | the usual way | the shared state store |
+| `LINEAR_WEBHOOK_SIGNING_SECRET`      | the slug's own name only | optional: the signing secret of the webhook in Linear |
+| `LINEAR_EVENTS_RETENTION_DAYS`       | the slug's own name only | optional, days kept, default 7, at most 30 |
+| `LINEAR_EVENTS_STATE_PREFIX`         | the slug's own name only | optional, the folder, always under `linear-events/` |
+| `LINEAR_EVENTS_WEBHOOK_ACCESS_PREFIXES` | the slug's own name only | optional, as `SLACK_EVENTS_WEBHOOK_ACCESS_PREFIXES`, with the same two `ZIMMER_APPROVAL_CF_ACCESS_*` |
+
+"The slug's own name only" is Gmail's rule: a value set for one slug never
+starts an ingest on another. The events belong to the mount, so the slug has to
+be the mount: named `linear`, or on `path: /<its own slug>`. Turn them on for one
+slug per app. `get_events_status` says how it is going, and names what is missing.
+
+**Linear's webhook** needs a public route, which a bundle does not have, so core
+serves it:
+
+```yaml
+- slug: linear
+  kind: supplementary-image
+  # …
+  inboundWebhook: true
+```
+
+1. Deploy with that field. Core then answers
+   `POST https://<your gateway>/mcp-webhook/linear`.
+2. In the app's settings in Linear, switch webhooks on with that URL, for
+   comments and issues.
+3. Seed the signing secret Linear shows as `LINEAR_WEBHOOK_SIGNING_SECRET` in the
+   slug's namespace, and deploy.
+
+Core checks nothing on that route, because Linear has no strad token to send. It
+passes the raw body and `Linear-Signature` to the mount, which compares the HMAC
+in constant time before it parses anything, and refuses a delivery sent more than
+a minute away from now. With no signing secret it refuses every delivery. An edge
+proxy in front of the gateway has to let the path through. See
+[a provider's webhook](/intro/architecture/#a-providers-webhook).

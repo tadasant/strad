@@ -695,6 +695,21 @@ servers:
     env:
       SLACK_BOT_TOKEN: "${SLACK_BOT_TOKEN}"
 
+  # Linear, as a Linear OAuth app and not as a person. Its client id and secret
+  # are seeded under the slug's own namespace. `inboundWebhook: true` opens
+  # POST /mcp-webhook/linear on core for Linear's own webhook, which can only push
+  # over HTTP. That route takes no strad token: the mount checks Linear's
+  # signature, and refuses everything until LINEAR_WEBHOOK_SIGNING_SECRET is
+  # seeded. Leave the field out and Linear is polled. See docs/servers/linear.
+  # - slug: linear
+  #   kind: supplementary-image
+  #   image: ghcr.io/tadasant/strad-bundle:latest
+  #   bundle: bundle
+  #   path: /linear
+  #   entitlements: [admin]
+  #   params: true
+  #   inboundWebhook: true
+
   # X comes as a read tier and a write tier: `x-twitter` withholds
   # create_bookmark and remove_bookmark, and `x-twitter-rw` below is the twin
   # that adds them. Both write only the account's PRIVATE bookmarks. OAuth

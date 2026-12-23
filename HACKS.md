@@ -10238,3 +10238,54 @@ have been tested.
 **Undo.** Add `pins:write` and `pins:read` to the Slack app's bot token scopes and
 reinstall it to the workspace. If the reinstall issues a new token, rotate
 `SLACK_BOT_TOKEN`. No code changes.
+
+## 199. The Linear server has met a fake Linear only
+
+**What.** `servers/linear` is tested against a fake that executes real GraphQL
+over the part of Linear's published schema the server uses. The names, the
+arguments and the types are Linear's. The behavior behind them is read from
+Linear's documentation, or assumed:
+
+| Assumed                                                                                                               | If it is wrong                                                                                                                                  |
+| --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linear credits a comment written with `createAsUser` to a bot that carries the app's id, client id, record id or name | that comment is an event, and a trigger that writes that way can fire on itself. No typed tool here writes that way; only `mutate_graphql` can. |
+| a revised history entry advances its `updatedAt`                                                                      | the later edit in a grouped entry is not an event                                                                                               |
+| the entry Linear writes when an issue is made is no more than a second younger than the issue                         | making an issue is also an `issue_updated`                                                                                                      |
+| `viewPreferencesUpdate` takes the names `ViewPreferencesValues` has                                                   | `set_view_preferences` fails, or drops a setting                                                                                                |
+| an app may read `applicationInfo` for its own client id                                                               | the app is known by its user, its client id and its user's name only                                                                            |
+
+**Why.** A live test needs an OAuth app in a workspace, which an admin makes.
+
+**What it costs.** The first deployment that turns it on is the test.
+
+- **`issue_updated` can name one field twice.** Linear groups edits into one
+  history entry and revises it. Each revision is an event that lists every field
+  the entry covers.
+- **A read stops at 200 pages of each kind.** Past that, after a very long outage
+  in a busy workspace, the oldest changes are not events. `get_events_status`
+  says `cut: true`.
+- **`tools:` does not narrow events**, as with every event source (#131).
+- **Two deployments on one app must agree on the scopes.** strad refuses two
+  scope sets for one app inside one process, and cannot see past it. Each side
+  would keep revoking the other's tokens, and calls would fail with "Linear
+  refused a token it had just issued".
+
+**Undo.** Make the app, turn the server on somewhere, and write down here what
+was measured.
+
+## 200. `/mcp-webhook/<slug>` accepts a request from anyone
+
+**What.** Core serves `POST /mcp-webhook/<slug>` with no strad token for a slug
+that declares `inboundWebhook: true`. The mount's check of the provider's
+signature is the only one.
+
+**Why.** Linear can push only over HTTP and has no strad token to send. A bundle
+has no public route.
+
+**What it costs.** Anybody can make core read up to 2 MB, pass it to the bundle
+and compute one HMAC, as often as they can send it. There is no rate limit on the
+route, as there is none on `/mcp-upload`. A stranger's request cannot start a read
+of Linear, change anything, or reach another path on the mount.
+
+**Undo.** Leave the field out: polling needs no route. A rate limit belongs at the
+edge in front of the gateway.

@@ -50,6 +50,7 @@ import type {
   EventDescriptor,
   PollEventsParams,
   PollEventsResult,
+  PostRawOptions,
   WebhookSubscribeParams,
   WebhookUnsubscribeParams,
   ServerAdapter,
@@ -1263,7 +1264,12 @@ export class HttpServerAdapter implements ServerAdapter {
     });
   }
 
-  async postRaw(path: string, req: Request, res: Response): Promise<void> {
+  async postRaw(
+    path: string,
+    req: Request,
+    res: Response,
+    opts: PostRawOptions = {},
+  ): Promise<void> {
     const endpoint = await this.opts.endpoint();
     const url = new URL(endpoint.url);
     url.pathname = joinPath(url.pathname, path);
@@ -1273,16 +1279,24 @@ export class HttpServerAdapter implements ServerAdapter {
     const contentType = req.get("content-type");
     if (contentType) headers.set("content-type", contentType);
     const contentLength = req.get("content-length");
-    if (contentLength) headers.set("content-length", contentLength);
+    if (contentLength && !opts.body)
+      headers.set("content-length", contentLength);
+    for (const name of opts.forwardHeaders ?? []) {
+      const value = req.get(name);
+      if (value !== undefined) headers.set(name, value);
+    }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.opts.timeoutMs);
+    const timeout = setTimeout(
+      () => controller.abort(),
+      opts.timeoutMs ?? this.opts.timeoutMs,
+    );
     try {
       const upstream = await this.hop("post_raw", () =>
         fetch(url, {
           method: "POST",
           headers,
-          body: req,
+          body: opts.body ?? req,
           duplex: "half",
           signal: controller.signal,
         } as RequestInit & { duplex: "half" }),

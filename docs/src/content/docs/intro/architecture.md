@@ -28,7 +28,7 @@ flowchart TB
             BI["core builtins<br/>(in-process)"]
         end
         subgraph priv["Private network (VPC)"]
-            BU["bundle (internal-only)<br/>ghcr.io/tadasant/strad-bundle<br/>45 MCP servers · 1 shared Chromium<br/>apps-s-1vcpu-2gb"]
+            BU["bundle (internal-only)<br/>ghcr.io/tadasant/strad-bundle<br/>46 MCP servers · 1 shared Chromium<br/>apps-s-1vcpu-2gb"]
         end
     end
 
@@ -70,23 +70,23 @@ for servers on it. Every non-core component gets `STRAD_CORE_URL` for it.
 
 A bundle runs **one image**, and any number of servers may share it, each on its
 own `path`. strad's own deployment has one main bundle: a
-`ghcr.io/tadasant/strad-bundle` container that mounts forty-five MCP servers in
-one Node process, assembled from thirty-three independently-built dependency trees.
+`ghcr.io/tadasant/strad-bundle` container that mounts forty-six MCP servers in
+one Node process, assembled from thirty-four independently-built dependency trees.
 The staging config maps forty-three of its forty-seven `supplementary-image`
 entries onto twenty-nine paths, because capability variants of one upstream are two
 entries pointing at the same path. Twenty-eight of those are baked mounts;
 `/x-twitter`, `/google-sheets`, `/google-search-console`, `/grafana`, `/victorialogs`,
-`/glitchtip`, `/yunmai`, `/vendor-billing`, `/postgres`, `/hatchbox`, `/google-drive`, `/aws-device-farm`, `/icloud-photos` and `/icloud-notes` are baked with no staging slug pointing at them. The twenty-ninth, `/grafana-registry`, is a **per-slug
+`/glitchtip`, `/linear`, `/yunmai`, `/vendor-billing`, `/postgres`, `/hatchbox`, `/google-drive`, `/aws-device-farm`, `/icloud-photos` and `/icloud-notes` are baked with no staging slug pointing at them. The twenty-ninth, `/grafana-registry`, is a **per-slug
 instance** — a mount the host stands up only when the container carries that
 slug's own credential (see below). The other two entries run on bundles of
 their own, below.
 
-Fourteen of those mounts are also mounted again, once per slug, when a deployment
+Fifteen of those mounts are also mounted again, once per slug, when a deployment
 gives a slug its own credential rather than sharing the container's: `/telegram`,
 `/remote-filesystem-tmp-public`, `/grafana`, `/victorialogs`,
-`/glitchtip`, `/postgres`, `/hatchbox`, `/google-sheets`, `/google-search-console`, `/google-drive`, `/gmail`, `/google-docs`, `/google-calendar` and `/onepassword`. What counts as
+`/glitchtip`, `/linear`, `/postgres`, `/hatchbox`, `/google-sheets`, `/google-search-console`, `/google-drive`, `/gmail`, `/google-docs`, `/google-calendar` and `/onepassword`. What counts as
 "its own" is per tree: telegram wants the whole credential, the artifact store
-wants a bucket, grafana and glitchtip want an origin and a token, postgres a database URI, hatchbox an app id (each tier of one app holding only its own keys), victorialogs an
+wants a bucket, grafana and glitchtip want an origin and a token, linear an app's client id and secret, postgres a database URI, hatchbox an app id (each tier of one app holding only its own keys), victorialogs an
 entrypoint, 1Password wants a service-account
 token, and
 google-sheets, google-search-console, google-drive, gmail, google-docs and google-calendar want the OAuth client id and secret — never
@@ -317,6 +317,31 @@ as it keeps going. That bound applies at both ends: the timer is driven from
 inside the pipeline, so a caller that stops reading for longer than `timeoutMs`
 is dropped too, which is what stops a stalled reader holding an upstream
 connection open indefinitely.
+
+### A provider's webhook
+
+A bundle has no public route, and some providers can only push over HTTP. Slack
+has Socket Mode and Gmail has Pub/Sub, both outbound from here. Linear has
+neither. So core serves one more route, `POST /mcp-webhook/<slug>`, and hands
+what arrives to `/<mount>/webhook` with `postRaw`.
+
+It takes no strad token, because the provider has none. The provider's signature
+over the raw body is the only credential, and only the mount holds the secret
+that checks it, so **core authenticates nobody on this route**. What core does is
+keep it narrow:
+
+- **Opt-in per slug.** Without
+  [`inboundWebhook: true`](/servers/interface/) the answer is a 404, before the
+  body is read. Checked-in config only.
+- **One path.** Only `/<mount>/webhook` can be reached, never the mount's `/mcp`.
+- **The exact bytes**, uncompressed and at most 2 MB, because that is what was
+  signed.
+- **One header.** The provider's signature header and the content type are passed
+  on. `authorization` and `x-strad-slug` from outside are not.
+- **4.5 seconds**, because Linear gives up at 5. A mount core cannot reach is a
+  502 with a fixed body, and the provider sends it again.
+
+The first user is [Linear's events](/servers/events/#linear-comments-and-issues).
 
 A body that fails partway is **destroyed, not ended**. A stream ended tidily
 after a failure is a truncated file delivered under a `200`, and a half-written
@@ -732,7 +757,7 @@ The server list drives how containers are grouped:
   per slug from [its own variables](/operate/secrets/#what-a-servers-variables-are-called-on-the-box).
 - **A browser bundle needs real headroom.** Chromium costs ~1.06s per launch and
   peaks ~545MB RSS, and CPU rather than RAM is what binds it, because 1 vCPU
-  serialises rendering. strad's own deployment puts everything (45 mounted servers,
+  serialises rendering. strad's own deployment puts everything (46 mounted servers,
   one shared Chromium, the `op` CLI) in one `apps-s-1vcpu-2gb` component: the
   measured working set is ~760MB with two browser servers logging in at once.
   Several Chromiums in one component is the thing to avoid — share one browser and
@@ -748,8 +773,8 @@ The server list drives how containers are grouped:
 
 <aside class="starlight-aside starlight-aside--caution">
 
-**One process, one core, forty-five servers is an accepted risk, not a proven
-design.** A crash in the bundle host takes all forty-five down together, and the
+**One process, one core, forty-six servers is an accepted risk, not a proven
+design.** A crash in the bundle host takes all forty-six down together, and the
 single vCPU is shared with Chromium. If it turns out to be starved, the next move
 is a dedicated CPU (`apps-d-1vcpu-2gb`), not more RAM — the binding constraint is
 compute. This is what the [telemetry](/operate/telemetry/) exists to answer. See

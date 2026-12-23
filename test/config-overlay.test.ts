@@ -377,6 +377,22 @@ describe("assertCreatable", () => {
     ).toThrow(/may not declare skipConfirmations: .*who confirms/);
   });
 
+  it("refuses inboundWebhook: what the internet can reach is the checked-in config's call", () => {
+    expect(() =>
+      assertCreatable(
+        {
+          slug: "own",
+          kind: "supplementary-image",
+          image: "ghcr.io/example/bundle:latest",
+          bundle: "bundle",
+          path: "/own",
+          inboundWebhook: true,
+        },
+        ctx,
+      ),
+    ).toThrow(/may not declare inboundWebhook: .*without a token/s);
+  });
+
   it("refuses confirmations and confirmationHeaders: where a stored credential goes is the checked-in config's call", () => {
     const entry = {
       slug: "gamma-rw",

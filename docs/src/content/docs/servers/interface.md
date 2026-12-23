@@ -579,7 +579,7 @@ A server **served by a container image**. strad deploys the image as an
 internal-only component and proxies to it over the private network.
 
 One bundle runs one image, but that image may host **many** servers — each on its
-own `path`. strad's own bundle image mounts forty-five MCP servers in one process,
+own `path`. strad's own bundle image mounts forty-six MCP servers in one process,
 and staging's slugs land on twenty `path`s of one container.
 
 Two servers may also share a `path` in one bundle — that is the capability-variant
@@ -850,6 +850,15 @@ plus two that shape how this server gets its values:
   not set or change it, nor `confirmations`. See
   [the edge in front of the approval URL](/servers/confirmations/#the-edge-in-front-of-the-approval-url).
 
+- **`inboundWebhook`** (default `false`) — core answers
+  `POST /mcp-webhook/<slug>` for this server and passes the raw body and the
+  provider's signature header to the mount. For a provider that can only push over
+  HTTP, which is Linear. The route takes no strad token: the mount's check of the
+  signature is the only one, and a mount with no signing secret refuses
+  everything. The component still gets no public route of its own. Checked-in
+  config only. `supplementary-image` only. See
+  [a provider's webhook](/intro/architecture/#a-providers-webhook).
+
 - **`paramsWritable`** (default `[]`) — the variables this server may **write
   back** to its own `/strad/{env}/mcp/{slug}/` namespace, and read fresh at boot
   rather than trusting the value the deploy baked. A name the same server also
@@ -1059,7 +1068,7 @@ strad validates the whole config strictly at boot (a Zod `superRefine` in
 
 Note what is deliberately **not** an error: many servers in one bundle, and two
 servers on the same `path` of one bundle. Both are load-bearing — the first is how
-forty-five MCP servers fit in one container, the second is how a read-only and a
+forty-six MCP servers fit in one container, the second is how a read-only and a
 read-write variant share it.
 
 Nor is repeating one env key across servers with the **same value**. That is the

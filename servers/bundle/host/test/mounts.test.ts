@@ -1238,3 +1238,53 @@ describe("dietTrackerEnvView", () => {
     expect(v.DIET_TRACKER_SPREADSHEET_ID).toBe("abc");
   });
 });
+
+describe("linear's environment, slug by slug", () => {
+  const KEY = "LINEAR_EVENTS_STATE_ENCRYPTION_KEY";
+  const SIGNING = "LINEAR_WEBHOOK_SIGNING_SECRET";
+  // The renderer bakes each slug's names under its own prefix, and the bare
+  // names as well, which belong to whichever slug it picked.
+  const env = {
+    LINEAR_CLIENT_ID: "app-a",
+    LINEAR_CLIENT_SECRET: "secret-b",
+    LINEAR_SCOPES: "read",
+    [KEY]: "key-a",
+    [SIGNING]: "signing-a",
+    LINEAR_A__LINEAR_CLIENT_ID: "app-a",
+    LINEAR_A__LINEAR_CLIENT_SECRET: "secret-a",
+    [`LINEAR_A__${KEY}`]: "key-a",
+    [`LINEAR_A__${SIGNING}`]: "signing-a",
+    LINEAR_B__LINEAR_CLIENT_ID: "app-b",
+    LINEAR_B__LINEAR_CLIENT_SECRET: "secret-b",
+    LINEAR_B__LINEAR_SCOPES: "read",
+  } as NodeJS.ProcessEnv;
+
+  it("starts an ingest, and takes a webhook, on the slug that was given the key and on no other", () => {
+    for (const [slug, key] of [["linear-a", "key-a"], ["linear-b", undefined], ["linear", undefined]] as const) {
+      const view = slugEnvView(env, slug);
+      for (const name of [KEY, SIGNING]) ownNameOnly(view, slug, name, env);
+      expect(view[KEY]).toBe(key);
+      expect(view[SIGNING] === undefined).toBe(key === undefined);
+    }
+  });
+
+  it("never pairs one app's id with another's secret or scopes on the conventional mount", () => {
+    const view = slugEnvView(env, "linear");
+    const dropped = dropUnpairedCredentials(
+      view,
+      "LINEAR_CLIENT_ID",
+      ["LINEAR_CLIENT_SECRET", "LINEAR_SCOPES"],
+      ["linear-a", "linear-b"],
+      env,
+    );
+    expect(dropped).toEqual(["LINEAR_CLIENT_SECRET", "LINEAR_SCOPES"]);
+    expect(view.LINEAR_CLIENT_SECRET).toBeUndefined();
+  });
+
+  it("is applied to every linear mount", () => {
+    const host = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+    const loader = host.slice(host.indexOf("function loadLinear("), host.indexOf("interface HatchboxModule"));
+    expect(loader.indexOf("LINEAR_EVENTS_OWN_ENV_NAMES")).toBeGreaterThan(0);
+    expect(loader.indexOf("LINEAR_EVENTS_OWN_ENV_NAMES")).toBeLessThan(loader.indexOf("if (perSlug)"));
+  });
+});

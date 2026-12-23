@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * bundle — THE strad supplementary image. All 45 MCP servers (45
+ * bundle — THE strad supplementary image. All 46 MCP servers (46
  * mounts, see `buildMounts`), one container, one process, one Chromium, and one
  * mcp-grafana and one mcp-victorialogs child per mount that uses them. The
  * gateway's config names more SLUGS than that — 47 supplementary-image entries
@@ -11,20 +11,20 @@
  * is named by none BY DESIGN: every SSH host is its own store-served instance
  * at `/_instance/ssh/{slug}`, and the conventional mount is the degraded one.
  *
- * FORTY-FIVE IS THE FLOOR, not a constant. Fourteen trees (telegram,
+ * FORTY-SIX IS THE FLOOR, not a constant. Fifteen trees (telegram,
  * remote-filesystem, google-sheets, google-search-console, google-drive, google-calendar, gmail,
- * google-docs, grafana, victorialogs, glitchtip, postgres, hatchbox,
+ * google-docs, grafana, victorialogs, glitchtip, linear, postgres, hatchbox,
  * onepassword) mount ONE INSTANCE PER SLUG the environment carries
  * per-slug values for — see
  * `extraSlugs` — so a container told about `telegram-ro` and `telegram-rw`
  * separately serves /telegram, /telegram-ro and /telegram-rw. google-sheets,
- * google-search-console, google-drive, google-calendar, gmail, google-docs, grafana, victorialogs, glitchtip, postgres, hatchbox and onepassword are
+ * google-search-console, google-drive, google-calendar, gmail, google-docs, grafana, victorialogs, glitchtip, linear, postgres, hatchbox and onepassword are
  * the cases a real deployment uses: an OAuth refresh token IS one Google account,
  * a service-account token IS one Grafana, an entrypoint IS one VictoriaLogs,
- * a URL and token IS one GlitchTip, a database URI IS one Postgres database, an app id IS one Hatchbox app (one slug per tier), and a 1Password service-account token
+ * a URL and token IS one GlitchTip, a client id and secret IS one Linear app, a database URI IS one Postgres database, an app id IS one Hatchbox app (one slug per tier), and a 1Password service-account token
  * IS one 1Password account at one vault scope, so each extra account is another
  * mount here. The conventional path is always mounted, so a config that asks for
- * none of this sees exactly the forty-five it saw before.
+ * none of this sees exactly the forty-six it saw before.
  *
  * STORE-SERVED INSTANCES are the other way in, and the one that needs no deploy.
  * A strad server on `path: /_instance/{tree}/{slug}` puts nothing on this
@@ -68,8 +68,8 @@
  * Capability variants (gmail-ro, gmail-rw) are two strad slugs pointing at the
  * SAME path here. This host neither knows nor cares that they exist.
  *
- * BLAST RADIUS, honestly. Forty-five servers share a process. A crash is
- * a 45-server outage, not a 1-server outage. Everything below that CAN be made
+ * BLAST RADIUS, honestly. Forty-six servers share a process. A crash is
+ * a 46-server outage, not a 1-server outage. Everything below that CAN be made
  * survivable is: a browser server whose login fails is marked degraded rather
  * than killing the container (the standalone images exit — correct for them,
  * catastrophic here); a dead Chromium is relaunched on next use; an unhandled
@@ -119,6 +119,7 @@ import { PUBLIC_SLUG_HEADER } from "./public-slug.js";
 import { startTailnet } from "./tailnet.js";
 import { loadFromTree, treeSdk, type TreeName } from "./trees.js";
 import { serveUpload, type UploadOutcome, type UploadRequest } from "./upload-route.js";
+import { webhookHandlers, type WebhookOutcome, type WebhookRequest } from "./webhook-route.js";
 import {
   WATCHDOG_DEFAULTS,
   createWatchdog,
@@ -224,6 +225,12 @@ interface Mount {
    * HTTP instead. The mount decides whether the presented token is good.
    */
   download?: (token: string) => Promise<DownloadOutcome>;
+  /**
+   * A provider's own webhook, passed on by core for a slug that declares
+   * `inboundWebhook: true`. Core has authenticated NOBODY: the mount checks the
+   * provider's signature and refuses everything when it cannot.
+   */
+  webhook?: (request: WebhookRequest) => WebhookOutcome;
   /**
    * Where this mount is served, when that is not `/${slug}`. Set only on a
    * store-served instance, whose path is `/_instance/{tree}/{slug}`.
@@ -417,6 +424,17 @@ async function buildMounts(): Promise<Mount[]> {
       slug,
       load: async () => loadGlitchTip(glitchtip, slug, true),
     });
+
+  // linear: the conventional mount (degraded until configured) plus one per slug
+  // the environment carries a whole Linear app — client id and secret — for.
+  const linear = (await loadFromTree(
+    "linear",
+    "shared/build/index.js",
+  )) as LinearModule;
+  const linearSlugs = extraSlugs("linear", linear.LINEAR_ENV_NAMES);
+  mounts.push(loadLinear(linear, "linear", false, linearSlugs));
+  for (const slug of linearSlugs)
+    deferred.push({ slug, load: async () => loadLinear(linear, slug, true) });
 
   // postgres: the conventional mount (degraded until configured) plus one per
   // slug the environment carries a whole database URI for.
@@ -1815,7 +1833,7 @@ async function loadXTwitter(): Promise<Mount> {
     // The client caches its OAuth provider for the host process, so the factory
     // is built once here and memoised inside registerHandlers. Building it
     // LAZILY matters: `createXClientFromEnv` throws when no X credential is
-    // configured at all, and a throw at boot would take all forty-five mounts down
+    // configured at all, and a throw at boot would take all forty-six mounts down
     // over one unconfigured server.
     register: (s) =>
       created.registerHandlers(s, () =>
@@ -2140,6 +2158,84 @@ function loadGlitchTip(
     capabilities: { tools: {} },
     degraded: missingCredentialsDegraded(created.missing),
     register: (s) => created.registerHandlers(s),
+  };
+}
+
+interface LinearModule {
+  createMCPServer: (opts: {
+    version: string;
+    env: Record<string, string | undefined>;
+    slug: string;
+  }) => {
+    registerHandlers: (server: unknown) => Promise<void>;
+    missing: string[];
+    degraded: string | null;
+    events: { readonly configured: boolean; start(): Promise<void> };
+    receiveWebhook: (request: {
+      body: Buffer;
+      signature: string | undefined;
+    }) => WebhookOutcome;
+    close: () => Promise<void>;
+  };
+  /** The client id and secret that make one instance. Owned by the tree. */
+  LINEAR_ENV_NAMES: readonly string[];
+  /** Names a mount reads under its own slug only: the events switch and what goes with it. */
+  LINEAR_EVENTS_OWN_ENV_NAMES: readonly string[];
+  ENV: { clientId: string; clientSecret: string; scopes: string };
+}
+
+/**
+ * linear — strad's own Linear server, acting as a Linear OAuth app: typed
+ * tools, a GraphQL query tool and a GraphQL mutation tool, and MCP Events for
+ * comments and issues.
+ *
+ * ONE INSTANCE PER SLUG, for glitchtip's reason: a client id and secret are one
+ * app in one workspace. Two slugs on one app share one token inside the tree.
+ * The conventional mount never pairs one app's id with another's secret or
+ * scopes, and a discovered slug reads the scopes under its own name only.
+ *
+ * THE EVENTS INGEST IS OWN-NAME ONLY, on every mount, for gmail's reason: from
+ * the bare name one slug's key would start an ingest on every Linear mount.
+ *
+ * `receiveWebhook` is Linear's webhook, through core's `/mcp-webhook/<slug>`.
+ * It answers 404 on a mount with no signing secret.
+ */
+function loadLinear(
+  mod: LinearModule,
+  slug: string,
+  perSlug: boolean,
+  siblings: readonly string[] = [],
+): Mount {
+  const env = slugEnvView(process.env, slug);
+  for (const name of mod.LINEAR_EVENTS_OWN_ENV_NAMES) ownNameOnly(env, slug, name);
+  if (perSlug) {
+    ownNameOnly(env, slug, mod.ENV.scopes);
+  } else {
+    dropUnpairedCredentials(
+      env,
+      mod.ENV.clientId,
+      [mod.ENV.clientSecret, mod.ENV.scopes],
+      siblings,
+    );
+  }
+  const created = mod.createMCPServer({ version: VERSION, env, slug });
+  if (created.events.configured) void created.events.start().catch(() => {});
+  return {
+    slug,
+    tree: "linear",
+    serverName: "strad-linear",
+    capabilities: { tools: {} },
+    degraded: missingCredentialsDegraded(created.missing) ?? created.degraded,
+    register: (s) => created.registerHandlers(s),
+    webhook: ({ body, header }) => {
+      const { status, body: answer } = created.receiveWebhook({
+        body,
+        signature: header("linear-signature"),
+      });
+      return { status, body: answer };
+    },
+    // Flushes the event buffer and the delivery watermarks on SIGTERM.
+    close: () => created.close(),
   };
 }
 
@@ -3102,7 +3198,7 @@ async function main(): Promise<void> {
   //
   // NOT AWAITED, and that is deliberate. A pass is one sequential read per
   // listed variable, each with its own timeout, so awaiting it would put a slow
-  // or unreachable core directly in front of `listen()` below — forty-five
+  // or unreachable core directly in front of `listen()` below — forty-six
   // mounts held off serving because one credential could not be re-read. The
   // container starting with the value the deploy baked is exactly the behaviour
   // every deployment has today, so falling back to it costs nothing; blocking
@@ -3115,7 +3211,7 @@ async function main(): Promise<void> {
   // STORE-SERVED INSTANCES — the mounts no deploy named. See the header.
   //
   // The first sync is NOT awaited, for the reason the refresh pass above is
-  // not: a slow core must not stand in front of `listen()` for forty-five
+  // not: a slow core must not stand in front of `listen()` for forty-six
   // mounts that need nothing from it. A request that arrives before the sync
   // lands takes the miss path in the route below, which syncs then.
   const instances = createInstanceReconciler<Mount>({
@@ -3168,7 +3264,7 @@ async function main(): Promise<void> {
   const internalOnly = requireInternalToken(process.env, timingSafeEqual);
 
   // Liveness for App Platform. Reports every mount and whether it is degraded —
-  // with 45 servers behind one health check, "ok: true" alone is not information.
+  // with 46 servers behind one health check, "ok: true" alone is not information.
   //
   // Deliberately OUTSIDE `internalOnly`. The platform's health prober holds no
   // token, and a 401 here is a component App Platform takes out of service — an
@@ -3255,6 +3351,17 @@ async function main(): Promise<void> {
         res,
       );
     });
+  }
+
+  // A provider's own webhook. Before any JSON parser, because the signature the
+  // mount checks is over the raw bytes.
+  for (const mount of mounts) {
+    if (!mount.webhook) continue;
+    app.post(
+      `/${mount.slug}/webhook`,
+      internalOnly,
+      ...webhookHandlers(mount.slug, mount.webhook),
+    );
   }
 
   // The download half, mirroring the upload routes above. Registered in the same
@@ -3370,8 +3477,8 @@ async function main(): Promise<void> {
     });
   });
 
-  // One stray rejection from one of forty-five servers must not kill the other
-  // forty-three. The standalone images exit here (correct, when the process IS the
+  // One stray rejection from one of forty-six servers must not kill the other
+  // forty-six. The standalone images exit here (correct, when the process IS the
   // server); this one logs.
   process.on("unhandledRejection", (reason) => {
     logError("unhandledRejection", reason);

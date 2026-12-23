@@ -1,0 +1,925 @@
+# The part of Linear's public GraphQL schema this server uses, cut from
+# packages/sdk/src/schema.graphql in github.com/linear/linear at
+# aacef3137086c3c57fd854227919e997e58f62dc (2026-12). Names, arguments and types
+# are Linear's own; types, fields and filter fields nothing here touches are
+# left out. The fake Linear executes against it, so a document or a variable
+# that names something Linear does not have fails the suite.
+input IssueFilter {
+  and: [IssueFilter!]
+  assignee: NullableUserFilter
+  comments: CommentCollectionFilter
+  createdAt: DateComparator
+  id: IssueIDComparator
+  labels: IssueLabelCollectionFilter
+  or: [IssueFilter!]
+  project: NullableProjectFilter
+  searchableContent: ContentComparator
+  state: WorkflowStateFilter
+  team: TeamFilter
+  updatedAt: DateComparator
+}
+
+enum PaginationOrderBy { createdAt updatedAt }
+
+input IssueCreateInput {
+  assigneeId: String
+  completedAt: DateTime
+  createAsUser: String
+  createdAt: DateTime
+  cycleId: String
+  delegateId: String
+  description: String
+  displayIconUrl: String
+  dueDate: TimelessDate
+  estimate: Int
+  id: String
+  labelIds: [String!]
+  lastAppliedTemplateId: String
+  parentId: String
+  preserveSortOrderOnCreate: Boolean
+  priority: Int
+  prioritySortOrder: Float
+  projectId: String
+  projectMilestoneId: String
+  referenceCommentId: String
+  releaseIds: [String!]
+  slaBreachesAt: DateTime
+  slaStartedAt: DateTime
+  slaType: SLADayCountType
+  sortOrder: Float
+  sourceCommentId: String
+  stateId: String
+  subIssueSortOrder: Float
+  subscriberIds: [String!]
+  teamId: String!
+  templateId: String
+  title: String
+  useDefaultTemplate: Boolean
+}
+
+input IssueUpdateInput {
+  addedLabelIds: [String!]
+  addedReleaseIds: [String!]
+  assigneeId: String
+  autoClosedByParentClosing: Boolean
+  cycleId: String
+  delegateId: String
+  description: String
+  dueDate: TimelessDate
+  estimate: Int
+  inheritsSharedAccess: Boolean
+  labelIds: [String!]
+  lastAppliedTemplateId: String
+  parentId: String
+  priority: Int
+  prioritySortOrder: Float
+  projectId: String
+  projectMilestoneId: String
+  releaseIds: [String!]
+  removedLabelIds: [String!]
+  removedReleaseIds: [String!]
+  slaBreachesAt: DateTime
+  slaStartedAt: DateTime
+  slaType: SLADayCountType
+  snoozedById: String
+  snoozedUntilAt: DateTime
+  sortOrder: Float
+  stateId: String
+  subIssueSortOrder: Float
+  subscriberIds: [String!]
+  teamId: String
+  title: String
+  trashed: Boolean
+}
+
+input CommentCreateInput {
+  body: String
+  createAsUser: String
+  createOnSyncedSlackThread: Boolean
+  createdAt: DateTime
+  displayIconUrl: String
+  doNotSubscribeToIssue: Boolean
+  documentContentId: String
+  id: String
+  initiativeId: String
+  initiativeUpdateId: String
+  issueId: String
+  parentId: String
+  postId: String
+  projectId: String
+  projectUpdateId: String
+  quotedText: String
+}
+
+input CommentUpdateInput {
+  body: String
+  quotedText: String
+}
+
+input ReactionCreateInput {
+  commentId: String
+  emoji: String!
+  id: String
+  initiativeUpdateId: String
+  issueId: String
+  projectUpdateId: String
+}
+
+input UserFilter {
+  and: [UserFilter!]
+  displayName: StringComparator
+  email: StringComparator
+  id: IDComparator
+  name: StringComparator
+  or: [UserFilter!]
+}
+
+input IssueLabelFilter {
+  and: [IssueLabelFilter!]
+  id: IDComparator
+  name: StringComparator
+  or: [IssueLabelFilter!]
+  team: NullableTeamFilter
+}
+
+input IssueLabelCreateInput {
+  color: String
+  description: String
+  groupType: LabelGroupType
+  id: String
+  isGroup: Boolean
+  name: String!
+  parentId: String
+  retiredAt: DateTime
+  teamId: String
+}
+
+input IssueLabelUpdateInput {
+  color: String
+  description: String
+  groupType: LabelGroupType
+  isGroup: Boolean
+  name: String
+  parentId: String
+  retiredAt: DateTime
+}
+
+input ProjectFilter {
+  accessibleTeams: TeamCollectionFilter
+  and: [ProjectFilter!]
+  name: StringComparator
+  status: ProjectStatusFilter
+}
+
+input ProjectCreateInput {
+  color: String
+  content: String
+  convertedFromIssueId: String
+  description: String
+  icon: String
+  id: String
+  labelIds: [String!]
+  lastAppliedTemplateId: String
+  leadId: String
+  memberIds: [String!]
+  name: String!
+  priority: Int
+  prioritySortOrder: Float
+  sortOrder: Float
+  startDate: TimelessDate
+  startDateResolution: DateResolutionType
+  statusId: String
+  targetDate: TimelessDate
+  targetDateResolution: DateResolutionType
+  teamIds: [String!]!
+  templateId: String
+  useDefaultTemplate: Boolean
+}
+
+input ProjectUpdateInput {
+  canceledAt: DateTime
+  color: String
+  completedAt: DateTime
+  content: String
+  convertedFromIssueId: String
+  description: String
+  frequencyResolution: FrequencyResolutionType
+  icon: String
+  labelIds: [String!]
+  lastAppliedTemplateId: String
+  leadId: String
+  memberIds: [String!]
+  name: String
+  priority: Int
+  prioritySortOrder: Float
+  projectUpdateRemindersPausedUntilAt: DateTime
+  slackIssueComments: Boolean
+  slackIssueStatuses: Boolean
+  slackNewIssue: Boolean
+  sortOrder: Float
+  startDate: TimelessDate
+  startDateResolution: DateResolutionType
+  statusId: String
+  targetDate: TimelessDate
+  targetDateResolution: DateResolutionType
+  teamIds: [String!]
+  trashed: Boolean
+  updateReminderFrequency: Float
+  updateReminderFrequencyInWeeks: Float
+  updateRemindersDay: Day
+  updateRemindersHour: Int
+}
+
+input CustomViewFilter {
+  name: StringComparator
+}
+
+input CustomViewCreateInput {
+  color: String
+  description: String
+  feedItemFilterData: FeedItemFilter
+  filterData: IssueFilter
+  icon: String
+  id: String
+  initiativeFilterData: InitiativeFilter
+  initiativeId: String
+  name: String!
+  ownerId: String
+  projectFilterData: ProjectFilter
+  projectId: String
+  shared: Boolean
+  teamId: String
+}
+
+input CustomViewUpdateInput {
+  color: String
+  description: String
+  feedItemFilterData: FeedItemFilter
+  filterData: IssueFilter
+  icon: String
+  initiativeFilterData: InitiativeFilter
+  name: String
+  ownerId: String
+  projectFilterData: ProjectFilter
+  shared: Boolean
+  teamId: String
+}
+
+input ViewPreferencesCreateInput {
+  customViewId: String
+  id: String
+  initiativeLabelId: String
+  insights: JSONObject
+  labelId: String
+  preferences: JSONObject!
+  projectId: String
+  projectLabelId: String
+  releasePipelineId: String
+  teamId: String
+  type: ViewPreferencesType!
+  userId: String
+  viewType: ViewType!
+}
+
+input ViewPreferencesUpdateInput {
+  insights: JSONObject
+  preferences: JSONObject
+}
+
+input TeamFilter {
+  and: [TeamFilter!]
+  id: IDComparator
+  key: StringComparator
+  name: StringComparator
+  or: [TeamFilter!]
+}
+
+input StringComparator {
+  contains: String
+  containsIgnoreCase: String
+  containsIgnoreCaseAndAccent: String
+  endsWith: String
+  eq: String
+  eqIgnoreCase: String
+  in: [String!]
+  neq: String
+  neqIgnoreCase: String
+  nin: [String!]
+  notContains: String
+  notContainsIgnoreCase: String
+  notEndsWith: String
+  notStartsWith: String
+  startsWith: String
+  startsWithIgnoreCase: String
+}
+
+input WorkflowStateFilter {
+  and: [WorkflowStateFilter!]
+  id: IDComparator
+  name: StringComparator
+  team: TeamFilter
+  type: StringComparator
+}
+
+input IDComparator {
+  eq: ID
+  in: [ID!]
+  neq: ID
+  nin: [ID!]
+}
+
+input NullableTeamFilter {
+  id: IDComparator
+  null: Boolean
+}
+
+scalar DateTimeOrDuration
+
+input CommentFilter {
+  createdAt: DateComparator
+  issue: NullableIssueFilter
+}
+
+input DateComparator {
+  eq: DateTimeOrDuration
+  gt: DateTimeOrDuration
+  gte: DateTimeOrDuration
+  in: [DateTimeOrDuration!]
+  lt: DateTimeOrDuration
+  lte: DateTimeOrDuration
+  neq: DateTimeOrDuration
+  nin: [DateTimeOrDuration!]
+  timezone: String
+  today: Boolean
+}
+
+input NullableIssueFilter {
+  id: IssueIDComparator
+  null: Boolean
+}
+
+input NullableUserFilter {
+  id: IDComparator
+  null: Boolean
+}
+
+input CommentCollectionFilter {
+  createdAt: DateComparator
+  some: CommentFilter
+}
+
+input IssueIDComparator {
+  eq: ID
+  in: [ID!]
+  neq: ID
+  nin: [ID!]
+}
+
+input IssueLabelCollectionFilter {
+  name: StringComparator
+  some: IssueLabelFilter
+}
+
+input NullableProjectFilter {
+  id: EntityIdentifierIDComparator
+  null: Boolean
+}
+
+input ContentComparator {
+  contains: String
+  notContains: String
+}
+
+scalar DateTime
+
+scalar TimelessDate
+
+enum SLADayCountType { all onlyBusinessDays }
+
+enum LabelGroupType { multiSelect singleSelect }
+
+input TeamCollectionFilter {
+  id: IDComparator
+  some: TeamFilter
+}
+
+input ProjectStatusFilter {
+  name: StringComparator
+  type: StringComparator
+}
+
+enum DateResolutionType { halfYear month quarter year }
+
+enum FrequencyResolutionType { daily weekly }
+
+enum Day { Friday Monday Saturday Sunday Thursday Tuesday Wednesday }
+
+input FeedItemFilter {
+  and: [FeedItemFilter!]
+}
+
+input InitiativeFilter {
+  activityType: StringComparator
+}
+
+scalar JSONObject
+
+enum ViewPreferencesType { organization user }
+
+enum ViewType { activeIssues agents allDocuments allIssues archive automationRunHistory automations backlog board completedCycle continuousPipelineReleases createdReviews customView customViews customer customers cycle dashboards embeddedCustomerNeeds feedAll feedCreated feedFollowing feedPopular focus inbox inboxOther inboxPriority initiative initiativeLabel initiativeOverview initiativeOverviewSubInitiatives initiatives initiativesAll initiativesCanceled initiativesCompleted initiativesPlanned initiativesProposed issueIdentifiers label myDocuments myIssues myIssuesActivity myIssuesCreatedByMe myIssuesSharedWithMe myIssuesSubscribedTo myReviews project projectCustomerNeeds projectDocuments projectLabel projects projectsAll projectsBacklog projectsClosed quickView recentDocuments release releaseOverviewIssues releasePipelines reviews roadmap roadmapAll roadmapBacklog roadmapClosed roadmaps scheduledPipelineReleases search sharedDocuments splitSearch subDocuments subIssues teamDocuments teams triage upcomingCycle userProfile userProfileCreatedByUser userProfileDiffs userProfileProjects workspaceDocuments workspaceMembers }
+
+input EntityIdentifierIDComparator {
+  eq: ID
+  in: [ID!]
+  neq: ID
+  nin: [ID!]
+}
+
+type ActorBot {
+  id: ID
+  name: String
+  subType: String
+  type: String!
+}
+
+type Application {
+  id: String!
+  name: String!
+}
+
+type Attachment {
+  id: ID!
+  title: String!
+  url: String!
+}
+
+type AttachmentConnection {
+  nodes: [Attachment!]!
+}
+
+type Comment {
+  body: String!
+  botActor: ActorBot
+  createdAt: DateTime!
+  editedAt: DateTime
+  externalUser: ExternalUser
+  id: ID!
+  issue: Issue
+  issueId: String
+  parentId: String
+  reactions: [Reaction!]!
+  resolvedAt: DateTime
+  url: String!
+  user: User
+}
+
+type CommentConnection {
+  nodes: [Comment!]!
+  pageInfo: PageInfo!
+}
+
+type CommentPayload {
+  comment: Comment!
+  success: Boolean!
+}
+
+type CustomView {
+  color: String
+  createdAt: DateTime!
+  description: String
+  filterData: JSONObject!
+  icon: String
+  id: ID!
+  modelName: String!
+  name: String!
+  organizationViewPreferences: ViewPreferences
+  owner: User!
+  projectFilterData: JSONObject
+  shared: Boolean!
+  slugId: String!
+  team: Team
+  updatedAt: DateTime!
+  userViewPreferences: ViewPreferences
+  viewPreferencesValues: ViewPreferencesValues
+}
+
+type CustomViewConnection {
+  nodes: [CustomView!]!
+  pageInfo: PageInfo!
+}
+
+type CustomViewPayload {
+  customView: CustomView!
+  success: Boolean!
+}
+
+type Cycle {
+  id: ID!
+  number: Float!
+}
+
+type CycleConnection {
+  nodes: [Cycle!]!
+}
+
+type DeletePayload {
+  entityId: String!
+  success: Boolean!
+}
+
+type ExternalUser {
+  id: ID!
+  name: String!
+}
+
+type Issue {
+  archivedAt: DateTime
+  assignee: User
+  attachments(after: String, before: String, filter: AttachmentFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): AttachmentConnection!
+  botActor: ActorBot
+  branchName: String!
+  canceledAt: DateTime
+  children(after: String, before: String, filter: IssueFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): IssueConnection!
+  comments(after: String, before: String, filter: CommentFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): CommentConnection!
+  completedAt: DateTime
+  createdAt: DateTime!
+  creator: User
+  cycle: Cycle
+  delegate: User
+  description: String
+  dueDate: TimelessDate
+  estimate: Float
+  externalUserCreator: ExternalUser
+  history(after: String, before: String, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): IssueHistoryConnection!
+  id: ID!
+  identifier: String!
+  labels(after: String, before: String, filter: IssueLabelFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): IssueLabelConnection!
+  parent: Issue
+  priority: Float!
+  priorityLabel: String!
+  project: Project
+  projectMilestone: ProjectMilestone
+  relations(after: String, before: String, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): IssueRelationConnection!
+  startedAt: DateTime
+  state: WorkflowState!
+  team: Team!
+  title: String!
+  updatedAt: DateTime!
+  url: String!
+}
+
+type IssueArchivePayload {
+  success: Boolean!
+}
+
+type IssueConnection {
+  nodes: [Issue!]!
+  pageInfo: PageInfo!
+}
+
+type IssueHistory {
+  actor: User
+  addedLabelIds: [String!]
+  addedToReleaseIds: [String!]
+  archived: Boolean
+  attachmentId: String
+  botActor: ActorBot
+  createdAt: DateTime!
+  descriptionUpdatedBy: [User!]
+  fromAssigneeId: String
+  fromCycleId: String
+  fromDelegate: User
+  fromDueDate: TimelessDate
+  fromEstimate: Float
+  fromParentId: String
+  fromPriority: Float
+  fromProjectId: String
+  fromProjectMilestone: ProjectMilestone
+  fromSlaBreachesAt: DateTime
+  fromStateId: String
+  fromTeamId: String
+  fromTitle: String
+  id: ID!
+  relationChanges: [IssueRelationHistoryPayload!]
+  removedFromReleaseIds: [String!]
+  removedLabelIds: [String!]
+  toAssigneeId: String
+  toConvertedProjectId: String
+  toCycleId: String
+  toDelegate: User
+  toDueDate: TimelessDate
+  toEstimate: Float
+  toParentId: String
+  toPriority: Float
+  toProjectId: String
+  toProjectMilestone: ProjectMilestone
+  toSlaBreachesAt: DateTime
+  toStateId: String
+  toTeamId: String
+  toTitle: String
+  trashed: Boolean
+  updatedAt: DateTime!
+  updatedDescription: Boolean
+}
+
+type IssueHistoryConnection {
+  nodes: [IssueHistory!]!
+  pageInfo: PageInfo!
+}
+
+type IssueLabel {
+  color: String!
+  description: String
+  id: ID!
+  isGroup: Boolean!
+  name: String!
+  parent: IssueLabel
+  team: Team
+}
+
+type IssueLabelConnection {
+  nodes: [IssueLabel!]!
+  pageInfo: PageInfo!
+}
+
+type IssueLabelPayload {
+  issueLabel: IssueLabel!
+  success: Boolean!
+}
+
+type IssuePayload {
+  issue: Issue
+  success: Boolean!
+}
+
+type IssueRelation {
+  relatedIssue: Issue!
+  type: String!
+}
+
+type IssueRelationConnection {
+  nodes: [IssueRelation!]!
+}
+
+type IssueRelationHistoryPayload {
+  type: String!
+}
+
+type Mutation {
+  commentCreate(input: CommentCreateInput!): CommentPayload!
+  commentDelete(id: String!): DeletePayload!
+  commentUpdate(id: String!, input: CommentUpdateInput!, skipEditedAt: Boolean): CommentPayload!
+  customViewCreate(input: CustomViewCreateInput!): CustomViewPayload!
+  customViewUpdate(id: String!, input: CustomViewUpdateInput!): CustomViewPayload!
+  issueArchive(id: String!, trash: Boolean): IssueArchivePayload!
+  issueCreate(input: IssueCreateInput!): IssuePayload!
+  issueLabelCreate(input: IssueLabelCreateInput!, replaceTeamLabels: Boolean): IssueLabelPayload!
+  issueLabelUpdate(id: String!, input: IssueLabelUpdateInput!, replaceTeamLabels: Boolean): IssueLabelPayload!
+  issueUpdate(id: String!, input: IssueUpdateInput!): IssuePayload!
+  projectCreate(aiConversationId: String, input: ProjectCreateInput!, projectDraftId: String, slackChannelName: String): ProjectPayload!
+  projectUpdate(id: String!, input: ProjectUpdateInput!): ProjectPayload!
+  reactionCreate(input: ReactionCreateInput!): ReactionPayload!
+  reactionDelete(id: String!): DeletePayload!
+  viewPreferencesCreate(input: ViewPreferencesCreateInput!): ViewPreferencesPayload!
+  viewPreferencesUpdate(id: String!, input: ViewPreferencesUpdateInput!): ViewPreferencesPayload!
+}
+
+type Organization {
+  id: ID!
+  name: String!
+  urlKey: String!
+}
+
+type PageInfo {
+  endCursor: String
+  hasNextPage: Boolean!
+}
+
+type Project {
+  content: String
+  createdAt: DateTime!
+  description: String!
+  health: ProjectUpdateHealthType
+  id: ID!
+  lead: User
+  members(after: String, before: String, filter: UserFilter, first: Int, includeArchived: Boolean, includeDisabled: Boolean, last: Int, orderBy: PaginationOrderBy): UserConnection!
+  name: String!
+  priority: Int!
+  progress: Float!
+  projectMilestones(after: String, before: String, filter: ProjectMilestoneFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): ProjectMilestoneConnection!
+  startDate: TimelessDate
+  status: ProjectStatus!
+  targetDate: TimelessDate
+  teams(after: String, before: String, filter: TeamFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): TeamConnection!
+  updatedAt: DateTime!
+  url: String!
+}
+
+type ProjectConnection {
+  nodes: [Project!]!
+  pageInfo: PageInfo!
+}
+
+type ProjectMilestone {
+  id: ID!
+  name: String!
+  targetDate: TimelessDate
+}
+
+type ProjectMilestoneConnection {
+  nodes: [ProjectMilestone!]!
+}
+
+type ProjectPayload {
+  project: Project
+  success: Boolean!
+}
+
+type ProjectStatus {
+  id: ID!
+  name: String!
+  type: ProjectStatusType!
+}
+
+type ProjectStatusConnection {
+  nodes: [ProjectStatus!]!
+}
+
+type Query {
+  applicationInfo(clientId: String!): Application!
+  comment(hash: String, id: String): Comment!
+  comments(after: String, before: String, filter: CommentFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): CommentConnection!
+  customView(id: String!): CustomView!
+  customViews(after: String, before: String, filter: CustomViewFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy, sort: [CustomViewSortInput!]): CustomViewConnection!
+  cycles(after: String, before: String, filter: CycleFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): CycleConnection!
+  issue(id: String!): Issue!
+  issueLabels(after: String, before: String, filter: IssueLabelFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): IssueLabelConnection!
+  issues(after: String, before: String, filter: IssueFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy, sort: [IssueSortInput!]): IssueConnection!
+  organization: Organization!
+  project(id: String!): Project!
+  projectStatuses(after: String, before: String, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): ProjectStatusConnection!
+  projects(after: String, before: String, filter: ProjectFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy, sort: [ProjectSortInput!]): ProjectConnection!
+  teams(after: String, before: String, filter: TeamFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): TeamConnection!
+  users(after: String, before: String, filter: UserFilter, first: Int, includeArchived: Boolean, includeDisabled: Boolean, last: Int, orderBy: PaginationOrderBy, sort: [UserSortInput!]): UserConnection!
+  viewer: User!
+  webhooks(after: String, before: String, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): WebhookConnection!
+  workflowStates(after: String, before: String, filter: WorkflowStateFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): WorkflowStateConnection!
+}
+
+type Reaction {
+  emoji: String!
+  id: ID!
+  user: User
+}
+
+type ReactionPayload {
+  reaction: Reaction!
+  success: Boolean!
+}
+
+type Team {
+  defaultIssueState: WorkflowState
+  description: String
+  id: ID!
+  key: String!
+  name: String!
+  states(after: String, before: String, filter: WorkflowStateFilter, first: Int, includeArchived: Boolean, last: Int, orderBy: PaginationOrderBy): WorkflowStateConnection!
+}
+
+type TeamConnection {
+  nodes: [Team!]!
+  pageInfo: PageInfo!
+}
+
+type User {
+  active: Boolean!
+  app: Boolean!
+  displayName: String!
+  email: String!
+  guest: Boolean!
+  id: ID!
+  name: String!
+}
+
+type UserConnection {
+  nodes: [User!]!
+  pageInfo: PageInfo!
+}
+
+type ViewPreferences {
+  id: ID!
+  preferences: ViewPreferencesValues!
+}
+
+type ViewPreferencesInitiativeLabelGroupColumn {
+  active: Boolean!
+  id: String!
+}
+
+type ViewPreferencesPayload {
+  success: Boolean!
+  viewPreferences: ViewPreferences!
+}
+
+type ViewPreferencesProjectLabelGroupColumn {
+  active: Boolean!
+  id: String!
+}
+
+type ViewPreferencesValues {
+  fieldAssignee: Boolean
+  fieldLabels: Boolean
+  fieldPriority: Boolean
+  hiddenColumns: [String!]
+  initiativeLabelGroupColumns: [ViewPreferencesInitiativeLabelGroupColumn!]
+  issueGrouping: String
+  layout: String
+  projectLabelGroupColumns: [ViewPreferencesProjectLabelGroupColumn!]
+  showSubIssues: Boolean
+  timelineZoomScale: Float
+  viewOrdering: String
+}
+
+type Webhook {
+  id: ID!
+  secret: String
+}
+
+type WebhookConnection {
+  nodes: [Webhook!]!
+}
+
+type WorkflowState {
+  id: ID!
+  name: String!
+  position: Float!
+  type: String!
+}
+
+type WorkflowStateConnection {
+  nodes: [WorkflowState!]!
+}
+
+type __Field {
+  name: String!
+  type: __Type!
+}
+
+type __Type {
+  kind: __TypeKind!
+  name: String
+  fields(includeDeprecated: Boolean): [__Field!]
+  ofType: __Type
+}
+
+input AttachmentFilter {
+  createdAt: DateComparator
+}
+
+input ProjectMilestoneFilter {
+  createdAt: DateComparator
+}
+
+enum ProjectStatusType { backlog canceled completed paused planned started }
+
+enum ProjectUpdateHealthType { atRisk offTrack onTrack }
+
+input CustomViewSortInput {
+  createdAt: CustomViewCreatedAtSort
+}
+
+input CycleFilter {
+  createdAt: DateComparator
+}
+
+input IssueSortInput {
+  createdAt: CreatedAtSort
+}
+
+input ProjectSortInput {
+  createdAt: ProjectCreatedAtSort
+}
+
+input UserSortInput {
+  name: UserNameSort
+}
+
+enum __TypeKind { SCALAR OBJECT INTERFACE UNION ENUM INPUT_OBJECT LIST NON_NULL }
+
+input CustomViewCreatedAtSort {
+  nulls: PaginationNulls
+}
+
+input CreatedAtSort {
+  nulls: PaginationNulls
+}
+
+input ProjectCreatedAtSort {
+  nulls: PaginationNulls
+}
+
+input UserNameSort {
+  nulls: PaginationNulls
+}
+
+enum PaginationNulls { first last }
