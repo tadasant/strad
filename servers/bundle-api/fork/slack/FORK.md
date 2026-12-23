@@ -423,7 +423,7 @@ an error. The result says nothing changed, and the unpin also points at
 #### Scopes
 
 `pins.add` and `pins.remove` need `pins:write`; `pins.list` needs `pins:read`.
-An app installed before these tools needs both added and a reinstall. Until then
+An app that lacks them needs both added and a reinstall. Until then
 the three calls fail with
 `missing_scope — this call needs the OAuth scope: pins:write` (or `pins:read`),
 and the other tools are unaffected. `HACKS.md` #198.

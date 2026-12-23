@@ -6079,7 +6079,7 @@ issues a new token, rotate `SLACK_BOT_TOKEN`.
 
 One app has been tested live. On 2026-12-23, after its admin added both scopes and
 reinstalled it, the app behind production's `slack-zimmer` slug listed, pinned
-and unpinned a message, and the token strad already held kept working. The app
+and unpinned a message. Nobody compared its token before and after. The app
 behind `slack` and `slack-readonly` is a different one, and pins are untested
 there. CI tests these tools against fakes only.
 

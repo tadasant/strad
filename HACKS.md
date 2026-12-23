@@ -10213,8 +10213,8 @@ It cannot recompute the checksum beside it without a script of its own.
 
 **What.** The slack fork's pin tools call methods no other tool there uses:
 `slack_pin_message` and `slack_unpin_message` need `pins:write`, and
-`slack_list_pins` needs `pins:read`. An app installed before these tools has
-neither unless its admin adds them. All three tools list either way, and a call
+`slack_list_pins` needs `pins:read`. An app installed before these tools probably
+has neither. All three tools list either way, and a call
 without its scope fails with
 `missing_scope — this call needs the OAuth scope: pins:write` (or `pins:read`).
 No other tool is affected.
@@ -10229,8 +10229,9 @@ notice an app that lacks a scope.
 **Measured, one app.** On 2026-12-23, on strad 0.4.329, after the admin added both
 scopes and reinstalled, the app behind production's `slack-zimmer` slug listed a
 channel's pins, pinned one of the bot's own thread replies, listed it, unpinned
-it and listed an empty channel again. The `SLACK_BOT_TOKEN` strad already held
-kept working after the reinstall. The app behind `slack` and `slack-readonly` is
+it and listed the channel again with nothing pinned. strad's calls with its
+`SLACK_BOT_TOKEN` worked after the reinstall; nobody compared the token before and
+after. The app behind `slack` and `slack-readonly` is
 a different one with its own token, and neither its pin scopes nor its pin calls
 have been tested.
 
