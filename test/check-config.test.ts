@@ -325,6 +325,7 @@ describe("consoleScopeProblems", () => {
       params: false,
       confirmations: false,
       skipConfirmations: false,
+      inboundWebhook: false,
       confirmationHeaders: {},
       paramsWritable: [],
       paramsRefresh: [],

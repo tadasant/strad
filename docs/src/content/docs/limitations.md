@@ -651,12 +651,12 @@ nothing warns beforehand. Publishing the OAuth app removes the expiry.
 
 ## The deployment
 
-### 24. Forty-four servers share one process and one CPU
+### 24. Forty-six servers share one process and one CPU
 
-The `bundle` component runs one Node process that mounts forty-four MCP servers,
+The `bundle` component runs one Node process that mounts forty-six MCP servers,
 launches one shared Chromium and supervises an `mcp-grafana` and an
 `mcp-victorialogs` child process per mount that uses one, on
-`apps-s-1vcpu-2gb`. A crash in the host takes all forty-four down together, and
+`apps-s-1vcpu-2gb`. A crash in the host takes all forty-six down together, and
 Chromium contends with every other server for the single vCPU.
 
 Measured working set is ~760MB with two browser servers logging in at once, against
@@ -1062,7 +1062,7 @@ rather than red — though each call still fails after eight refusals.
 keeps a listed parameter current in a supplementary container's environment
 without a redeploy. It cannot make the MCP server inside that container **look**
 at the new value — that is a property of the upstream, and the bundle image runs
-forty-four of them, most written by other people.
+forty-six of them, most written by other people.
 
 `strad-fetch` builds its scraping clients inside a factory the host invokes per
 request, so a rotated key is used by the next tool call; that is the case the
@@ -2317,7 +2317,7 @@ ever rebuilt with a rootless or hand-installed docker, where buildx lives in
 
 **Serialising the workflows was the alternative.** A `concurrency:` group would
 have ended it too, at the cost of every push taking the sum of its builds rather
-than the longest — the bundle alone is thirty-two dependency trees. Isolation costs a
+than the longest — the bundle alone is thirty-four dependency trees. Isolation costs a
 `mkdir`.
 
 ### 49. The Telegram MTProto library is archived upstream
@@ -2715,7 +2715,7 @@ leak. Nothing in the cache is a credential; it is public pages someone fetched.
 
 **What the fork DID bound is the memory.** Upstream's store grows for the life of
 the process, which is fine for a subprocess the OS reclaims and an out-of-memory
-kill in a container that hosts forty-four mounts. The cache is LRU-bounded on both
+kill in a container that hosts forty-six mounts. The cache is LRU-bounded on both
 entry count and bytes, and the filesystem backend is gone (App Platform gives the
 container no persistent volume, so it was memory with extra steps).
 
@@ -5581,7 +5581,7 @@ its own. It is the first flow-through source on the public bundle image.
 
 - **The grant belongs to the component.** Core can only tell which component is
   calling, and every mount on `bundle` shares one token. Any of the bundle's
-  forty-four servers, most of them third-party code, could read or append to the
+  forty-six servers, most of them third-party code, could read or append to the
   one pinned spreadsheet. A bundle of its own for `diet-tracker` closes that, at
   the cost of a component.
 - **Staging is not durable.** Staging runs the memory store, because it has no
@@ -6084,3 +6084,36 @@ behind `slack` and `slack-readonly` is a different one, and pins are untested
 there. CI tests these tools against fakes only.
 
 See `HACKS.md` #198.
+
+### 199. The Linear server has met a fake Linear only
+
+The [Linear server](/servers/linear/) is tested against a fake that executes real
+GraphQL over the part of Linear's published schema it uses. Names and arguments
+are Linear's. How a live workspace behaves is taken from Linear's documentation,
+and in places assumed: how Linear credits a comment the app writes under another
+name, when it revises a history entry, and which names it takes back for a view's
+display settings.
+
+- **A trigger could fire on the app's own comment** if that comment was written
+  through `mutate_graphql` with `createAsUser` and Linear credits it in a way
+  nobody documented. The typed tools never write that way.
+- **A person's edit is missed when Linear groups it with the app's** into one
+  history entry. Counting it would let a trigger answer itself.
+- **`issue_updated` can name one field in two events**, because Linear groups
+  edits into one history entry and revises it.
+- **After a very long outage the oldest changes can be lost**: a read stops at
+  200 pages. `get_events_status` says `cut: true`.
+- **Two deployments that share one app must ask for the same scopes.** Otherwise
+  each revokes the other's tokens.
+
+See `HACKS.md` #199.
+
+### 200. `/mcp-webhook/<slug>` accepts a request from anyone
+
+For a slug with [`inboundWebhook: true`](/servers/interface/), core takes a
+provider's webhook with no strad token, because Linear has none to send. The
+mount checks the provider's signature and refuses everything else, so a stranger
+can cost strad a 2 MB read and one HMAC per request, and nothing more. The route
+has no rate limit. Without the field it is a 404, and Linear is polled.
+
+See `HACKS.md` #200.

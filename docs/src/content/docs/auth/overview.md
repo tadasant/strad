@@ -15,6 +15,11 @@ they never cross:
   with Google.
 - **`/console`** — humans. Google Workspace OAuth.
 
+A third kind of route is not a door: it takes a credential of its own and reaches
+one thing. `/mcp-upload` and `/mcp-download` take a signed link a mount made. `/mcp-webhook/<slug>`,
+a 404 until a slug opts in, takes a provider's signature over the body, which the
+mount checks ([a provider's webhook](/intro/architecture/#a-providers-webhook)).
+
 Which door accepts which credential is enforced **in code**, not config. The MCP
 authenticator accepts exactly those two — not a console session, not the dev
 bypass, not a console login token, and emphatically not "no header means dev mode." The prefix on the
@@ -29,7 +34,7 @@ Different doors take different credentials, but every one that reads an
 (a static token), the console gate and `/console` (the bootstrap token,
 when it comes as a header rather than `?token=`), and a component's own
 `STRAD_INTERNAL_TOKEN` wherever one is asked for — a strad-image bundle's
-`/mcp`, every `strad-bundle` mount (`/<slug>` and `/<slug>/upload/:token`),
+`/mcp`, every `strad-bundle` mount (`/<slug>`, `/<slug>/upload/:token` and `/<slug>/webhook`),
 `/_strad/presence` on either image, and core's `/_strad/params`,
 `/_strad/store/refresh` and `/_strad/reach/{slug}/mcp`.
 

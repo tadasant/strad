@@ -1429,7 +1429,9 @@ export function depositKeyRef(headers: Record<string, string>): string | null {
  *     bundle: bundle-good-eggs
  *
  * The component is internal-only: it gets `internal_ports: [8080]` and NO
- * `http_port`, so App Platform never mints a public route for it.
+ * `http_port`, so App Platform never mints a public route for it. A provider's
+ * webhook reaches a mount through core, and only on a slug that declares
+ * `inboundWebhook: true`.
  */
 const SupplementaryImageServer = ServerBase.extend({
   kind: z.literal("supplementary-image"),
@@ -1481,6 +1483,15 @@ const SupplementaryImageServer = ServerBase.extend({
    * config only (src/config/overlay.ts). See src/gateway/elicitation.ts.
    */
   skipConfirmations: z.boolean().default(false),
+  /**
+   * Open `POST /mcp-webhook/<slug>` on core, for a provider that can only push
+   * over HTTP (Linear). The component itself still gets no public route: core
+   * passes the raw body and the provider's signature header to the mount, which
+   * is the only thing that can check them. Off by default, because the route
+   * takes no strad token. Checked-in config only (src/config/overlay.ts). See
+   * src/http/inbound-webhook.ts.
+   */
+  inboundWebhook: z.boolean().default(false),
   /**
    * Headers the bundle sends on its approval requests (the POST and every
    * poll), for the edge in front of the approval URL rather than for the

@@ -11,6 +11,16 @@ import type { ClientCapabilities } from "../clientCapabilities.ts";
 import type { ElicitationChannel } from "../elicitation.ts";
 import type { LocalHost } from "../troubleshoot.ts";
 
+/** What a caller of {@link ServerAdapter.postRaw} may change about the hop. */
+export interface PostRawOptions {
+  /** Send these bytes instead of streaming the request, which the caller has read. */
+  body?: Buffer;
+  /** Request headers to pass on, lower-case, besides the content type. */
+  forwardHeaders?: readonly string[];
+  /** This hop's own deadline, when it is shorter than the server's `timeoutMs`. */
+  timeoutMs?: number;
+}
+
 /**
  * A mounted MCP server, from the gateway's point of view.
  *
@@ -72,7 +82,12 @@ export interface ServerAdapter {
    * Proxy a non-MCP POST to this upstream. Present only for supplementary
    * images that expose a signed data-plane route beside MCP.
    */
-  postRaw?(path: string, req: Request, res: Response): Promise<void>;
+  postRaw?(
+    path: string,
+    req: Request,
+    res: Response,
+    opts?: PostRawOptions,
+  ): Promise<void>;
 
   /**
    * Proxy a non-MCP GET to this upstream, STREAMING the response body.

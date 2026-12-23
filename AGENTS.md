@@ -154,7 +154,8 @@ does not use it.
     consumer) — into `servers/whatsapp/shared/src/state-store.ts`,
     `servers/bundle-api/fork/slack/src/events/state-store.ts`,
     `servers/messenger/shared/src/state-store.ts`,
-    `servers/icloud-photos/shared/src/state-store.ts` and
+    `servers/icloud-photos/shared/src/state-store.ts`,
+    `servers/linear/shared/src/events/state-store.ts` and
     `images/bundle-google/src/events/state-store.ts`. Core does not run
     it; it lives under `src/` so the root `tsc`, ESLint and Vitest cover the one
     copy that is edited. A drift is two servers disagreeing about the bucket they
@@ -166,8 +167,10 @@ does not use it.
     the registry, the Standard Webhooks signing, the SSRF-guarded transport,
     the delivery engine and the cursor's wire form — into
     `images/bundle-google/src/events/webhook/`, where Gmail's
-    `message_received` runs on it, and
-    `servers/whatsapp/shared/src/events/webhook/`, where WhatsApp's does.
+    `message_received` runs on it,
+    `servers/whatsapp/shared/src/events/webhook/`, where WhatsApp's does, and
+    `servers/linear/shared/src/events/webhook/`, where Linear's comment and issue
+    events do.
     Edit it in the Slack tree. A drift is two
     webhook semantics under one `/mcp`: a receiver right about one source's
     signatures, retries or cursors would be wrong about the other's.
@@ -277,6 +280,8 @@ not a confession.
 | `servers/{airtable,flightaware,digitalocean}/**` — a tool, a tier, what a result may carry                                           | `servers/airtable.md`, `servers/flightaware.md`, `servers/digitalocean.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                               |
 | `servers/hetzner/**` — a tool, a tier, the blast-radius text, what a result may carry                                                | `servers/hetzner.md`, `limitations.md`, the `hetzner-pulse-ro` allow list in `infra/strad.staging.yaml`, and the counts in `servers/bundle/scripts/smoke.mjs`                                    |
 | `servers/glitchtip/**` — a tool, the path guard, the https rule, the result cap                                                      | `servers/glitchtip.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                   |
+| `servers/linear/**` — a tool, a scope, the query and mutation guard, an event, what is never an event, the inbound webhook           | `servers/linear.md`, `servers/events.md`, `limitations.md`, `docs/mcp-events-spec-pin.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                  |
+| `src/http/inbound-webhook.ts` — the route for a provider's own webhook, a header it passes on, a bound                               | `intro/architecture.md`, `auth/overview.md`, `servers/interface.md`, `limitations.md`, **and** `strad.config.example.yaml`                                                                       |
 | `servers/vendor-billing/**` — a tool, a vendor request, the scrubber, the table-identifier patterns                                  | `servers/vendor-billing.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                              |
 | `servers/postgres/**` — a tool, the statement guard, the read-only transaction, the TLS rule, a cap                                  | `servers/postgres.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                    |
 | `servers/hatchbox/**` — a tool, a credential group, the SSH command, a refused upstream variable                                     | `servers/hatchbox.md`, `limitations.md`, `servers/hatchbox/README.md`, the counts in `servers/bundle/scripts/smoke.mjs`, and `npm run sshpin:sync` if `servers/ssh/shared/src/host-key.ts` moved |
@@ -329,8 +334,8 @@ numbers describe "how many servers," and they count different things:
 | The number | What it counts                                                                                     |
 | ---------- | -------------------------------------------------------------------------------------------------- |
 | **3**      | App Platform components: `core`, `bundle`, `bundle-zimmer-secrets`                                 |
-| **33**     | dependency trees the bundle Dockerfile builds into `/app/trees`                                    |
-| **45**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
+| **34**     | dependency trees the bundle Dockerfile builds into `/app/trees`                                    |
+| **46**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
 | **47**     | `supplementary-image` entries in `infra/strad.staging.yaml` (capability variants included)         |
 | **50**     | total server slugs in staging (47 + `echo` builtin + `deepwiki` remote-http + `anki` local-tunnel) |
 
@@ -401,8 +406,8 @@ slop behind when you fix a stale fact.
   "did I typo a key" is answered here, by `scripts/check-config.ts`.
 - `src/deploy/appspec.ts` — turns the config into a DigitalOcean App Platform spec.
   The server list decides the container topology.
-- `servers/bundle/` — one image, 45 mounted MCP servers, one shared Chromium,
-  assembled from THIRTY-THREE independently-built dependency trees.
+- `servers/bundle/` — one image, 46 mounted MCP servers, one shared Chromium,
+  assembled from THIRTY-FOUR independently-built dependency trees.
 - `servers/remote-filesystem/` — strad's own artifact store, behind the
   `remote-filesystem-tmp-public` slug. `is_sensitive` picks the KIND of link;
   GCS's 7-day V4 ceiling is why the 14-day default is signed with V2.
@@ -513,6 +518,23 @@ slop behind when you fix a stale fact.
   `GLITCHTIP_BASE_URL` plus a token, both required for a per-slug instance. Written, not vendored: the AGPL-3.0
   `@karsten684/glitchtip-mcp-server` is not something strad links.
   `HACKS.md` #155.
+- `servers/linear/` — strad's own Linear server, acting as a Linear OAuth APP
+  through `client_credentials`: what it writes is the app's, and it mints and
+  renews its own 30-day tokens. Thirteen reads and fifteen writes, two of them
+  general: `query_graphql` parses the whole document and refuses any that
+  contains a mutation, which is what lets a `tools.allow` list make a slug
+  read-only, and `mutate_graphql` takes nothing but mutations. MCP Events for
+  `comment_created`, `issue_created` and `issue_updated`, polled every 30
+  seconds, or on Linear's webhook with a slower poll behind it. The webhook only
+  starts the read the poll makes, so the two cannot disagree, and the app's own
+  writes are never events. One slug is one app, and two scope sets for one app in
+  a process are refused, because Linear revokes tokens when the set changes. Met
+  only a fake — `HACKS.md` #199.
+- `src/http/inbound-webhook.ts` — `POST /mcp-webhook/<slug>`, a provider's own
+  webhook through core to `<mount>/webhook`, for a slug with `inboundWebhook:
+true` in the checked-in config. Core authenticates nobody there: the mount
+  checks the provider's signature over the raw bytes, and fails closed.
+  `HACKS.md` #200.
 - `servers/vendor-billing/` — strad's own billing reads for a cost-collection
   agent: OpenRouter credits and key usage, OpenAI organization costs by day and
   project, and Google Cloud month-to-date and a cost breakdown (by project,

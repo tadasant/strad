@@ -16,7 +16,7 @@ breaking changes are expected to be rare. Treat the wire as able to change.
 | Not built            | push (`events/stream`), `notifications/events/list_changed`, `server/discover`                           |
 | Published copy       | `modelcontextprotocol/ext-events` `specification/beta/events/events.mdx`                                 |
 | Published copy built | `537c03d0815f422ce2b347651185164d53abbd32` (2026-12-11), tracked beside the SEP pin above                |
-| Re-checked           | 2026-12-14: SEP on `main` unchanged at `bbc31f8`; `ext-events` at `537c03d` adds optional `title`        |
+| Re-checked           | 2026-12-23: SEP on `main` still `bbc31f8`; `ext-events` still `537c03d`                                  |
 
 Before changing anything under MCP Events, compare this commit with the SEP
 on `main` and the extension repository's copy. If the draft moved, decide what
@@ -29,7 +29,7 @@ the change means for the wire here, then update this file in the same PR.
   `listChanged` is not offered.
 - `events/list` `{cursor?}` returns `{events: EventDescriptor[]}` with one page
   and no `nextCursor`. Names are slug-prefixed: `slack-zimmer__message_posted`.
-  strad's three event types set the optional `title`; core passes whatever
+  strad's event types all set the optional `title`; core passes whatever
   `title` an upstream sends through unchanged.
 - `events/poll` `{name, arguments, cursor|null, maxEvents?, maxAgeMs?}` returns
   `{events, cursor, truncated, hasMore, nextPollMs}`. A null cursor returns no
@@ -144,7 +144,12 @@ change both.
   `resultType`, which strad already omits (above): the same deviation, not a
   new one, and not adopted here.
 
+- 2026-12-23 — re-checked while building Linear's `comment_created`,
+  `issue_created` and `issue_updated`. The SEP on `main` is still at `bbc31f8`
+  and `ext-events` still at `537c03d`. No wire change, no code change.
+
 Code: `src/gateway/events.ts` (core), `servers/bundle-api/fork/slack/src/events/`
 (the Slack `message_posted` event, and the webhook engine every source shares),
 `images/bundle-google/src/events/` (the Gmail `message_received` event),
-`servers/whatsapp/shared/src/events/` (the WhatsApp `message_received` event). Prose: `docs/src/content/docs/servers/events.md`.
+`servers/whatsapp/shared/src/events/` (the WhatsApp `message_received` event),
+`servers/linear/shared/src/events/` (Linear's comment and issue events). Prose: `docs/src/content/docs/servers/events.md`.

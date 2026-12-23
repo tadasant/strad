@@ -96,6 +96,10 @@ import {
   type InstancesHandlerOptions,
 } from "./instances.ts";
 import {
+  INBOUND_WEBHOOK_ROUTE,
+  inboundWebhookHandler,
+} from "./inbound-webhook.ts";
+import {
   INSTANCE_LIST_ROUTE,
   PARAM_ROUTE_PREFIX,
   STORE_REFRESH_ROUTE,
@@ -371,6 +375,13 @@ export function createApp(opts: AppOptions): Express {
       ),
     ),
   );
+
+  // A provider's own webhook, for a slug that opted in. Before `express.json`
+  // for the reason the two above are, and one more: the signature the mount
+  // checks is over the bytes as they were sent. See src/http/inbound-webhook.ts.
+  if (opts.mode === "core") {
+    app.post(INBOUND_WEBHOOK_ROUTE, inboundWebhookHandler(opts));
+  }
 
   // Resolved here, ahead of the body parser, for one reason: a login token
   // anywhere in ANY URL core receives is burned before a route — or a
