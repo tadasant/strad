@@ -6075,7 +6075,12 @@ call without its scope fails with an error naming it. Every other Slack tool
 keeps working.
 
 The app's admin adds the two scopes in Slack and reinstalls the app. If that
-issues a new token, rotate `SLACK_BOT_TOKEN`. The pin tools have been tested
-against fakes only, not a live workspace.
+issues a new token, rotate `SLACK_BOT_TOKEN`.
+
+One app has been tested live. On 2026-12-23, after its admin added both scopes and
+reinstalled it, the app behind production's `slack-zimmer` slug listed, pinned
+and unpinned a message. Nobody compared its token before and after. The app
+behind `slack` and `slack-readonly` is a different one, and pins are untested
+there. CI tests these tools against fakes only.
 
 See `HACKS.md` #198.
