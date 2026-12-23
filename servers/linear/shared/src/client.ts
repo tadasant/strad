@@ -110,19 +110,21 @@ export class LinearClient {
 
   private graphqlFailure(status: number, errors: GraphqlError[], retryAfter: string | null = null): LinearApiError {
     const code = errors.map((e) => e?.extensions?.code).find((c): c is string => typeof c === "string");
-    const said = errors.map(describe).filter((m) => m !== "").slice(0, 5).join("; ").slice(0, 1_000);
+    const said = errors.map(describe).filter((m) => m !== "").slice(0, 5).join("; ");
+    // Scrubbed, THEN cut: cut first, half a secret could survive.
+    const text = this.deps.tokens.scrub(said).slice(0, 1_000);
     if (status === 429 || code === "RATELIMITED") {
       const seconds = Number(retryAfter);
       const known = retryAfter !== null && Number.isFinite(seconds) && seconds >= 0;
       return new LinearApiError(
-        `Linear's rate limit is reached${known ? `; retry in ${Math.ceil(seconds)}s` : ""}.${said ? ` ${this.deps.tokens.scrub(said)}` : ""}`,
+        `Linear's rate limit is reached${known ? `; retry in ${Math.ceil(seconds)}s` : ""}.${text ? ` ${text}` : ""}`,
         status,
         "RATELIMITED",
         known ? seconds * 1000 : 60_000,
       );
     }
     return new LinearApiError(
-      this.deps.tokens.scrub(`Linear answered with an error${status === 200 ? "" : ` (HTTP ${status})`}: ${said || "no details"}`),
+      `Linear answered with an error${status === 200 ? "" : ` (HTTP ${status})`}: ${text || "no details"}`,
       status,
       code,
     );

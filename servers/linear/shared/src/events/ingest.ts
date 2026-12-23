@@ -69,8 +69,15 @@ import { HttpsWebhookTransport, type WebhookTransport } from "./webhook/transpor
 
 export const POLL_MS = 30_000;
 export const POLL_PUSHED_MS = 120_000;
-/** The least time between two reads that deliveries start. A burst becomes one read. */
+/**
+ * The least time between two reads that deliveries start. It doubles with each
+ * such read, up to the second figure, and starts over once deliveries have
+ * stopped for the third: a lone comment is read at once, and an hour of bulk
+ * edits costs no more than polling, out of the rate limit the tools share.
+ */
 export const PUSH_GAP_MS = 2_000;
+export const PUSH_GAP_MAX_MS = POLL_MS;
+export const PUSH_QUIET_MS = 60_000;
 /** One more read this long after a delivery, in case the first beat Linear's own replication. */
 export const PUSH_FOLLOW_UP_MS = 5_000;
 /** How far before the last complete read each read reaches: clock skew, and Linear's own lag. */
@@ -80,6 +87,7 @@ export const WEBHOOK_TICK_MS = 1_000;
 export const NEXT_POLL_MS = 5_000;
 /** Pages of one kind a read follows. Past it the oldest are lost, and the status says so. */
 const MAX_PAGES = 200;
+const IDENTITY_RETRY_MS = 10 * 60_000;
 const FLUSH_DEBOUNCE_MS = 2_000;
 const LEASE_STALE_MS = LEASE_CHECK_MS * 3;
 const SUPERSEDED_RELOAD_MS = 5_000;
@@ -161,12 +169,16 @@ export class LinearEventsIngest {
   private epoch = 0;
 
   private identity: AppIdentity | null = null;
+  /** When to ask again for the part of the identity Linear would not give, or null when it is whole. */
+  private identityRetryAt: number | null = null;
   private syncing: Promise<void> | null = null;
   private syncAgain = false;
   private lastSyncAt: number | null = null;
   /** When a delivery asked for a read, and for the one after it. */
   private wakeAt: number | null = null;
   private followUpAt: number | null = null;
+  private pushGap = PUSH_GAP_MS;
+  private lastDeliveryAt: number | null = null;
   /** Linear's rate limit: no read before this. */
   private notBefore = 0;
 
@@ -355,11 +367,17 @@ export class LinearEventsIngest {
     const started = this.clock();
     const epoch = this.epoch;
     this.lastSyncAt = started;
-    if (this.wakeAt !== null && this.wakeAt <= started) this.wakeAt = null;
-    if (this.followUpAt !== null && this.followUpAt <= started) this.followUpAt = null;
+    const woken = this.wakeAt !== null && this.wakeAt <= started;
+    const followed = this.followUpAt !== null && this.followUpAt <= started;
+    if (woken) this.wakeAt = null;
+    if (followed) this.followUpAt = null;
+    if (woken || followed) this.pushGap = Math.min(this.pushGap * 2, PUSH_GAP_MAX_MS);
     let added = 0;
     try {
-      const app = (this.identity ??= await this.whoAmI());
+      if (!this.identity || (this.identityRetryAt !== null && started >= this.identityRetryAt)) {
+        this.identity = await this.whoAmI();
+      }
+      const app = this.identity;
       if (!this.owner || epoch !== this.epoch) return;
       if (buffer.startedAt === null) {
         buffer.startedAt = started;
@@ -410,11 +428,15 @@ export class LinearEventsIngest {
         );
         ids.add(applicationInfo.id);
         name = applicationInfo.name;
+        this.identityRetryAt = null;
       } catch (err) {
-        // A rate limit or an outage: the whole read is retried. A refusal is
-        // final, and the app's user id and name still identify it.
+        // A rate limit or an outage: the whole read is retried.
         if (!(err instanceof LinearApiError) || err.status === 0 || err.status >= 429) throw err;
-        this.warn(`could not read the app's own record; using its user: ${errText(err)}`);
+        // Anything else may be a refusal or a passing fault, and Linear does not
+        // say which. Read on with the app's user, and ask again later: a write
+        // Linear credits to the app's record is not recognised until then.
+        this.identityRetryAt = this.clock() + IDENTITY_RETRY_MS;
+        this.warn(`could not read the app's own record; using its user, and asking again: ${errText(err)}`);
       }
     }
     return { ids, name };
@@ -501,8 +523,11 @@ export class LinearEventsIngest {
     this.inbound.accepted++;
     this.inbound.lastAcceptedAt = now;
     if (answer.relevant) {
-      this.wakeAt ??= Math.max(now, (this.lastSyncAt ?? 0) + PUSH_GAP_MS);
-      this.followUpAt = now + PUSH_FOLLOW_UP_MS;
+      if (this.lastDeliveryAt === null || now - this.lastDeliveryAt >= PUSH_QUIET_MS) this.pushGap = PUSH_GAP_MS;
+      this.lastDeliveryAt = now;
+      const soonest = (this.lastSyncAt ?? 0) + this.pushGap;
+      this.wakeAt ??= Math.max(now, soonest);
+      this.followUpAt = Math.max(now + PUSH_FOLLOW_UP_MS, soonest);
     }
     return answer;
   }
@@ -682,6 +707,7 @@ export class LinearEventsIngest {
       event_types: EVENT_TYPES,
       last_error: this.lastError,
       app_user_known: this.identity !== null,
+      app_record_known: this.identity !== null && this.identityRetryAt === null,
       poll_every_seconds: (pushed ? POLL_PUSHED_MS : POLL_MS) / 1000,
       last_read: this.lastSync && { ...this.lastSync, at: iso(this.lastSync.at) },
       rate_limited_until: this.notBefore > this.clock() ? iso(this.notBefore) : null,

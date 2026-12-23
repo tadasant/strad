@@ -637,7 +637,7 @@ has a key of its own:
 
 | Event             | Fires when                                                         | Event id |
 | ----------------- | ------------------------------------------------------------------ | -------- |
-| `comment_created` | somebody comments on an issue, a reply included                    | `linear:comment:<comment id>` |
+| `comment_created` | somebody comments on an issue or on a passage of its description, a reply included | `linear:comment:<comment id>` |
 | `issue_created`   | somebody makes an issue                                            | `linear:issue:<issue id>` |
 | `issue_updated`   | somebody changes an issue                                          | `linear:issue_history:<entry id>:<entry's updatedAt, ms>` |
 
@@ -649,6 +649,9 @@ id, its record id and its name.
 
 Also never an event: an edited comment, a comment on a document, a project or an
 update, and anything from before the first time the events were switched on.
+Neither is a person's edit that Linear grouped with one of the app's: an entry
+the app had any part in is left out, because counting it would let a trigger
+answer itself.
 
 ### Hearing about a change
 
@@ -669,7 +672,8 @@ Linear retries a failed delivery three times, after a minute, an hour and six
 hours, and may then switch the webhook off. The poll is why that loses nothing.
 
 A read is two requests, and polling alone makes about 240 an hour of the 5,000
-Linear allows an app. At a rate limit the server waits as long as Linear says.
+Linear allows an app. Deliveries that keep coming space their reads out, from 2
+seconds apart to 30, so an hour of bulk edits costs about what polling does. At a rate limit the server waits as long as Linear says.
 After an outage it reads everything since the last complete read, back to the
 retention limit.
 
@@ -683,7 +687,7 @@ covers, so one field can be named by two events.
 Both kinds carry the issue: `issue_id`, `issue_identifier`, `issue_url`,
 `issue_title` (**untrusted**, cut to 300 characters), `team_id`, `project_id` and
 `state_type` (`triage`, `backlog`, `unstarted`, `started`, `completed`,
-`canceled`). `state_type` is the state when the event was read.
+`canceled`, `duplicate`). `state_type` is the state when the event was read.
 
 | `comment_created` adds | Notes |
 | ---------------------- | ----- |

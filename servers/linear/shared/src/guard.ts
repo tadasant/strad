@@ -11,11 +11,13 @@
  * back from the parsed tree, not the caller's text, so nothing Linear's parser
  * might read differently from this one ever reaches it.
  */
-import { Kind, parse, print, type DocumentNode, type OperationDefinitionNode } from "graphql";
+import { Kind, parse, print, visit, type DocumentNode, type OperationDefinitionNode } from "graphql";
 import { InputError } from "./errors.js";
 
 export const MAX_DOCUMENT_CHARS = 100_000;
 const MAX_TOKENS = 20_000;
+/** Far past any query Linear's complexity limit lets run. */
+const MAX_DEPTH = 50;
 
 export interface CheckedDocument {
   document: string;
@@ -40,7 +42,28 @@ function parseDocument(source: string): { ast: DocumentNode; operations: Operati
     }
   }
   if (operations.length === 0) throw new InputError("The document contains no operation.");
-  return { ast, operations };
+  return { ast: printable(ast), operations };
+}
+
+/**
+ * The same document, bounded once printed. The printer indents every line by
+ * its depth, and a block string can be nothing but lines, so a small document
+ * nested deep enough would print to hundreds of megabytes in a process that
+ * every other server shares.
+ */
+function printable(ast: DocumentNode): DocumentNode {
+  let depth = 0;
+  return visit(ast, {
+    SelectionSet: {
+      enter: () => {
+        if (++depth > MAX_DEPTH) throw new InputError(`The document nests more than ${MAX_DEPTH} levels deep.`);
+      },
+      leave: () => {
+        depth--;
+      },
+    },
+    StringValue: (node) => (node.block ? { ...node, block: false } : undefined),
+  });
 }
 
 function select(

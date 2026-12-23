@@ -122,7 +122,7 @@ export class TokenSource {
       const said = [body.error_description, body.error].find((v) => typeof v === "string") as string | undefined;
       throw new LinearAuthError(
         this.scrub(
-          `Linear refused to issue a token for the app (HTTP ${res.status}${said ? `: ${said.slice(0, 300)}` : ""}). ` +
+          `Linear refused to issue a token for the app (HTTP ${res.status}${said ? `: ${this.scrub(said).slice(0, 300)}` : ""}). ` +
             `Check ${ENV.clientId} and ${ENV.clientSecret}, that client credentials tokens are switched on for the ` +
             `app in Linear, and that ${ENV.scopes} ("${scopes}") lists only scopes an app may hold.`,
         ),

@@ -3478,7 +3478,7 @@ async function main(): Promise<void> {
   });
 
   // One stray rejection from one of forty-six servers must not kill the other
-  // forty-six. The standalone images exit here (correct, when the process IS the
+  // forty-five. The standalone images exit here (correct, when the process IS the
   // server); this one logs.
   process.on("unhandledRejection", (reason) => {
     logError("unhandledRejection", reason);

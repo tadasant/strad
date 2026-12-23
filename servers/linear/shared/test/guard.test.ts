@@ -43,6 +43,17 @@ describe("checkQuery", () => {
   });
 });
 
+describe("what a document prints to", () => {
+  it("is bounded, however small the document that nests or quotes its way there", () => {
+    expect(() => checkQuery("{" + "a{".repeat(60) + "b" + "}".repeat(60) + "}")).toThrow(/more than 50 levels/);
+    expect(() => checkQuery("{" + "a{".repeat(9_000) + "b" + "}".repeat(9_000) + "}")).toThrow(/levels deep|not valid GraphQL/);
+    const lines = "\n".repeat(90_000);
+    const { document } = checkQuery(`{ ${"a{".repeat(40)} b(c: """x${lines}y""") ${"}".repeat(40)} }`);
+    expect(document.length).toBeLessThan(300_000);
+    expect(document).toContain("x\\n");
+  });
+});
+
 describe("checkMutation", () => {
   it("sends mutations and nothing else", () => {
     expect(checkMutation("mutation { x }").document).toContain("mutation");

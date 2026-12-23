@@ -46,6 +46,9 @@ describe("minting", () => {
     expect(said).toContain("Client does not support client_credentials");
     expect(said).toContain("LINEAR_CLIENT_SECRET");
     expect(said).not.toContain(CLIENT_SECRET);
+    // Even when the cut falls in the middle of it.
+    fake.refuseTokens = { status: 400, body: { error_description: `${"x".repeat(290)}${CLIENT_SECRET}` } };
+    expect(await refused(mcp, "get_viewer")).not.toContain(CLIENT_SECRET.slice(0, 8));
     // And the next call tries again.
     fake.refuseTokens = null;
     await ok(mcp, "get_viewer");

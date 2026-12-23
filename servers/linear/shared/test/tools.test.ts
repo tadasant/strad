@@ -155,8 +155,8 @@ describe("comments and reactions", () => {
     expect(fake.comments.at(-1)!.parentId).toBeNull();
     expect(await refused(mcp, "create_comment", { body: "x" })).toContain("reply_to");
     expect(await refused(mcp, "create_comment", { issue: "ENG-1", reply_to: root.id, body: "x" })).toContain("not both");
-    const doc = fake.comment(null, "on a document");
-    expect(await refused(mcp, "create_comment", { reply_to: doc.id, body: "x" })).toContain("not on an issue");
+    const other = fake.comment(null, "on a project");
+    expect(await refused(mcp, "create_comment", { reply_to: other.id, body: "x" })).toContain("mutate_graphql");
   });
 
   it("edits, deletes, reacts and takes a reaction back", async () => {
@@ -181,6 +181,7 @@ describe("projects, labels and users", () => {
     expect(project).toMatchObject({ status: { type: "started" }, teams: [{ key: "OPS" }, { key: "ENG" }] });
     await ok(mcp, "update_project", { project: "launch", lead: "ada", target_date: null });
     expect(fake.graphqlRequests.at(-1)!.variables.input).toEqual({ leadId: ADA, targetDate: null });
+    expect(await refused(mcp, "update_project", { project: "launch", content: "" })).toContain("keeps the old one");
     expect(await refused(mcp, "update_project", { project: "launch", status: "Nope" })).toContain("In Progress, Backlog");
     expect((await ok(mcp, "list_projects", { team: "OPS", status_types: ["started"] })).projects).toHaveLength(1);
     expect((await ok(mcp, "list_projects", { status_types: ["paused"] })).projects).toHaveLength(0);
@@ -215,6 +216,7 @@ describe("custom views", () => {
     const first = await ok(mcp, "set_view_preferences", { view_id: view.id, preferences: { layout: "board", hiddenColumns: ["x"] } });
     expect(first.display.workspace).toEqual({ layout: "board", hiddenColumns: ["x"] });
     fake.views[0]!.organization.preferences.projectLabelGroupColumns = [{ id: "g", active: true }];
+    fake.views[0]!.organization.preferences.projectZoomLevel = "year"; // deprecated, and still stored
 
     const second = await ok(mcp, "set_view_preferences", { view_id: view.id, preferences: { fieldPriority: false } });
     expect(second.display.workspace).toEqual({
@@ -222,6 +224,7 @@ describe("custom views", () => {
       hiddenColumns: ["x"],
       fieldPriority: false,
       projectLabelGroupColumns: [{ id: "g", active: true }],
+      projectZoomLevel: "year",
     });
     expect(second.display.effective.fieldPriority).toBe(false);
     expect(second.display.own).toBeNull();

@@ -78,7 +78,7 @@ export const WORKSPACE_DOCUMENTS = {
     customViewUpdate(id: $id, input: $input) { success customView { ${VIEW} } }
   }`,
   preferenceFields: `query PreferenceFields {
-    __type(name: "ViewPreferencesValues") { fields { name type { ...T } } }
+    __type(name: "ViewPreferencesValues") { fields(includeDeprecated: true) { name type { ...T } } }
     projectColumn: __type(name: "ViewPreferencesProjectLabelGroupColumn") { fields { name } }
     initiativeColumn: __type(name: "ViewPreferencesInitiativeLabelGroupColumn") { fields { name } }
   }
@@ -304,7 +304,11 @@ Returns {"id": "…", "name": "…", "description": "…", "content": "…", "st
 
 const projectFields = {
   description: z.string().max(255).optional().describe("One line, at most 255 characters."),
-  content: z.string().optional().describe("The write-up, in Markdown."),
+  content: z
+    .string()
+    .min(1, "Linear ignores an empty write-up and keeps the old one")
+    .optional()
+    .describe("The write-up, in Markdown. It can be replaced but not emptied."),
   status: z.string().min(1).optional().describe('A project status, by name ("In Progress") or UUID.'),
   lead: z.string().min(1).nullable().optional().describe("A user's email, name or UUID."),
   priority: priorityArg.optional(),
@@ -433,9 +437,9 @@ An app may need the \`customView:read\` scope to see shared views.`,
  *
  * Saving preferences REPLACES the stored set, so changing one means reading
  * all of them first, and a list written down here would silently delete each
- * setting Linear adds later.
+ * setting Linear adds later. Deprecated ones are asked for too, and nothing is
+ * remembered between calls, for the same reason.
  */
-let preferenceSelection: Promise<string> | null = null;
 
 interface TypeRef {
   kind: string;
@@ -486,14 +490,7 @@ const set = (values: Record<string, unknown> | null | undefined) =>
   Object.fromEntries(Object.entries(values ?? {}).filter(([, v]) => v !== null && v !== undefined));
 
 async function readView(client: ToolContext["client"], id: string): Promise<ViewWithPreferences> {
-  preferenceSelection ??= readPreferenceSelection(client);
-  let fields: string;
-  try {
-    fields = await preferenceSelection;
-  } catch (err) {
-    preferenceSelection = null;
-    throw err;
-  }
+  const fields = await readPreferenceSelection(client);
   const { customView } = await client.request<{ customView: ViewWithPreferences }>(
     `query GetView($id: String!) {
       customView(id: $id) {

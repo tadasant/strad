@@ -392,7 +392,7 @@ one (hack #4).
 **✅ RESOLVED.** Core presents the internal token to every `supplementary-image`
 component, and the `strad-bundle` host refuses a mount request without it.
 
-**What.** The `strad-bundle` container — forty-five mounts, and every upstream
+**What.** The `strad-bundle` container — forty-six mounts, and every upstream
 credential behind them — serves every mount unauthenticated. Its only protection
 is the network boundary: an internal-only App Platform component
 (`internal_ports: [8080]`, no public route), reachable by core over the private
@@ -790,10 +790,10 @@ still what makes prod's read-only variants read-only.
 policies) → confirm → _then_ delete the per-server images, their workflows and the
 toggle plumbing.
 
-## 24. Forty-five servers share one process, and one Chromium
+## 24. Forty-six servers share one process, and one Chromium
 
-The collapsed bundle is one container running forty-five MCP servers and one
-headless Chromium. An OOM there is a forty-five-server outage; it used to be a
+The collapsed bundle is one container running forty-six MCP servers and one
+headless Chromium. An OOM there is a forty-six-server outage; it used to be a
 one-server outage.
 
 Mitigated where it could be:
@@ -3838,7 +3838,7 @@ behaviour, which is the pre-change one.
 a listed parameter current in a supplementary container's `process.env` without a
 redeploy. What it cannot do is make the MCP server inside that container LOOK at
 the new value. That is a property of the upstream, and this image runs
-forty-five of them, most written by other people.
+forty-six of them, most written by other people.
 
 The split is real and it is not subtle:
 
@@ -9276,7 +9276,7 @@ interface if the sheet turns out too slow.
   (`src/config/reach.ts`): every server on one component shares one
   `process.env`, and so one `STRAD_INTERNAL_TOKEN`. Until now the only
   flow-through sources ran on `bundle-internal`, which hosts strad's own code
-  alone. On `bundle`, any of the forty-five mounts — most of them vendored
+  alone. On `bundle`, any of the forty-six mounts — most of them vendored
   upstream code — could call `/_strad/reach/diet-tracker/mcp` and read or append
   to the one pinned spreadsheet. The grant is narrow (four Sheets tools, one
   spreadsheet), and the data is a food diary, but it is standing authority that
@@ -10258,6 +10258,10 @@ Linear's documentation, or assumed:
 
 **What it costs.** The first deployment that turns it on is the test.
 
+- **A person's edit grouped with the app's is missed.** Linear can put both in one
+  history entry. An entry the app is anywhere in is never an event, because the
+  other reading makes each of the app's edits an event in that person's name, and
+  a trigger would answer itself.
 - **`issue_updated` can name one field twice.** Linear groups edits into one
   history entry and revises it. Each revision is an event that lists every field
   the entry covers.

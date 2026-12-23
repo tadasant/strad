@@ -181,6 +181,15 @@ export class FakeLinear {
     return h;
   }
 
+  /** A comment about a passage of `issue`'s description: Linear hangs it off the text, not the issue. */
+  passageComment(issue: Rec | null, body: string, by: string | null = ADA, more: Rec = {}): Rec {
+    return this.comment(null, body, by, {
+      documentContent: { id: uuid(1, 9), issue },
+      documentContentId: uuid(1, 9),
+      ...more,
+    });
+  }
+
   comment(issue: Rec | null, body: string, by: string | null = ADA, more: Rec = {}): Rec {
     const at = this.iso();
     const c: Rec = {
@@ -195,6 +204,8 @@ export class FakeLinear {
       externalUser: null,
       issue,
       issueId: issue?.id ?? null,
+      documentContent: null,
+      documentContentId: null,
       reactions: [],
       ...more,
     };
@@ -329,8 +340,9 @@ export class FakeLinear {
       },
       commentCreate: ({ input }: Rec) => ({
         success: true,
-        comment: this.comment(this.findIssue(input.issueId), input.body, input.createAsUser ? null : APP_USER, {
+        comment: this.comment(input.issueId ? this.findIssue(input.issueId) : null, input.body, input.createAsUser ? null : APP_USER, {
           parentId: input.parentId ?? null,
+          documentContentId: input.documentContentId ?? null,
           ...(input.createAsUser
             ? { botActor: { id: "an-id-of-no-documented-kind", type: "oauthClient", subType: null, name: "Agent" } }
             : {}),

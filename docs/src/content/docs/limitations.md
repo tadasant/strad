@@ -6097,6 +6097,8 @@ display settings.
 - **A trigger could fire on the app's own comment** if that comment was written
   through `mutate_graphql` with `createAsUser` and Linear credits it in a way
   nobody documented. The typed tools never write that way.
+- **A person's edit is missed when Linear groups it with the app's** into one
+  history entry. Counting it would let a trigger answer itself.
 - **`issue_updated` can name one field in two events**, because Linear groups
   edits into one history entry and revises it.
 - **After a very long outage the oldest changes can be lost**: a read stops at

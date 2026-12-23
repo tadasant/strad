@@ -122,6 +122,23 @@ describe("what is an event", () => {
     expect(Object.keys(events[1]!.data).sort()).toEqual([...types[0].payloadSchema.required].sort());
   });
 
+  it("a comment on a passage of an issue's description, and not one on a document", async () => {
+    const w = await eventsWorld();
+    const issue = w.fake.issue({}, APP_USER);
+    const { cursor } = await poll(w.mcp, COMMENT, null);
+    const c = w.fake.passageComment(issue, "@agent fix this line");
+    w.fake.passageComment(null, "on a document");
+    w.fake.comment(null, "on a project");
+    await interval(w);
+    const { events } = await poll(w.mcp, COMMENT, cursor);
+    expect(events).toMatchObject([
+      { eventId: `linear:comment:${c.id}`, data: { issue_id: issue.id, issue_identifier: "ENG-1" } },
+    ]);
+    // And it can be answered.
+    await ok(w.mcp, "create_comment", { reply_to: c.id, body: "done" });
+    expect(w.fake.comments.at(-1)).toMatchObject({ parentId: c.id, documentContentId: c.documentContentId, issueId: null });
+  });
+
   it("an issue made, and an issue changed, with who and which fields", async () => {
     const w = await eventsWorld();
     const { cursor } = await poll(w.mcp, CREATED, null);
@@ -223,18 +240,45 @@ describe("the app's own writes are never events", () => {
     ]);
   });
 
-  it("a grouped edit it shares with a person is still that person's event", async () => {
+  it("an entry it had any part in is not a person's event, however often it revises it", async () => {
     const w = await eventsWorld();
     const issue = w.fake.issue({}, APP_USER);
     const { cursor } = await poll(w.mcp, UPDATED, null);
     w.clock.advance(5_000);
-    const own = { updatedDescription: true, descriptionUpdatedBy: [w.fake.user(APP_USER)] };
-    w.fake.change(issue, own, APP_USER);
-    w.fake.change(issue, { ...own, descriptionUpdatedBy: [w.fake.user(APP_USER), w.fake.user(ADA)] }, APP_USER);
-    w.fake.change(issue, { ...own, descriptionUpdatedBy: [w.fake.user(GRACE)] }, null);
+    // Ada edits the description, and a trigger answers by editing it too. Linear
+    // folds each answer into Ada's own entry.
+    const h = w.fake.change(issue, { updatedDescription: true, descriptionUpdatedBy: [w.fake.user(ADA)] }, ADA);
+    await interval(w);
+    for (let i = 0; i < 3; i++) {
+      const at = new Date(w.clock.now).toISOString();
+      Object.assign(h, { updatedAt: at, descriptionUpdatedBy: [w.fake.user(ADA), w.fake.user(APP_USER)] });
+      issue.updatedAt = at;
+      await interval(w);
+    }
+    // And the other way round, and one Linear credits to its editor alone.
+    w.fake.change(issue, { updatedDescription: true, descriptionUpdatedBy: [w.fake.user(ADA)] }, APP_USER);
+    w.fake.change(issue, { updatedDescription: true, descriptionUpdatedBy: [w.fake.user(GRACE)] }, null);
     await interval(w);
     const { events } = await poll(w.mcp, UPDATED, cursor);
     expect(events.map((e) => e.data.actor_id)).toEqual([ADA, GRACE]);
+  });
+
+  it("asks again for its own record after a passing failure, and knows itself by it from then on", async () => {
+    const w = await world({ env: eventsEnv() });
+    const issue = w.fake.issue({}, APP_USER);
+    await w.mount.events.start();
+    w.fake.failNext = [
+      { status: 200, body: { data: { viewer: { id: APP_USER, name: "The app's user" } } } },
+      { status: 200, body: { errors: [{ message: "Internal", extensions: { code: "INTERNAL_SERVER_ERROR" } }] } },
+    ];
+    await w.mount.events.schedulerTick();
+    expect(w.mount.events.status()).toMatchObject({ state: "running", app_record_known: false });
+    const { cursor } = await poll(w.mcp, COMMENT, null);
+    await interval(w, 10 * 60_000);
+    expect(w.mount.events.status()).toMatchObject({ app_record_known: true });
+    w.fake.comment(issue, "own", null, { botActor: { id: APP_RECORD, type: "oauthClient", subType: null, name: "Agent" } });
+    await interval(w);
+    expect((await poll(w.mcp, COMMENT, cursor)).events).toEqual([]);
   });
 
   it("reads nothing until Linear has said who the app is", async () => {
@@ -364,6 +408,26 @@ describe("Linear's webhook", () => {
     expect(w.fake.graphqlRequests.length - before).toBe(2); // comments, and issues
   });
 
+  it("an hour of steady deliveries costs about what polling does, and a quiet minute later a comment is prompt", async () => {
+    const w = await pushed();
+    const issue = w.fake.issue({}, APP_USER);
+    const before = w.fake.graphqlRequests.length;
+    for (let s = 0; s < 3_600; s++) {
+      w.clock.advance(1_000);
+      w.mount.receiveWebhook(delivery(w));
+      await w.mount.events.schedulerTick();
+    }
+    const polling = 2 * (3_600_000 / POLL_MS);
+    expect(w.fake.graphqlRequests.length - before).toBeLessThan(polling * 1.1);
+    await interval(w, 61_000);
+    await interval(w, 5_000);
+    const { cursor } = await poll(w.mcp, COMMENT, null);
+    w.fake.comment(issue, "hello");
+    w.mount.receiveWebhook(delivery(w));
+    await w.mount.events.schedulerTick();
+    expect((await poll(w.mcp, COMMENT, cursor)).events).toHaveLength(1);
+  });
+
   it("fails closed", async () => {
     const w = await pushed();
     const before = w.fake.graphqlRequests.length;
@@ -450,6 +514,59 @@ describe("the buffer, across processes", () => {
     await interval(next);
     await next.mount.events.flush();
     expect((await poll(old.mcp, COMMENT, cursor)).events).toHaveLength(1);
+  });
+
+  it("takes the lease back from an owner that died, and catches up", async () => {
+    const env = eventsEnv();
+    const old = await eventsWorld({ env });
+    const issue = old.fake.issue({}, APP_USER);
+    const { cursor } = await poll(old.mcp, COMMENT, null);
+    await old.mount.events.flush();
+    // A newer process claims the lease, and is never heard from again.
+    await eventsWorld({ env, fake: old.fake, clock: old.clock, blobs: old.blobs });
+    old.clock.advance(30_000);
+    await old.mount.events.leaseTick();
+    expect(old.mount.events.state).toBe("superseded");
+    old.fake.comment(issue, "while nobody read");
+    old.clock.advance(5 * 60_000);
+    await old.mount.events.leaseTick();
+    expect(old.mount.events.state).toBe("running");
+    await old.mount.events.requestSync();
+    expect((await poll(old.mcp, COMMENT, cursor)).events).toHaveLength(1);
+  });
+
+  it("a write that meets another process's keeps both sets of events", async () => {
+    const env = eventsEnv();
+    const old = await eventsWorld({ env });
+    const issue = old.fake.issue({}, APP_USER);
+    const { cursor } = await poll(old.mcp, COMMENT, null);
+    old.fake.comment(issue, "both");
+    await interval(old);
+    const next = await eventsWorld({ env, fake: old.fake, clock: old.clock, blobs: old.blobs });
+    // The old one writes on its way out, under the new one's feet.
+    await old.mount.close();
+    next.fake.comment(issue, "new");
+    await interval(next);
+    await next.mount.events.flush();
+    expect(next.mount.events.status()).toMatchObject({ state: "running", buffer: { last_flush_error: null } });
+    const third = await eventsWorld({ env, fake: old.fake, clock: old.clock, blobs: old.blobs });
+    // The other's event lands after every cursor already handed out, so it is last.
+    expect((await poll(third.mcp, COMMENT, cursor)).events.map((e) => e.data.body)).toEqual(["new", "both"]);
+  });
+
+  it("closing during a read does not wait for Linear, and the next process repeats the read", async () => {
+    const env = eventsEnv();
+    const w = await eventsWorld({ env });
+    const issue = w.fake.issue({}, APP_USER);
+    const { cursor } = await poll(w.mcp, COMMENT, null);
+    w.fake.comment(issue, "mid-read");
+    w.clock.advance(POLL_MS);
+    const reading = w.mount.events.schedulerTick();
+    await w.mount.close();
+    await reading;
+    expect(w.mount.events.state).toBe("stopped");
+    const next = await eventsWorld({ env, fake: w.fake, clock: w.clock, blobs: w.blobs });
+    expect((await poll(next.mcp, COMMENT, cursor)).events).toHaveLength(1);
   });
 
   it("a failed read loses nothing, and a rate limit is waited out", async () => {

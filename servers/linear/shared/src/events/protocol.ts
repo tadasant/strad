@@ -124,7 +124,7 @@ const issueProperties = {
   state_type: {
     type: "string",
     description:
-      "The workflow state's type when the event was read: triage, backlog, unstarted, started, completed, canceled.",
+      "The workflow state's type when the event was read: triage, backlog, unstarted, started, completed, canceled, duplicate.",
   },
 };
 
@@ -148,8 +148,8 @@ export const EVENT_DESCRIPTORS = [
     name: COMMENT_CREATED,
     title: "Linear comment created",
     description:
-      "Somebody commented on an issue. Never an event: this app's own comment, an edit, or a comment on a " +
-      "document, a project or an update. Delivered at least once: dedupe on eventId, `linear:comment:<comment id>`. " +
+      "Somebody commented on an issue, or on a passage of its description. Never an event: this app's own comment, " +
+      "an edit, or a comment on a document, a project or an update. Delivered at least once: dedupe on eventId, `linear:comment:<comment id>`. " +
       "Kept for 7 days by default.",
     delivery: ["poll", "webhook"],
     inputSchema: inputSchema("authors"),
@@ -193,9 +193,9 @@ export const EVENT_DESCRIPTORS = [
     name: ISSUE_UPDATED,
     title: "Linear issue updated",
     description:
-      "Somebody changed an issue. Never an event: this app's own change. Linear groups edits made close together " +
-      "into one history entry and revises it, so a revised entry is a new event listing every field the entry " +
-      "covers. Dedupe on eventId, `linear:issue_history:<entry id>:<entry updatedAt>`. Kept for 7 days by default.",
+      "Somebody changed an issue. Linear groups edits made close together into one history entry and revises it, so a " +
+      "revised entry is a new event listing every field the entry covers. Never an event: an entry this app had any " +
+      "part in, a person's edit grouped with its own included. Dedupe on eventId, `linear:issue_history:<entry id>:<entry updatedAt>`. Kept for 7 days by default.",
     delivery: ["poll", "webhook"],
     inputSchema: inputSchema("people or apps who made the change"),
     payloadSchema: issueEventSchema,

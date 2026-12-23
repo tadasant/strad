@@ -337,7 +337,9 @@ scalar DateTimeOrDuration
 
 input CommentFilter {
   createdAt: DateComparator
+  documentContent: NullableDocumentContentFilter
   issue: NullableIssueFilter
+  or: [CommentFilter!]
 }
 
 input DateComparator {
@@ -355,6 +357,10 @@ input DateComparator {
 
 input NullableIssueFilter {
   id: IssueIDComparator
+  null: Boolean
+}
+
+input NullableDocumentContentFilter {
   null: Boolean
 }
 
@@ -461,6 +467,8 @@ type Comment {
   body: String!
   botActor: ActorBot
   createdAt: DateTime!
+  documentContent: DocumentContent
+  documentContentId: String
   editedAt: DateTime
   externalUser: ExternalUser
   id: ID!
@@ -525,6 +533,10 @@ type CycleConnection {
 type DeletePayload {
   entityId: String!
   success: Boolean!
+}
+
+type DocumentContent {
+  issue: Issue
 }
 
 type ExternalUser {
@@ -835,6 +847,7 @@ type ViewPreferencesValues {
   issueGrouping: String
   layout: String
   projectLabelGroupColumns: [ViewPreferencesProjectLabelGroupColumn!]
+  projectZoomLevel: String @deprecated
   showSubIssues: Boolean
   timelineZoomScale: Float
   viewOrdering: String
@@ -858,18 +871,6 @@ type WorkflowState {
 
 type WorkflowStateConnection {
   nodes: [WorkflowState!]!
-}
-
-type __Field {
-  name: String!
-  type: __Type!
-}
-
-type __Type {
-  kind: __TypeKind!
-  name: String
-  fields(includeDeprecated: Boolean): [__Field!]
-  ofType: __Type
 }
 
 input AttachmentFilter {
@@ -903,8 +904,6 @@ input ProjectSortInput {
 input UserSortInput {
   name: UserNameSort
 }
-
-enum __TypeKind { SCALAR OBJECT INTERFACE UNION ENUM INPUT_OBJECT LIST NON_NULL }
 
 input CustomViewCreatedAtSort {
   nulls: PaginationNulls

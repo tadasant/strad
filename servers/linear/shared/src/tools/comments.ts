@@ -7,7 +7,7 @@ export const COMMENT_DOCUMENTS = {
   list: `query ListComments($id: String!, $first: Int!, $after: String) {
     issue(id: $id) { comments(first: $first, after: $after) { nodes { ${COMMENT} } ${PAGE_INFO} } }
   }`,
-  thread: `query FindThread($id: String!) { comment(id: $id) { id parentId issueId } }`,
+  thread: `query FindThread($id: String!) { comment(id: $id) { id parentId issueId documentContentId } }`,
   create: `mutation CreateComment($input: CommentCreateInput!) {
     commentCreate(input: $input) { success comment { id parentId body url createdAt issue { id identifier } } }
   }`,
@@ -51,7 +51,7 @@ export const createComment = tool({
 
 Returns {"comment": {"id": "…", "parentId": "…" or null, "url": "…", "issue": {"identifier": "ENG-123"}}}.
 
-\`reply_to\` takes any comment in the thread: Linear threads are one level deep, so the reply goes under the thread's first comment. People following the issue are notified. This app's own comments are never comment_created events. Each call posts again: after a timeout, check list_comments first.`,
+\`reply_to\` takes any comment in the thread: Linear threads are one level deep, so the reply goes under the thread's first comment. A comment about a passage of a description or a document can be answered too, and then \`issue\` is null in the answer. People following the issue are notified. This app's own comments are never comment_created events. Each call posts again: after a timeout, check list_comments first.`,
   input: {
     issue: issueArg.optional(),
     reply_to: z.string().min(1).optional().describe("The UUID of a comment to reply to, instead of `issue`."),
@@ -64,12 +64,19 @@ Returns {"comment": {"id": "…", "parentId": "…" or null, "url": "…", "issu
     let input: Record<string, unknown> = { issueId: a.issue, body: a.body };
     if (a.reply_to !== undefined) {
       const { comment } = await client.request<{
-        comment: { id: string; parentId: string | null; issueId: string | null };
+        comment: { id: string; parentId: string | null; issueId: string | null; documentContentId: string | null };
       }>(COMMENT_DOCUMENTS.thread, { id: a.reply_to });
-      if (!comment.issueId) {
-        throw new InputError("That comment is not on an issue. Reply to it with commentCreate through mutate_graphql.");
+      // A comment about a passage hangs off the text it quotes, an issue's
+      // description included, and its thread takes that same parent.
+      const parent = comment.issueId
+        ? { issueId: comment.issueId }
+        : comment.documentContentId && { documentContentId: comment.documentContentId };
+      if (!parent) {
+        throw new InputError(
+          "That comment is on a project or an update. Reply to it with commentCreate through mutate_graphql.",
+        );
       }
-      input = { issueId: comment.issueId, parentId: comment.parentId ?? comment.id, body: a.body };
+      input = { ...parent, parentId: comment.parentId ?? comment.id, body: a.body };
     }
     const { commentCreate } = await client.request<{ commentCreate: { success: boolean; comment: unknown } }>(
       COMMENT_DOCUMENTS.create,

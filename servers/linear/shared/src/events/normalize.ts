@@ -55,13 +55,14 @@ export const EVENT_DOCUMENTS = {
   /** The app's record id and name: how Linear credits a write made with \`createAsUser\`. */
   application: `query EventsApplication($clientId: String!) { applicationInfo(clientId: $clientId) { id name } }`,
   comments: `query EventsComments($since: DateTimeOrDuration!, $after: String) {
-    comments(filter: { createdAt: { gte: $since }, issue: { null: false } }, first: 25, after: $after, orderBy: createdAt) {
+    comments(filter: { createdAt: { gte: $since }, or: [{ issue: { null: false } }, { documentContent: { null: false } }] }, first: 25, after: $after, orderBy: createdAt) {
       nodes {
         id parentId url createdAt body
         user { id name app }
         ${ACTORS}
         externalUser { id name }
         issue { ${ISSUE_REF} }
+        documentContent { issue { ${ISSUE_REF} } }
       }
       pageInfo { hasNextPage endCursor }
     }
@@ -122,6 +123,8 @@ export interface CommentNode {
   botActor: BotRef | null;
   externalUser: { id: string; name: string } | null;
   issue: IssueRef | null;
+  /** Set instead of `issue` on a comment about a passage: an issue's description, or a document. */
+  documentContent: { issue: IssueRef | null } | null;
 }
 export interface HistoryNode extends Record<string, unknown> {
   id: string;
@@ -190,7 +193,7 @@ interface IssueFields {
   issue_title: string;
   team_id: string;
   project_id: string | null;
-  /** `triage`, `backlog`, `unstarted`, `started`, `completed`, `canceled`: when read, not when it happened. */
+  /** `triage`, `backlog`, `unstarted`, `started`, `completed`, `canceled`, `duplicate`: when read, not when it happened. */
   state_type: string;
 }
 
@@ -245,7 +248,8 @@ function issueFields(issue: IssueRef): IssueFields {
 /** Null for the app's own comment, and for a comment that is not on an issue. */
 export function commentEvent(c: CommentNode, app: AppIdentity): NewEvent | null {
   const credited = { user: c.user, bot: c.botActor, external: c.externalUser };
-  if (!c.issue || isOwn(credited, app)) return null;
+  const issue = c.issue ?? c.documentContent?.issue;
+  if (!issue || isOwn(credited, app)) return null;
   const author = actorOf(credited);
   const body = cut(c.body, MAX_BODY_CHARS);
   return {
@@ -256,7 +260,7 @@ export function commentEvent(c: CommentNode, app: AppIdentity): NewEvent | null 
       comment_id: c.id,
       parent_comment_id: c.parentId,
       comment_url: c.url,
-      ...issueFields(c.issue),
+      ...issueFields(issue),
       author_id: author.id,
       author_type: author.type,
       author_name: author.name,
@@ -333,20 +337,18 @@ export function changedFields(h: HistoryNode): string[] {
 /** An entry this soon after the issue describes the creation, which `issue_created` already said. */
 const CREATION_WINDOW_MS = 1_000;
 
-/** Null for the app's own change, for the creation's own entry, and for an entry with no named field. */
+/** Null for a change the app had any part in, for the creation's own entry, and for an entry with no named field. */
 export function issueUpdatedEvent(issue: IssueNode, h: HistoryNode, app: AppIdentity): NewEvent | null {
   if (Date.parse(h.updatedAt) <= Date.parse(issue.createdAt) + CREATION_WINDOW_MS) return null;
   const fields = changedFields(h);
   if (fields.length === 0) return null;
   const editors = h.descriptionUpdatedBy ?? [];
   // A description edit can be credited only to its editors.
-  let credited: Credited = { user: h.actor ?? (h.botActor ? null : (editors[0] ?? null)), bot: h.botActor };
-  if (isOwn(credited, app)) {
-    // A grouped entry with somebody else's edit in it is theirs, not ours.
-    const other = editors.find((u) => !app.ids.has(u.id));
-    if (!other) return null;
-    credited = { user: other, bot: null };
-  }
+  const credited: Credited = { user: h.actor ?? (h.botActor ? null : (editors[0] ?? null)), bot: h.botActor };
+  // Linear groups one person's edit and ours into one entry and revises it, so
+  // an entry we are anywhere in is ours: read as theirs, each of our edits would
+  // be a new event in their name, and a trigger would answer itself.
+  if (isOwn(credited, app) || editors.some((u) => app.ids.has(u.id))) return null;
   const actor = actorOf(credited);
   return {
     eventId: `linear:issue_history:${h.id}:${Date.parse(h.updatedAt)}`,
