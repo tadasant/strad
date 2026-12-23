@@ -77,7 +77,7 @@ export const MAX_OVERLAY_BYTES = 64 * 1024;
 /**
  * A server entry, held exactly as it was written.
  *
- * `z.record(z.unknown())` rather than `ServerConfig`: this schema's job is to
+ * `z.record(z.string(), z.unknown())` rather than `ServerConfig`: this schema's job is to
  * read the CONTAINER, and the entries inside it are validated by the root
  * schema against the merged document, where the cross-field rules that make a
  * roster coherent (unknown roles, duplicate slugs, a bundle nobody declared)
@@ -114,7 +114,7 @@ export const ServerOverlay = z.object({
       /** Slugs in the checked-in document to drop from the roster. */
       removals: z.array(z.string().min(1)).default([]),
     })
-    .default({ upserts: [], removals: [] }),
+    .prefault({ upserts: [], removals: [] }),
 });
 
 export type ServerOverlay = z.infer<typeof ServerOverlay>;

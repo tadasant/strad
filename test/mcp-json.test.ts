@@ -202,7 +202,7 @@ mcpServers:
     type: streamable-http
     url: https://mcp.deepwiki.com/mcp
 `),
-    ).toThrow(/servers: Expected array/);
+    ).toThrow(/servers: Invalid input: expected array/);
   });
 
   it("leaves a config with no mcpServers: on exactly the path it was on", () => {

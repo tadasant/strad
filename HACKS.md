@@ -10101,12 +10101,12 @@ a pattern character in it would change that. Each tree's
 `glob-override.test.ts` asserts the resolved glob, `hasMagic` on that path, and
 the plugin's own `rimraf(dir, { maxBusyTries: 4 }, cb)` call.
 
-**Still open, and patchable by Dependabot.** zod 3 in core (`package.json`) and
-`hostd/` is a direct dependency, so Dependabot can open the major bump itself;
-core's config schema is the product's contract, so merging it is a change of its
-own. zod 4.4.3 and sharp in `docs/`, and vite, `@vitest/mocker` and source-map-js
-in the trees this entry does not name, are on each tree's root lockfile with a
-fix Dependabot makes on its own. Its grouped jobs open those PRs.
+**Core and `hostd/` are on zod 4 too**, so no zod 3 is left and the floor covers
+every `package.json`. An object default is `.prefault()` there, not
+`.default()`: zod 4 returns a `.default()` as written, without parsing it, so
+`.default({})` over fields with defaults of their own would hand back `{}`. The
+config schema accepts and refuses the same documents. An error's wording is zod
+4's, and a config URL with a space around it is trimmed instead of kept.
 
 **What it costs.** A security job that can never succeed pages #alerts every
 time Dependabot re-runs it, and a push to `main` re-runs it. The page says

@@ -103,7 +103,7 @@ const REFRESH_TTL = z.number().int().min(300).max(31_536_000);
  */
 const SecretRef = z.string();
 
-const HeaderMap = z.record(SecretRef).default({});
+const HeaderMap = z.record(z.string(), SecretRef).prefault({});
 
 /** Roles a principal can hold. A role grants access to a set of servers. */
 export const Role = z
@@ -363,7 +363,7 @@ const GenericConnector = z.object({
    * from leaving the building, and a config key that could rewrite either would
    * make them advisory.
    */
-  authorizeParams: z.record(z.string()).default({}),
+  authorizeParams: z.record(z.string(), z.string()).prefault({}),
   /**
    * How the client credentials reach the token endpoint: `post` puts them in the
    * form body (RFC 6749 §2.3.1's second option, what most providers document),
@@ -629,7 +629,7 @@ const DepositStore = z
     /** `secret-manager` only, and required there: a `consoleEnv:` key. */
     keyVar: z.string().min(1).optional(),
     /** `secret-manager` only: labels set on a secret the deposit CREATES. */
-    labels: z.record(z.string().min(1), z.string()).default({}),
+    labels: z.record(z.string().min(1), z.string()).prefault({}),
     replace: z.boolean().default(false),
   })
   .strict();
@@ -678,7 +678,9 @@ export const ReachGrant = z
     /** The target's tools this grant may list and call. Exhaustive. */
     tools: z.array(z.string().min(1)).min(1),
     /** Arguments fixed to exact values on every call. */
-    pin: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
+    pin: z
+      .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+      .prefault({}),
   })
   .strict();
 
@@ -898,7 +900,7 @@ const OAuthRefreshSchema = z.object({
    * transaction binds (`upstreamConfigTerms`), and a block that does not
    * declare this has the terms it would have without it.
    */
-  authorizeParams: z.record(z.string()).optional(),
+  authorizeParams: z.record(z.string(), z.string()).optional(),
 });
 
 /**
@@ -1012,7 +1014,7 @@ const LocalTunnelServer = ServerBase.extend({
       /** Anything else its owner needs to know (a GUI app to open, ...). */
       notes: z.string().min(1).optional(),
     })
-    .default({}),
+    .prefault({}),
   /**
    * Let this machine DEPOSIT secrets into strad's store, write-only.
    *
@@ -1442,7 +1444,7 @@ const SupplementaryImageServer = ServerBase.extend({
    *  servers sharing a bundle. */
   path: z.string().startsWith("/").default("/mcp"),
   /** Env passed to the component. Values may be `${SECRET_REF}`. */
-  env: z.record(SecretRef).default({}),
+  env: z.record(z.string(), SecretRef).prefault({}),
   /**
    * Opt this server into PARAMETER RESOLUTION. When true, everything under
    * `/strad/{env}/mcp/{slug}/*` — both kinds, `oauth/` ahead of `static/` — in
@@ -1580,7 +1582,7 @@ const SupplementaryImageServer = ServerBase.extend({
    * SECRET-typed broadcast var to every component, supplementary images
    * included. `consoleEnv:` is the only scope that reaches core and stops.)
    */
-  consoleEnv: z.record(SecretRef).default({}),
+  consoleEnv: z.record(z.string(), SecretRef).prefault({}),
   /**
    * The parameter STORES this server's console page can switch between.
    *
@@ -1685,7 +1687,7 @@ const BuiltinServer = ServerBase.extend({
    */
   bundle: SLUG.default("core"),
   /** Options handed to the builtin's factory. May contain `${SECRET_REF}`. */
-  options: z.record(z.unknown()).default({}),
+  options: z.record(z.string(), z.unknown()).prefault({}),
   /**
    * Opt into PARAMETER RESOLUTION. When true, everything under
    * `/strad/{env}/mcp/{slug}/static/*` is resolved from the secrets system and
@@ -2005,7 +2007,7 @@ const AuthConfig = z.object({
             "shorter than one cookie is a sliding window nobody can use",
           path: ["absoluteTtlSeconds"],
         })
-        .default(CONSOLE_SESSION_DEFAULTS),
+        .prefault(CONSOLE_SESSION_DEFAULTS),
     })
     .optional(),
 
@@ -2031,7 +2033,7 @@ const AuthConfig = z.object({
        */
       store: z.enum(["env", "parameter-store"]).default("env"),
     })
-    .default({ enabled: true, store: "env" }),
+    .prefault({ enabled: true, store: "env" }),
 
   /**
    * strad's OWN OAuth 2.1 authorization server, in front of `/mcp`.
@@ -2326,14 +2328,14 @@ const AuthConfig = z.object({
             .enum(["accept", "upgrade", "refuse"])
             .default("accept"),
         })
-        .default({
+        .prefault({
           enabled: false,
           store: "gcs",
           refreshReuseGraceSeconds: 30,
           legacyTokens: "accept",
         }),
     })
-    .default({
+    .prefault({
       enabled: false,
       roles: [],
       accessTokenTtlSeconds: 3600,
@@ -2366,7 +2368,7 @@ const AuthConfig = z.object({
       enabled: z.boolean().default(false),
       roles: z.array(Role).default([]),
     })
-    .default({ enabled: false, roles: [] }),
+    .prefault({ enabled: false, roles: [] }),
 
   /**
    * Console token login: a standing console credential mints a short-lived,
@@ -2387,7 +2389,7 @@ const AuthConfig = z.object({
     .object({
       enabled: z.boolean().default(false),
     })
-    .default({ enabled: false }),
+    .prefault({ enabled: false }),
 });
 
 // ---------------------------------------------------------------------------
@@ -2479,7 +2481,7 @@ const SecretsConfig = z
      */
     paramRefreshSeconds: z.number().int().min(30).max(86_400).default(300),
   })
-  .default({
+  .prefault({
     provider: "env",
     ttlSeconds: 86_400,
     negativeTtlSeconds: 3600,
@@ -2537,7 +2539,7 @@ const ConfigStoreConfig = z
      */
     pollSeconds: z.number().int().min(10).max(86_400).default(60),
   })
-  .default({ enabled: false, pollSeconds: 60 });
+  .prefault({ enabled: false, pollSeconds: 60 });
 
 /**
  * Where a caller's confirmation channel may point.
@@ -2568,7 +2570,7 @@ const ElicitationConfig = z
       )
       .default([]),
   })
-  .default({ allowedUrlPrefixes: [] });
+  .prefault({ allowedUrlPrefixes: [] });
 
 /**
  * An opt-in check that a request came through the edge proxy in front of the
@@ -2622,7 +2624,7 @@ export const StradConfig = z
          */
         attachDomain: z.boolean().default(true),
       })
-      .default({
+      .prefault({
         attachDomain: true,
         name: "strad",
         env: "dev",
@@ -2641,7 +2643,7 @@ export const StradConfig = z
           servers: z.array(z.string()).default([]),
         }),
       )
-      .default({}),
+      .prefault({}),
 
     bundles: z.array(BundleConfig).default([]),
 
