@@ -128,8 +128,8 @@ test("switched on: the extension is advertised and events/list describes message
     "include_from_me",
     "include_groups",
   ]);
-  // The seven tools are unchanged.
-  assert.equal((await mcp.listTools()).tools.length, 7);
+  // The event adds no tool.
+  assert.equal((await mcp.listTools()).tools.length, 16);
 });
 
 // --- 2. what is an event ----------------------------------------------------------------------

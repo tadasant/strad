@@ -42,6 +42,12 @@ export const ENV = {
    * which one the gateway routes to it. Unset means no download links.
    */
   publicSlug: "WHATSAPP_PUBLIC_SLUG",
+  /**
+   * Optional. Exactly `true` lets the group tools write: create groups, change
+   * them, add people, hand out invite links. Anything else refuses. Off by
+   * default because a slug with no `tools:` list is served every tool.
+   */
+  groupAdmin: "WHATSAPP_GROUP_ADMIN_ENABLED",
 } as const;
 
 /**
@@ -95,6 +101,8 @@ export interface WhatsAppConfig {
   prefix: string;
   bufferMaxMessages: number;
   bufferMaxAgeDays: number;
+  /** The group tools may write. Absent: they refuse, and say how to turn it on. */
+  groupAdminEnabled?: boolean;
   /** Where attachment download links point. Absent: no links, and the reason. */
   downloadLink?: DownloadLinkConfig;
   downloadUnavailable?: string;
@@ -202,6 +210,7 @@ export function loadConfig(
       DEFAULT_BUFFER_MAX_AGE_DAYS,
       365,
     ),
+    groupAdminEnabled: read(env, ENV.groupAdmin) === "true",
     ...downloadLinkConfig(env),
   };
 }

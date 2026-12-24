@@ -1,0 +1,656 @@
+/**
+ * Running a group, end to end: a real MCP client, the real bridge and store,
+ * and a fake WhatsApp that refuses and times out the way Baileys surfaces it
+ * (`FakeGroupServer` in fake-socket.ts). Every person here is invented.
+ */
+import { assert, test } from "vitest";
+import { MemoryBlobStore, type WhatsAppConfig } from "../src/index.js";
+import { DEFAULT_GROUP_LIMITS, refusalCode } from "../src/groups.js";
+import { ENV, loadConfig } from "../src/config.js";
+import { listGroupsStrict, loadBaileys } from "../src/socket.js";
+import { toolNames } from "../src/tools.js";
+import { fakeWhatsApp, SELF_LID, SELF_PN, waitFor, type FakeWhatsApp } from "./fake-socket.js";
+import { call, config, connect, FAST_PACING, NOW, pairAndConnect } from "./harness.js";
+
+const ANN = "+15550000011";
+const BOB = "+15550000012";
+const CAT = "+15550000013";
+const DAN = "+15550000014";
+const EVE = "+15550000015";
+const FAY = "+15550000016";
+const jid = (phone: string) => `${phone.slice(1)}@s.whatsapp.net`;
+
+/** A paired bridge with the group tools on, on a clock that only `sleep` and the test move. */
+async function world(
+  options: { cfg?: WhatsAppConfig; blobs?: MemoryBlobStore; fake?: FakeWhatsApp; enabled?: boolean } = {},
+) {
+  const time = { ms: NOW * 1000, slept: [] as number[] };
+  const cfg = options.cfg ?? { ...config(), groupAdminEnabled: options.enabled ?? true };
+  const restarted = options.fake !== undefined;
+  const fake = options.fake ?? fakeWhatsApp(() => time.ms);
+  const w = await connect({
+    fake,
+    cfg,
+    blobs: options.blobs,
+    clock: () => time.ms,
+    bridgeOptions: {
+      pacing: { ...FAST_PACING, perMinute: 6 },
+      sleep: async (ms) => {
+        time.slept.push(ms);
+        time.ms += ms;
+      },
+    },
+  });
+  if (restarted) {
+    await waitFor(async () => (await call(w.mcp, "whatsapp_status")).json?.connected === true);
+  } else {
+    await pairAndConnect(w.mcp, fake);
+  }
+  const server = fake.server;
+  return {
+    ...w,
+    cfg,
+    time,
+    server,
+    sent: (name: string) => server.calls.filter((c) => c === name || c.startsWith(`${name}:`)),
+  };
+}
+
+const statuses = (json: { results: { status: string }[] }) => json.results.map((r) => r.status);
+
+// --- the whole job -----------------------------------------------------------------------------
+
+test("the plan end to end: create, set up, add, promote, welcome, pin, link, approve, revoke", async () => {
+  const w = await world();
+  const made = await call(w.mcp, "whatsapp_create_group", {
+    name: "Garden party",
+    description: "News about the garden party.",
+    who_can_send: "admins",
+    who_can_edit_info: "admins",
+    who_can_add_members: "admins",
+    approve_new_members: true,
+  });
+  assert.equal(made.isError, false, made.text);
+  assert.equal(made.json.created, true);
+  assert.deepEqual(made.structured, made.json);
+  assert.deepEqual(
+    made.json.settings.map((s: any) => [s.setting, s.status]),
+    [
+      ["description", "changed"],
+      ["who_can_send", "changed"],
+      ["who_can_edit_info", "changed"],
+      ["who_can_add_members", "changed"],
+      ["approve_new_members", "changed"],
+    ],
+  );
+  const chat_id = made.json.group.chat_id;
+  assert.deepEqual(made.json.group.settings, {
+    who_can_send: "admins",
+    who_can_edit_info: "admins",
+    who_can_add_members: "admins",
+    approve_new_members: true,
+  });
+  assert.equal(made.json.group.self_role, "creator");
+
+  const added = await call(w.mcp, "whatsapp_add_group_members", {
+    chat_id,
+    phone_numbers: [ANN, "+1 (555) 000-0012", BOB],
+  });
+  assert.deepEqual(added.json.results, [
+    { phone_number: ANN, status: "added" },
+    { phone_number: BOB, status: "added" },
+  ]);
+  assert.equal(added.json.adds_left_today, 18);
+
+  const promoted = await call(w.mcp, "whatsapp_set_group_admin", { chat_id, member: ANN });
+  assert.equal(promoted.json.changed, true);
+  assert.equal(promoted.json.member.role, "admin");
+
+  // The new group is a chat the send tool knows at once.
+  const welcome = await call(w.mcp, "whatsapp_send_message", { chat_id, text: "Welcome!" });
+  assert.equal(welcome.isError, false, welcome.text);
+  const pin = await call(w.mcp, "whatsapp_pin_message", { chat_id, message_id: welcome.json.id });
+  assert.equal(pin.isError, false, pin.text);
+  assert.equal(pin.json.pinned_until, Math.floor(w.time.ms / 1000) + 2_592_000);
+  const [sentPin] = w.fake.latest().pins;
+  assert.equal(sentPin!.content.type, 1);
+  assert.equal(sentPin!.content.time, 2_592_000);
+  assert.equal(sentPin!.content.pin.id, welcome.json.id);
+  assert.equal(sentPin!.content.pin.fromMe, true);
+  // The pin is not a message anyone said.
+  const read = await call(w.mcp, "whatsapp_get_messages", { chat_id });
+  assert.deepEqual(read.json.messages.map((m: any) => m.text), ["Welcome!"]);
+
+  const invite = await call(w.mcp, "whatsapp_get_group_invite", { chat_id });
+  assert.match(invite.json.invite_link, /^https:\/\/chat\.whatsapp\.com\/CODE1/);
+  assert.equal(invite.json.approve_new_members, true);
+
+  w.server.group(chat_id).requests.push(
+    { jid: "900000000000013@lid", phone_number: jid(CAT), request_time: String(NOW) },
+    { jid: "900000000000014@lid", phone_number: jid(DAN) },
+  );
+  const group = await call(w.mcp, "whatsapp_get_group", { chat_id });
+  assert.equal(group.json.member_count, 3);
+  assert.deepEqual(group.json.pending_requests[0], {
+    jid: "900000000000013@lid",
+    phone_number: CAT,
+    name: null,
+    requested_at: NOW,
+  });
+  const approved = await call(w.mcp, "whatsapp_review_join_requests", {
+    chat_id,
+    requesters: [CAT, ANN, EVE],
+    decision: "approve",
+  });
+  assert.deepEqual(
+    Object.fromEntries(approved.json.results.map((r: any) => [r.requester, r.status])),
+    { [CAT]: "approved", [ANN]: "already_member", [EVE]: "no_pending_request" },
+  );
+  assert.equal(approved.json.still_pending, 1);
+  const rejected = await call(w.mcp, "whatsapp_review_join_requests", {
+    chat_id,
+    requesters: ["900000000000014@lid"],
+    decision: "reject",
+  });
+  assert.deepEqual(statuses(rejected.json), ["rejected"]);
+  assert.equal(w.server.group(chat_id).participants.length, 4);
+
+  const revoked = await call(w.mcp, "whatsapp_revoke_group_invite", {
+    chat_id,
+    invite_link: invite.json.invite_link,
+  });
+  assert.equal(revoked.json.revoked, true);
+  assert.notEqual(revoked.json.invite_link, invite.json.invite_link);
+});
+
+// --- the switch ------------------------------------------------------------------------------------
+
+test("with the switch off every write refuses and nothing reaches WhatsApp; the read works", async () => {
+  const w = await world({ enabled: false });
+  const chat_id = w.server.make("Existing");
+  const writes: [string, Record<string, unknown>][] = [
+    ["whatsapp_create_group", { name: "New" }],
+    ["whatsapp_update_group", { chat_id, name: "New" }],
+    ["whatsapp_add_group_members", { chat_id, phone_numbers: [ANN] }],
+    ["whatsapp_set_group_admin", { chat_id, member: ANN }],
+    ["whatsapp_review_join_requests", { chat_id, requesters: [ANN], decision: "approve" }],
+    ["whatsapp_get_group_invite", { chat_id }],
+    ["whatsapp_revoke_group_invite", { chat_id, invite_link: "https://chat.whatsapp.com/CODE1aaaaaaaa" }],
+    ["whatsapp_pin_message", { chat_id, message_id: "X" }],
+  ];
+  // Every group tool that is not a read is in that list.
+  const readonly = new Set(toolNames(["readonly"]));
+  assert.deepEqual(
+    toolNames(["readwrite"]).filter((n) => !readonly.has(n) && n !== "whatsapp_send_message").sort(),
+    writes.map(([n]) => n).sort(),
+  );
+  for (const [name, args] of writes) {
+    const res = await call(w.mcp, name, args);
+    assert.equal(res.isError, true, name);
+    assert.match(res.text, /WHATSAPP_GROUP_ADMIN_ENABLED/, name);
+  }
+  assert.deepEqual(w.server.calls, []);
+  const read = await call(w.mcp, "whatsapp_get_group", { chat_id });
+  assert.equal(read.json.name, "Existing");
+  assert.equal(read.json.group_admin_enabled, false);
+});
+
+test("only the literal true turns the switch on", () => {
+  const env = (value?: string) => ({
+    WHATSAPP_STATE_ENCRYPTION_KEY: "a".repeat(64),
+    STRAD_STATE_GCS_BUCKET: "b",
+    STRAD_STATE_GCS_CLIENT_EMAIL: "e",
+    STRAD_STATE_GCS_PRIVATE_KEY: "k",
+    ...(value === undefined ? {} : { [ENV.groupAdmin]: value }),
+  });
+  assert.equal(loadConfig(env("true")).groupAdminEnabled, true);
+  for (const v of [undefined, "", "1", "TRUE", "yes", "false"]) {
+    assert.equal(loadConfig(env(v)).groupAdminEnabled, false, String(v));
+  }
+});
+
+// --- creating once -----------------------------------------------------------------------------------
+
+test("creating the same name twice, or twice at once, makes one group", async () => {
+  const w = await world();
+  const args = { name: "Garden party", who_can_send: "admins" };
+  const [a, b] = await Promise.all([
+    call(w.mcp, "whatsapp_create_group", args),
+    call(w.mcp, "whatsapp_create_group", args),
+  ]);
+  assert.deepEqual([a.json.created, b.json.created].sort(), [false, true]);
+  assert.equal(a.json.group.chat_id, b.json.group.chat_id);
+  assert.equal(w.server.groups.size, 1);
+  assert.equal(w.sent("create").length, 1);
+});
+
+test("a create whose answer was lost is found again, not repeated", async () => {
+  const w = await world();
+  w.server.lose.set("create", "after");
+  const res = await call(w.mcp, "whatsapp_create_group", { name: "Garden party", description: "Hi" });
+  assert.equal(res.json.created, true);
+  assert.equal(res.json.group.description, "Hi");
+  assert.equal(w.server.groups.size, 1);
+});
+
+test("a create nobody can confirm blocks a second one, across a restart, until it is safe", async () => {
+  const blobs = new MemoryBlobStore();
+  const w = await world({ blobs });
+  w.server.lose.set("create", "before");
+  const lost = await call(w.mcp, "whatsapp_create_group", { name: "Garden party" });
+  assert.equal(lost.isError, true);
+  assert.match(lost.text, /may or may not exist/);
+  await w.close();
+
+  w.fake.autoOpen = true;
+  const again = await world({ blobs, cfg: w.cfg, fake: w.fake });
+  const early = await call(again.mcp, "whatsapp_create_group", { name: "Garden party" });
+  assert.match(early.text, /making it now could leave two/);
+  assert.equal(w.server.groups.size, 0);
+  again.time.ms += DEFAULT_GROUP_LIMITS.pendingCreateMs + 60_000;
+  const late = await call(again.mcp, "whatsapp_create_group", { name: "Garden party" });
+  assert.equal(late.json.created, true);
+  assert.equal(w.server.groups.size, 1);
+});
+
+test("a retry finishes the setup of a group this bridge made", async () => {
+  const w = await world();
+  w.server.refuse.set("setting", 500);
+  const args = { name: "Garden party", who_can_send: "admins", approve_new_members: true };
+  const first = await call(w.mcp, "whatsapp_create_group", args);
+  assert.deepEqual(first.json.settings.map((s: any) => s.status), ["failed", "changed"]);
+  const second = await call(w.mcp, "whatsapp_create_group", args);
+  assert.equal(second.json.created, false);
+  assert.deepEqual(second.json.settings.map((s: any) => s.status), ["changed", "unchanged"]);
+  assert.equal(second.json.group.settings.who_can_send, "admins");
+});
+
+test("a group of that name somebody else made is returned and not touched", async () => {
+  const w = await world();
+  const id = w.server.make("Garden party", jid(BOB));
+  w.server.join(id, SELF_PN, "admin");
+  const res = await call(w.mcp, "whatsapp_create_group", { name: "Garden party", who_can_send: "admins" });
+  assert.equal(res.json.created, false);
+  assert.equal(res.json.group.chat_id, id);
+  assert.match(res.json.note, /did not create/);
+  assert.equal(w.server.group(id).announce, false);
+});
+
+test("no group list, no create: an unanswered list is not an empty one", async () => {
+  const w = await world();
+  w.server.listTimeouts = 1;
+  const res = await call(w.mcp, "whatsapp_create_group", { name: "Garden party" });
+  assert.equal(res.isError, true);
+  assert.match(res.text, /Nothing was created/);
+  assert.equal(w.sent("create").length, 0);
+});
+
+test("a refused create leaves nothing pending, and creates are capped per day", async () => {
+  const w = await world();
+  w.server.refuse.set("create", 406);
+  const refused = await call(w.mcp, "whatsapp_create_group", { name: "G0" });
+  assert.match(refused.text, /406/);
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await call(w.mcp, "whatsapp_create_group", { name: `G${i}` })).json.created, true);
+  }
+  const sixth = await call(w.mcp, "whatsapp_create_group", { name: "G5" });
+  assert.match(sixth.text, /5 groups were already created/);
+  const long = await call(w.mcp, "whatsapp_create_group", { name: "x".repeat(101) });
+  assert.match(long.text, /1 to 100 characters/);
+});
+
+// --- changing a group ----------------------------------------------------------------------------------
+
+test("update sends only what differs, and does not call a silent timeout a success", async () => {
+  const w = await world();
+  const chat_id = w.server.make("Old");
+  w.server.lose.set("approval", "before");
+  const res = await call(w.mcp, "whatsapp_update_group", {
+    chat_id,
+    name: "New",
+    who_can_send: "everyone",
+    who_can_add_members: "admins",
+    approve_new_members: true,
+  });
+  assert.deepEqual(
+    Object.fromEntries(res.json.settings.map((s: any) => [s.setting, s.status])),
+    {
+      name: "changed",
+      who_can_send: "unchanged",
+      who_can_add_members: "changed",
+      approve_new_members: "unconfirmed",
+    },
+  );
+  assert.equal(w.sent("setting").length, 0);
+  assert.equal(res.json.group.name, "New");
+  const cleared = await call(w.mcp, "whatsapp_update_group", { chat_id, description: "" });
+  assert.deepEqual(cleared.json.settings, [{ setting: "description", status: "unchanged" }]);
+  assert.match((await call(w.mcp, "whatsapp_update_group", { chat_id })).text, /Nothing to change/);
+  assert.match(
+    (await call(w.mcp, "whatsapp_update_group", { chat_id, who_can_send: "nobody" })).text,
+    /must be "admins" or "everyone"/,
+  );
+});
+
+test("a write to a group this account does not run is refused before it is sent", async () => {
+  const w = await world();
+  const chat_id = w.server.make("Theirs", jid(BOB));
+  w.server.join(chat_id, SELF_PN);
+  for (const [name, args] of [
+    ["whatsapp_update_group", { chat_id, name: "Mine" }],
+    ["whatsapp_add_group_members", { chat_id, phone_numbers: [ANN] }],
+    ["whatsapp_get_group_invite", { chat_id }],
+  ] as const) {
+    assert.match((await call(w.mcp, name, args)).text, /a member, not an admin/, name);
+  }
+  assert.deepEqual(w.server.calls, []);
+  const read = await call(w.mcp, "whatsapp_get_group", { chat_id });
+  assert.equal(read.json.pending_requests, null);
+  assert.match(
+    (await call(w.mcp, "whatsapp_get_group", { chat_id: jid(ANN) })).text,
+    /is not a group/,
+  );
+});
+
+// --- adding people ----------------------------------------------------------------------------------------
+
+test("each person gets their own answer, and a refusal is not repeated", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  w.server.join(chat_id, jid(ANN));
+  w.server.addAnswers.set(jid(BOB), "403");
+  w.server.addAnswers.set(jid(CAT), "408");
+  w.server.notOnWhatsApp.add(jid(DAN));
+  const args = { chat_id, phone_numbers: [ANN, BOB, CAT, DAN, EVE] };
+  const res = await call(w.mcp, "whatsapp_add_group_members", args);
+  assert.deepEqual(statuses(res.json), [
+    "already_member",
+    "invite_needed",
+    "recently_left",
+    "not_on_whatsapp",
+    "added",
+  ]);
+  assert.match(res.json.results[1].detail, /whatsapp_get_group_invite/);
+  assert.equal(res.json.adds_left_today, 16);
+  const adds = w.sent("add").length;
+  const again = await call(w.mcp, "whatsapp_add_group_members", args);
+  assert.deepEqual(statuses(again.json), [
+    "already_member",
+    "invite_needed",
+    "recently_left",
+    // Not settled (the number may have been registered since), so it asks again.
+    "not_on_whatsapp",
+    "already_member",
+  ]);
+  assert.equal(w.sent("add").length, adds);
+});
+
+test("somebody who left after being added is not added back", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  await call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [ANN] });
+  const g = w.server.group(chat_id);
+  g.participants = g.participants.filter((p) => p.id !== jid(ANN));
+  const res = await call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [ANN] });
+  assert.deepEqual(statuses(res.json), ["left_after_add"]);
+  assert.equal(w.sent("add").length, 1);
+});
+
+test("an unanswered add is settled by looking at the group", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  w.server.lose.set("add", "after");
+  const landed = await call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [ANN] });
+  assert.deepEqual(statuses(landed.json), ["added"]);
+  w.server.lose.set("add", "before");
+  const lost = await call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [BOB] });
+  assert.deepEqual(statuses(lost.json), ["unknown"]);
+  const retry = await call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [BOB] });
+  assert.deepEqual(statuses(retry.json), ["added"]);
+  assert.equal(w.server.group(chat_id).participants.length, 3);
+});
+
+test("a group that addresses people by LID: members are recognised by phone number", async () => {
+  const w = await world();
+  w.server.lids.set(jid(ANN), "900000000000011@lid");
+  const chat_id = w.server.make("G", SELF_LID);
+  const first = await call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [ANN] });
+  assert.deepEqual(statuses(first.json), ["added"]);
+  // WhatsApp stops disclosing the number: the bridge still knows who it is.
+  delete w.server.group(chat_id).participants[1]!.phoneNumber;
+  const again = await call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [ANN] });
+  assert.deepEqual(statuses(again.json), ["already_member"]);
+  const promoted = await call(w.mcp, "whatsapp_set_group_admin", { chat_id, member: ANN });
+  assert.equal(promoted.json.member.jid, "900000000000011@lid");
+});
+
+test("adds are spaced, and capped per ten minutes, hour and day, across a restart", async () => {
+  const blobs = new MemoryBlobStore();
+  const w = await world({ blobs });
+  const chat_id = w.server.make("G");
+  const people = (from: number, n: number) =>
+    Array.from({ length: n }, (_, i) => `+155511100${String(from + i).padStart(2, "0")}`);
+  const first = await call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: people(0, 5) });
+  assert.deepEqual(new Set(statuses(first.json)), new Set(["added"]));
+  assert.equal(w.time.slept.filter((ms) => ms >= DEFAULT_GROUP_LIMITS.addGapMs - 1_500).length, 4);
+
+  const capped = await call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: people(5, 2) });
+  assert.equal(capped.isError, false);
+  assert.deepEqual(statuses(capped.json), ["not_attempted", "not_attempted"]);
+  assert.match(capped.json.stopped_reason, /5 people in ten minutes, 10 an hour and 20 a day/);
+  assert.ok(capped.json.retry_after_seconds > 0 && capped.json.retry_after_seconds <= 600);
+  await w.close();
+
+  // A redeploy does not hand out a fresh allowance.
+  w.fake.autoOpen = true;
+  const r = await world({ blobs, cfg: w.cfg, fake: w.fake });
+  r.time.ms = w.time.ms;
+  const add = (from: number, n: number) =>
+    call(r.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: people(from, n) });
+  assert.deepEqual(statuses((await add(5, 1)).json), ["not_attempted"]);
+  r.time.ms += 601_000;
+  assert.equal((await add(5, 5)).json.adds_left_today, 10);
+  r.time.ms += 601_000;
+  assert.deepEqual(statuses((await add(10, 1)).json), ["not_attempted"]); // the hour
+  r.time.ms += 3_600_000;
+  await add(10, 5);
+  r.time.ms += 601_000;
+  assert.equal((await add(15, 5)).json.adds_left_today, 0);
+  r.time.ms += 3_600_000;
+  const day = await add(20, 1);
+  assert.deepEqual(statuses(day.json), ["not_attempted"]); // the day
+  assert.ok(day.json.retry_after_seconds > 3_600);
+  assert.equal(w.sent("add").length, 20);
+});
+
+test("WhatsApp's own rate limit stops the call and every later write, but not a revoke", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  w.server.addAnswers.set(jid(BOB), "429");
+  const res = await call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [ANN, BOB, CAT] });
+  assert.deepEqual(statuses(res.json), ["added", "failed", "not_attempted"]);
+  assert.match(res.json.stopped_reason, /rate-limited/);
+  assert.equal(res.json.retry_after_seconds, DEFAULT_GROUP_LIMITS.cooldownMs / 1000);
+  for (const [name, args] of [
+    ["whatsapp_add_group_members", { chat_id, phone_numbers: [DAN] }],
+    ["whatsapp_create_group", { name: "Another" }],
+    ["whatsapp_update_group", { chat_id, name: "X" }],
+  ] as const) {
+    assert.match((await call(w.mcp, name, args)).text, /rate-limited this account/, name);
+  }
+  const link = await call(w.mcp, "whatsapp_get_group_invite", { chat_id });
+  const revoked = await call(w.mcp, "whatsapp_revoke_group_invite", {
+    chat_id,
+    invite_link: link.json.invite_link,
+  });
+  assert.equal(revoked.json.revoked, true);
+  w.time.ms += DEFAULT_GROUP_LIMITS.cooldownMs + 1;
+  const after = await call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [DAN] });
+  assert.deepEqual(statuses(after.json), ["added"]);
+});
+
+test("a 429 on a setting stops the rest of that call", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  w.server.refuse.set("setting", 429);
+  const res = await call(w.mcp, "whatsapp_update_group", {
+    chat_id,
+    who_can_send: "admins",
+    approve_new_members: true,
+  });
+  assert.deepEqual(res.json.settings.map((s: any) => s.status), ["failed", "not_attempted"]);
+  assert.equal(w.sent("approval").length, 0);
+});
+
+test("a number without a country code, a sixth person, and a non-number are refused unsent", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  const add = (phone_numbers: unknown) =>
+    call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers });
+  for (const bad of ["5550000011", "+0555000001", "00155500000", "Ann", "+1555"]) {
+    assert.match((await add([ANN, bad])).text, /is not a full phone number/, bad);
+  }
+  assert.match((await add([ANN, BOB, CAT, DAN, EVE, FAY])).text, /1 to 5 phone numbers/);
+  assert.match((await add([])).text, /non-empty array/);
+  assert.match((await add(ANN)).text, /non-empty array/);
+  assert.deepEqual(w.server.calls, []);
+});
+
+test("no record, no add: a store that is down stops the call before WhatsApp hears of anyone", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  await call(w.mcp, "whatsapp_get_group", { chat_id });
+  const bridge = w.created.bridge()!;
+  const flush = bridge.flush.bind(bridge);
+  bridge.flush = () => Promise.reject(new Error("bucket is down"));
+  const res = await call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [ANN, BOB] });
+  assert.deepEqual(statuses(res.json), ["not_attempted", "not_attempted"]);
+  assert.match(res.json.stopped_reason, /bucket is down/);
+  assert.deepEqual(w.server.calls, []);
+  bridge.flush = flush;
+});
+
+test("logout forgets the group record with everything else", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  await call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [ANN] });
+  const admin = await w.created.bridge()!.groups();
+  assert.equal(admin.snapshot().adds.length, 1);
+  await call(w.mcp, "whatsapp_logout");
+  assert.deepEqual(admin.snapshot(), { adds: [], cooldown_until: 0, creates: [], people: [] });
+  const res = await call(w.mcp, "whatsapp_get_group", { chat_id });
+  assert.match(res.text, /No WhatsApp account is paired/);
+});
+
+// --- admins, requests, links, pins ----------------------------------------------------------------------------
+
+test("admin: idempotent, refuses self and creator, and believes the group over the answer", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G", jid(BOB));
+  w.server.join(chat_id, SELF_PN, "admin");
+  w.server.join(chat_id, jid(ANN));
+  const set = (member: string, admin?: boolean) =>
+    call(w.mcp, "whatsapp_set_group_admin", { chat_id, member, ...(admin === undefined ? {} : { admin }) });
+  w.server.lose.set("promote", "after");
+  assert.equal((await set(ANN)).json.changed, true);
+  assert.equal((await set(ANN, true)).json.changed, false);
+  w.server.lose.set("demote", "before");
+  assert.match((await set(ANN, false)).text, /is still an admin/);
+  assert.equal((await set(jid(ANN), false)).json.member.role, "member");
+  assert.match((await set("+15550000001", false)).text, /own admin rights/);
+  assert.match((await set(BOB, false)).text, /creator/);
+  assert.match((await set(EVE)).text, /is not a member/);
+});
+
+test("an unanswered approval is settled by who is still waiting", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  w.server.group(chat_id).requests.push({ jid: jid(ANN) }, { jid: jid(BOB) });
+  const review = (requesters: string[]) =>
+    call(w.mcp, "whatsapp_review_join_requests", { chat_id, requesters, decision: "approve" });
+  w.server.lose.set("approve", "after");
+  assert.deepEqual(statuses((await review([ANN])).json), ["approved"]);
+  w.server.lose.set("approve", "before");
+  assert.deepEqual(statuses((await review([BOB])).json), ["unknown"]);
+  w.server.refuse.set("approve", 403);
+  assert.deepEqual(statuses((await review([BOB])).json), ["failed"]);
+  assert.deepEqual(statuses((await review([BOB])).json), ["approved"]);
+  const bad = await call(w.mcp, "whatsapp_review_join_requests", {
+    chat_id,
+    requesters: [BOB],
+    decision: "maybe",
+  });
+  assert.match(bad.text, /"approve" or "reject"/);
+});
+
+test("revoking twice does not kill the replacement link", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  const invite_link = (await call(w.mcp, "whatsapp_get_group_invite", { chat_id })).json.invite_link;
+  const revoke = () => call(w.mcp, "whatsapp_revoke_group_invite", { chat_id, invite_link });
+  w.server.lose.set("revoke", "before");
+  assert.match((await revoke()).text, /NOT revoked/);
+  w.server.lose.set("revoke", "after");
+  const first = await revoke();
+  assert.equal(first.json.revoked, true);
+  const second = await revoke();
+  assert.equal(second.json.revoked, false);
+  assert.equal(second.json.invite_link, first.json.invite_link);
+  assert.equal(w.sent("revoke").length, 2);
+});
+
+test("pin: unpin, durations, and a message the bridge does not have", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  // Reading the group is what introduces it to the chat list.
+  await call(w.mcp, "whatsapp_get_group", { chat_id });
+  const { id } = (await call(w.mcp, "whatsapp_send_message", { chat_id, text: "Hi" })).json;
+  const pin = (args: Record<string, unknown>) =>
+    call(w.mcp, "whatsapp_pin_message", { chat_id, message_id: id, ...args });
+  await pin({ duration: "24h" });
+  const off = await pin({ pinned: false });
+  assert.equal(off.json.pinned_until, null);
+  assert.deepEqual(w.fake.latest().pins.map((p) => [p.content.type, p.content.time]), [[1, 86_400], [2, undefined]]);
+  assert.match((await pin({ message_id: "NOPE" })).text, /not a message this bridge has buffered/);
+  assert.match((await pin({ duration: "forever" })).text, /"24h" or "7d" or "30d"/);
+});
+
+// --- against real Baileys ------------------------------------------------------------------------------------------
+
+test("refusalCode reads the error real Baileys throws for a refused query", async () => {
+  const { assertNodeErrorFree } = await loadBaileys();
+  const refused = (code: string, text: string) => {
+    try {
+      assertNodeErrorFree({
+        tag: "iq",
+        attrs: { type: "error" },
+        content: [{ tag: "error", attrs: { code, text } }],
+      });
+    } catch (err) {
+      return err;
+    }
+    throw new Error("did not throw");
+  };
+  assert.equal(refusalCode(refused("403", "forbidden")), 403);
+  assert.equal(refusalCode(refused("429", "rate-overlimit")), 429);
+  // Not refusals: the write may have been applied.
+  assert.equal(refusalCode(new Error("Connection Closed")), undefined);
+  assert.equal(
+    refusalCode(Object.assign(new Error("Timed Out"), { output: { statusCode: 408 } })),
+    undefined,
+  );
+});
+
+test("the strict group list: an unanswered query rejects, an empty answer is empty", async () => {
+  const answer = (content: unknown) => async () => ({ tag: "iq", attrs: { type: "result" }, content });
+  assert.deepEqual(
+    await listGroupsStrict(
+      answer([{ tag: "groups", attrs: {}, content: [{ tag: "group", attrs: { id: "1203", subject: "G" } }] }]),
+    ),
+    [{ id: "1203@g.us", subject: "G" }],
+  );
+  assert.deepEqual(await listGroupsStrict(answer([{ tag: "groups", attrs: {} }])), []);
+  let message = "";
+  await listGroupsStrict(async () => undefined).catch((err: Error) => (message = err.message));
+  assert.match(message, /did not answer/);
+});

@@ -44,17 +44,26 @@ import {
   pairAndConnect,
 } from "./harness.js";
 
-test("tools/list: the seven contract tools, with honest annotations", async () => {
+test("tools/list: the sixteen contract tools, with honest annotations", async () => {
   const { mcp } = await connect();
   const { tools } = await mcp.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
+    "whatsapp_add_group_members",
+    "whatsapp_create_group",
     "whatsapp_get_attachment",
+    "whatsapp_get_group",
+    "whatsapp_get_group_invite",
     "whatsapp_get_messages",
     "whatsapp_list_chats",
     "whatsapp_logout",
     "whatsapp_pair",
+    "whatsapp_pin_message",
+    "whatsapp_review_join_requests",
+    "whatsapp_revoke_group_invite",
     "whatsapp_send_message",
+    "whatsapp_set_group_admin",
     "whatsapp_status",
+    "whatsapp_update_group",
   ]);
   const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
   for (const read of [
@@ -62,6 +71,7 @@ test("tools/list: the seven contract tools, with honest annotations", async () =
     "whatsapp_list_chats",
     "whatsapp_get_messages",
     "whatsapp_get_attachment",
+    "whatsapp_get_group",
   ]) {
     assert.equal(byName[read]!.annotations?.readOnlyHint, true, read);
   }
@@ -673,7 +683,7 @@ test("a state sealed under another key is reported, not silently replaced", asyn
 test("unconfigured: tools list, every call names the missing variables", async () => {
   const { mcp } = await connect({ env: {} });
   const { tools } = await mcp.listTools();
-  assert.equal(tools.length, 7);
+  assert.equal(tools.length, 16);
   const res = await call(mcp, "whatsapp_status");
   assert.equal(res.isError, true);
   for (const name of [

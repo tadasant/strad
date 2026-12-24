@@ -1387,6 +1387,9 @@ servers:
       # The slug whatsapp_get_attachment's download links are addressed to. Not
       # derivable: every WhatsApp slug is `path: /whatsapp`.
       WHATSAPP_PUBLIC_SLUG: whatsapp-zimmer
+      # WHATSAPP_GROUP_ADMIN_ENABLED is deliberately absent: the group tools
+      # list and refuse to write. "true" here lets this account create groups
+      # and add people (docs/servers/whatsapp, "Running a group").
 
   # ---------------------------------------------------------------------------
   # messenger — strad's own Facebook Messenger server, READ-ONLY: a headless
