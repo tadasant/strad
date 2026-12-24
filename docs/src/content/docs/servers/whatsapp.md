@@ -1,6 +1,6 @@
 ---
 title: WhatsApp
-description: How strad sits in an existing WhatsApp group as a linked device of one account — pairing by code with no shell, state sealed in GCS, one instance, and the tool contract Zimmer polls.
+description: How strad sits in WhatsApp groups as a linked device of one account — pairing by code with no shell, state sealed in GCS, one instance, the tool contract Zimmer polls, and running a group.
 ---
 
 Sit in a WhatsApp group chat that already exists — one a person created on their
@@ -42,6 +42,15 @@ speaking, under their own name.
 | `whatsapp_get_messages` | readonly  | One chat's buffered messages, oldest first, with a forward cursor    |
 | `whatsapp_get_attachment` | readonly | Read one message's file: a PDF's text, an image, a one-time link    |
 | `whatsapp_send_message` | readwrite | Post a text message as the paired account, optionally quoting one    |
+| `whatsapp_get_group`    | readonly  | One group live: settings, members and roles, who is waiting to join   |
+| `whatsapp_create_group` | readwrite | Create a group and set it up                                         |
+| `whatsapp_update_group` | readwrite | Change a group's name, description or settings                       |
+| `whatsapp_add_group_members` | readwrite | Add up to five people by phone number                           |
+| `whatsapp_set_group_admin` | readwrite | Make a member an admin, or undo it                                |
+| `whatsapp_review_join_requests` | readwrite | Approve or reject people waiting to join                     |
+| `whatsapp_get_group_invite` | readwrite | The group's invite link                                          |
+| `whatsapp_revoke_group_invite` | readwrite | Kill the invite link and get a new one                        |
+| `whatsapp_pin_message`  | readwrite | Pin a message in a group, or unpin it                                |
 | `whatsapp_pair`         | admin     | Start pairing: a code to enter on the phone, or a QR to scan          |
 | `whatsapp_logout`       | admin     | Unlink, and delete everything persisted                              |
 
@@ -115,6 +124,7 @@ its own. None of these is ever returned by a tool or handed to an agent.
 | `WHATSAPP_BUFFER_MAX_MESSAGES`  | config | Optional. Default 1000                                                       |
 | `WHATSAPP_BUFFER_MAX_AGE_DAYS`  | config | Optional. Default 30                                                         |
 | `WHATSAPP_PUBLIC_SLUG`          | config | Optional. The gateway slug attachment links are addressed to (below)         |
+| `WHATSAPP_GROUP_ADMIN_ENABLED`  | config | Optional. Exactly `true` lets the [group tools](#running-a-group) write      |
 
 Seed the key under the slug (`/strad/{env}/mcp/whatsapp-zimmer/static/`). The
 three `STRAD_STATE_GCS_*` are seeded once for the deployment and referenced from
@@ -132,7 +142,7 @@ Under the prefix the server writes:
 
 ```
 {prefix}/auth.bin           the linked device's Signal state (creds + keys)
-{prefix}/index.bin          chat list, names, LID↔phone map
+{prefix}/index.bin          chat list, names, LID↔phone map, the group ledger
 {prefix}/chats/{hash}.bin   one chat's buffered messages
 {prefix}/lease.json         which process owns the account
 ```
@@ -301,6 +311,101 @@ person types, so that flag is the only way a caller can skip its own posts.
 The device is marked `markOnlineOnConnect: false`, so the phone keeps getting
 notifications — on a personal number, the person is still told about their own
 messages.
+
+## Running a group
+
+Nine tools create and run a WhatsApp group as the paired account. One reads
+(`whatsapp_get_group`). The other eight act on real people, so they are held back
+twice.
+
+**The switch.** The eight refuse unless the container has
+`WHATSAPP_GROUP_ADMIN_ENABLED: "true"`. The gateway's `tools:` policy decides what
+a slug may call: an `allow` list is exhaustive, so a slug that has one does not
+gain these tools until each is added by name. A slug with no `tools:` gets every
+tool the server has, which is how an admin slug kept for pairing would get them.
+The switch covers that slug. It belongs to a container, so it covers every slug on
+that bundle: set it only for the account that is meant to run groups.
+
+**Settings** use the same four names everywhere: `who_can_send`,
+`who_can_edit_info`, `who_can_add_members` (each `admins` or `everyone`) and
+`approve_new_members`. A write sends only what differs, then reads the group back.
+Baileys returns normally from a query WhatsApp never answered, so a setting is
+reported `changed` only when the group shows it, and `unconfirmed` otherwise.
+
+### Creating one group, once
+
+WhatsApp has no idempotency key for a create, so the name is the key.
+`whatsapp_create_group` lists the account's groups first and makes nothing if one
+has that name. A list that did not come back stops the create. The attempt is
+saved before it is sent, so a retry after a lost answer or a restart finds the
+group and finishes its settings. If WhatsApp confirmed nothing and the group is
+not listed, another create of that name waits five minutes. A lost create is matched to a group only if this account created it after the
+attempt. Any other group of that name is returned and left alone, and so is one
+this bridge made under that name and somebody renamed since. At most five tries a
+day, refused ones included.
+
+### Adding people
+
+Adding people who have not saved the account's number is a likely way to get
+it reported and banned. WhatsApp publishes no safe rate, so these caps are
+strad's own guess at a cautious one:
+
+- at most **5 in ten minutes, 10 an hour, 20 a day**, failures and number lookups
+  included, 8 to 12 seconds apart. The count survives a restart;
+- past a cap the rest come back `not_attempted` with `retry_after_seconds`. Nothing
+  is queued;
+- when WhatsApp answers any group query with "rate limit" (429), a read included,
+  every group write stops for six hours, except reading and revoking an invite
+  link;
+- somebody who blocks the account, or whose privacy settings refused the add, is
+  not tried again in that group. Nor is somebody who left, if an add call had put
+  them in or found them there. The bridge does not track people who joined by link.
+
+A call stops starting adds after 45 seconds, and a group write that waited more
+than 30 seconds behind others is dropped unsent, so nothing happens long after the
+caller gave up.
+
+Everybody gets their own `status`:
+
+| Status             | Meaning                                                             |
+| ------------------ | ------------------------------------------------------------------- |
+| `added`            | In the group                                                        |
+| `already_member`   | Was in it before the call                                           |
+| `invite_needed`    | Their privacy settings block it. Send them the invite link privately |
+| `recently_left`    | WhatsApp refuses to re-add somebody who left recently               |
+| `left_after_add`   | An add call put them in or found them there before, and they are gone |
+| `blocked`          | WhatsApp refused this person, usually because they blocked the account |
+| `not_on_whatsapp`  | No account has that number                                          |
+| `failed`           | Refused for another reason, in `detail`                             |
+| `unknown`          | No answer, and the group does not show them. Retrying is safe       |
+| `not_attempted`    | A cap or a stop came first                                          |
+
+A number needs its `+` and country code. One without is refused, because guessing
+the country would add a stranger.
+
+**For more than a few people, use the link.** Turn `approve_new_members` on, get
+the link with `whatsapp_get_group_invite`, have it sent by somebody the guests
+know, and let people in with `whatsapp_review_join_requests`. Each person chooses
+to join, and nobody is added by a number they do not recognise. The bridge does
+not send the link to anyone: `whatsapp_send_message` reaches only chats it already
+has. Anyone holding the link can ask to join, so check each request against the
+list of people who should be there. `whatsapp_revoke_group_invite` takes the link
+to kill as an argument, so a retry cannot kill its replacement. When the link is not that group's current
+one it revokes nothing and says the link may belong to another group.
+
+### What it cannot do
+
+- **Pin for good.** A pin lasts 24 hours, 7 days or 30 days, then has to be made
+  again. WhatsApp gives no way to read pins back, so the result reports what was
+  sent.
+- **Show old messages to new members.** Somebody who joins later may not see the
+  pinned welcome. Put what they need in the description.
+- **Add somebody whose privacy settings refuse it**, or tell in advance who that is.
+- **Remove a member, leave or delete a group, or set its picture.** An admin does
+  those on a phone. Make a person an admin early: if the account is banned, the
+  group carries on with whoever else is one.
+
+None of this has met WhatsApp. See [Limitations #205](/limitations/).
 
 ## Attachments
 

@@ -13,7 +13,16 @@
  * Every identifier in these fixtures is invented.
  */
 import { EventEmitter } from "node:events";
-import type { AuthState, SocketFactory, SocketOptions, WaSocket } from "../src/socket.js";
+import type {
+  AuthState,
+  GroupMetadata,
+  JoinRequest,
+  ParticipantAnswer,
+  PinContent,
+  SocketFactory,
+  SocketOptions,
+  WaSocket,
+} from "../src/socket.js";
 import type { RawKey, RawMessage } from "../src/normalize.js";
 
 export const SELF_PN = "15550000001@s.whatsapp.net";
@@ -23,8 +32,105 @@ export const GRACE_PN = "15550000002@s.whatsapp.net";
 export const GRACE_LID = "900000000000002@lid";
 export const ADA_PN = "15550000003@s.whatsapp.net";
 
+/**
+ * WhatsApp's side of groups: shared by every socket of one fake, so a group
+ * outlives a reconnect and a restarted bridge, as a real one does.
+ *
+ * It fails the way Baileys does, which is what `src/groups.ts` is built around:
+ *   - a REFUSAL is an error whose `data` is WhatsApp's code (`refuse`);
+ *   - a TIMEOUT is not an error. Settings calls resolve, participant calls
+ *     resolve with [], and only calls that must parse the answer throw
+ *     (`lose`: "before" WhatsApp applied it, or "after").
+ */
+export class FakeGroupServer {
+  readonly groups = new Map<string, GroupMetadata & { code: string; requests: JoinRequest[] }>();
+  /** Every group query that reached WhatsApp, in order. */
+  readonly calls: string[] = [];
+  /** Fail the next call of this name. */
+  readonly refuse = new Map<string, number>();
+  readonly lose = new Map<string, "before" | "after">();
+  /**
+   * How reads fail, by name: "lost" (no answer) or a refusal's code. `skip`
+   * lets that many through first. Reads are not in `calls`.
+   */
+  readonly failReads = new Map<string, { how: "lost" | number; skip?: number; times?: number }>();
+  /** Numbers WhatsApp files under another form: given JID → its own. */
+  readonly canonical = new Map<string, string>();
+  now: () => number = Date.now;
+  /** The next group lists come back unanswered. */
+  listTimeouts = 0;
+  /** How adding this phone JID ends, when not "200". */
+  readonly addAnswers = new Map<string, string>();
+  readonly notOnWhatsApp = new Set<string>();
+  /** LIDs, for a group that addresses people that way. */
+  readonly lids = new Map<string, string>();
+  private counter = 0;
+
+  /** Returns "lost" when the answer never comes back and nothing was applied. */
+  begin(name: string, detail = ""): "applied" | "lost-after" | "lost-before" {
+    this.calls.push(detail ? `${name}:${detail}` : name);
+    const code = this.refuse.get(name);
+    if (code !== undefined) {
+      this.refuse.delete(name);
+      throw Object.assign(new Error(code === 429 ? "rate-overlimit" : "refused"), {
+        data: code,
+        output: { statusCode: 500 },
+      });
+    }
+    const lost = this.lose.get(name);
+    this.lose.delete(name);
+    return lost === undefined ? "applied" : lost === "after" ? "lost-after" : "lost-before";
+  }
+
+  /** True when this read's answer is lost; throws when it is refused. */
+  read(name: string): boolean {
+    const fail = this.failReads.get(name);
+    if (!fail) return false;
+    if (fail.skip) {
+      fail.skip--;
+      return false;
+    }
+    if ((fail.times = (fail.times ?? 1) - 1) <= 0) this.failReads.delete(name);
+    if (fail.how === "lost") return true;
+    throw Object.assign(new Error("refused"), { data: fail.how });
+  }
+
+  group(id: string) {
+    const g = this.groups.get(id);
+    if (!g) throw Object.assign(new Error("item-not-found"), { data: 404 });
+    return g;
+  }
+
+  make(subject: string, creator = SELF_PN): string {
+    const id = `12036300000000${String(++this.counter).padStart(4, "0")}@g.us`;
+    this.groups.set(id, {
+      id,
+      subject,
+      participants: [{ id: creator, admin: "superadmin" }],
+      announce: false,
+      restrict: false,
+      memberAddMode: true,
+      joinApprovalMode: false,
+      creation: Math.floor(this.now() / 1000),
+      code: `CODE${this.counter}aaaaaaaaaaaaaaaa`,
+      requests: [],
+    });
+    return id;
+  }
+
+  join(id: string, pn: string, admin: string | null = null): void {
+    const lid = this.lids.get(pn);
+    this.group(id).participants.push(lid ? { id: lid, phoneNumber: pn, admin } : { id: pn, admin });
+  }
+
+  has(id: string, jid: string): boolean {
+    return this.group(id).participants.some((p) => p.id === jid || p.phoneNumber === jid);
+  }
+}
+
 export class FakeSocket implements WaSocket {
   readonly ev = new EventEmitter();
+  readonly pins: { jid: string; content: PinContent }[] = [];
   readonly sent: { jid: string; text: string; quoted?: RawMessage }[] = [];
   readonly presence: string[] = [];
   pairingRequests: string[] = [];
@@ -47,6 +153,7 @@ export class FakeSocket implements WaSocket {
   constructor(
     readonly options: SocketOptions,
     private readonly now: () => number,
+    readonly server: FakeGroupServer = new FakeGroupServer(),
   ) {}
 
   get auth(): AuthState {
@@ -99,9 +206,20 @@ export class FakeSocket implements WaSocket {
 
   async sendMessage(
     jid: string,
-    content: { text: string },
+    content: { text: string } | PinContent,
     options?: { quoted?: RawMessage; messageId?: string },
   ): Promise<RawMessage | undefined> {
+    if ("pin" in content) {
+      this.server.begin("pin");
+      this.pins.push({ jid, content });
+      const pinned: RawMessage = {
+        key: { remoteJid: jid, fromMe: true, id: options?.messageId ?? `3EB0PIN${++this.counter}` },
+        message: { pinInChatMessage: { key: content.pin, type: content.type } },
+        messageTimestamp: Math.floor(this.now() / 1000),
+      };
+      this.emit("messages.upsert", { type: "append", messages: [pinned] });
+      return pinned;
+    }
     if (this.failNextSendAfterDelivery) {
       // The stanza went out (the echo comes back) but the call fails.
       this.failNextSendAfterDelivery = false;
@@ -131,6 +249,127 @@ export class FakeSocket implements WaSocket {
 
   async sendPresenceUpdate(type: "composing" | "paused", jid: string): Promise<void> {
     this.presence.push(`${type}:${jid}`);
+  }
+
+  async listGroups() {
+    this.server.calls.push("list");
+    if (this.server.listTimeouts > 0) {
+      this.server.listTimeouts--;
+      throw new Error("WhatsApp did not answer the group list");
+    }
+    return [...this.server.groups.values()].map((g) => ({ id: g.id, subject: g.subject ?? "" }));
+  }
+
+  async groupMetadata(jid: string): Promise<GroupMetadata> {
+    if (this.server.read("metadata")) {
+      throw new Error("Invalid group metadata response: missing <group> node");
+    }
+    return structuredClone(this.server.group(jid));
+  }
+
+  async groupCreate(subject: string, participants: string[]): Promise<GroupMetadata> {
+    const how = this.server.begin("create", subject);
+    if (how === "lost-before") throw new Error("Invalid group metadata response: missing <group> node");
+    const id = this.server.make(subject);
+    for (const p of participants) this.server.join(id, p);
+    if (how === "lost-after") throw new Error("Invalid group metadata response: missing <group> node");
+    return structuredClone(this.server.group(id));
+  }
+
+  async groupUpdateSubject(jid: string, subject: string): Promise<void> {
+    if (this.server.begin("subject") !== "lost-before") this.server.group(jid).subject = subject;
+  }
+
+  async setGroupDescription(jid: string, text: string, previousId: string | null): Promise<void> {
+    const how = this.server.begin("description");
+    const g = this.server.group(jid);
+    // WhatsApp refuses a change that does not name the description it replaces.
+    if ((g.descId ?? null) !== previousId) {
+      throw Object.assign(new Error("conflict"), { data: 409 });
+    }
+    if (how === "lost-before") return;
+    g.desc = text.trim();
+    g.descId = text ? `DESC${++this.counter}` : undefined;
+  }
+
+  async groupSettingUpdate(jid: string, setting: string): Promise<void> {
+    if (this.server.begin("setting", setting) === "lost-before") return;
+    const g = this.server.group(jid);
+    if (setting.endsWith("announcement")) g.announce = setting === "announcement";
+    else g.restrict = setting === "locked";
+  }
+
+  async groupMemberAddMode(jid: string, mode: string): Promise<void> {
+    if (this.server.begin("addMode", mode) === "lost-before") return;
+    this.server.group(jid).memberAddMode = mode === "all_member_add";
+  }
+
+  async groupJoinApprovalMode(jid: string, mode: string): Promise<void> {
+    if (this.server.begin("approval", mode) === "lost-before") return;
+    this.server.group(jid).joinApprovalMode = mode === "on";
+  }
+
+  async groupParticipantsUpdate(
+    jid: string,
+    participants: string[],
+    action: "add" | "promote" | "demote",
+  ): Promise<ParticipantAnswer[]> {
+    const how = this.server.begin(action, participants.join(","));
+    if (how === "lost-before") return [];
+    const answers = participants.map((p) => {
+      if (action !== "add") {
+        const member = this.server.group(jid).participants.find((m) => m.id === p);
+        if (!member) return { jid: p, status: "404" };
+        member.admin = action === "promote" ? "admin" : null;
+        return { jid: p, status: "200" };
+      }
+      const status = this.server.has(jid, p) ? "409" : (this.server.addAnswers.get(p) ?? "200");
+      if (status === "200") this.server.join(jid, p);
+      return { jid: this.server.lids.get(p) ?? p, status };
+    });
+    return how === "lost-after" ? [] : answers;
+  }
+
+  async listJoinRequests(jid: string): Promise<JoinRequest[]> {
+    if (this.server.read("requests")) {
+      throw new Error("WhatsApp did not answer the list of join requests");
+    }
+    return structuredClone(this.server.group(jid).requests);
+  }
+
+  async groupRequestParticipantsUpdate(
+    jid: string,
+    participants: string[],
+    action: "approve" | "reject",
+  ): Promise<ParticipantAnswer[]> {
+    const how = this.server.begin(action, participants.join(","));
+    if (how === "lost-before") return [];
+    const g = this.server.group(jid);
+    for (const p of participants) {
+      g.requests = g.requests.filter((r) => r.jid !== p);
+      if (action === "approve") g.participants.push({ id: p, admin: null });
+    }
+    return how === "lost-after" ? [] : participants.map((p) => ({ jid: p, status: "200" }));
+  }
+
+  async groupInviteCode(jid: string): Promise<string | undefined> {
+    if (this.server.read("invite")) return undefined;
+    return this.server.group(jid).code;
+  }
+
+  async groupRevokeInvite(jid: string): Promise<string | undefined> {
+    const how = this.server.begin("revoke");
+    if (how === "lost-before") return undefined;
+    const g = this.server.group(jid);
+    g.code = `NEW${g.code}`;
+    return how === "lost-after" ? undefined : g.code;
+  }
+
+  async onWhatsApp(...jids: string[]) {
+    if (this.server.begin("lookup", jids.join(",")) !== "applied") return undefined;
+    return jids
+      .filter((j) => !this.server.notOnWhatsApp.has(j))
+      .map((jid) => ({ jid: this.server.canonical.get(jid) ?? jid, exists: true }));
   }
 
   async groupFetchAllParticipating() {
@@ -201,6 +440,7 @@ export class FakeSocket implements WaSocket {
 export interface FakeWhatsApp {
   factory: SocketFactory;
   sockets: FakeSocket[];
+  server: FakeGroupServer;
   latest(): FakeSocket;
   /** When set, every new socket opens itself (a restored, paired login). */
   autoOpen: boolean;
@@ -209,15 +449,17 @@ export interface FakeWhatsApp {
 export function fakeWhatsApp(now: () => number = Date.now): FakeWhatsApp {
   const fake: FakeWhatsApp = {
     sockets: [],
+    server: new FakeGroupServer(),
     autoOpen: false,
     latest: () => fake.sockets[fake.sockets.length - 1]!,
     factory: async (options) => {
-      const socket = new FakeSocket(options, now);
+      const socket = new FakeSocket(options, now, fake.server);
       fake.sockets.push(socket);
       if (fake.autoOpen) setTimeout(() => socket.open(), 0);
       return socket;
     },
   };
+  fake.server.now = now;
   return fake;
 }
 

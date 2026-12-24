@@ -101,11 +101,12 @@ const EXPECT = {
   // get_me, list_chats, get_chat, get_chat_history, search_messages, and the one
   // write tool, send_message — which `telegram-ro` is the allow-list without.
   telegram: 6,
-  // The WhatsApp bridge's contract with Zimmer's poller: four reads (the
-  // attachment read included), the one send, and pair/logout. Named below as
-  // well as counted — Zimmer calls these by name every minute, so a rename is
-  // an outage there, not a new count here.
-  whatsapp: 7,
+  // The WhatsApp bridge: five reads (one group included), the one send, eight
+  // more that run a group, and pair/logout. Named below as well as counted:
+  // Zimmer's poller calls some by name every minute, so a rename is an outage
+  // there. The eight are listed everywhere and refuse to act unless the
+  // container sets WHATSAPP_GROUP_ADMIN_ENABLED.
+  whatsapp: 16,
   // Messenger: five reads (status, threads, one thread's members, messages,
   // attachment) and four admin tools (login start/submit/cancel, logout). There
   // is NO send tool, and nine is also the claim that none has crept in. Named below too: the
@@ -240,7 +241,10 @@ const TELEGRAM_TOOLS = new Set([
 const WHATSAPP_TOOLS = new Set([
   "whatsapp_status", "whatsapp_list_chats", "whatsapp_get_messages",
   "whatsapp_get_attachment", "whatsapp_send_message", "whatsapp_pair",
-  "whatsapp_logout",
+  "whatsapp_logout", "whatsapp_get_group", "whatsapp_create_group",
+  "whatsapp_update_group", "whatsapp_add_group_members", "whatsapp_set_group_admin",
+  "whatsapp_review_join_requests", "whatsapp_get_group_invite",
+  "whatsapp_revoke_group_invite", "whatsapp_pin_message",
 ]);
 
 const MESSENGER_TOOLS = new Set([

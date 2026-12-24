@@ -47,6 +47,15 @@ import {
   NonceLedger,
   verifyDownloadToken,
 } from "./download-link.js";
+import { BridgeError } from "./errors.js";
+import {
+  DEFAULT_GROUP_LIMITS,
+  GroupAdmin,
+  PIN_SECONDS,
+  refusalCode,
+  type GroupLimits,
+  type PinDuration,
+} from "./groups.js";
 import { errMessage, logInfo, logWarning, redact } from "./logging.js";
 import {
   classify,
@@ -69,7 +78,7 @@ import {
   type SelfIdentity,
   type StoredMessage,
 } from "./normalize.js";
-import { DEFAULT_PACING, Pacer, type PacingLimits } from "./pacing.js";
+import { DEFAULT_PACING, Pacer, RateLimited, type PacingLimits } from "./pacing.js";
 import {
   cdnMediaDownloader,
   createMemoryAuth,
@@ -193,13 +202,7 @@ export interface QrPairResult {
 
 export type PairMethod = "code" | "qr";
 
-/** A failure whose message tells the caller what to do next. */
-export class BridgeError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "BridgeError";
-  }
-}
+export { BridgeError };
 
 export interface BridgeOptions {
   config: WhatsAppConfig;
@@ -209,6 +212,7 @@ export interface BridgeOptions {
   clock?: () => number;
   sleep?: (ms: number) => Promise<void>;
   pacing?: PacingLimits;
+  groupLimits?: Partial<GroupLimits>;
   flushDelayMs?: number;
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
@@ -276,6 +280,8 @@ export class WhatsAppBridge {
   private readonly clock: () => number;
   private readonly pacer: Pacer;
   readonly buffer: MessageBuffer;
+  /** Group administration. Reach it through `groups()`, which starts the bridge. */
+  private readonly groupAdmin: GroupAdmin;
 
   private readonly flushDelayMs: number;
   private readonly reconnectBaseMs: number;
@@ -373,6 +379,24 @@ export class WhatsAppBridge {
       timeoutMs: options.media?.timeoutMs ?? DOWNLOAD_TIMEOUT_MS,
       recoveryTimeoutMs: options.media?.recoveryTimeoutMs ?? 30_000,
     };
+    this.groupAdmin = new GroupAdmin(
+      {
+        enabled: options.config.groupAdminEnabled === true,
+        socket: () => this.requireConnected(),
+        self: () => this.self(),
+        clock: this.clock,
+        sleep: options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
+        persist: async () => {
+          this.buffer.indexDirty = true;
+          await this.flush();
+        },
+        learnGroup: (g) => this.learnGroup(g),
+        learnLid: (lid, pn) => this.learnLid(lid, pn),
+        phoneOf: (lid) => this.buffer.lidToPn.get(lid),
+        nameOf: (jid) => this.buffer.names.get(jid),
+      },
+      { ...DEFAULT_GROUP_LIMITS, ...options.groupLimits },
+    );
     const link = options.config.downloadLink;
     this.downloadKey = link
       ? deriveDownloadKey(link.internalToken, link.publicSlug, options.config.encryptionKey)
@@ -472,6 +496,7 @@ export class WhatsAppBridge {
     for (const [jid, name] of index.names) this.buffer.names.set(jid, name);
     for (const [lid, pn] of index.lid_to_pn) this.buffer.lidToPn.set(lid, pn);
     for (const id of index.bridge_sent ?? []) this.bridgeSent.add(id);
+    this.groupAdmin.load(index.groups);
     this.buffer.indexDirty = false;
   }
 
@@ -484,6 +509,7 @@ export class WhatsAppBridge {
       names: [...this.buffer.names],
       lid_to_pn: [...this.buffer.lidToPn],
       bridge_sent: [...this.bridgeSent],
+      groups: this.groupAdmin.snapshot(),
     };
   }
 
@@ -763,6 +789,7 @@ export class WhatsAppBridge {
       );
       this.buffer.clear();
       this.bridgeSent.clear();
+      this.groupAdmin.clear();
       this.pendingIngest.length = 0;
     } finally {
       this.wiping = false;
@@ -1540,12 +1567,7 @@ export class WhatsAppBridge {
         );
       }
       quoted = {
-        key: {
-          remoteJid: chatId,
-          id: target.id,
-          fromMe: target.from_me,
-          ...(isGroupJid(chatId) ? { participant: target.sender_alt_jid ?? target.sender_jid } : {}),
-        },
+        key: messageKey(chatId, target),
         message: { conversation: target.text ?? "" },
       };
     }
@@ -1590,6 +1612,82 @@ export class WhatsAppBridge {
     // finds the message itself and not only its id.
     await this.flush().catch(() => {});
     return { id, timestamp };
+  }
+
+  // --- groups -----------------------------------------------------------------------------
+
+  /** The group operations, once the bridge is up and its ledger is loaded. */
+  async groups(): Promise<GroupAdmin> {
+    await this.ready();
+    this.requireReadable();
+    return this.groupAdmin;
+  }
+
+  /**
+   * Pin a buffered message for everyone in a group, or take the pin off. It
+   * goes out as a message and WhatsApp tells the group, so it is paced and
+   * counted like one. Repeating it is harmless.
+   */
+  async pinMessage(request: {
+    chat_id: string;
+    message_id: string;
+    duration: PinDuration;
+    pinned: boolean;
+  }): Promise<{ chat_id: string; message_id: string; pinned: boolean; pinned_until: number | null }> {
+    const groups = await this.groups();
+    return groups.pin(request.chat_id, async (chatId, ask) => {
+      const target = await this.buffer.get(chatId, request.message_id);
+      if (!target || target.type === "reaction") {
+        throw new BridgeError(
+          `Message "${request.message_id}" is not a message this bridge has buffered for ` +
+            `${chatId}. Use an id from whatsapp_send_message or whatsapp_get_messages.`,
+        );
+      }
+      const id = `3EB0${randomBytes(18).toString("hex").toUpperCase()}`;
+      const seconds = PIN_SECONDS[request.duration];
+      let sent: RawMessage | undefined;
+      try {
+        sent = await this.pacer.run(
+          "",
+          async () => {},
+          () =>
+            ask((socket) =>
+              socket.sendMessage(
+                chatId,
+                {
+                  pin: messageKey(chatId, target),
+                  type: request.pinned ? 1 : 2,
+                  ...(request.pinned ? { time: seconds } : {}),
+                },
+                { messageId: id },
+              ),
+            ),
+        );
+      } catch (err) {
+        if (err instanceof BridgeError || err instanceof RateLimited) throw err;
+        if (refusalCode(err) === 429) {
+          throw new BridgeError(
+            "WhatsApp is rate-limiting this account, so group changes are stopped for a " +
+              "while. Do not repeat this now.",
+          );
+        }
+        throw new BridgeError(
+          `WhatsApp did not confirm the ${request.pinned ? "pin" : "unpin"} ` +
+            `(${errMessage(err)}). Repeating the call is safe.`,
+        );
+      }
+      if (!sent?.key?.id) {
+        throw new BridgeError(
+          "WhatsApp returned nothing for this pin, so it may not show. Repeating the call is safe.",
+        );
+      }
+      return {
+        chat_id: chatId,
+        message_id: target.id,
+        pinned: request.pinned,
+        pinned_until: request.pinned ? this.nowSeconds() + seconds : null,
+      };
+    });
   }
 
   private rememberSent(id: string): void {
@@ -1785,6 +1883,16 @@ const isGone = (err: unknown): boolean => {
   const code = statusOf(err);
   return code === 404 || code === 410;
 };
+
+/** A buffered message's key, as WhatsApp wants it named in a quote or a pin. */
+function messageKey(chatId: string, m: StoredMessage): RawKey {
+  return {
+    remoteJid: chatId,
+    id: m.id,
+    fromMe: m.from_me,
+    ...(isGroupJid(chatId) ? { participant: m.sender_alt_jid ?? m.sender_jid } : {}),
+  };
+}
 
 function supersededPairing(): BridgeError {
   return new BridgeError(

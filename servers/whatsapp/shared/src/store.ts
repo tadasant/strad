@@ -29,6 +29,7 @@ import { createHash } from "node:crypto";
 import { Lease, PreconditionFailed, type BlobStore } from "./state-store.js";
 import { open, seal } from "./crypto.js";
 import type { ChatMeta } from "./buffer.js";
+import type { GroupLedger } from "./groups.js";
 import type { StoredMessage } from "./normalize.js";
 
 export { LEASE_CHECK_MS } from "./state-store.js";
@@ -44,6 +45,8 @@ export interface IndexDoc {
   lid_to_pn: [string, string][];
   /** Ids this bridge sent, so an echo under another chat address stays marked. */
   bridge_sent?: string[];
+  /** What this bridge did to groups: the add caps, and what not to repeat. */
+  groups?: GroupLedger;
 }
 
 export class SupersededError extends Error {

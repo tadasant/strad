@@ -3,6 +3,17 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
+import {
+  addGroupMembersTool,
+  createGroupTool,
+  getGroupInviteTool,
+  getGroupTool,
+  pinMessageTool,
+  reviewJoinRequestsTool,
+  revokeGroupInviteTool,
+  setGroupAdminTool,
+  updateGroupTool,
+} from "./tools/groups.js";
 import { getAttachmentTool } from "./tools/get-attachment.js";
 import { getMessagesTool } from "./tools/get-messages.js";
 import { listChatsTool } from "./tools/list-chats.js";
@@ -16,7 +27,8 @@ import { statusTool } from "./tools/status.js";
  * Tool groups, so a deployment can hand out a least-privileged surface.
  *
  * - `readonly`  is it healthy, which chats, what was said, what was attached
- * - `readwrite` + posting as the account
+ * - `readwrite` + posting as the account, and running its groups (which also
+ *   needs WHATSAPP_GROUP_ADMIN_ENABLED; see config.ts)
  * - `admin`     + pairing and unlinking the account
  *
  * IN STRAD, THESE GROUPS ARE NOT THE ENFORCEMENT: the bundle runs every server
@@ -52,7 +64,17 @@ const ENTRIES: Entry[] = [
   { factory: listChatsTool, groups: ["readonly", "readwrite", "admin"] },
   { factory: getMessagesTool, groups: ["readonly", "readwrite", "admin"] },
   { factory: getAttachmentTool, groups: ["readonly", "readwrite", "admin"] },
+  { factory: getGroupTool, groups: ["readonly", "readwrite", "admin"] },
   { factory: sendMessageTool, groups: ["readwrite", "admin"] },
+  { factory: createGroupTool, groups: ["readwrite", "admin"] },
+  { factory: updateGroupTool, groups: ["readwrite", "admin"] },
+  { factory: addGroupMembersTool, groups: ["readwrite", "admin"] },
+  { factory: setGroupAdminTool, groups: ["readwrite", "admin"] },
+  { factory: reviewJoinRequestsTool, groups: ["readwrite", "admin"] },
+  // A read, and not `readonly`: whoever holds the link can join the group.
+  { factory: getGroupInviteTool, groups: ["readwrite", "admin"] },
+  { factory: revokeGroupInviteTool, groups: ["readwrite", "admin"] },
+  { factory: pinMessageTool, groups: ["readwrite", "admin"] },
   { factory: pairTool, groups: ["admin"] },
   { factory: logoutTool, groups: ["admin"] },
 ];

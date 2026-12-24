@@ -46,6 +46,51 @@ export interface GroupInfo {
   participants?: unknown[] | null;
 }
 
+/** One member, as Baileys reports it. A group addresses people by LID or by phone. */
+export interface GroupParticipant {
+  id: string;
+  phoneNumber?: string | null;
+  lid?: string | null;
+  admin?: string | null;
+}
+
+export interface GroupMetadata extends GroupInfo {
+  participants: GroupParticipant[];
+  desc?: string | null;
+  /** The current description's id, which a change to it has to name. */
+  descId?: string | null;
+  /** Only admins can send. */
+  announce?: boolean;
+  /** Only admins can edit the group's info. */
+  restrict?: boolean;
+  /** When WhatsApp says it was created, in UNIX seconds. */
+  creation?: number;
+  /** Every member can add members. */
+  memberAddMode?: boolean;
+  joinApprovalMode?: boolean;
+}
+
+/** One pending join request: the raw attributes WhatsApp sent. */
+export interface JoinRequest {
+  jid: string;
+  phone_number?: string;
+  participant_pn?: string;
+  request_time?: string;
+}
+
+export interface ParticipantAnswer {
+  /** "200", or the code WhatsApp refused this one person with. */
+  status: string;
+  jid?: string;
+}
+
+/** Pin (1) or unpin (2) the message `pin` names, for `time` seconds. */
+export interface PinContent {
+  pin: RawKey;
+  type: 1 | 2;
+  time?: number;
+}
+
 type Handler = (payload: never) => void;
 
 export interface WaSocket {
@@ -53,11 +98,48 @@ export interface WaSocket {
   requestPairingCode(phoneNumber: string): Promise<string>;
   sendMessage(
     jid: string,
-    content: { text: string },
+    content: { text: string } | PinContent,
     options?: { quoted?: RawMessage; messageId?: string },
   ): Promise<RawMessage | undefined>;
   sendPresenceUpdate(type: "composing" | "paused", jid: string): Promise<void>;
   groupFetchAllParticipating(): Promise<Record<string, GroupInfo>>;
+  /**
+   * Every group the account is in, or a rejection. NOT Baileys' own call:
+   * `groupFetchAllParticipating` answers a query that timed out with no groups,
+   * and a create that believed it would make a duplicate.
+   */
+  listGroups(): Promise<{ id: string; subject: string }[]>;
+  groupMetadata(jid: string): Promise<GroupMetadata>;
+  groupCreate(subject: string, participants: string[]): Promise<GroupMetadata>;
+  groupUpdateSubject(jid: string, subject: string): Promise<void>;
+  /**
+   * Set the description ("" removes it), naming the one it replaces. NOT
+   * Baileys' call, which reads the group first and then sends: given up on
+   * during that read, it would still send, over whatever was set since.
+   */
+  setGroupDescription(jid: string, description: string, previousId: string | null): Promise<void>;
+  groupSettingUpdate(
+    jid: string,
+    setting: "announcement" | "not_announcement" | "locked" | "unlocked",
+  ): Promise<void>;
+  groupMemberAddMode(jid: string, mode: "admin_add" | "all_member_add"): Promise<void>;
+  groupJoinApprovalMode(jid: string, mode: "on" | "off"): Promise<void>;
+  groupParticipantsUpdate(
+    jid: string,
+    participants: string[],
+    action: "add" | "promote" | "demote",
+  ): Promise<ParticipantAnswer[]>;
+  /** Who is waiting to join, or a rejection. Baileys answers a timeout with nobody. */
+  listJoinRequests(jid: string): Promise<JoinRequest[]>;
+  groupRequestParticipantsUpdate(
+    jid: string,
+    participants: string[],
+    action: "approve" | "reject",
+  ): Promise<ParticipantAnswer[]>;
+  groupInviteCode(jid: string): Promise<string | undefined>;
+  groupRevokeInvite(jid: string): Promise<string | undefined>;
+  /** Which of these have an account. `undefined` when WhatsApp did not answer. */
+  onWhatsApp(...jids: string[]): Promise<{ jid: string; exists: boolean }[] | undefined>;
   /**
    * Ask the phone to re-upload a media message whose CDN copy has expired.
    * Resolves with the same message, its `directPath` and `url` rewritten.
@@ -110,6 +192,22 @@ export const PAIRING_BROWSER = ["Mac OS", "Chrome", "14.4.1"] as const;
  * does not, which is why `whatsapp_pair {"method":"qr"}` says how long is left.
  */
 export const QR_REF_TTL_MS = 60_000;
+
+/** The group calls taken from Baileys as they are (`listGroups` is this file's own). */
+type BaileysGroupCalls = Pick<
+  WaSocket,
+  | "groupMetadata"
+  | "groupCreate"
+  | "groupUpdateSubject"
+  | "groupSettingUpdate"
+  | "groupMemberAddMode"
+  | "groupJoinApprovalMode"
+  | "groupParticipantsUpdate"
+  | "groupRequestParticipantsUpdate"
+  | "groupInviteCode"
+  | "groupRevokeInvite"
+  | "onWhatsApp"
+>;
 
 /** Baileys' module, loaded once, on first need. */
 type BaileysModule = typeof import("baileys");
@@ -186,10 +284,109 @@ export const createBaileysSocket: SocketFactory = async (options) => {
     getMessage: options.getMessage as never,
     placeholderResendCache: resends as never,
   });
+  // The cast below hides a renamed or reshaped call; this does not.
+  socket satisfies BaileysGroupCalls;
   return Object.assign(socket, {
     forgetPlaceholderResend: (id: string) => resends.del(id),
+    listGroups: () => listGroupsStrict((node) => socket.query(node as never)),
+    setGroupDescription: async (jid: string, description: string, previousId: string | null) => {
+      const node = descriptionNode(jid, description, previousId, mod.generateMessageIDV2());
+      await socket.query(node as never);
+    },
+    listJoinRequests: (jid: string) =>
+      listJoinRequestsStrict((node) => socket.query(node as never), jid),
   }) as unknown as WaSocket;
 };
+
+interface XmlNode {
+  tag: string;
+  attrs: Record<string, string>;
+  content?: unknown;
+}
+
+const childrenOf = (node: XmlNode | undefined, tag: string): XmlNode[] =>
+  Array.isArray(node?.content)
+    ? (node.content as XmlNode[]).filter((c) => c?.tag === tag)
+    : [];
+
+/**
+ * The query behind Baileys' `groupFetchAllParticipating`, node for node, with an
+ * unanswered or unrecognised answer rejected. Baileys resolves a timed-out
+ * query with `undefined` and reads both as "no groups", which is the one
+ * mistake that makes a duplicate group.
+ */
+export async function listGroupsStrict(
+  query: (node: XmlNode) => Promise<unknown>,
+): Promise<{ id: string; subject: string }[]> {
+  const result = (await query({
+    tag: "iq",
+    attrs: { to: "@g.us", xmlns: "w:g2", type: "get" },
+    content: [
+      {
+        tag: "participating",
+        attrs: {},
+        content: [
+          { tag: "participants", attrs: {} },
+          { tag: "description", attrs: {} },
+        ],
+      },
+    ],
+  })) as XmlNode | undefined;
+  const groups = childrenOf(result, "groups")[0];
+  if (!groups) throw new Error("WhatsApp did not answer the group list");
+  return childrenOf(groups, "group").flatMap(({ attrs }) =>
+    attrs?.id
+      ? [
+          {
+            id: attrs.id.includes("@") ? attrs.id : `${attrs.id}@g.us`,
+            subject: attrs.subject ?? "",
+          },
+        ]
+      : [],
+  );
+}
+
+/** What Baileys' `groupUpdateDescription` sends, once it has read the group. */
+export function descriptionNode(
+  jid: string,
+  description: string,
+  previousId: string | null,
+  id: string,
+): XmlNode {
+  return {
+    tag: "iq",
+    attrs: { type: "set", xmlns: "w:g2", to: jid },
+    content: [
+      {
+        tag: "description",
+        attrs: {
+          ...(description ? { id } : { delete: "true" }),
+          ...(previousId ? { prev: previousId } : {}),
+        },
+        content: description
+          ? [{ tag: "body", attrs: {}, content: Buffer.from(description, "utf-8") }]
+          : undefined,
+      },
+    ],
+  };
+}
+
+/** Baileys' `groupRequestParticipantsList`, strict for the same reason. */
+export async function listJoinRequestsStrict(
+  query: (node: XmlNode) => Promise<unknown>,
+  jid: string,
+): Promise<JoinRequest[]> {
+  const result = (await query({
+    tag: "iq",
+    attrs: { type: "get", xmlns: "w:g2", to: jid },
+    content: [{ tag: "membership_approval_requests", attrs: {} }],
+  })) as XmlNode | undefined;
+  const list = childrenOf(result, "membership_approval_requests")[0];
+  if (!list) throw new Error("WhatsApp did not answer the list of join requests");
+  return childrenOf(list, "membership_approval_request").map(
+    (r) => r.attrs as unknown as JoinRequest,
+  );
+}
 
 /** Baileys' `CacheStore`, as a Map with a TTL, so an entry can be deleted from outside. */
 class ExpiringCache {
