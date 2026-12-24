@@ -57,6 +57,8 @@ export interface GroupParticipant {
 export interface GroupMetadata extends GroupInfo {
   participants: GroupParticipant[];
   desc?: string | null;
+  /** The current description's id, which a change to it has to name. */
+  descId?: string | null;
   /** Only admins can send. */
   announce?: boolean;
   /** Only admins can edit the group's info. */
@@ -110,7 +112,12 @@ export interface WaSocket {
   groupMetadata(jid: string): Promise<GroupMetadata>;
   groupCreate(subject: string, participants: string[]): Promise<GroupMetadata>;
   groupUpdateSubject(jid: string, subject: string): Promise<void>;
-  groupUpdateDescription(jid: string, description?: string): Promise<void>;
+  /**
+   * Set the description ("" removes it), naming the one it replaces. NOT
+   * Baileys' call, which reads the group first and then sends: given up on
+   * during that read, it would still send, over whatever was set since.
+   */
+  setGroupDescription(jid: string, description: string, previousId: string | null): Promise<void>;
   groupSettingUpdate(
     jid: string,
     setting: "announcement" | "not_announcement" | "locked" | "unlocked",
@@ -192,7 +199,6 @@ type BaileysGroupCalls = Pick<
   | "groupMetadata"
   | "groupCreate"
   | "groupUpdateSubject"
-  | "groupUpdateDescription"
   | "groupSettingUpdate"
   | "groupMemberAddMode"
   | "groupJoinApprovalMode"
@@ -283,6 +289,10 @@ export const createBaileysSocket: SocketFactory = async (options) => {
   return Object.assign(socket, {
     forgetPlaceholderResend: (id: string) => resends.del(id),
     listGroups: () => listGroupsStrict((node) => socket.query(node as never)),
+    setGroupDescription: async (jid: string, description: string, previousId: string | null) => {
+      const node = descriptionNode(jid, description, previousId, mod.generateMessageIDV2());
+      await socket.query(node as never);
+    },
     listJoinRequests: (jid: string) =>
       listJoinRequestsStrict((node) => socket.query(node as never), jid),
   }) as unknown as WaSocket;
@@ -334,6 +344,31 @@ export async function listGroupsStrict(
         ]
       : [],
   );
+}
+
+/** What Baileys' `groupUpdateDescription` sends, once it has read the group. */
+export function descriptionNode(
+  jid: string,
+  description: string,
+  previousId: string | null,
+  id: string,
+): XmlNode {
+  return {
+    tag: "iq",
+    attrs: { type: "set", xmlns: "w:g2", to: jid },
+    content: [
+      {
+        tag: "description",
+        attrs: {
+          ...(description ? { id } : { delete: "true" }),
+          ...(previousId ? { prev: previousId } : {}),
+        },
+        content: description
+          ? [{ tag: "body", attrs: {}, content: Buffer.from(description, "utf-8") }]
+          : undefined,
+      },
+    ],
+  };
 }
 
 /** Baileys' `groupRequestParticipantsList`, strict for the same reason. */

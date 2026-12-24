@@ -8,7 +8,7 @@ import { assert, test } from "vitest";
 import { MemoryBlobStore, type WhatsAppConfig } from "../src/index.js";
 import { DEFAULT_GROUP_LIMITS, GroupAdmin, refusalCode } from "../src/groups.js";
 import { ENV, loadConfig } from "../src/config.js";
-import { listGroupsStrict, listJoinRequestsStrict, loadBaileys, type WaSocket } from "../src/socket.js";
+import { descriptionNode, listGroupsStrict, listJoinRequestsStrict, loadBaileys, type WaSocket } from "../src/socket.js";
 import { toolNames } from "../src/tools.js";
 import { FakeGroupServer, fakeWhatsApp, SELF_LID, SELF_PN, waitFor, type FakeWhatsApp } from "./fake-socket.js";
 import { call, config, connect, FAST_PACING, NOW, pairAndConnect } from "./harness.js";
@@ -564,7 +564,7 @@ test("admin: idempotent, refuses self and creator, and believes the group over t
   assert.equal((await set(ANN)).json.changed, true);
   assert.equal((await set(ANN, true)).json.changed, false);
   w.server.lose.set("demote", "before");
-  assert.match((await set(ANN, false)).text, /is still an admin/);
+  assert.match((await set(ANN, false)).text, /still shows .* as an admin/);
   assert.equal((await set(jid(ANN), false)).json.member.role, "member");
   assert.match((await set("+15550000001", false)).text, /own admin rights/);
   assert.match((await set(BOB, false)).text, /creator/);
@@ -901,4 +901,131 @@ test("a hung query is given up on, and work queued behind it too long is dropped
   assert.deepEqual((await first).settings.map((r) => r.status), ["unconfirmed"]);
   assert.match(String(await second), /dropped before anything was sent/);
   assert.deepEqual(said, ["subject"]);
+});
+
+test("an answer under the person's other address still counts, for and against", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  const lid = "900000000000011@lid";
+  const review = () =>
+    call(w.mcp, "whatsapp_review_join_requests", { chat_id, requesters: [ANN], decision: "approve" });
+  w.server.group(chat_id).requests.push({ jid: lid, phone_number: jid(ANN) });
+  const socket = w.fake.latest();
+  socket.groupRequestParticipantsUpdate = async () => [{ jid: jid(ANN), status: "403" }];
+  assert.deepEqual(statuses((await review()).json), ["failed"]);
+  socket.groupRequestParticipantsUpdate = async () => [{ jid: jid(ANN), status: "200" }];
+  assert.deepEqual(statuses((await review()).json), ["approved"]);
+  // An answer about nobody asked for is settled by the group itself.
+  socket.groupRequestParticipantsUpdate = async () => {
+    w.server.group(chat_id).requests = [];
+    w.server.join(chat_id, jid(ANN));
+    return [{ jid: "900000000000099@lid", status: "200" }];
+  };
+  assert.deepEqual(statuses((await review()).json), ["approved"]);
+});
+
+test("an unanswered reject is not claimed when somebody else let them in", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  w.server.group(chat_id).requests.push({ jid: jid(ANN) });
+  w.fake.latest().groupRequestParticipantsUpdate = async () => {
+    w.server.group(chat_id).requests = [];
+    w.server.join(chat_id, jid(ANN));
+    return [];
+  };
+  const res = await call(w.mcp, "whatsapp_review_join_requests", {
+    chat_id,
+    requesters: [ANN],
+    decision: "reject",
+  });
+  assert.deepEqual(statuses(res.json), ["unknown"]);
+});
+
+test("a 409 is remembered as having been in the group", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  const add = () => call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [ANN] });
+  w.server.addAnswers.set(jid(ANN), "409");
+  assert.deepEqual(statuses((await add()).json), ["already_member"]);
+  w.server.addAnswers.clear();
+  assert.deepEqual(statuses((await add()).json), ["left_after_add"]);
+  assert.equal(w.sent("add").length, 1);
+});
+
+test("somebody who left is recognised however their number is written", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  const filed = "551155550011@s.whatsapp.net";
+  w.server.canonical.set("5511955550011@s.whatsapp.net", filed);
+  const add = (phone: string) =>
+    call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [phone] });
+  // Added as filed, tried again as people write it: only the lookup can tell.
+  assert.deepEqual(statuses((await add("+551155550011")).json), ["added"]);
+  const g = w.server.group(chat_id);
+  g.participants = g.participants.filter((p) => p.id !== filed);
+  assert.deepEqual(statuses((await add("+5511955550011")).json), ["left_after_add"]);
+  assert.deepEqual(statuses((await add("+551155550011")).json), ["left_after_add"]);
+  assert.equal(w.sent("add").length, 1);
+});
+
+test("a create that could not be recorded was not sent, and does not block its retry", async () => {
+  const w = await world();
+  const bridge = w.created.bridge()!;
+  const flush = bridge.flush.bind(bridge);
+  bridge.flush = () => Promise.reject(new Error("bucket is down"));
+  assert.match((await call(w.mcp, "whatsapp_create_group", { name: "G" })).text, /bucket is down/);
+  bridge.flush = flush;
+  assert.equal((await call(w.mcp, "whatsapp_create_group", { name: "G" })).json.created, true);
+  assert.equal(w.sent("create").length, 1);
+});
+
+test("a lost create whose group cannot be read says it may exist", async () => {
+  const w = await world();
+  w.server.lose.set("create", "after");
+  w.server.failReads.set("metadata", { how: "lost" });
+  const lost = await call(w.mcp, "whatsapp_create_group", { name: "G" });
+  assert.match(lost.text, /may or may not exist/);
+  const again = await call(w.mcp, "whatsapp_create_group", { name: "G", description: "Hi" });
+  assert.equal(again.json.created, false);
+  assert.equal(again.json.group.description, "Hi");
+  assert.equal(w.server.groups.size, 1);
+});
+
+test("pins that fail on the way back still count toward the sending limit", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  await call(w.mcp, "whatsapp_get_group", { chat_id });
+  const { id } = (await call(w.mcp, "whatsapp_send_message", { chat_id, text: "Hi" })).json;
+  const socket = w.fake.latest();
+  let sent = 0;
+  socket.sendMessage = async () => {
+    sent++;
+    throw new Error("socket closed before the ack");
+  };
+  for (let i = 0; i < 8; i++) {
+    w.time.ms += 1_000;
+    await call(w.mcp, "whatsapp_pin_message", { chat_id, message_id: id });
+  }
+  assert.equal(sent, 5);
+});
+
+test("the description change is the node the pinned Baileys sends", () => {
+  const node = descriptionNode("1@g.us", "Hi", "OLD", "NEW") as any;
+  assert.deepEqual(node.attrs, { type: "set", xmlns: "w:g2", to: "1@g.us" });
+  assert.deepEqual(node.content[0].attrs, { id: "NEW", prev: "OLD" });
+  assert.equal(String(node.content[0].content[0].content), "Hi");
+  assert.deepEqual((descriptionNode("1@g.us", "", null, "NEW") as any).content[0], {
+    tag: "description",
+    attrs: { delete: "true" },
+    content: undefined,
+  });
+  const source = readFileSync(
+    new URL("../../node_modules/baileys/lib/Socket/groups.js", import.meta.url),
+    "utf8",
+  ).replace(/\s+/g, "");
+  assert.include(
+    source,
+    "tag:'description',attrs:{...(description?{id:generateMessageIDV2()}:{delete:'true'})," +
+      "...(prev?{prev}:{})},content:description?[{tag:'body',attrs:{},content:Buffer.from(description,'utf-8')}]:undefined",
+  );
 });

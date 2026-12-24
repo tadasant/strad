@@ -393,6 +393,21 @@ export class GroupAdmin {
     this.ledger.people = people.slice(-PEOPLE_KEEP);
   }
 
+  /**
+   * How this person's add in this group was settled, whichever way their number
+   * was written then. Undefined when it was not.
+   */
+  private settledAs(chatId: string, digits: string, filedAs?: string): AddStatus | undefined {
+    const jids = new Set([phoneJid(digits), ...(filedAs ? [filedAs] : [])]);
+    for (const [key, { status, jid }] of this.ledger.people) {
+      if (!FINAL.has(status) || !key.startsWith(`${chatId}|`)) continue;
+      if (jids.has(phoneJid(key.slice(chatId.length + 1))) || (jid && jids.has(jid))) {
+        return status === "added" ? "left_after_add" : (status as AddStatus);
+      }
+    }
+    return undefined;
+  }
+
   /** Every "+number" this person may be listed under: as given, and as WhatsApp files it. */
   private phonesOf(digits: string): Set<string> {
     const phones = new Set([`+${digits}`]);
@@ -482,13 +497,19 @@ export class GroupAdmin {
     const epoch = this.epoch;
     let timer: NodeJS.Timeout | undefined;
     try {
+      const work = run(this.host.socket());
+      let waiting = true;
+      // Nobody is waiting for a late answer, but a late rate limit still counts.
+      work.catch((err: unknown) => {
+        if (!waiting && epoch === this.epoch && refusalCode(err) === 429) void this.coolDown();
+      });
       const result = await Promise.race([
-        run(this.host.socket()),
+        work,
         new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error("no answer from WhatsApp in time")),
-            this.limits.askTimeoutMs,
-          );
+          timer = setTimeout(() => {
+            waiting = false;
+            reject(new Error("no answer from WhatsApp in time"));
+          }, this.limits.askTimeoutMs);
         }),
       ]);
       if (epoch !== this.epoch) throw unlinked();
@@ -729,7 +750,14 @@ export class GroupAdmin {
         ...this.ledger.creates.filter((c) => c !== mine || c.id !== null),
         entry,
       ].slice(-CREATES_KEEP);
-      await this.record();
+      try {
+        await this.record();
+      } catch (err) {
+        // Nothing was sent, so this attempt must not stand in the retry's way.
+        this.ledger.creates = this.ledger.creates.filter((c) => c !== entry);
+        this.ledger.create_attempts = this.ledger.create_attempts.filter((t) => t !== now);
+        throw err;
+      }
       let id: string;
       try {
         const made = await this.mutate((s) => s.groupCreate(name, []));
@@ -747,7 +775,7 @@ export class GroupAdmin {
         const made = await this.madeBy(
           now,
           again.filter((g) => sameName(g.subject, name)).map((g) => g.id),
-        );
+        ).catch(() => null);
         if (!made) {
           throw new BridgeError(
             `WhatsApp did not confirm the group "${name}" (${errMessage(err)}), so it may ` +
@@ -858,7 +886,7 @@ export class GroupAdmin {
         continue;
       }
       try {
-        await this.mutate((s) => send(s, chatId, setting, changes));
+        await this.mutate((s) => send(s, chatId, setting, changes, before));
         results.push({ setting, status: "changed" });
       } catch (err) {
         results.push({
@@ -924,8 +952,9 @@ export class GroupAdmin {
           finish("already_member");
           continue;
         }
-        if (past && FINAL.has(past)) {
-          finish(past === "added" ? "left_after_add" : (past as AddStatus));
+        const settled = this.settledAs(id, digits);
+        if (settled) {
+          finish(settled);
           continue;
         }
         if (!stopped) {
@@ -999,7 +1028,9 @@ export class GroupAdmin {
 
     let jid = phoneJid(digits);
     const settle = async (status: AddStatus, detail?: string) => {
-      this.setPerson(key, status, jid === phoneJid(digits) ? undefined : jid);
+      // A 409 is WhatsApp saying they are in the group, listed here or not.
+      const known = status === "already_member" || status === "left_after_add" ? "added" : status;
+      this.setPerson(key, known, jid === phoneJid(digits) ? undefined : jid);
       await this.save();
       return { status, ...(detail ? { detail } : {}) };
     };
@@ -1013,6 +1044,8 @@ export class GroupAdmin {
       target = normalizeJid(hit.jid) ?? jid;
       if (isPhoneJid(target)) jid = target;
       else if (isLidJid(target)) this.host.learnLid(target, jid);
+      const settled = jid === phoneJid(digits) ? undefined : this.settledAs(chatId, digits, jid);
+      if (settled) return await settle(settled);
     } catch (err) {
       return await settle("failed", `The number lookup failed: ${describe(err)}.`);
     }
@@ -1093,7 +1126,8 @@ export class GroupAdmin {
         return { chat_id: id, member: after, changed: true };
       }
       throw new BridgeError(
-        `${who} is still ${admin ? "not " : ""}an admin. ${failure}. Repeating the call is safe.`,
+        `The group still shows ${who} as ${admin ? "not an admin" : "an admin"}. ${failure}. ` +
+          `Repeating the call is safe.`,
       );
     });
   }
@@ -1137,7 +1171,13 @@ export class GroupAdmin {
         } else if (this.findMember(meta, who)) {
           results.push({ requester: who, status: "already_member" });
         } else {
-          results.push({ requester: who, status: "no_pending_request" });
+          results.push({
+            requester: who,
+            status: "no_pending_request",
+            detail:
+              "If they did ask, WhatsApp may hide their number or file it another way: look " +
+              "for them in whatsapp_get_group's pending_requests and pass that jid.",
+          });
         }
       }
       let still: PendingRequest[] | null = listed;
@@ -1145,7 +1185,14 @@ export class GroupAdmin {
         let answers: { jid?: string; status: string }[] = [];
         let failure = "WhatsApp did not confirm it";
         let refused = false;
-        const byJid = new Map(listed.map((p) => [p.jid, p]));
+        const phones = new Map(listed.map((p) => [p.jid, p.phone_number]));
+        // The request may name a LID and the answer a phone number.
+        const answerFor = (jid: string) =>
+          answers.find((a) => {
+            const answered = normalizeJid(a.jid);
+            const phone = phones.get(jid);
+            return answered === jid || (phone && answered === phoneJid(phone.slice(1)));
+          });
         try {
           answers = await this.mutate((s) =>
             s.groupRequestParticipantsUpdate(id, acting.map((a) => a.jid), decision),
@@ -1156,19 +1203,23 @@ export class GroupAdmin {
           refused = refusalCode(err) !== undefined;
         }
         still = await this.pending(id).catch(() => null);
-        // Off the waiting list is not in the group: they may have withdrawn.
+        // Off the waiting list says nothing by itself: they may have withdrawn,
+        // or another admin may have decided.
         const after =
-          decision === "approve" && !refused && answers.length < acting.length
+          !refused && acting.some((a) => !answerFor(a.jid))
             ? await this.metadata(id).catch(() => null)
             : null;
         for (const { who, jid } of acting) {
-          const answer = answers.find((a) => normalizeJid(a.jid) === jid);
-          const phone = byJid.get(jid)?.phone_number;
+          const answer = answerFor(jid);
+          const phone = phones.get(jid);
+          const inGroup =
+            after === null
+              ? null
+              : Boolean(this.findMember(after, jid) ?? (phone && this.findMember(after, phone)));
           const settled =
             decision === "approve"
-              ? after !== null &&
-                Boolean(this.findMember(after, jid) ?? (phone && this.findMember(after, phone)))
-              : still !== null && !still.some((p) => p.jid === jid);
+              ? inGroup === true
+              : inGroup === false && still !== null && !still.some((p) => p.jid === jid);
           if (answer?.status === "200") results.push({ requester: who, status: done });
           else if (answer) {
             results.push({
@@ -1258,7 +1309,10 @@ export class GroupAdmin {
           );
         });
         if (after === before) {
-          throw new BridgeError(`The link was NOT revoked and still works. ${failure}.`);
+          throw new BridgeError(
+            `The link was NOT revoked, as far as the group shows: it is still the current ` +
+              `one. ${failure}. Call this again with the same link.`,
+          );
         }
         return { chat_id: id, revoked: true, invite_link: linkOf(after) };
       },
@@ -1338,12 +1392,13 @@ function send(
   chatId: string,
   setting: keyof GroupChanges,
   changes: GroupChanges,
+  before: GroupMetadata,
 ): Promise<void> {
   switch (setting) {
     case "name":
       return s.groupUpdateSubject(chatId, changes.name!);
     case "description":
-      return s.groupUpdateDescription(chatId, changes.description!);
+      return s.setGroupDescription(chatId, changes.description!, before.descId ?? null);
     case "who_can_send":
       return s.groupSettingUpdate(
         chatId,

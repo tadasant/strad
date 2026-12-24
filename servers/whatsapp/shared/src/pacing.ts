@@ -88,10 +88,14 @@ export class Pacer {
       await typing().catch(() => {});
       await this.sleep(this.typingMs(text));
       this.checkCaps();
-      const result = await send();
+      // Counted before it is sent: one that fails on the way back may have gone out.
       this.lastSendAt = this.clock();
       this.sent.push(this.lastSendAt);
-      return result;
+      try {
+        return await send();
+      } finally {
+        this.lastSendAt = this.clock();
+      }
     });
     this.chain = next.catch(() => {});
     return next;

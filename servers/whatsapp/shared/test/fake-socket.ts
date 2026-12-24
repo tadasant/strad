@@ -280,10 +280,16 @@ export class FakeSocket implements WaSocket {
     if (this.server.begin("subject") !== "lost-before") this.server.group(jid).subject = subject;
   }
 
-  async groupUpdateDescription(jid: string, description?: string): Promise<void> {
-    if (this.server.begin("description") !== "lost-before") {
-      this.server.group(jid).desc = description?.trim();
+  async setGroupDescription(jid: string, text: string, previousId: string | null): Promise<void> {
+    const how = this.server.begin("description");
+    const g = this.server.group(jid);
+    // WhatsApp refuses a change that does not name the description it replaces.
+    if ((g.descId ?? null) !== previousId) {
+      throw Object.assign(new Error("conflict"), { data: 409 });
     }
+    if (how === "lost-before") return;
+    g.desc = text.trim();
+    g.descId = text ? `DESC${++this.counter}` : undefined;
   }
 
   async groupSettingUpdate(jid: string, setting: string): Promise<void> {
