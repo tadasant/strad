@@ -695,6 +695,23 @@ servers:
     env:
       SLACK_BOT_TOKEN: "${SLACK_BOT_TOKEN}"
 
+  # Discord, read-only, as a bot. DISCORD_GUILD_IDS is required: a bot can be added
+  # to any server by whoever runs it, so unset it refuses every call.
+  # DISCORD_CHANNEL_IDS is optional and narrows further; a thread counts as its
+  # channel. The token is entered at /ui/secrets and paramsRefresh picks it up with
+  # no deploy. The path must be the slug's own. See docs/servers/discord.
+  # - slug: discord-example
+  #   kind: supplementary-image
+  #   image: ghcr.io/tadasant/strad-bundle:latest
+  #   bundle: bundle
+  #   path: /discord-example
+  #   entitlements: [admin]
+  #   params: true
+  #   paramsRefresh: [DISCORD_BOT_TOKEN]
+  #   env:
+  #     DISCORD_GUILD_IDS: "197038439483310086"
+  #     DISCORD_CHANNEL_IDS: "290926798999357250,290926798999357251"
+
   # Linear, as a Linear OAuth app and not as a person. Its client id and secret
   # are seeded under the slug's own namespace. `inboundWebhook: true` opens
   # POST /mcp-webhook/linear on core for Linear's own webhook, which can only push

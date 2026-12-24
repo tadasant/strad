@@ -15,7 +15,7 @@
  * credential-dependent. CI has no credential, the probe fails closed, and the
  * count is the read-only 4 below.
  *
- * What it is really checking is that forty-six servers, thirty-four dependency trees and
+ * What it is really checking is that forty-seven servers, thirty-five dependency trees and
  * one Chromium came up in ONE process without stepping on each other. Pass
  * `--tools` to print the names too.
  *
@@ -161,6 +161,9 @@ const EXPECT = {
   // sets GLITCHTIP_ALLOW_WRITE, so its two writes are not listed here; an
   // eighth tool is a new capability, not a version bump.
   glitchtip: 7,
+  // Discord: six reads and no write — strad's own server. A seventh tool is a new
+  // capability, and the place to check that it goes through the allowlists.
+  discord: 6,
   // Linear: thirteen reads and fifteen writes — strad's own server. A new read
   // belongs on a read-only slug's allow list, and must send nothing but queries.
   linear: 28,
@@ -361,7 +364,7 @@ if (unchecked.length || absent.length) {
 
 // Two trees registering the SAME slug is the collision a twelve-tree single process
 // invites, and it collapses to one route — the set above cannot see it, because a
-// Set of 46 mounts' slugs is 45 entries wide and matches EXPECT exactly.
+// Set of 47 mounts' slugs is 46 entries wide and matches EXPECT exactly.
 if (health.servers.length !== mounted.size) {
   failed += 1;
   console.log(

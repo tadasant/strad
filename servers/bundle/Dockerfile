@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 #
-# bundle — THE strad supplementary image. Forty-six MCP servers, one container.
+# bundle — THE strad supplementary image. Forty-seven MCP servers, one container.
 #
 # BUILD CONTEXT IS THE REPO ROOT (not servers/bundle/), because this image is
-# assembled from thirty-four existing projects that live in different places:
+# assembled from thirty-five existing projects that live in different places:
 #
 #   servers/bundle-api      slack, serpapi-hotels, tailscale, monarch-money,
 #                           gcs, google-flights
@@ -37,6 +37,8 @@
 #                                                  firewalls, volumes)
 #   servers/glitchtip       glitchtip              (GlitchTip issues and events,
 #                                                  read-only; strad's own)
+#   servers/discord         discord                (a bot's read of allowed servers
+#                                                  and channels; strad's own)
 #   servers/linear          linear                 (one Linear app: issues, comments,
 #                                                  GraphQL, MCP Events; strad's own)
 #   servers/yunmai          yunmai                 (one Yunmai account's scale
@@ -62,7 +64,7 @@
 #
 # Each is built in its OWN stage with its OWN lockfile and its OWN node_modules,
 # exactly as its standalone image builds it, and copied into /app/trees/<name>.
-# Nothing is merged. That is on purpose: merging thirty-four dependency trees is how you
+# Nothing is merged. That is on purpose: merging thirty-five dependency trees is how you
 # discover in production that two of them wanted different Playwright versions.
 # The host (servers/bundle/host) imports across them by path — Node resolves each
 # package's own imports from its own tree — and owns the one thing that MUST be
@@ -310,6 +312,16 @@ COPY servers/glitchtip/package.json servers/glitchtip/package-lock.json ./
 COPY servers/glitchtip/shared/package.json ./shared/
 RUN npm ci --no-audit --no-fund
 COPY servers/glitchtip/shared ./shared
+RUN npm run build && npm prune --omit=dev
+
+# discord: strad's own, over Discord's REST API as a bot. Read-only; its only
+# dependency is the MCP SDK.
+FROM ${PW} AS build-discord
+WORKDIR /src
+COPY servers/discord/package.json servers/discord/package-lock.json ./
+COPY servers/discord/shared/package.json ./shared/
+RUN npm ci --no-audit --no-fund
+COPY servers/discord/shared ./shared
 RUN npm run build && npm prune --omit=dev
 
 # linear: strad's own, over Linear's GraphQL API as an OAuth app. It parses every
@@ -612,7 +624,7 @@ RUN npm run build && npm prune --omit=dev
 FROM ${PW}
 
 LABEL org.opencontainers.image.source="https://github.com/tadasant/strad"
-LABEL org.opencontainers.image.description="strad's single supplementary image — 46 MCP servers (API, Google, X.com, Telegram, WhatsApp, Messenger, iCloud Photos and Notes, web fetching, Grafana, VictoriaLogs, banking, Airtable, FlightAware, DigitalOcean, Hetzner Cloud, GlitchTip, Linear, Yunmai scale, Postgres, Hatchbox, vendor billing, image diff/tracing, nutrition facts, a macro diary, 1Password, secrets, browser) over streamable-HTTP, one shared Chromium, credential-free."
+LABEL org.opencontainers.image.description="strad's single supplementary image — 47 MCP servers (API, Google, X.com, Telegram, WhatsApp, Messenger, iCloud Photos and Notes, web fetching, Grafana, VictoriaLogs, banking, Airtable, FlightAware, DigitalOcean, Hetzner Cloud, GlitchTip, Discord, Linear, Yunmai scale, Postgres, Hatchbox, vendor billing, image diff/tracing, nutrition facts, a macro diary, 1Password, secrets, browser) over streamable-HTTP, one shared Chromium, credential-free."
 LABEL org.opencontainers.image.licenses="MIT"
 
 # --- 1Password CLI (op), pinned ----------------------------------------------
@@ -644,7 +656,7 @@ RUN set -eux; \
 ENV NODE_ENV=production
 WORKDIR /app
 
-# The thirty-four trees, each with the node_modules it was built against.
+# The thirty-five trees, each with the node_modules it was built against.
 #
 # `--link` on every COPY below. Without it a layer is keyed on the one under it,
 # so editing one server rebuilds, re-exports and re-uploads the layer of every
@@ -677,6 +689,7 @@ COPY --link --from=build-flightaware /src /app/trees/flightaware
 COPY --link --from=build-digitalocean /src /app/trees/digitalocean
 COPY --link --from=build-hetzner /src /app/trees/hetzner
 COPY --link --from=build-glitchtip /src /app/trees/glitchtip
+COPY --link --from=build-discord /src /app/trees/discord
 COPY --link --from=build-linear /src /app/trees/linear
 COPY --link --from=build-yunmai /src /app/trees/yunmai
 COPY --link --from=build-vendor-billing /src /app/trees/vendor-billing

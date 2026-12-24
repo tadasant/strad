@@ -280,6 +280,7 @@ not a confession.
 | `servers/{airtable,flightaware,digitalocean}/**` — a tool, a tier, what a result may carry                                           | `servers/airtable.md`, `servers/flightaware.md`, `servers/digitalocean.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                               |
 | `servers/hetzner/**` — a tool, a tier, the blast-radius text, what a result may carry                                                | `servers/hetzner.md`, `limitations.md`, the `hetzner-pulse-ro` allow list in `infra/strad.staging.yaml`, and the counts in `servers/bundle/scripts/smoke.mjs`                                    |
 | `servers/glitchtip/**` — a tool, the path guard, the https rule, the result cap                                                      | `servers/glitchtip.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                   |
+| `servers/discord/**` — a tool, a route or the GET rule in the client, an allowlist rule, what a message carries                      | `servers/discord.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                     |
 | `servers/linear/**` — a tool, a scope, the query and mutation guard, an event, what is never an event, the inbound webhook           | `servers/linear.md`, `servers/events.md`, `limitations.md`, `docs/mcp-events-spec-pin.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                  |
 | `src/http/inbound-webhook.ts` — the route for a provider's own webhook, a header it passes on, a bound                               | `intro/architecture.md`, `auth/overview.md`, `servers/interface.md`, `limitations.md`, **and** `strad.config.example.yaml`                                                                       |
 | `servers/vendor-billing/**` — a tool, a vendor request, the scrubber, the table-identifier patterns                                  | `servers/vendor-billing.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                              |
@@ -334,8 +335,8 @@ numbers describe "how many servers," and they count different things:
 | The number | What it counts                                                                                     |
 | ---------- | -------------------------------------------------------------------------------------------------- |
 | **3**      | App Platform components: `core`, `bundle`, `bundle-zimmer-secrets`                                 |
-| **34**     | dependency trees the bundle Dockerfile builds into `/app/trees`                                    |
-| **46**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
+| **35**     | dependency trees the bundle Dockerfile builds into `/app/trees`                                    |
+| **47**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
 | **47**     | `supplementary-image` entries in `infra/strad.staging.yaml` (capability variants included)         |
 | **50**     | total server slugs in staging (47 + `echo` builtin + `deepwiki` remote-http + `anki` local-tunnel) |
 
@@ -406,8 +407,8 @@ slop behind when you fix a stale fact.
   "did I typo a key" is answered here, by `scripts/check-config.ts`.
 - `src/deploy/appspec.ts` — turns the config into a DigitalOcean App Platform spec.
   The server list decides the container topology.
-- `servers/bundle/` — one image, 46 mounted MCP servers, one shared Chromium,
-  assembled from THIRTY-FOUR independently-built dependency trees.
+- `servers/bundle/` — one image, 47 mounted MCP servers, one shared Chromium,
+  assembled from THIRTY-FIVE independently-built dependency trees.
 - `servers/remote-filesystem/` — strad's own artifact store, behind the
   `remote-filesystem-tmp-public` slug. `is_sensitive` picks the KIND of link;
   GCS's 7-day V4 ceiling is why the 14-day default is signed with V2.
@@ -519,6 +520,14 @@ slop behind when you fix a stale fact.
   `GLITCHTIP_BASE_URL` plus a token, both required for a per-slug instance. Written, not vendored: the AGPL-3.0
   `@karsten684/glitchtip-mcp-server` is not something strad links.
   `HACKS.md` #155.
+- `servers/discord/` — strad's own Discord server, READ-ONLY, as a bot: guilds,
+  channels, threads, messages and search. The HTTP client refuses anything but a
+  bodiless `GET` on eleven listed routes. One slug is one allowlist:
+  `DISCORD_GUILD_IDS` is required, `DISCORD_CHANNEL_IDS` narrows it, a thread
+  counts as its parent, and `fence.ts` is the only way from an id to something
+  read. Every variable is read under the slug's own name, never a bare one. The
+  token is read per call, so `paramsRefresh:` delivers it with no deploy. Met
+  only a fake — `HACKS.md` #202.
 - `servers/linear/` — strad's own Linear server, acting as a Linear OAuth APP
   through `client_credentials`: what it writes is the app's, and it mints and
   renews its own 30-day tokens. Thirteen reads and fifteen writes, two of them

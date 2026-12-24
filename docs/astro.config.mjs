@@ -129,6 +129,7 @@ export default defineConfig({
             { label: "DigitalOcean", slug: "servers/digitalocean" },
             { label: "Hetzner Cloud", slug: "servers/hetzner" },
             { label: "GlitchTip", slug: "servers/glitchtip" },
+            { label: "Discord", slug: "servers/discord" },
             { label: "Linear", slug: "servers/linear" },
             { label: "Yunmai", slug: "servers/yunmai" },
             { label: "Vendor billing", slug: "servers/vendor-billing" },

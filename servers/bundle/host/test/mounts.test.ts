@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   dietTrackerEnvView,
+  discordEnvView,
   dropInheritedNames,
   dropUnpairedCredentials,
   extraSlugs,
@@ -1286,5 +1287,46 @@ describe("linear's environment, slug by slug", () => {
     const loader = host.slice(host.indexOf("function loadLinear("), host.indexOf("interface HatchboxModule"));
     expect(loader.indexOf("LINEAR_EVENTS_OWN_ENV_NAMES")).toBeGreaterThan(0);
     expect(loader.indexOf("LINEAR_EVENTS_OWN_ENV_NAMES")).toBeLessThan(loader.indexOf("if (perSlug)"));
+  });
+});
+
+describe("discord's environment, slug by slug", () => {
+  const NAMES = ["DISCORD_BOT_TOKEN", "DISCORD_GUILD_IDS", "DISCORD_CHANNEL_IDS"];
+  // The bare names are a sibling's, as the renderer bakes them.
+  const env: Record<string, string | undefined> = {
+    DISCORD_BOT_TOKEN: "token-a",
+    DISCORD_GUILD_IDS: "guild-a",
+    DISCORD_CHANNEL_IDS: "channel-a",
+    DISCORD_A__DISCORD_BOT_TOKEN: "token-a",
+    DISCORD_A__DISCORD_GUILD_IDS: "guild-a",
+    DISCORD_A__DISCORD_CHANNEL_IDS: "channel-a",
+    DISCORD_B__DISCORD_GUILD_IDS: "guild-b",
+  };
+
+  it("reads an allowlist and a token under the slug's own name or not at all", () => {
+    expect(discordEnvView("discord-a", NAMES, env)).toEqual({
+      DISCORD_BOT_TOKEN: "token-a",
+      DISCORD_GUILD_IDS: "guild-a",
+      DISCORD_CHANNEL_IDS: "channel-a",
+    });
+    expect(discordEnvView("discord-b", NAMES, env)).toEqual({ DISCORD_GUILD_IDS: "guild-b" });
+    expect(discordEnvView("discord", NAMES, env)).toEqual({});
+  });
+
+  it("keeps a channel list that is set and empty, so the tree refuses instead of reading everything", () => {
+    const view = discordEnvView("discord-b", NAMES, { ...env, DISCORD_B__DISCORD_CHANNEL_IDS: "" });
+    expect(view).toHaveProperty("DISCORD_CHANNEL_IDS", "");
+  });
+
+  it("discovers a slug by its allowlist, before it has a token", () => {
+    captureLog();
+    expect(extraSlugs("discord", ["DISCORD_GUILD_IDS"], env as NodeJS.ProcessEnv)).toEqual(["discord-a", "discord-b"]);
+  });
+
+  it("sees a token the parameter refresh writes later", () => {
+    const live = { ...env };
+    expect(discordEnvView("discord-b", NAMES, live).DISCORD_BOT_TOKEN).toBeUndefined();
+    live.DISCORD_B__DISCORD_BOT_TOKEN = "token-b";
+    expect(discordEnvView("discord-b", NAMES, live).DISCORD_BOT_TOKEN).toBe("token-b");
   });
 });

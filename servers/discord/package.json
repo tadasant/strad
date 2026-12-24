@@ -1,0 +1,14 @@
+{
+  "name": "discord",
+  "version": "0.1.0",
+  "private": true,
+  "description": "strad's own read-only Discord MCP server — servers, channels, threads and messages as a bot, every request a GET, fenced to an allowlist of guilds and channels. A tree in the strad bundle image.",
+  "type": "module",
+  "workspaces": [
+    "shared"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace shared",
+    "test": "npm run test --workspace shared"
+  }
+}
