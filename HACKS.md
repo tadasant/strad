@@ -10450,10 +10450,14 @@ used them. Assumed, not observed:
    clients' users, not from WhatsApp. A wrong reading misnames a failure and, for
    403, 408 and 401, stops that person being tried again in that group.
 3. **That a join request carries a phone number.** The bridge reads
-   `phone_number` or `participant_pn` and falls back to the LID map. Without
-   either, a request shows a `jid` and a null number, and cannot be matched to a
+   `phone_number` or `participant_pn` and falls back to the LID map. Without either, a request shows a `jid` and a null number, and cannot be matched to a
    guest list.
 4. **That a pin shows.** It is sent and nothing reads it back.
+5. **That an empty list still comes with its wrapper.** An answer with no `groups`
+   node, or no `membership_approval_requests` node, is treated as no answer. If
+   WhatsApp leaves the wrapper out when there is nothing to list, an account in no
+   groups cannot create its first, and a group with nobody waiting reports
+   `pending_requests: null`. Both fail closed.
 
 **The caps are invented.** 5 in ten minutes, 10 an hour, 20 a day, 8 to 12 seconds
 apart, five groups a day, six hours off after a 429. WhatsApp publishes no number.
@@ -10462,15 +10466,17 @@ They bound how fast a mistake can go. They do not make adding strangers safe.
 **What it costs.**
 
 - `who_can_add_members`, admins and the other settings are read back, so a wrong
-  assumption there shows as `unconfirmed`. The four above do not.
+  assumption there shows as `unconfirmed`. The first and fifth fail closed. The other three do not show.
 - An outcome that stands (`invite_needed`, `recently_left`, `blocked`) has no
   reset short of `whatsapp_logout`. The person joins by the invite link.
 - `whatsapp_logout` deletes the ledger, so pairing the same account again starts
   the caps from zero.
 - The switch, `WHATSAPP_GROUP_ADMIN_ENABLED`, is per container. An admin slug on
   the same bundle as a slug that sets it can write too.
-- A call that adds five people can take a minute, and holds every other group
-  write until it ends.
+- A call that adds five people can take over a minute, and holds every other group
+  write. One that waits more than 30 seconds is dropped unsent.
+- Somebody who joined by link and left can be added by number. Only people an add
+  call put in, or found there, are remembered.
 
 **Undo.** Run the plan once on an account and members who agreed to it, all of
 them the operator's own, then correct the table and delete what turned out true.

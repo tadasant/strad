@@ -339,9 +339,10 @@ WhatsApp has no idempotency key for a create, so the name is the key.
 has that name. A list that did not come back stops the create. The attempt is
 saved before it is sent, so a retry after a lost answer or a restart finds the
 group and finishes its settings. If WhatsApp confirmed nothing and the group is
-not listed, another create of that name waits five minutes. A group of the same
-name that this bridge did not make is returned and left alone. At most five
-groups a day.
+not listed, another create of that name waits five minutes. A lost create is matched to a group only if this account created it after the
+attempt. Any other group of that name is returned and left alone, and so is one
+this bridge made under that name and somebody renamed since. At most five tries a
+day, refused ones included.
 
 ### Adding people
 
@@ -353,10 +354,16 @@ strad's own guess at a cautious one:
   included, 8 to 12 seconds apart. The count survives a restart;
 - past a cap the rest come back `not_attempted` with `retry_after_seconds`. Nothing
   is queued;
-- when WhatsApp answers "rate limit" (429), every group write stops for six hours,
-  except reading and revoking an invite link;
-- somebody who left, who blocks the account, or whose privacy settings refused the
-  add is not tried again in that group.
+- when WhatsApp answers any group query with "rate limit" (429), a read included,
+  every group write stops for six hours, except reading and revoking an invite
+  link;
+- somebody who blocks the account, or whose privacy settings refused the add, is
+  not tried again in that group. Nor is somebody who left, if an add call had put
+  them in or found them there. The bridge does not track people who joined by link.
+
+A call stops starting adds after 45 seconds, and a group write that waited more
+than 30 seconds behind others is dropped unsent, so nothing happens long after the
+caller gave up.
 
 Everybody gets their own `status`:
 
@@ -366,7 +373,7 @@ Everybody gets their own `status`:
 | `already_member`   | Was in it before the call                                           |
 | `invite_needed`    | Their privacy settings block it. Send them the invite link privately |
 | `recently_left`    | WhatsApp refuses to re-add somebody who left recently               |
-| `left_after_add`   | This bridge added them before and they are gone                     |
+| `left_after_add`   | An add call put them in or found them there before, and they are gone |
 | `blocked`          | WhatsApp refused this person, usually because they blocked the account |
 | `not_on_whatsapp`  | No account has that number                                          |
 | `failed`           | Refused for another reason, in `detail`                             |
@@ -383,7 +390,8 @@ to join, and nobody is added by a number they do not recognise. The bridge does
 not send the link to anyone: `whatsapp_send_message` reaches only chats it already
 has. Anyone holding the link can ask to join, so check each request against the
 list of people who should be there. `whatsapp_revoke_group_invite` takes the link
-to kill as an argument, so a retry cannot kill its replacement.
+to kill as an argument, so a retry cannot kill its replacement. When the link is not that group's current
+one it revokes nothing and says the link may belong to another group.
 
 ### What it cannot do
 

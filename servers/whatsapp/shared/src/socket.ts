@@ -61,6 +61,8 @@ export interface GroupMetadata extends GroupInfo {
   announce?: boolean;
   /** Only admins can edit the group's info. */
   restrict?: boolean;
+  /** When WhatsApp says it was created, in UNIX seconds. */
+  creation?: number;
   /** Every member can add members. */
   memberAddMode?: boolean;
   joinApprovalMode?: boolean;
@@ -120,7 +122,8 @@ export interface WaSocket {
     participants: string[],
     action: "add" | "promote" | "demote",
   ): Promise<ParticipantAnswer[]>;
-  groupRequestParticipantsList(jid: string): Promise<JoinRequest[]>;
+  /** Who is waiting to join, or a rejection. Baileys answers a timeout with nobody. */
+  listJoinRequests(jid: string): Promise<JoinRequest[]>;
   groupRequestParticipantsUpdate(
     jid: string,
     participants: string[],
@@ -280,6 +283,8 @@ export const createBaileysSocket: SocketFactory = async (options) => {
   return Object.assign(socket, {
     forgetPlaceholderResend: (id: string) => resends.del(id),
     listGroups: () => listGroupsStrict((node) => socket.query(node as never)),
+    listJoinRequests: (jid: string) =>
+      listJoinRequestsStrict((node) => socket.query(node as never), jid),
   }) as unknown as WaSocket;
 };
 
@@ -295,8 +300,10 @@ const childrenOf = (node: XmlNode | undefined, tag: string): XmlNode[] =>
     : [];
 
 /**
- * The query behind Baileys' `groupFetchAllParticipating`, with an unanswered
- * one rejected. Baileys resolves a timed-out query with `undefined`.
+ * The query behind Baileys' `groupFetchAllParticipating`, node for node, with an
+ * unanswered or unrecognised answer rejected. Baileys resolves a timed-out
+ * query with `undefined` and reads both as "no groups", which is the one
+ * mistake that makes a duplicate group.
  */
 export async function listGroupsStrict(
   query: (node: XmlNode) => Promise<unknown>,
@@ -304,10 +311,20 @@ export async function listGroupsStrict(
   const result = (await query({
     tag: "iq",
     attrs: { to: "@g.us", xmlns: "w:g2", type: "get" },
-    content: [{ tag: "participating", attrs: {}, content: [] }],
+    content: [
+      {
+        tag: "participating",
+        attrs: {},
+        content: [
+          { tag: "participants", attrs: {} },
+          { tag: "description", attrs: {} },
+        ],
+      },
+    ],
   })) as XmlNode | undefined;
-  if (!result) throw new Error("WhatsApp did not answer the group list");
-  return childrenOf(childrenOf(result, "groups")[0], "group").flatMap(({ attrs }) =>
+  const groups = childrenOf(result, "groups")[0];
+  if (!groups) throw new Error("WhatsApp did not answer the group list");
+  return childrenOf(groups, "group").flatMap(({ attrs }) =>
     attrs?.id
       ? [
           {
@@ -316,6 +333,23 @@ export async function listGroupsStrict(
           },
         ]
       : [],
+  );
+}
+
+/** Baileys' `groupRequestParticipantsList`, strict for the same reason. */
+export async function listJoinRequestsStrict(
+  query: (node: XmlNode) => Promise<unknown>,
+  jid: string,
+): Promise<JoinRequest[]> {
+  const result = (await query({
+    tag: "iq",
+    attrs: { type: "get", xmlns: "w:g2", to: jid },
+    content: [{ tag: "membership_approval_requests", attrs: {} }],
+  })) as XmlNode | undefined;
+  const list = childrenOf(result, "membership_approval_requests")[0];
+  if (!list) throw new Error("WhatsApp did not answer the list of join requests");
+  return childrenOf(list, "membership_approval_request").map(
+    (r) => r.attrs as unknown as JoinRequest,
   );
 }
 

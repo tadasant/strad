@@ -140,7 +140,8 @@ refuses and times out the way Baileys surfaces each: a refusal is an error whose
 `data` is WhatsApp's code, and a timeout is an empty answer. Covered: the whole
 job end to end, the switch, lost answers before and after WhatsApp applied them,
 one group from two creates at once, every per-person answer, the caps across a
-restart, and WhatsApp's own rate limit.
+restart, WhatsApp's own rate limit, a number WhatsApp files under another form,
+and a logout mid-add.
 The event (`test/events.test.ts`) runs through the same client and fake
 socket: off without its switch, the eventId and payload, a history sync, a
 reaction and the bridge's own send never being events, each filter, refused

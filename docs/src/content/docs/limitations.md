@@ -6201,8 +6201,8 @@ See `HACKS.md` #204.
 The tools that [run a group](/servers/whatsapp/#running-a-group) are tested against
 a fake written from Baileys' source. No real account has used them. The server
 assumes that WhatsApp lets a group start with nobody else in it, that the codes it
-refuses a person with mean what other clients' users say they mean, and that a
-join request names a phone number.
+refuses a person with mean what other clients' users say they mean, that a join request names a phone number, and that an empty list still comes back
+as a list.
 
 - **The caps are strad's guess.** 5 adds in ten minutes, 10 an hour, 20 a day.
   WhatsApp publishes no safe rate, and staying under these does not rule out a ban.

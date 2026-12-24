@@ -48,8 +48,12 @@ export interface GroupLimits {
   addsPerHour: number;
   addsPerDay: number;
   createsPerDay: number;
-  /** No new add is started this long into a call. */
+  /** No new add is started this long after the call arrived. */
   addCallBudgetMs: number;
+  /** How long one query is waited for. Baileys itself waits a minute. */
+  askTimeoutMs: number;
+  /** A write that queued behind others for longer than this is dropped, unsent. */
+  queueWaitMs: number;
   /** How long every group write stops after WhatsApp says "rate limit". */
   cooldownMs: number;
   /** How long an unconfirmed create blocks another of the same name. */
@@ -64,7 +68,10 @@ export const DEFAULT_GROUP_LIMITS: GroupLimits = {
   addsPerHour: 10,
   addsPerDay: 20,
   createsPerDay: 5,
-  addCallBudgetMs: 60_000,
+  // With one slow add after it, still inside the gateway's 120 s.
+  addCallBudgetMs: 45_000,
+  askTimeoutMs: 15_000,
+  queueWaitMs: 30_000,
   cooldownMs: 6 * 3_600_000,
   pendingCreateMs: 5 * 60_000,
 };
@@ -78,6 +85,10 @@ const MAX_GROUP_SIZE = 1024;
 const PEOPLE_KEEP = 5_000;
 const CREATES_KEEP = 50;
 const DAY_MS = 86_400_000;
+/** WhatsApp stamps a group's creation in seconds, on its own clock. */
+const CLOCK_SLACK_MS = 60_000;
+const NOT_READ_BACK =
+  "The group could not be read back just now, so `group` is null. Check it with whatsapp_get_group.";
 
 export const PIN_SECONDS = { "24h": 86_400, "7d": 604_800, "30d": 2_592_000 } as const;
 export type PinDuration = keyof typeof PIN_SECONDS;
@@ -100,10 +111,22 @@ export interface GroupLedger {
   /** When each add was attempted (ms), for the caps. */
   adds: number[];
   cooldown_until: number;
+  /** When each create was attempted (ms), refused ones included, for the cap. */
+  create_attempts: number[];
   /** `id` is null while WhatsApp has not confirmed the create. */
   creates: { name: string; id: string | null; at: number }[];
-  /** `{group}|{digits}` → how the last attempt ended. */
-  people: [string, { status: AddStatus | "attempting"; at: number }][];
+  /** `{group}|{digits as given}` → how the last attempt ended. */
+  people: [string, PersonRecord][];
+}
+
+interface PersonRecord {
+  status: AddStatus | "attempting";
+  at: number;
+  /**
+   * The phone JID WhatsApp files this number under, when it is not the number
+   * as given: Brazil's ninth digit, for one. The group lists them by this.
+   */
+  jid?: string;
 }
 
 // --- the tools' shapes --------------------------------------------------------------------
@@ -149,7 +172,7 @@ export interface GroupView {
 export interface GroupDetail extends GroupView {
   members: GroupMember[];
   members_truncated: boolean;
-  /** Null when this account may not see them (not an admin), or the read failed. */
+  /** Null when this account is not an admin, or WhatsApp did not answer. */
   pending_requests: PendingRequest[] | null;
   group_admin_enabled: boolean;
   adds_left_today: number;
@@ -175,6 +198,15 @@ export interface AddOutcome {
   stopped_reason: string | null;
   retry_after_seconds: number | null;
   adds_left_today: number;
+}
+
+export interface CreateOutcome {
+  created: boolean;
+  chat_id: string;
+  note?: string;
+  /** Null when the group could not be read back; `chat_id` still names it. */
+  group: GroupView | null;
+  settings: SettingResult[];
 }
 
 /** What the bridge lends this file. */
@@ -241,7 +273,7 @@ const ADD_DETAIL: Partial<Record<AddStatus, string>> = {
     "They left this group recently, so WhatsApp refuses to add them back. Do not retry; " +
     "they can come back with the invite link.",
   left_after_add:
-    "Added before, and no longer in the group: they left or were removed. Not added " +
+    "Was in this group before, and is not any more: they left or were removed. Not added " +
     "again. If they want back in, send them the invite link.",
   blocked: "WhatsApp refused this person (401), usually because they blocked this account.",
   not_on_whatsapp: "No WhatsApp account has this number. Check it with them.",
@@ -297,6 +329,9 @@ export class GroupAdmin {
   private chain: Promise<unknown> = Promise.resolve();
   private lastWriteAt = Number.NEGATIVE_INFINITY;
   private lastAddAt = Number.NEGATIVE_INFINITY;
+  /** Bumped when the account's state is wiped: work begun before it may not write after. */
+  private epoch = 0;
+  private runEpoch = 0;
 
   constructor(
     private readonly host: GroupHost,
@@ -313,11 +348,26 @@ export class GroupAdmin {
     return this.ledger;
   }
 
+  /** The account was unlinked, or replaced by another. */
   clear(): void {
+    this.epoch++;
     this.ledger = emptyLedger();
   }
 
+  private stale(): boolean {
+    return this.runEpoch !== this.epoch;
+  }
+
+  /** Save the ledger if it still belongs to this account; a failure is logged. */
+  private async save(): Promise<void> {
+    if (this.stale()) return;
+    await this.host.persist().catch((err: unknown) =>
+      logWarning(`groups: could not save the group record: ${errMessage(err)}`),
+    );
+  }
+
   private async record(): Promise<void> {
+    if (this.stale()) throw unlinked();
     try {
       await this.host.persist();
     } catch (err) {
@@ -331,14 +381,25 @@ export class GroupAdmin {
 
   private personKey = (chatId: string, digits: string): string => `${chatId}|${digits}`;
 
-  private person(key: string): { status: AddStatus | "attempting"; at: number } | undefined {
+  private person(key: string): PersonRecord | undefined {
     return this.ledger.people.find(([k]) => k === key)?.[1];
   }
 
-  private setPerson(key: string, status: AddStatus | "attempting"): void {
+  private setPerson(key: string, status: AddStatus | "attempting", jid?: string): void {
+    if (this.stale()) return;
+    const known = jid ?? this.person(key)?.jid;
     const people = this.ledger.people.filter(([k]) => k !== key);
-    people.push([key, { status, at: this.host.clock() }]);
+    people.push([key, { status, at: this.host.clock(), ...(known ? { jid: known } : {}) }]);
     this.ledger.people = people.slice(-PEOPLE_KEEP);
+  }
+
+  /** Every "+number" this person may be listed under: as given, and as WhatsApp files it. */
+  private phonesOf(digits: string): Set<string> {
+    const phones = new Set([`+${digits}`]);
+    for (const [key, { jid }] of this.ledger.people) {
+      if (jid && key.endsWith(`|${digits}`)) phones.add(plus(jid));
+    }
+    return phones;
   }
 
   /** Milliseconds until one more add is allowed; 0 when it is allowed now. */
@@ -358,6 +419,7 @@ export class GroupAdmin {
   }
 
   private addsLeftToday(): number {
+    if (this.cooling()) return 0;
     const now = this.host.clock();
     const used = this.ledger.adds.filter((t) => now - t < DAY_MS).length;
     return Math.max(0, this.limits.addsPerDay - used);
@@ -366,7 +428,7 @@ export class GroupAdmin {
   // --- the guards every write passes ---------------------------------------------------------
 
   /** One group write at a time, whichever tool asked. */
-  private write<T>(work: () => Promise<T>, { duringCooldown = false } = {}): Promise<T> {
+  private write<T>(work: (askedAt: number) => Promise<T>, { duringCooldown = false } = {}): Promise<T> {
     if (!this.host.enabled) {
       throw new BridgeError(
         "Running groups is switched off for this WhatsApp account, so nothing was " +
@@ -374,7 +436,17 @@ export class GroupAdmin {
           '"true" on this account\'s slug and redeploying.',
       );
     }
+    const askedAt = this.host.clock();
     const next = this.chain.then(async () => {
+      // The caller of a long-queued write has likely given up on it, and a
+      // change nobody is waiting for should not happen behind their back.
+      if (this.host.clock() - askedAt > this.limits.queueWaitMs) {
+        throw new BridgeError(
+          "Other group changes were still running, so this one was dropped before " +
+            "anything was sent. Make group changes one call at a time, and retry this one.",
+        );
+      }
+      this.runEpoch = this.epoch;
       const wait = this.ledger.cooldown_until - this.host.clock();
       if (wait > 0 && !duringCooldown) {
         throw new BridgeError(
@@ -383,7 +455,7 @@ export class GroupAdmin {
             `pushing on is how the number gets banned.`,
         );
       }
-      return work();
+      return work(askedAt);
     });
     this.chain = next.catch(() => {});
     return next;
@@ -394,16 +466,49 @@ export class GroupAdmin {
     const gap = this.lastWriteAt + this.limits.writeGapMs - this.host.clock();
     if (gap > 0) await this.host.sleep(gap);
     try {
-      return await run(this.host.socket());
-    } catch (err) {
-      if (refusalCode(err) === 429) await this.coolDown();
-      throw err;
+      return await this.ask(run);
     } finally {
       this.lastWriteAt = this.host.clock();
     }
   }
 
+  /**
+   * The one way this file talks to WhatsApp. A rate limit on any query, a read
+   * included, starts the cooldown; an answer is not waited for past
+   * `askTimeoutMs`; and one that arrives after the account was unlinked is
+   * thrown away rather than written down.
+   */
+  private async ask<T>(run: (socket: WaSocket) => Promise<T>): Promise<T> {
+    const epoch = this.epoch;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const result = await Promise.race([
+        run(this.host.socket()),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("no answer from WhatsApp in time")),
+            this.limits.askTimeoutMs,
+          );
+        }),
+      ]);
+      if (epoch !== this.epoch) throw unlinked();
+      return result;
+    } catch (err) {
+      if (epoch !== this.epoch) throw unlinked();
+      if (refusalCode(err) === 429) await this.coolDown();
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** WhatsApp can also refuse one person inside an answer that succeeded. */
+  private async heed(answers: { status: string }[]): Promise<void> {
+    if (answers.some((a) => a.status === "429")) await this.coolDown();
+  }
+
   private async coolDown(): Promise<void> {
+    if (this.cooling()) return;
     this.ledger.cooldown_until = this.host.clock() + this.limits.cooldownMs;
     logWarning("groups: WhatsApp rate-limited this account; group writes stop for a while");
     // The stop holds in memory either way; losing the write only loses it over a restart.
@@ -427,7 +532,7 @@ export class GroupAdmin {
 
   private async metadata(chatId: string): Promise<GroupMetadata> {
     try {
-      const meta = await this.host.socket().groupMetadata(chatId);
+      const meta = await this.ask((s) => s.groupMetadata(chatId));
       for (const p of meta.participants) this.learnParticipant(p);
       this.host.learnGroup(meta);
       return meta;
@@ -442,6 +547,11 @@ export class GroupAdmin {
     if (!id) return;
     if (isLidJid(id) && p.phoneNumber) this.host.learnLid(id, p.phoneNumber);
     if (isPhoneJid(id) && p.lid) this.host.learnLid(p.lid, id);
+  }
+
+  /** The group after a write, or null: a read that fails does not unmake the write. */
+  private async viewNow(chatId: string): Promise<GroupView | null> {
+    return this.metadata(chatId).then((m) => this.view(m), () => null);
   }
 
   private async asAdmin(chatId: string): Promise<GroupMetadata> {
@@ -496,18 +606,16 @@ export class GroupAdmin {
   /** A phone number ("+…") or a jid, as one of the group's members. */
   private findMember(meta: GroupMetadata, who: string): GroupMember | undefined {
     const members = meta.participants.map((p) => this.member(p));
-    if (!who.includes("@")) {
-      const phone = `+${parsePhone(who)}`;
-      return members.find((m) => m.phone_number === phone);
-    }
-    const jid = normalizeJid(who);
+    const jid = who.includes("@") ? normalizeJid(who) : phoneJid(parsePhone(who));
+    if (!jid) return undefined;
+    const phones = isPhoneJid(jid) ? this.phonesOf(jid.split("@")[0]!) : new Set<string>();
     return members.find(
-      (m) => m.jid === jid || (jid !== null && isPhoneJid(jid) && m.phone_number === plus(jid)),
+      (m) => m.jid === jid || (m.phone_number !== null && phones.has(m.phone_number)),
     );
   }
 
   private async pending(chatId: string): Promise<PendingRequest[]> {
-    const raw: JoinRequest[] = await this.host.socket().groupRequestParticipantsList(chatId);
+    const raw: JoinRequest[] = await this.ask((s) => s.listJoinRequests(chatId));
     return raw.map((r) => {
       const jid = normalizeJid(r.jid) ?? r.jid;
       const pn = this.phoneFor(jid, r.phone_number ?? r.participant_pn);
@@ -552,9 +660,7 @@ export class GroupAdmin {
    * stops the create), and the attempt is written down before it is made. A
    * retry after a lost answer finds the group and finishes setting it up.
    */
-  async create(
-    request: { name: string } & Omit<GroupChanges, "name">,
-  ): Promise<{ created: boolean; note?: string; group: GroupView; settings: SettingResult[] }> {
+  async create(request: { name: string } & Omit<GroupChanges, "name">): Promise<CreateOutcome> {
     const { name: rawName, ...changes } = request;
     const name = checkName(rawName);
     checkDescription(changes.description);
@@ -562,29 +668,45 @@ export class GroupAdmin {
       const now = this.host.clock();
       const mine = [...this.ledger.creates].reverse().find((c) => sameName(c.name, name));
       const live = await this.listGroups();
-      const found =
-        live.find((g) => mine?.id != null && g.id === mine.id) ??
-        live.find((g) => sameName(g.subject, name));
-      if (found) {
-        // Finish the setup only on a group this bridge made. One somebody else
-        // made, which happens to share the name, is not this call's to change.
-        const ours = mine !== undefined && (mine.id === null || mine.id === found.id);
-        if (ours && mine.id === null) {
-          mine.id = found.id;
-          await this.record();
-        }
-        const settings = ours ? await this.apply(found.id, changes) : [];
-        return {
-          created: false,
-          note: ours
-            ? "This bridge had already created this group, so no second one was made."
-            : "This account is already in a group with this name, which this bridge did " +
-              "not create. No group was made and this one was not changed. Use " +
-              "whatsapp_update_group on it, or pick another name.",
-          group: this.view(await this.metadata(found.id)),
-          settings,
-        };
+      const existing = async (id: string, note: string, ours = false): Promise<CreateOutcome> => {
+        const settings = ours ? await this.apply(id, changes) : [];
+        return { created: false, chat_id: id, note, group: await this.viewNow(id), settings };
+      };
+
+      const named = live.filter((g) => sameName(g.subject, name));
+      const confirmed = named.find((g) => mine !== undefined && mine.id === g.id);
+      const recovered =
+        mine?.id === null ? await this.madeBy(mine.at, named.map((g) => g.id)) : null;
+      if (recovered && mine) {
+        mine.id = recovered;
+        await this.record();
       }
+      const ours = confirmed?.id ?? recovered;
+      if (ours) {
+        return existing(
+          ours,
+          "This bridge had already created this group, so no second one was made.",
+          true,
+        );
+      }
+      if (named[0]) {
+        return existing(
+          named[0].id,
+          "This account is already in a group with this name, and this bridge has no record " +
+            "of creating it. No group was made and this one was not changed. Use " +
+            "whatsapp_update_group on it, or pick another name.",
+        );
+      }
+      const renamed = live.find((g) => mine !== undefined && mine.id === g.id);
+      if (renamed) {
+        return existing(
+          renamed.id,
+          `This bridge created a group under this name, and it is called ` +
+            `"${renamed.subject}" today. No group was made and that one was not changed. Use ` +
+            `whatsapp_update_group on it, or pick another name for a new one.`,
+        );
+      }
+
       if (mine && mine.id === null && now - mine.at < this.limits.pendingCreateMs) {
         const wait = Math.ceil((mine.at + this.limits.pendingCreateMs - now) / 1000);
         throw new BridgeError(
@@ -592,33 +714,40 @@ export class GroupAdmin {
             `listed yet. Call again in ${wait}s: making it now could leave two.`,
         );
       }
-      if (this.ledger.creates.filter((c) => now - c.at < DAY_MS).length >= this.limits.createsPerDay) {
+      this.ledger.create_attempts = this.ledger.create_attempts.filter((t) => now - t < DAY_MS);
+      if (this.ledger.create_attempts.length >= this.limits.createsPerDay) {
         throw new BridgeError(
-          `Refused: ${this.limits.createsPerDay} groups were already created in the last ` +
-            `day. Creating many quickly is how an unofficial client gets banned.`,
+          `Refused: ${this.limits.createsPerDay} groups were already created or tried in the ` +
+            `last day. Creating many quickly is how an unofficial client gets banned.`,
         );
       }
 
       const entry = { name, id: null as string | null, at: now };
+      this.ledger.create_attempts.push(now);
       this.ledger.creates = [
         // An unconfirmed attempt that never surfaced is replaced by this one.
         ...this.ledger.creates.filter((c) => c !== mine || c.id !== null),
         entry,
       ].slice(-CREATES_KEEP);
       await this.record();
+      let id: string;
       try {
         const made = await this.mutate((s) => s.groupCreate(name, []));
-        entry.id = normalizeJid(made.id) ?? made.id;
+        id = normalizeJid(made.id) ?? made.id;
         this.host.learnGroup(made);
       } catch (err) {
-        if (refusalCode(err) !== undefined || err instanceof BridgeError) {
+        const code = refusalCode(err);
+        if ((code !== undefined && code < 500) || err instanceof BridgeError) {
           // Refused, or never sent: there is no group to look for.
           this.ledger.creates = this.ledger.creates.filter((c) => c !== entry);
-          await this.host.persist().catch(() => {});
+          await this.save();
           throw new BridgeError(`The group was not created. ${describe(err)}.`);
         }
         const again = await this.listGroups().catch(() => []);
-        const made = again.find((g) => sameName(g.subject, name));
+        const made = await this.madeBy(
+          now,
+          again.filter((g) => sameName(g.subject, name)).map((g) => g.id),
+        );
         if (!made) {
           throw new BridgeError(
             `WhatsApp did not confirm the group "${name}" (${errMessage(err)}), so it may ` +
@@ -626,18 +755,40 @@ export class GroupAdmin {
               `looks for the group first and does not make a second one.`,
           );
         }
-        entry.id = made.id;
+        id = made;
       }
-      // Not `record()`: the group exists now, and a retry finds it by name.
-      await this.host.persist().catch(() => {});
-      const settings = await this.apply(entry.id, changes);
-      return { created: true, group: this.view(await this.metadata(entry.id)), settings };
+      entry.id = id;
+      // Not `record()`: the group exists by this point, and a retry finds it by name.
+      await this.save();
+      const settings = await this.apply(id, changes);
+      const group = await this.viewNow(id);
+      return {
+        created: true,
+        chat_id: id,
+        ...(group ? {} : { note: NOT_READ_BACK }),
+        group,
+        settings,
+      };
     });
+  }
+
+  /**
+   * Which of these groups an unconfirmed create at `at` made: one this account
+   * created, no earlier than the attempt. Sharing the name is not enough, since
+   * somebody may have added the account to theirs in the meantime.
+   */
+  private async madeBy(at: number, ids: string[]): Promise<string | null> {
+    for (const id of ids) {
+      const meta = await this.metadata(id);
+      const created = (meta.creation ?? 0) * 1000;
+      if (this.view(meta).self_role === "creator" && created >= at - CLOCK_SLACK_MS) return id;
+    }
+    return null;
   }
 
   private async listGroups(): Promise<{ id: string; subject: string }[]> {
     try {
-      return await this.host.socket().listGroups();
+      return await this.ask((s) => s.listGroups());
     } catch (err) {
       if (err instanceof BridgeError) throw err;
       throw new BridgeError(
@@ -650,7 +801,12 @@ export class GroupAdmin {
   async update(
     chatId: string,
     changes: GroupChanges,
-  ): Promise<{ group: GroupView; settings: SettingResult[] }> {
+  ): Promise<{
+    chat_id: string;
+    note?: string;
+    group: GroupView | null;
+    settings: SettingResult[];
+  }> {
     const id = this.groupId(chatId);
     const wanted = { ...changes };
     if (wanted.name !== undefined) wanted.name = checkName(wanted.name);
@@ -664,7 +820,14 @@ export class GroupAdmin {
     return this.write(async () => {
       await this.asAdmin(id);
       const settings = await this.apply(id, wanted);
-      return { group: this.view(await this.metadata(id)), settings };
+      const group = await this.viewNow(id);
+      // A create of the old name must not find this group and take it over.
+      const made = this.ledger.creates.find((c) => c.id === id);
+      if (made && group && !sameName(made.name, group.name)) {
+        made.name = group.name;
+        await this.save();
+      }
+      return { chat_id: id, ...(group ? {} : { note: NOT_READ_BACK }), group, settings };
     });
   }
 
@@ -685,13 +848,12 @@ export class GroupAdmin {
       }));
     }
     const results: SettingResult[] = [];
-    let stopped = false;
     for (const setting of wanted) {
       if (matches(before, setting, changes[setting])) {
         results.push({ setting, status: "unchanged" });
         continue;
       }
-      if (stopped) {
+      if (this.cooling()) {
         results.push({ setting, status: "not_attempted", detail: refusalText(429) });
         continue;
       }
@@ -699,7 +861,6 @@ export class GroupAdmin {
         await this.mutate((s) => send(s, chatId, setting, changes));
         results.push({ setting, status: "changed" });
       } catch (err) {
-        stopped = refusalCode(err) === 429;
         results.push({
           setting,
           status: refusalCode(err) === undefined ? "unconfirmed" : "failed",
@@ -738,13 +899,13 @@ export class GroupAdmin {
           `caps apply across calls too: this is not a bulk-import channel.`,
       );
     }
-    return this.write(async () => {
-      const startedAt = this.host.clock();
+    return this.write(async (askedAt) => {
       const meta = await this.asAdmin(id);
       const results: AddResult[] = [];
       let stopped: string | null = null;
       let retryAfter: number | null = null;
       let size = meta.participants.length;
+      let unsaved = false;
 
       for (const digits of people) {
         const phone_number = `+${digits}`;
@@ -752,12 +913,17 @@ export class GroupAdmin {
           results.push({ phone_number, status, ...(detail ? { detail } : {}) });
         };
         // Free: these ask WhatsApp nothing about the person.
+        const key = this.personKey(id, digits);
+        const past = this.person(key)?.status;
         if (this.findMember(meta, phone_number)) {
+          // Seen here, so somebody who leaves after this is not added back.
+          if (past !== "added") {
+            this.setPerson(key, "added");
+            unsaved = true;
+          }
           finish("already_member");
           continue;
         }
-        const key = this.personKey(id, digits);
-        const past = this.person(key)?.status;
         if (past && FINAL.has(past)) {
           finish(past === "added" ? "left_after_add" : (past as AddStatus));
           continue;
@@ -771,7 +937,7 @@ export class GroupAdmin {
             stopped =
               `This bridge adds at most ${this.limits.addsPerTenMinutes} people in ten ` +
               `minutes, ${this.limits.addsPerHour} an hour and ${this.limits.addsPerDay} a day.`;
-          } else if (this.host.clock() - startedAt > this.limits.addCallBudgetMs) {
+          } else if (this.host.clock() - askedAt > this.limits.addCallBudgetMs) {
             retryAfter = 0;
             stopped = "This call ran long, so the rest were left for the next one.";
           }
@@ -790,12 +956,15 @@ export class GroupAdmin {
           stopped = errMessage(err);
           finish("not_attempted");
         }
-        if (this.cooling()) {
+        if (this.stale()) {
+          stopped = unlinked().message;
+        } else if (this.cooling()) {
           retryAfter = Math.ceil((this.ledger.cooldown_until - this.host.clock()) / 1000);
           stopped =
             "WhatsApp rate-limited this account. Group changes are stopped; do not work around it.";
         }
       }
+      if (unsaved) await this.save();
       return {
         chat_id: id,
         group_name: meta.subject ?? "",
@@ -819,6 +988,7 @@ export class GroupAdmin {
       this.host.clock();
     if (gap > 0) await this.host.sleep(gap);
     this.host.socket();
+    if (this.stale()) throw unlinked();
 
     // Counted and written down BEFORE WhatsApp hears about this person. The
     // lookup counts too: asking about number after number is its own signal.
@@ -827,32 +997,32 @@ export class GroupAdmin {
     await this.record();
     this.lastAddAt = this.host.clock();
 
+    let jid = phoneJid(digits);
     const settle = async (status: AddStatus, detail?: string) => {
-      this.setPerson(key, status);
-      await this.host.persist().catch((err: unknown) =>
-        logWarning(`groups: could not save an add's outcome: ${errMessage(err)}`),
-      );
+      this.setPerson(key, status, jid === phoneJid(digits) ? undefined : jid);
+      await this.save();
       return { status, ...(detail ? { detail } : {}) };
     };
 
-    let jid = phoneJid(digits);
+    let target = jid;
     try {
-      const found = await this.host.socket().onWhatsApp(jid);
+      const found = await this.ask((s) => s.onWhatsApp(jid));
       if (!found) return await settle("failed", "WhatsApp did not answer the number lookup.");
       const hit = found.find((f) => f.exists);
       if (!hit) return await settle("not_on_whatsapp");
-      jid = normalizeJid(hit.jid) ?? jid;
+      target = normalizeJid(hit.jid) ?? jid;
+      if (isPhoneJid(target)) jid = target;
+      else if (isLidJid(target)) this.host.learnLid(target, jid);
     } catch (err) {
-      if (refusalCode(err) === 429) await this.coolDown();
       return await settle("failed", `The number lookup failed: ${describe(err)}.`);
     }
 
     try {
-      const [answer] = await this.mutate((s) => s.groupParticipantsUpdate(chatId, [jid], "add"));
+      const [answer] = await this.mutate((s) => s.groupParticipantsUpdate(chatId, [target], "add"));
       if (answer) {
         const answered = normalizeJid(answer.jid);
-        if (answered && isLidJid(answered)) this.host.learnLid(answered, phoneJid(digits));
-        if (answer.status === "429") await this.coolDown();
+        if (answered && isLidJid(answered)) this.host.learnLid(answered, jid);
+        await this.heed([answer]);
         const status = addStatusOf(answer.status);
         return await settle(
           status,
@@ -864,7 +1034,8 @@ export class GroupAdmin {
     }
     // No answer: a timeout or a dropped socket. The group itself says.
     const after = await this.metadata(chatId).catch(() => null);
-    return await settle(after && this.findMember(after, `+${digits}`) ? "added" : "unknown");
+    const there = after && (this.findMember(after, jid) ?? this.findMember(after, target));
+    return await settle(there ? "added" : "unknown");
   }
 
   async setAdmin(
@@ -894,15 +1065,30 @@ export class GroupAdmin {
         throw new BridgeError("WhatsApp does not let anyone take admin from a group's creator.");
       }
       let failure = "WhatsApp did not confirm it";
+      let accepted = false;
       try {
         const [answer] = await this.mutate((s) =>
           s.groupParticipantsUpdate(id, [member.jid], admin ? "promote" : "demote"),
         );
-        if (answer && answer.status !== "200") failure = refusalText(Number(answer.status) || 0);
+        accepted = answer?.status === "200";
+        if (answer && !accepted) {
+          await this.heed([answer]);
+          failure = refusalText(Number(answer.status) || 0);
+        }
       } catch (err) {
         failure = describe(err);
       }
-      const after = this.findMember(await this.metadata(id), member.jid);
+      const now = await this.metadata(id).catch(() => null);
+      if (!now) {
+        if (accepted) {
+          return { chat_id: id, member: { ...member, role: admin ? "admin" : "member" }, changed: true };
+        }
+        throw new BridgeError(
+          `${failure}, and the group could not be read back, so ${who} may or may not have ` +
+            `changed. Check with whatsapp_get_group. Repeating the call is safe.`,
+        );
+      }
+      const after = this.findMember(now, member.jid);
       if (after && (after.role !== "member") === admin) {
         return { chat_id: id, member: after, changed: true };
       }
@@ -930,8 +1116,7 @@ export class GroupAdmin {
     // Validated before anything is sent, so one typo does not decide half a list.
     const wanted = asked.map((who) => ({
       who,
-      phone: who.includes("@") ? null : `+${parsePhone(who)}`,
-      jid: who.includes("@") ? normalizeJid(who) : null,
+      jid: who.includes("@") ? normalizeJid(who) : phoneJid(parsePhone(who)),
     }));
     const done = decision === "approve" ? "approved" : "rejected";
     return this.write(async () => {
@@ -941,12 +1126,11 @@ export class GroupAdmin {
       });
       const results: { requester: string; status: string; detail?: string }[] = [];
       const acting: { who: string; jid: string }[] = [];
-      for (const { who, phone, jid } of wanted) {
+      for (const { who, jid } of wanted) {
+        const phones =
+          jid && isPhoneJid(jid) ? this.phonesOf(jid.split("@")[0]!) : new Set<string>();
         const request = listed.find(
-          (p) =>
-            p.jid === jid ||
-            (phone !== null && p.phone_number === phone) ||
-            (jid !== null && isPhoneJid(jid) && p.phone_number === plus(jid)),
+          (p) => p.jid === jid || (p.phone_number !== null && phones.has(p.phone_number)),
         );
         if (request) {
           if (!acting.some((a) => a.jid === request.jid)) acting.push({ who, jid: request.jid });
@@ -961,18 +1145,30 @@ export class GroupAdmin {
         let answers: { jid?: string; status: string }[] = [];
         let failure = "WhatsApp did not confirm it";
         let refused = false;
+        const byJid = new Map(listed.map((p) => [p.jid, p]));
         try {
           answers = await this.mutate((s) =>
             s.groupRequestParticipantsUpdate(id, acting.map((a) => a.jid), decision),
           );
+          await this.heed(answers);
         } catch (err) {
           failure = describe(err);
           refused = refusalCode(err) !== undefined;
         }
         still = await this.pending(id).catch(() => null);
+        // Off the waiting list is not in the group: they may have withdrawn.
+        const after =
+          decision === "approve" && !refused && answers.length < acting.length
+            ? await this.metadata(id).catch(() => null)
+            : null;
         for (const { who, jid } of acting) {
           const answer = answers.find((a) => normalizeJid(a.jid) === jid);
-          const gone = still !== null && !still.some((p) => p.jid === jid);
+          const phone = byJid.get(jid)?.phone_number;
+          const settled =
+            decision === "approve"
+              ? after !== null &&
+                Boolean(this.findMember(after, jid) ?? (phone && this.findMember(after, phone)))
+              : still !== null && !still.some((p) => p.jid === jid);
           if (answer?.status === "200") results.push({ requester: who, status: done });
           else if (answer) {
             results.push({
@@ -981,7 +1177,7 @@ export class GroupAdmin {
               detail: refusalText(Number(answer.status) || 0),
             });
           } else if (refused) results.push({ requester: who, status: "failed", detail: failure });
-          else if (gone) results.push({ requester: who, status: done });
+          else if (settled) results.push({ requester: who, status: done });
           else {
             results.push({
               requester: who,
@@ -998,7 +1194,7 @@ export class GroupAdmin {
   private async inviteCode(chatId: string): Promise<string> {
     let code: string | undefined;
     try {
-      code = await this.host.socket().groupInviteCode(chatId);
+      code = await this.ask((s) => s.groupInviteCode(chatId));
     } catch (err) {
       if (err instanceof BridgeError) throw err;
       throw new BridgeError(`Could not read the invite link: ${describe(err)}.`);
@@ -1043,8 +1239,9 @@ export class GroupAdmin {
             revoked: false,
             invite_link: linkOf(before),
             note:
-              "The link you passed is not this group's current one, so it no longer works. " +
-              "The current link was left alone.",
+              "The link you passed is not this group's current one, so nothing was revoked. If " +
+              "it was this group's before, it is already dead. It may be ANOTHER group's " +
+              "link, and still work: check which group it belongs to.",
           };
         }
         let failure = "WhatsApp did not confirm it";
@@ -1071,19 +1268,25 @@ export class GroupAdmin {
   }
 
   /** `send` is the bridge's own paced send: a pin is a message to the group. */
-  async pin<T>(chatId: string, send: (id: string) => Promise<T>): Promise<T> {
+  async pin<T>(
+    chatId: string,
+    send: (id: string, ask: <R>(run: (s: WaSocket) => Promise<R>) => Promise<R>) => Promise<T>,
+  ): Promise<T> {
     const id = this.groupId(chatId);
     return this.write(async () => {
       await this.asAdmin(id);
-      return send(id);
+      return send(id, (run) => this.ask(run));
     });
   }
 }
 
 // --- helpers ---------------------------------------------------------------------------------
 
+const unlinked = (): BridgeError =>
+  new BridgeError("The WhatsApp account was unlinked while this was running, so it stopped.");
+
 function emptyLedger(): GroupLedger {
-  return { adds: [], cooldown_until: 0, creates: [], people: [] };
+  return { adds: [], cooldown_until: 0, create_attempts: [], creates: [], people: [] };
 }
 
 function checkName(raw: string): string {

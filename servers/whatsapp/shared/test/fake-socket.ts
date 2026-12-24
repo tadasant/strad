@@ -49,6 +49,14 @@ export class FakeGroupServer {
   /** Fail the next call of this name. */
   readonly refuse = new Map<string, number>();
   readonly lose = new Map<string, "before" | "after">();
+  /**
+   * How reads fail, by name: "lost" (no answer) or a refusal's code. `skip`
+   * lets that many through first. Reads are not in `calls`.
+   */
+  readonly failReads = new Map<string, { how: "lost" | number; skip?: number; times?: number }>();
+  /** Numbers WhatsApp files under another form: given JID → its own. */
+  readonly canonical = new Map<string, string>();
+  now: () => number = Date.now;
   /** The next group lists come back unanswered. */
   listTimeouts = 0;
   /** How adding this phone JID ends, when not "200". */
@@ -74,6 +82,19 @@ export class FakeGroupServer {
     return lost === undefined ? "applied" : lost === "after" ? "lost-after" : "lost-before";
   }
 
+  /** True when this read's answer is lost; throws when it is refused. */
+  read(name: string): boolean {
+    const fail = this.failReads.get(name);
+    if (!fail) return false;
+    if (fail.skip) {
+      fail.skip--;
+      return false;
+    }
+    if ((fail.times = (fail.times ?? 1) - 1) <= 0) this.failReads.delete(name);
+    if (fail.how === "lost") return true;
+    throw Object.assign(new Error("refused"), { data: fail.how });
+  }
+
   group(id: string) {
     const g = this.groups.get(id);
     if (!g) throw Object.assign(new Error("item-not-found"), { data: 404 });
@@ -90,6 +111,7 @@ export class FakeGroupServer {
       restrict: false,
       memberAddMode: true,
       joinApprovalMode: false,
+      creation: Math.floor(this.now() / 1000),
       code: `CODE${this.counter}aaaaaaaaaaaaaaaa`,
       requests: [],
     });
@@ -239,6 +261,9 @@ export class FakeSocket implements WaSocket {
   }
 
   async groupMetadata(jid: string): Promise<GroupMetadata> {
+    if (this.server.read("metadata")) {
+      throw new Error("Invalid group metadata response: missing <group> node");
+    }
     return structuredClone(this.server.group(jid));
   }
 
@@ -248,7 +273,7 @@ export class FakeSocket implements WaSocket {
     const id = this.server.make(subject);
     for (const p of participants) this.server.join(id, p);
     if (how === "lost-after") throw new Error("Invalid group metadata response: missing <group> node");
-    return this.groupMetadata(id);
+    return structuredClone(this.server.group(id));
   }
 
   async groupUpdateSubject(jid: string, subject: string): Promise<void> {
@@ -299,7 +324,10 @@ export class FakeSocket implements WaSocket {
     return how === "lost-after" ? [] : answers;
   }
 
-  async groupRequestParticipantsList(jid: string): Promise<JoinRequest[]> {
+  async listJoinRequests(jid: string): Promise<JoinRequest[]> {
+    if (this.server.read("requests")) {
+      throw new Error("WhatsApp did not answer the list of join requests");
+    }
     return structuredClone(this.server.group(jid).requests);
   }
 
@@ -319,6 +347,7 @@ export class FakeSocket implements WaSocket {
   }
 
   async groupInviteCode(jid: string): Promise<string | undefined> {
+    if (this.server.read("invite")) return undefined;
     return this.server.group(jid).code;
   }
 
@@ -334,7 +363,7 @@ export class FakeSocket implements WaSocket {
     if (this.server.begin("lookup", jids.join(",")) !== "applied") return undefined;
     return jids
       .filter((j) => !this.server.notOnWhatsApp.has(j))
-      .map((jid) => ({ jid, exists: true }));
+      .map((jid) => ({ jid: this.server.canonical.get(jid) ?? jid, exists: true }));
   }
 
   async groupFetchAllParticipating() {
@@ -424,6 +453,7 @@ export function fakeWhatsApp(now: () => number = Date.now): FakeWhatsApp {
       return socket;
     },
   };
+  fake.server.now = now;
   return fake;
 }
 

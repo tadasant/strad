@@ -52,6 +52,7 @@ import {
   DEFAULT_GROUP_LIMITS,
   GroupAdmin,
   PIN_SECONDS,
+  refusalCode,
   type GroupLimits,
   type PinDuration,
 } from "./groups.js";
@@ -1634,7 +1635,7 @@ export class WhatsAppBridge {
     pinned: boolean;
   }): Promise<{ chat_id: string; message_id: string; pinned: boolean; pinned_until: number | null }> {
     const groups = await this.groups();
-    return groups.pin(request.chat_id, async (chatId) => {
+    return groups.pin(request.chat_id, async (chatId, ask) => {
       const target = await this.buffer.get(chatId, request.message_id);
       if (!target || target.type === "reaction") {
         throw new BridgeError(
@@ -1650,18 +1651,26 @@ export class WhatsAppBridge {
           "",
           async () => {},
           () =>
-            this.requireConnected().sendMessage(
-              chatId,
-              {
-                pin: messageKey(chatId, target),
-                type: request.pinned ? 1 : 2,
-                ...(request.pinned ? { time: seconds } : {}),
-              },
-              { messageId: id },
+            ask((socket) =>
+              socket.sendMessage(
+                chatId,
+                {
+                  pin: messageKey(chatId, target),
+                  type: request.pinned ? 1 : 2,
+                  ...(request.pinned ? { time: seconds } : {}),
+                },
+                { messageId: id },
+              ),
             ),
         );
       } catch (err) {
         if (err instanceof BridgeError || err instanceof RateLimited) throw err;
+        if (refusalCode(err) === 429) {
+          throw new BridgeError(
+            "WhatsApp is rate-limiting this account, so group changes are stopped for a " +
+              "while. Do not repeat this now.",
+          );
+        }
         throw new BridgeError(
           `WhatsApp did not confirm the ${request.pinned ? "pin" : "unpin"} ` +
             `(${errMessage(err)}). Repeating the call is safe.`,

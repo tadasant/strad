@@ -111,8 +111,10 @@ export function getGroupTool(bridge: BridgeFactory): ToolDefinition {
       "to see who from a guest list is already in.\n\n" +
       "- `role`: creator, admin or member. `self_role` is the paired account's own.\n" +
       "- `phone_number` is null when WhatsApp hides it from this account.\n" +
-      "- `pending_requests` is null when this account is not an admin.\n" +
-      "- `adds_left_today`: what whatsapp_add_group_members will still do in 24 hours.\n" +
+      "- `pending_requests` is null when this account is not an admin, or WhatsApp did not " +
+      "answer: null is not \"nobody\".\n" +
+      "- `adds_left_today`: what whatsapp_add_group_members will still do today; 0 while WhatsApp's " +
+      "rate limit has it stopped.\n" +
       "- `group_admin_enabled` false: the tools that change groups refuse here.\n\n" +
       `${UNOFFICIAL}\n\n` +
       'Example: {"chat_id":"120363012345678901@g.us","name":"Book club","description":null,' +
@@ -152,14 +154,14 @@ export function createGroupTool(bridge: BridgeFactory): ToolDefinition {
       "settings. It starts with nobody else in it: add people with " +
       "whatsapp_add_group_members, or share whatsapp_get_group_invite.\n\n" +
       "Safe to retry with the same name. If this account is already in a group of that " +
-      "name, no second one is made: `created` is false and `group` is the existing one. If " +
-      "this bridge made it, any setting still missing is applied; if someone else did, it " +
-      "is left alone.\n\n" +
+      "name, no second one is made: `created` is false and `chat_id` is the existing one. If " +
+      "this bridge made it, any setting still missing is applied; otherwise it is left " +
+      "alone and `note` says why. `group` is null if it could not be read back.\n\n" +
       "`settings` reports each setting: changed, unchanged, failed, unconfirmed (sent, but " +
       "the group does not show it) or not_attempted. Fix one with whatsapp_update_group. " +
-      "At most 5 groups a day.\n\n" +
+      "At most 5 tries a day.\n\n" +
       `${UNOFFICIAL}\n\n` +
-      'Example: {"created":true,"group":{"chat_id":"120363012345678901@g.us","name":"Book club",' +
+      'Example: {"created":true,"chat_id":"120363012345678901@g.us","group":{"chat_id":"120363012345678901@g.us","name":"Book club",' +
       '"description":"First Monday of the month","settings":{"who_can_send":"admins",' +
       '"who_can_edit_info":"admins","who_can_add_members":"admins","approve_new_members":true},' +
       '"self_role":"creator","member_count":1},"settings":[{"setting":"description","status":"changed"}]}',
@@ -199,7 +201,7 @@ export function updateGroupTool(bridge: BridgeFactory): ToolDefinition {
       "Use it to make a group announcement-only (who_can_send: admins), to stop members " +
       "adding people, or to require approval before sharing an invite link.\n\n" +
       `${UNOFFICIAL}\n\n` +
-      'Example: {"group":{"chat_id":"120363012345678901@g.us","name":"Book club",' +
+      'Example: {"chat_id":"120363012345678901@g.us","group":{"chat_id":"120363012345678901@g.us","name":"Book club",' +
       '"description":null,"settings":{"who_can_send":"admins","who_can_edit_info":"admins",' +
       '"who_can_add_members":"admins","approve_new_members":true},"self_role":"creator",' +
       '"member_count":12},"settings":[{"setting":"who_can_send","status":"changed"}]}',
@@ -238,7 +240,7 @@ export function addGroupMembersTool(bridge: BridgeFactory): ToolDefinition {
       "THE RISKIEST TOOL HERE FOR THE ACCOUNT: adding people who have not saved its number " +
       "is a likely trigger for reports and a ban. For more than a few, prefer the invite link " +
       "(whatsapp_get_group_invite) with approve_new_members on. Capped at 5 in ten minutes, " +
-      "10 an hour, 20 a day, failures included. Up to a minute per call.\n\n" +
+      "10 an hour, 20 a day, failures included. A call can take a minute or more.\n\n" +
       "Everyone gets a `status`:\n" +
       "- added; already_member\n" +
       "- invite_needed: privacy settings block it; send the invite link privately\n" +
@@ -406,8 +408,9 @@ export function revokeGroupInviteTool(bridge: BridgeFactory): ToolDefinition {
       "Kill a WhatsApp group's invite link and get a new one. Everyone still holding the " +
       "old link can no longer use it, including people it was meant for; current members " +
       "stay. Irreversible. Use it when a link has leaked.\n\n" +
-      "Name the link to revoke. If it is not the group's current link, nothing is revoked " +
-      "and `revoked` is false, so a retry cannot kill the replacement.\n\n" +
+      "Name the link to revoke. If it is not THIS group's current link, nothing is revoked " +
+      "and `revoked` is false, so a retry cannot kill the replacement. `revoked` false does " +
+      "not mean the link is dead: it may belong to another group.\n\n" +
       `${UNOFFICIAL}\n\n` +
       'Example: {"chat_id":"120363012345678901@g.us","revoked":true,"invite_link":' +
       '"https://chat.whatsapp.com/ZyXwVuTsRqPoNmLkJiHgFe"}',
