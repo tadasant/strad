@@ -223,12 +223,15 @@ describe("a listing on a cached connection to a machine that has gone", () => {
       slug: "laptop",
       listing: "tools",
       attempt: 1,
+      "error.kind": "timeout",
     });
   });
 
   it("lists when two requests are lost and the machine is still there", async () => {
     const laptop = await machine();
-    const adapter = adapterFor(laptop.url);
+    const adapter = adapterFor(laptop.url, {
+      localListingMs: [200, 200, 2_000],
+    });
     await adapter.listTools();
     laptop.answer((method, nth) =>
       method === "tools/list" && nth <= 2 ? "hang" : "ok",

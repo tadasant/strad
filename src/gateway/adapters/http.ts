@@ -908,7 +908,6 @@ export class HttpServerAdapter implements ServerAdapter {
         settle({ value });
         return { value };
       });
-      let silence: unknown;
       try {
         const { value } = await withDeadline(
           () => Promise.race([answer, request]),
@@ -922,7 +921,6 @@ export class HttpServerAdapter implements ServerAdapter {
         // up on, and nothing here waits for it.
         const silent = err instanceof DeadlineError || isRequestTimeout(err);
         if (!silent || this.closed) throw this.counted(err, sent);
-        silence = err;
       }
 
       const handshake = this.leasedSince(this.clock());
@@ -955,7 +953,8 @@ export class HttpServerAdapter implements ServerAdapter {
         listing: what,
         attempt: sent,
         delay_ms: 0,
-        error: errorText(silence),
+        // Worded so `errorKind()` reads it as the `timeout` it is.
+        error: `${what}/list timed out`,
       });
       conn = next;
     }
@@ -1824,8 +1823,10 @@ const LIST_FIRST_RETRY_DEADLINE_MS = 10_000;
  * network comes and goes can lose the second request and be back in time to
  * answer the handshake after it, which is not a server that cannot list.
  *
- * With four handshakes at the default bound, the whole of it is 53s, under the
- * 60s an MCP client's SDK gives a request by default.
+ * With four handshakes at the default bound, one pass is at most 53s, under the
+ * 60s an MCP client's SDK gives a request by default. A handshake answered with
+ * a transient `5xx` in the first 10s starts a second pass (`transient()`). A
+ * `timeoutMs` shorter than a look ends that look, not the listing.
  */
 const LOCAL_LISTING_MS = [4_000, 25_000, 4_000] as const;
 

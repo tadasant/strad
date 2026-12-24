@@ -506,9 +506,10 @@ a new handshake under `connectTimeoutMs`:
   `attempts: 3` and `retry: deadline`.
 
 Earlier requests are left running, and the first answer to any of them wins, so a
-machine that is only slow does not start over at each look. The whole of it takes
-at most 53s at the default handshake bound, under the 60s an MCP client allows by
-default.
+machine that is only slow does not start over at each look. One pass takes at
+most 53s at the default handshake bound, under the 60s an MCP client allows by
+default. A handshake answered with a `5xx` early on starts a second pass, under
+the retry rules above.
 
 Requests already running on the retired connection finish there. A `tools/call`
 is never settled this way: it cannot be sent again, so its timeout stays an

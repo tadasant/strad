@@ -10384,6 +10384,8 @@ sleeps with a connection open.
 - A busy one offers `troubleshoot_host` until its tool call ends, and the
   commands in it restart a server that was working. hostd answers while a command
   runs, so this is about other servers behind a tunnel.
+- A server that takes over 4s to list is asked twice and shakes hands again on
+  every listing, the probe's one a minute included.
 - The reachability probe stops waiting at 10s, before the looks run out, and
   reads that as `offline` for this kind. So `/healthz` says `offline` about a
   server that hangs on listings only, while a client's listing of it logs ERROR.
