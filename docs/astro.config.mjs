@@ -131,6 +131,7 @@ export default defineConfig({
             { label: "GlitchTip", slug: "servers/glitchtip" },
             { label: "Discord", slug: "servers/discord" },
             { label: "Linear", slug: "servers/linear" },
+            { label: "GitHub", slug: "servers/github" },
             { label: "Yunmai", slug: "servers/yunmai" },
             { label: "Vendor billing", slug: "servers/vendor-billing" },
             { label: "Postgres", slug: "servers/postgres" },

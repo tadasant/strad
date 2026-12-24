@@ -1,19 +1,21 @@
 ---
 title: MCP Events (draft)
-description: How strad serves MCP Events — events/list, events/poll and webhook delivery through core, slug-prefixed and entitled like tools — and its four event sources, Slack's message_posted, Gmail's and WhatsApp's message_received, and Linear's comments and issues.
+description: How strad serves MCP Events — events/list, events/poll and webhook delivery through core, slug-prefixed and entitled like tools — and its five event sources, Slack's message_posted, Gmail's and WhatsApp's message_received, Linear's comments and issues, and GitHub's issues and pull requests.
 ---
 
 A trigger that fires when something happens needs a feed of things that
 happened. MCP Events is that feed, as an MCP extension: a server lists event
 types, and a client either polls each one with a cursor or subscribes a webhook
 that the server POSTs to. strad serves **poll** and **webhook** delivery, not
-push (`events/stream`), and it has four event sources: Slack's
+push (`events/stream`), and it has five event sources: Slack's
 `message_posted`, behind `slack-zimmer`; Gmail's
 [`message_received`](#gmail-message_received), on any gmail mount given its
 own key; WhatsApp's [`message_received`](#whatsapp-message_received), on a
-WhatsApp slug that switches it on; and Linear's
+WhatsApp slug that switches it on; Linear's
 [`comment_created`, `issue_created` and `issue_updated`](#linear-comments-and-issues),
-on a Linear slug given its own key.
+on a Linear slug given its own key; and GitHub's
+[six issue and pull request events](#github-issues-and-pull-requests), on a GitHub
+slug given its own key.
 
 :::caution
 MCP Events is SEP-3415, an Extensions Track SEP. It merged on 2026-11-19, but it
@@ -323,9 +325,9 @@ x-mcp-subscription-id: sub_<32 hex>
   climb out of the prefix, and since no redirect is followed the headers cannot
   travel on.
 
-**One engine, four sources.** Subscribe, verification, signing, retries,
+**One engine, five sources.** Subscribe, verification, signing, retries,
 suspension and the watermark are one module, written once in the Slack tree
-(`fork/slack/src/events/webhook/`) and copied into the Gmail, WhatsApp and Linear
+(`fork/slack/src/events/webhook/`) and copied into the Gmail, WhatsApp, Linear and GitHub
 trees by `npm run eventswebhook:sync`. CI fails if the copies drift. What differs per
 source is the buffer, the matching and the payload.
 
@@ -759,4 +761,131 @@ passes the raw body and `Linear-Signature` to the mount, which compares the HMAC
 in constant time before it parses anything, and refuses a delivery sent more than
 a minute away from now. With no signing secret it refuses every delivery. An edge
 proxy in front of the gateway has to let the path through. See
+[a provider's webhook](/intro/architecture/#a-providers-webhook).
+
+## GitHub: issues and pull requests
+
+The [GitHub server](/servers/github/) publishes six event types, once its slug has
+a key of its own:
+
+| Event                    | Fires when                                                              | Event id |
+| ------------------------ | ----------------------------------------------------------------------- | -------- |
+| `issue_closed`           | an issue is closed, with how: `completed`, `not_planned` or `duplicate` | `github:issue_event:<id>` |
+| `issue_reopened`         | a closed issue is opened again                                          | `github:issue_event:<id>` |
+| `issue_commented`        | somebody comments on an issue                                           | `github:issue_comment:<id>` |
+| `pull_request_commented` | somebody comments on a pull request, or on a line of its diff           | `github:issue_comment:<id>` or `github:review_comment:<id>` |
+| `pull_request_merged`    | a pull request is merged                                                | `github:issue_event:<id>` |
+| `pull_request_closed`    | a pull request is closed without merging                                | `github:issue_event:<id>` |
+
+The ids are GitHub's own. A merge is `pull_request_merged` alone, although GitHub
+also records a close.
+
+**The App's own comments are never events**, so a trigger cannot fire on its own
+reply. The server asks GitHub which App it is before it reads anything else, and
+leaves out comments by `<app>[bot]` and comments the App wrote for a person who
+authorized it. One case gets through: a comment **on a diff** that the App wrote
+with a person's authorization. GitHub credits it to the person and names no App.
+This server cannot write, so any of these comes from something else that uses the
+same App. If that something closes issues or merges, those are events too, with
+`include_bots: true`.
+
+Also never an event: an edit, a review's verdict and summary (read those with
+`get_pull_request`), a reopened pull request, an issue being opened, and anything
+from before a repository was first read. A comment in a review is an event when
+the review is submitted, not when it was drafted.
+
+### Hearing about a change
+
+| Way in | Configured by | How soon |
+| ------ | ------------- | -------- |
+| polling | the key alone | up to a minute |
+| the App's webhook | `GITHUB_APP_WEBHOOK_SECRET`, and `inboundWebhook: true` on the slug | seconds, with a poll every 2 minutes behind it |
+
+**The webhook says where something changed, and the poll says what.** A delivery
+starts the same read the poll makes, of the one repository it names. Nothing else
+in the delivery is used. So an event has one id and one shape whichever way it was
+heard about. A redelivery is recognised by its `X-GitHub-Delivery` and does
+nothing. The server reads once more five seconds later, in case the first read was
+ahead of GitHub's own replicas. GitHub never retries a failed delivery, and the
+poll is what finds it.
+
+A read is three requests, for the repository's issue events, issue comments and
+review comments, plus one for each issue that has a new comment and one for each
+new review. They are conditional, and GitHub does not count a "not modified"
+answer against the rate limit, so a quiet repository costs nothing. Deliveries
+that keep coming space their reads out, from 2 seconds apart to a minute.
+
+Each repository keeps its own place. One that fails is retried on its own, a rate
+limit holds back only that account's repositories, and after an outage a
+repository is read from where it stopped, back to the retention limit.
+`get_events_status` says how each one is going.
+
+### The payload
+
+| Field | Notes |
+| ----- | ----- |
+| `repository`, `number`, `url` | |
+| `title` | **Untrusted**, cut to 300 characters |
+| `author_login`, `author_type` | who opened it |
+| `actor_login`, `actor_type` | who closed, reopened, merged or commented. The type is `User`, `Bot`, `Organization` or `Mannequin`; `null` when GitHub names nobody |
+| `labels` | when the event was read |
+| `state`, `state_reason` | on a close, reopen or merge, what that change made them. On a comment, when the event was read. The reason is `null` on a pull request |
+| `occurred_at` | |
+| `merged` | pull request events only |
+| `comment_id`, `comment_url`, `comment_kind` | comment events only. The kind is `conversation` or `review` |
+| `body`, `body_truncated` | comment events only. Markdown, cut to 4,000 characters. **Untrusted** |
+
+**The arguments** are the same on all six. All optional, all only narrow, and an
+unknown one is refused, as is a repository the server is not configured for.
+
+| Argument       | Default | Narrows to |
+| -------------- | ------- | ---------- |
+| `repos`        | —       | these repositories, `owner/name` |
+| `numbers`      | —       | these issue or pull request numbers |
+| `issue_author` | —       | issues and pull requests this login opened. A GitHub App's login ends in `[bot]` |
+| `actor_logins` | —       | what these logins did |
+| `labels`       | —       | those with at least one of these labels |
+| `include_bots` | `false` | `true` adds what bots and other Apps did |
+
+"Tell me when an issue we filed is closed" is `issue_closed` with
+`issue_author: "our-app[bot]"`. `include_bots` is about who did it, not who opened
+it: a merge queue or an agent that closes issues is a bot, and its closes need
+`include_bots: true`.
+
+### The buffer and webhooks
+
+Slack's rules apply as written above: a sealed 7-day buffer, a sequence-number
+cursor, one reading process by lease, and the same delivery engine and
+edge-credential rule. The six types share one buffer and one cursor space. The
+folder is `github-events/<slug>` in the [state store](/operate/state-store/).
+Subscriptions are one object per event type, `webhooks-<event>.bin`.
+
+### Turning it on
+
+| Variable                             | What |
+| ------------------------------------ | ---- |
+| `GITHUB_EVENTS_STATE_ENCRYPTION_KEY` | 32 random bytes, base64 or hex. Switches the events on. |
+| `STRAD_STATE_GCS_BUCKET`, `_CLIENT_EMAIL`, `_PRIVATE_KEY` | the shared state store |
+| `GITHUB_APP_WEBHOOK_SECRET`          | optional: the App's webhook secret, at least 16 characters |
+| `GITHUB_EVENTS_RETENTION_DAYS`       | optional, days kept, default 7, at most 30 |
+| `GITHUB_EVENTS_STATE_PREFIX`         | optional, the folder, always under `github-events/` |
+| `GITHUB_EVENTS_WEBHOOK_ACCESS_PREFIXES` | optional, as `SLACK_EVENTS_WEBHOOK_ACCESS_PREFIXES`, with the same two `ZIMMER_APPROVAL_CF_ACCESS_*` |
+
+Each `GITHUB_*` variable is read under the slug's own name only.
+
+**The App's webhook** needs a public route, which core serves on a slug with
+`inboundWebhook: true`:
+
+1. Make a secret, `openssl rand -hex 32`, and seed it as
+   `GITHUB_APP_WEBHOOK_SECRET` in the slug's namespace. Deploy with the field.
+2. In the App's settings, switch the webhook on. The URL is
+   `https://<your gateway>/mcp-webhook/github`, the content type
+   `application/json`, and the secret is the same one.
+3. Subscribe the App to four events: Issues, Issue comment, Pull request, and
+   Pull request review comment.
+
+The mount compares `X-Hub-Signature-256` with its own HMAC of the raw body, in
+constant time, before it parses anything. With no secret it refuses every
+delivery. GitHub signs no time, so an old delivery can be replayed by whoever has
+one, and a replay costs one read. See
 [a provider's webhook](/intro/architecture/#a-providers-webhook).

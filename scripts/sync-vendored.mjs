@@ -238,16 +238,18 @@ export const VENDORED = [
       "servers/icloud-photos/shared/src/state-store.ts",
       "images/bundle-google/src/events/state-store.ts",
       "servers/linear/shared/src/events/state-store.ts",
+      "servers/github/shared/src/events/state-store.ts",
     ],
   },
   {
     // MCP Events WEBHOOK DELIVERY: the subscription registry, the Standard
     // Webhooks signing, the SSRF-guarded transport and the delivery engine
-    // (retries, watermark, suspension, gap envelopes). Four event sources run
+    // (retries, watermark, suspension, gap envelopes). Five event sources run
     // it — Slack's `message_posted` in the bundle-api tree, Gmail's
     // `message_received` in the bundle-google tree, WhatsApp's
-    // `message_received` in the whatsapp tree and Linear's comment and issue
-    // events in the linear tree — and each tree is its own
+    // `message_received` in the whatsapp tree, Linear's comment and issue
+    // events in the linear tree and GitHub's issue and pull request events in
+    // the github tree — and each tree is its own
     // Docker context. A drift is two webhook semantics under one `/mcp`: a
     // receiver that verified one source's signatures, retries or cursors would
     // be wrong about the other's, and nothing would say so. The engine is
@@ -271,6 +273,7 @@ export const VENDORED = [
       "images/bundle-google/src/events/webhook",
       "servers/whatsapp/shared/src/events/webhook",
       "servers/linear/shared/src/events/webhook",
+      "servers/github/shared/src/events/webhook",
     ],
   },
   {

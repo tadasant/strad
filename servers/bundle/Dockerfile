@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 #
-# bundle — THE strad supplementary image. Forty-seven MCP servers, one container.
+# bundle — THE strad supplementary image. Forty-eight MCP servers, one container.
 #
 # BUILD CONTEXT IS THE REPO ROOT (not servers/bundle/), because this image is
-# assembled from thirty-five existing projects that live in different places:
+# assembled from thirty-six existing projects that live in different places:
 #
 #   servers/bundle-api      slack, serpapi-hotels, tailscale, monarch-money,
 #                           gcs, google-flights
@@ -41,6 +41,9 @@
 #                                                  and channels; strad's own)
 #   servers/linear          linear                 (one Linear app: issues, comments,
 #                                                  GraphQL, MCP Events; strad's own)
+#   servers/github          github                 (a GitHub App's read of issues and
+#                                                  pull requests, MCP Events;
+#                                                  strad's own)
 #   servers/yunmai          yunmai                 (one Yunmai account's scale
 #                                                  weigh-ins, read-only; strad's own)
 #   servers/vendor-billing  vendor-billing         (fixed billing reads: OpenRouter,
@@ -64,7 +67,7 @@
 #
 # Each is built in its OWN stage with its OWN lockfile and its OWN node_modules,
 # exactly as its standalone image builds it, and copied into /app/trees/<name>.
-# Nothing is merged. That is on purpose: merging thirty-five dependency trees is how you
+# Nothing is merged. That is on purpose: merging thirty-six dependency trees is how you
 # discover in production that two of them wanted different Playwright versions.
 # The host (servers/bundle/host) imports across them by path — Node resolves each
 # package's own imports from its own tree — and owns the one thing that MUST be
@@ -332,6 +335,16 @@ COPY servers/linear/package.json servers/linear/package-lock.json ./
 COPY servers/linear/shared/package.json ./shared/
 RUN npm ci --no-audit --no-fund
 COPY servers/linear/shared ./shared
+RUN npm run build && npm prune --omit=dev
+
+# github: strad's own, over GitHub's REST API as a GitHub App. Read-only; its only
+# dependencies are the MCP SDK and zod.
+FROM ${PW} AS build-github
+WORKDIR /src
+COPY servers/github/package.json servers/github/package-lock.json ./
+COPY servers/github/shared/package.json ./shared/
+RUN npm ci --no-audit --no-fund
+COPY servers/github/shared ./shared
 RUN npm run build && npm prune --omit=dev
 
 # yunmai: strad's own, one Yunmai account's weigh-ins over the YUNMAI app's
@@ -624,7 +637,7 @@ RUN npm run build && npm prune --omit=dev
 FROM ${PW}
 
 LABEL org.opencontainers.image.source="https://github.com/tadasant/strad"
-LABEL org.opencontainers.image.description="strad's single supplementary image — 47 MCP servers (API, Google, X.com, Telegram, WhatsApp, Messenger, iCloud Photos and Notes, web fetching, Grafana, VictoriaLogs, banking, Airtable, FlightAware, DigitalOcean, Hetzner Cloud, GlitchTip, Discord, Linear, Yunmai scale, Postgres, Hatchbox, vendor billing, image diff/tracing, nutrition facts, a macro diary, 1Password, secrets, browser) over streamable-HTTP, one shared Chromium, credential-free."
+LABEL org.opencontainers.image.description="strad's single supplementary image — 48 MCP servers (API, Google, X.com, Telegram, WhatsApp, Messenger, iCloud Photos and Notes, web fetching, Grafana, VictoriaLogs, banking, Airtable, FlightAware, DigitalOcean, Hetzner Cloud, GlitchTip, Discord, Linear, GitHub, Yunmai scale, Postgres, Hatchbox, vendor billing, image diff/tracing, nutrition facts, a macro diary, 1Password, secrets, browser) over streamable-HTTP, one shared Chromium, credential-free."
 LABEL org.opencontainers.image.licenses="MIT"
 
 # --- 1Password CLI (op), pinned ----------------------------------------------
@@ -656,7 +669,7 @@ RUN set -eux; \
 ENV NODE_ENV=production
 WORKDIR /app
 
-# The thirty-five trees, each with the node_modules it was built against.
+# The thirty-six trees, each with the node_modules it was built against.
 #
 # `--link` on every COPY below. Without it a layer is keyed on the one under it,
 # so editing one server rebuilds, re-exports and re-uploads the layer of every
@@ -691,6 +704,7 @@ COPY --link --from=build-hetzner /src /app/trees/hetzner
 COPY --link --from=build-glitchtip /src /app/trees/glitchtip
 COPY --link --from=build-discord /src /app/trees/discord
 COPY --link --from=build-linear /src /app/trees/linear
+COPY --link --from=build-github /src /app/trees/github
 COPY --link --from=build-yunmai /src /app/trees/yunmai
 COPY --link --from=build-vendor-billing /src /app/trees/vendor-billing
 COPY --link --from=build-postgres /src /app/trees/postgres

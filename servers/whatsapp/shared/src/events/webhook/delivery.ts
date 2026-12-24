@@ -8,9 +8,10 @@
  * buffer and subscription arguments only as an opaque `A` the source filters
  * on, so one engine serves Slack's `message_posted`, Gmail's
  * `message_received` (`images/bundle-google/src/events/`), WhatsApp's
- * `message_received` (`servers/whatsapp/shared/src/events/`) and Linear's
- * comment and issue events (`servers/linear/shared/src/events/`). Each of those
- * trees carries a copy of this directory made by `npm run eventswebhook:sync`.
+ * `message_received` (`servers/whatsapp/shared/src/events/`), Linear's comment
+ * and issue events (`servers/linear/shared/src/events/`) and GitHub's issue and
+ * pull request events (`servers/github/shared/src/events/`). Each of those trees
+ * carries a copy of this directory made by `npm run eventswebhook:sync`.
  * Edit it here.
  *
  * SUBSCRIBE is any process's job; DELIVERY is the lease holder's. A subscribe
