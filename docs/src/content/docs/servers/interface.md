@@ -377,8 +377,8 @@ laptop is not an outage, so three things behave differently:
   instead of a minute. The bound is applied both as a request timeout and as an
   abort on the underlying socket — only the second covers a host that accepts a
   connection and then says nothing, which is how a dead tunnel usually presents.
-  A listing is bounded too, whatever `timeoutMs` says: one that gets no answer in
-  4s is settled by a new handshake, so a laptop that drops off while strad holds
+  A listing is bounded too, whatever `timeoutMs` says: when one gets no answer in
+  4s, strad makes a new handshake to see if the machine is there, so a laptop that drops off while strad holds
   a connection to it reads as offline in about nine seconds.
 - **The failure names the machine.** A client gets `the machine hosting "anki"
   is not reachable … it works only while that machine is running the server and

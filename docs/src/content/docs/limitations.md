@@ -6150,19 +6150,20 @@ search fails without the Message Content intent.
 
 See `HACKS.md` #202.
 
-### 203. A laptop's server that hangs completely reads as a laptop that is off
+### 203. A laptop's server that is stuck or busy can read as a laptop that is off
 
-When a [`local-tunnel`](/servers/interface/#2-local-tunnel) listing times out,
-strad makes a new handshake to tell a machine that has gone from a server that is
-stuck. A server so stuck that it does not answer the handshake either looks the
+When a [`local-tunnel`](/servers/interface/#2-local-tunnel) listing gets no
+answer, strad makes a new handshake to tell a machine that has gone from a server
+that does not list. A server that does not answer the handshake either looks the
 same as a closed lid, so it is reported as offline: `troubleshoot_host`, an Info
-record, and no page. One that answers the handshake and hangs on the listing
-does page.
+record, and no page. That is a server that is wedged, or one that does a single
+thing at a time and is in the middle of a long tool call. One that answers the
+handshake and hangs on the listing does page.
 
 - **`/healthz` is blunter.** Its probe waits 10s per slug, so a server that
   answers handshakes and hangs on listings reads `offline` there while a client's
   listing fails at ERROR.
-- **A listing slower than 30s fails**, on a machine that is up. It pages, whatever
-  the slug's `timeoutMs` allows.
+- **A listing slower than about 33s fails**, on a machine that is up. It pages,
+  whatever the slug's `timeoutMs` allows.
 
 See `HACKS.md` #203.

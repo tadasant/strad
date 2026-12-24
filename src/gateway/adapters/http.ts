@@ -57,6 +57,7 @@ import type {
 } from "./types.ts";
 import { EVENTS_EXTENSION } from "../events.ts";
 import { requestToolList } from "../list-tools.ts";
+import { DeadlineError, withDeadline } from "../../util/deadline.ts";
 import { errorText } from "../../util/error-text.ts";
 import {
   isRetryableStatus,
@@ -373,8 +374,8 @@ export class HttpServerAdapter implements ServerAdapter {
        * Unset, a `401` is an ordinary upstream failure, as it always was.
        */
       onUnauthorized?: (rejected: HttpEndpoint) => void;
-      /** Shorter `LOCAL_LISTING_MS` deadlines. Tests only. */
-      localListingMs?: { first: number; second: number };
+      /** Shorter `LOCAL_LISTING_MS` looks. Tests only. */
+      localListingMs?: readonly number[];
       /** The clock a handshake's age is measured on. Tests only. */
       now?: () => number;
     },
@@ -464,6 +465,13 @@ export class HttpServerAdapter implements ServerAdapter {
       // 5s bound is right for "is anyone home" and quite wrong for a tool that
       // drives a browser.
       let handshaking = connectTimeoutMs !== undefined;
+      // ONE deadline for the whole handshake, which is two POSTs: `initialize`
+      // and the `initialized` notification. Per request, it would allow twice
+      // the bound it names.
+      const deadline =
+        connectTimeoutMs === undefined
+          ? undefined
+          : AbortSignal.timeout(connectTimeoutMs);
 
       const transport = new StreamableHTTPClientTransport(
         new URL(endpoint.url),
@@ -501,12 +509,11 @@ export class HttpServerAdapter implements ServerAdapter {
               call && init?.signal
                 ? AbortSignal.any([init.signal, call])
                 : (call ?? init?.signal);
-            if (!handshaking || isGet || connectTimeoutMs === undefined) {
+            if (!handshaking || isGet || deadline === undefined) {
               return fetch(url, { ...init, headers, signal: own });
             }
             // Compose rather than replace: the SDK sets its own signal on this
             // request, and dropping it would strip the caller's cancellation.
-            const deadline = AbortSignal.timeout(connectTimeoutMs);
             const signal = own ? AbortSignal.any([own, deadline]) : deadline;
             return fetch(url, { ...init, headers, signal });
           },
@@ -853,7 +860,7 @@ export class HttpServerAdapter implements ServerAdapter {
   }
 
   /**
-   * Send one listing, and on a `local-tunnel` find out what a timeout MEANT.
+   * Send one listing, and on a `local-tunnel` find out what silence MEANT.
    *
    * Every other kind sends it once, with the slug's whole `timeoutMs`.
    *
@@ -862,56 +869,102 @@ export class HttpServerAdapter implements ServerAdapter {
    * the handshake it is running on says nothing about whether the machine is
    * there NOW. Reported as an ordinary timeout, that paged production over a
    * laptop that had dropped off, after holding the client for the slug's whole
-   * tool-call budget (#721). So a listing has short deadlines of its own
-   * (`LOCAL_LISTING_MS`), and one that expires is checked against a FRESH
-   * handshake, bounded by `connectTimeoutMs`:
+   * tool-call budget (#721). So the wait is cut into looks (`LOCAL_LISTING_MS`),
+   * and a look that ends in silence is followed by a FRESH handshake, bounded by
+   * `connectTimeoutMs`:
    *
    * - It fails: the machine is off, and `connect()` says so in the error
    *   `listToolsFor` serves `troubleshoot_host` for. A host that answers it with
    *   a refusal, a `404` or a `500` fails as that instead.
-   * - It succeeds: the machine is there, so the listing is sent once more on the
-   *   new connection. If that expires too, one more handshake decides. A machine
-   *   that answers it is up with a server that does not list, which is a fault:
-   *   the timeout escapes as itself and pages.
+   * - It succeeds: the machine is there, so the listing is sent again on the new
+   *   connection. When every look has ended in silence on a machine that still
+   *   answers a handshake, it is up with a server that does not list. That is a
+   *   fault: the timeout escapes as itself and pages.
    *
-   * Listings only: they read, so sending one twice is harmless.
+   * Earlier requests are left running, and the first answer from any of them
+   * wins, a handshake in progress included. A machine that is merely slow
+   * therefore finishes in the time it always took, rather than starting over at
+   * each look.
+   *
+   * Listings only: they read, so sending one again is harmless.
    */
   private async listing<T>(
     what: "tools" | "resources",
     send: (conn: Conn, timeoutMs: number) => Promise<T>,
   ): Promise<T> {
-    const conn = await this.leased();
+    let conn = await this.leased();
     if (this.kind !== "local-tunnel") return send(conn, this.opts.timeoutMs);
 
-    const bounds = this.opts.localListingMs ?? LOCAL_LISTING_MS;
-    const bound = (ms: number) => Math.min(ms, this.opts.timeoutMs);
-    let timedOut: unknown;
-    try {
-      return await send(conn, bound(bounds.first));
-    } catch (err) {
-      if (!isRequestTimeout(err) || this.closed) throw err;
-      timedOut = err;
-    }
+    const looks = this.opts.localListingMs ?? LOCAL_LISTING_MS;
+    const lifetimeMs = Math.min(
+      looks.reduce((sum, ms) => sum + ms, 0),
+      this.opts.timeoutMs,
+    );
+    let settle!: (answer: { value: T }) => void;
+    const answer = new Promise<{ value: T }>((resolve) => (settle = resolve));
 
-    const fresh = await this.leasedSince(this.clock());
-    event({
-      evt: "mcp.list_retry",
-      slug: this.slug,
-      listing: what,
-      attempt: 1,
-      delay_ms: 0,
-      error: errorText(timedOut),
-    });
-    try {
-      return await send(fresh, bound(bounds.second));
-    } catch (err) {
-      if (!isRequestTimeout(err) || this.closed) throw err;
-      (await this.leasedSince(this.clock())).release();
-      if (typeof err === "object" && err !== null) {
-        LIST_RETRY_OUTCOMES.set(err, { attempts: 2, retry: "deadline" });
+    for (let sent = 1; ; sent++) {
+      const request = send(conn, lifetimeMs).then((value) => {
+        settle({ value });
+        return { value };
+      });
+      let silence: unknown;
+      try {
+        const { value } = await withDeadline(
+          () => Promise.race([answer, request]),
+          looks[sent - 1]!,
+          `${what}/list`,
+        );
+        return value;
+      } catch (err) {
+        // Its own failure, rather than silence, is this listing's answer. An
+        // OLDER request's failure is not: it ran on a connection already given
+        // up on, and nothing here waits for it.
+        const silent = err instanceof DeadlineError || isRequestTimeout(err);
+        if (!silent || this.closed) throw this.counted(err, sent);
+        silence = err;
       }
-      throw err;
+
+      const handshake = this.leasedSince(this.clock());
+      const next = await Promise.race([answer, handshake]).catch(
+        (err: unknown) => {
+          throw this.counted(err, sent);
+        },
+      );
+      if (!(next instanceof Conn)) {
+        // Answered after all. The lease is given back when it arrives.
+        void handshake.then(
+          (unused) => unused.release(),
+          () => {},
+        );
+        return next.value;
+      }
+      if (sent === looks.length) {
+        next.release();
+        throw this.counted(
+          this.wrap(
+            new McpError(ErrorCode.RequestTimeout, "Request timed out"),
+            "request",
+          ),
+          sent,
+        );
+      }
+      event({
+        evt: "mcp.list_retry",
+        slug: this.slug,
+        listing: what,
+        attempt: sent,
+        delay_ms: 0,
+        error: errorText(silence),
+      });
+      conn = next;
     }
+  }
+
+  /** Note on `err` how many requests this listing sent. See `transient()`. */
+  private counted(err: unknown, sent: number): unknown {
+    if (typeof err === "object" && err !== null) LISTINGS_SENT.set(err, sent);
+    return err;
   }
 
   /**
@@ -967,22 +1020,21 @@ export class HttpServerAdapter implements ServerAdapter {
   ): Promise<T> {
     const startedAt = Date.now();
     let spentMs = 0;
+    let sent = 0;
     for (let attempt = 0; ; attempt++) {
       try {
         return await run();
       } catch (err) {
+        const isObject = typeof err === "object" && err !== null;
+        // More than one when `listing()` sent a local-tunnel's again.
+        const looks = (isObject && LISTINGS_SENT.get(err)) || 1;
+        sent += looks;
         const stop = (retry: ListRetryStop): unknown => {
-          if (typeof err === "object" && err !== null) {
-            // `listing()` has already counted a local-tunnel's second look.
-            const own = LIST_RETRY_OUTCOMES.get(err);
-            LIST_RETRY_OUTCOMES.set(err, {
-              attempts: attempt + (own?.attempts ?? 1),
-              retry: own?.retry ?? retry,
-            });
-          }
+          if (isObject) LIST_RETRY_OUTCOMES.set(err, { attempts: sent, retry });
           return err;
         };
         if (this.closed) throw stop("closed");
+        if (looks > 1 && isRequestTimeout(err)) throw stop("deadline");
         if (!isTransientListFailure(err)) throw stop("not_transient");
         // The wall clock, not just the sleeps: a `504` can take as long as the
         // proxy that emitted it was willing to wait, and three of those in a row
@@ -1613,8 +1665,8 @@ function fingerprintOf(endpoint: HttpEndpoint): string {
  * the `_failed` records: `budget` is a transient failure that outlasted every
  * try, `deadline` one that outlasted the wall clock, `not_transient` a failure
  * that was never retried, and `closed` an adapter torn down under it. A
- * `local-tunnel` listing that expired twice on a machine that answers a
- * handshake is `deadline`, with two attempts.
+ * `local-tunnel` listing that got silence at every look, from a machine that
+ * answers a handshake, is `deadline`.
  */
 export type ListRetryStop = "budget" | "deadline" | "not_transient" | "closed";
 
@@ -1628,6 +1680,9 @@ const LIST_RETRY_OUTCOMES = new WeakMap<
   object,
   { attempts: number; retry: ListRetryStop }
 >();
+
+/** An error out of `listing()` -> how many times it had sent the listing. */
+const LISTINGS_SENT = new WeakMap<object, number>();
 
 /** What the listing retry did before `err` escaped, or undefined if it never ran. */
 export function listRetryOutcome(
@@ -1754,21 +1809,25 @@ const LIST_RETRY_DEADLINE_MS = 5_000;
 const LIST_FIRST_RETRY_DEADLINE_MS = 10_000;
 
 /**
- * How long a `local-tunnel` listing may take, by which look it is. See
- * `listing()`; `timeoutMs` still caps both when it is shorter.
+ * How long a `local-tunnel` listing waits at each look before it checks that the
+ * machine is still there. See `listing()`.
  *
- * The FIRST asks whether the cached connection still reaches the machine, and
- * being wrong costs one handshake and one repeated read, so it is short. With
- * the default 5s `connectTimeoutMs` it settles a machine that has gone inside
- * the 10s that the reachability probe and `troubleshoot_host` wait.
+ * The FIRST asks whether the cached connection still reaches the machine. Being
+ * wrong costs one handshake and one repeated read, so it is short. With the
+ * default 5s `connectTimeoutMs` it settles a machine that has gone inside the
+ * 10s that the reachability probe and `troubleshoot_host` wait.
  *
- * The SECOND runs on a machine that answered a moment ago, and expiring is what
- * pages, so it is generous: listings that took over half a minute and then
- * succeeded were seen while a laptop's network came and went (#721). All of it
- * together, with three handshakes at the default bound, stays under the 60s an
- * MCP client's SDK gives a request by default.
+ * The SECOND is the long one, for a server that is up and slow. The request from
+ * the first look is still running beside it.
+ *
+ * The LAST is there because running out of looks is what pages. A laptop whose
+ * network comes and goes can lose the second request and be back in time to
+ * answer the handshake after it, which is not a server that cannot list.
+ *
+ * With four handshakes at the default bound, the whole of it is 53s, under the
+ * 60s an MCP client's SDK gives a request by default.
  */
-const LOCAL_LISTING_MS = { first: 4_000, second: 30_000 };
+const LOCAL_LISTING_MS = [4_000, 25_000, 4_000] as const;
 
 /**
  * Is this listing failure worth one more look?
@@ -1797,7 +1856,7 @@ const LOCAL_LISTING_MS = { first: 4_000, second: 30_000 };
  *   while its service is replaced. `ENOTFOUND` is a verdict, not a blip.
  *
  * NOT a timeout: a listing that already spent its whole deadline once would
- * spend it again. (A `local-tunnel` listing's timeout has had its second look
+ * spend it again. (A `local-tunnel` listing's timeout has had its further looks
  * by the time it gets here; see `listing()`.) NOT a `LocalHostUnavailableError`: a machine that is off is a
  * verdict the listing reports on at once, with its own remedy, and it does not
  * page. NOT a `ServerUnconfiguredError`: nothing a second later changes a

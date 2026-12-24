@@ -633,7 +633,7 @@ laptop somebody had closed:
 A listing that times out on a connection cached while the machine was awake gets
 the same treatment, but only after a fresh handshake has also gone unanswered. A
 machine that answers the handshake and still does not list is a fault, and pages
-as `mcp.list_tools_failed` with `error.kind: timeout`, `attempts: 2` and `retry:
+as `mcp.list_tools_failed` with `error.kind: timeout`, `attempts: 3` and `retry:
 deadline`. See
 [how that is decided](/intro/architecture/#a-local-tunnel-listing-that-times-out-asks-whether-the-machine-is-there).
 The first timeout still counts on the hop's own metrics as `timeout`, because at

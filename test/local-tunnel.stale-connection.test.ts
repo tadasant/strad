@@ -39,7 +39,7 @@ import {
  */
 
 /** What the machine does with one request, by JSON-RPC method. */
-type Answer = "ok" | "hang" | number;
+type Answer = "ok" | "hang" | { afterMs: number } | number;
 
 interface Machine {
   url: string;
@@ -101,6 +101,9 @@ async function machine(): Promise<Machine> {
       seen.push(method);
       const answer = decide(method, count(method));
       if (answer === "hang") return;
+      if (typeof answer === "object") {
+        await new Promise((resolve) => setTimeout(resolve, answer.afterMs));
+      }
       if (typeof answer === "number") {
         res.status(answer).send("no");
         return;
@@ -151,8 +154,8 @@ function adapterFor(
     endpoint: async () => ({ url, headers: {} }),
     // What prod sets for a slug whose tool calls run for minutes.
     timeoutMs: 330_000,
-    connectTimeoutMs: 300,
-    localListingMs: { first: 200, second: 400 },
+    connectTimeoutMs: 1_000,
+    localListingMs: [200, 400, 200],
     host: { slug: "laptop", commands: [] },
     ...over,
   });
@@ -221,6 +224,34 @@ describe("a listing on a cached connection to a machine that has gone", () => {
       listing: "tools",
       attempt: 1,
     });
+  });
+
+  it("lists when two requests are lost and the machine is still there", async () => {
+    const laptop = await machine();
+    const adapter = adapterFor(laptop.url);
+    await adapter.listTools();
+    laptop.answer((method, nth) =>
+      method === "tools/list" && nth <= 2 ? "hang" : "ok",
+    );
+
+    // A network that comes and goes. Handshakes answering is not proof that
+    // the server cannot list, so there is one more look before anything pages.
+    expect(await namedListing(adapter)).toHaveLength(2);
+    expect(errors()).toEqual([]);
+  });
+
+  it("takes a slow machine's first answer rather than starting over", async () => {
+    const laptop = await machine();
+    const adapter = adapterFor(laptop.url);
+    await adapter.listTools();
+    laptop.answer((method, nth) =>
+      method !== "tools/list" ? "ok" : nth === 1 ? { afterMs: 400 } : "hang",
+    );
+
+    // Only the first request is ever answered, after the look it was sent in.
+    expect(await namedListing(adapter)).toHaveLength(2);
+    expect(laptop.count("tools/list")).toBe(2);
+    expect(errors()).toEqual([]);
   });
 
   it("is offline when the machine goes again during the second look", async () => {
@@ -300,11 +331,32 @@ describe("what must still page", () => {
       slug: "laptop",
       "error.kind": "timeout",
       rpc_code: -32001,
-      attempts: 2,
+      attempts: 3,
       retry: "deadline",
     });
     expect(named("mcp.local_machine_offline")).toBeUndefined();
-    expect(laptop.count("tools/list")).toBe(2);
+    expect(laptop.count("tools/list")).toBe(3);
+  });
+
+  it("a wrong path found by the last handshake, counting every request sent", async () => {
+    const laptop = await machine();
+    const adapter = adapterFor(laptop.url);
+    await adapter.listTools();
+    laptop.answer((method, nth) =>
+      method === "tools/list"
+        ? "hang"
+        : method === "initialize" && nth === 3
+          ? 404
+          : "ok",
+    );
+
+    await expect(namedListing(adapter)).rejects.toThrow(/could not be listed/);
+    expect(errors()).toEqual(["mcp.list_tools_failed"]);
+    expect(named("mcp.list_tools_failed")?.attributes).toMatchObject({
+      status: 404,
+      attempts: 3,
+      retry: "not_transient",
+    });
   });
 
   it.each([404, 500, 401])(
@@ -322,6 +374,20 @@ describe("what must still page", () => {
 });
 
 describe("what does not change", () => {
+  it("closing the adapter ends a listing that is waiting, and opens nothing", async () => {
+    const laptop = await machine();
+    const adapter = adapterFor(laptop.url, { localListingMs: [60_000] });
+    await adapter.listTools();
+    laptop.answer((method) => (method === "tools/list" ? "hang" : "ok"));
+
+    const listing = adapter.listTools();
+    const ended = expect(listing).rejects.toThrow();
+    await expect.poll(() => laptop.count("tools/list")).toBe(1);
+    await adapter.close();
+    await ended;
+    expect(laptop.count("initialize")).toBe(0);
+  });
+
   it("a tools/call timeout is a slow tool, never an offline machine", async () => {
     const laptop = await machine();
     const adapter = adapterFor(laptop.url, { timeoutMs: 300 });

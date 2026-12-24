@@ -459,7 +459,7 @@ before it is reset, that failure is still transient, and measured against 5s it
 would get no retry at all (#494). A first retry that starts after 5s can be cut
 by the probe's deadline, which reports the slug unreachable either way. Each
 try is still bounded by `timeoutMs`, or on a `local-tunnel` by the shorter
-deadlines below. Each failure
+looks below. Each failure
 the budget absorbs is an `mcp.list_retry` record at Info, which pages nobody;
 `mcp.list_tools_failed` and `mcp.list_resources_failed` fire at ERROR only once
 the budget is spent, and carry `attempts` and `retry` — `budget`, `deadline`,
@@ -488,26 +488,30 @@ runs on may be hours old, so a timeout there says nothing about whether the
 machine left or its server is stuck. The two need opposite answers: the first is
 this kind's normal state and the second is a fault.
 
-So `tools/list` and `resources/list` on this kind have deadlines of their own,
-and one that expires is settled by a fresh handshake:
+So on this kind `tools/list` and `resources/list` do not wait out the slug's
+`timeoutMs`, which is sized for tool calls that run for minutes. The wait is cut
+into three looks of 4s, 25s and 4s, and a look that ends in silence is followed by
+a new handshake under `connectTimeoutMs`:
 
-1. The listing gets 4s on the connection it was given. The slug's `timeoutMs`
-   does not apply unless it is shorter: that number is sized for tool calls that
-   run for minutes.
-2. If that expires, the connection is retired and a new handshake is made, under
-   `connectTimeoutMs`. No answer means the machine is **offline**, reported the
-   way any offline machine is. An answer that is a refusal, a `404` or a `500` is
-   reported as that.
-3. If the machine answers, the listing is sent once more on the new connection,
-   with 30s. A laptop that dropped off and came back lists its tools here, and the
-   record is one `mcp.list_retry` at Info.
-4. If that expires too, one more handshake decides. No answer is offline. An
-   answer means the machine is up and its server does not list, so
-   `mcp.list_tools_failed` fires at ERROR with `error.kind: timeout`,
-   `attempts: 2` and `retry: deadline`.
+- **The handshake gets no answer.** The machine is **offline**, reported the way
+  any offline machine is. A laptop that has gone is settled here after the first
+  look, in about nine seconds.
+- **It is answered with a refusal, a `404` or a `500`.** That is reported as
+  itself, and pages.
+- **It succeeds.** The machine is there, so the listing is sent again on the new
+  connection, with an `mcp.list_retry` at Info. A laptop that dropped off and came
+  back lists its tools here.
+- **It succeeds after the last look too.** The machine is up and its server does
+  not list, so `mcp.list_tools_failed` fires at ERROR with `error.kind: timeout`,
+  `attempts: 3` and `retry: deadline`.
+
+Earlier requests are left running, and the first answer to any of them wins, so a
+machine that is only slow does not start over at each look. The whole of it takes
+at most 53s at the default handshake bound, under the 60s an MCP client allows by
+default.
 
 Requests already running on the retired connection finish there. A `tools/call`
-is never settled this way: it cannot be sent twice, so its timeout stays an
+is never settled this way: it cannot be sent again, so its timeout stays an
 ordinary upstream timeout. Neither are the other kinds, whose listings are sent
 once with the whole `timeoutMs`. `events/list` never reaches a `local-tunnel`.
 

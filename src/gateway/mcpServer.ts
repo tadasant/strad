@@ -511,7 +511,7 @@ function toolLabel(
  * gone is settled inside this deadline: a listing gets 4s on a cached
  * connection, then a handshake gets `connectTimeoutMs` (5s). A machine that
  * answers handshakes and hangs on the listing is not, because its second look
- * gets 30s (`listing()` in adapters/http.ts). That is absurd for a tool whose
+ * gets 25s (`listing()` in adapters/http.ts). That is absurd for a tool whose
  * entire job is a fast re-check, so this cuts it off and says what it knows.
  */
 const TROUBLESHOOT_PROBE_MS = 10_000;
