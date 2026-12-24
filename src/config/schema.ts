@@ -1485,7 +1485,7 @@ const SupplementaryImageServer = ServerBase.extend({
   skipConfirmations: z.boolean().default(false),
   /**
    * Open `POST /mcp-webhook/<slug>` on core, for a provider that can only push
-   * over HTTP (Linear). The component itself still gets no public route: core
+   * over HTTP (Linear, a GitHub App). The component itself still gets no public route: core
    * passes the raw body and the provider's signature header to the mount, which
    * is the only thing that can check them. Off by default, because the route
    * takes no strad token. Checked-in config only (src/config/overlay.ts). See

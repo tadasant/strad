@@ -39,6 +39,7 @@ updates:
       - "/servers/discord"
       - "/servers/fetchpet"
       - "/servers/flightaware"
+      - "/servers/github"
       - "/servers/glitchtip"
       - "/servers/good-eggs"
       - "/servers/grafana"

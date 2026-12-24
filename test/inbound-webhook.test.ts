@@ -1,7 +1,7 @@
 // `POST /mcp-webhook/<slug>`: a provider's own webhook, through core, to the
 // mount that can check its signature. Core authenticates nobody here, so what
 // is under test is how little it lets through: the slugs that opted in, one
-// path, the exact bytes, and one header.
+// path, the exact bytes, and a few named headers.
 import express from "express";
 import { randomBytes } from "node:crypto";
 import { request, type Server } from "node:http";
@@ -132,6 +132,27 @@ describe("/mcp-webhook", () => {
     expect(seen[0]!.headers).toMatchObject({ "x-strad-slug": "linear" });
     expect(seen[0]!.headers.authorization).not.toBe("Bearer a-strangers");
     expect(seen[0]!.headers["x-other"]).toBeUndefined();
+  });
+
+  it("hands on what GitHub says in headers, each by name", async () => {
+    const { core, seen } = await gateway();
+    const github = {
+      "x-hub-signature-256": "sha256=abc",
+      "x-github-event": "issues",
+      "x-github-delivery": "guid",
+    };
+    await fetch(`${core}/mcp-webhook/linear`, {
+      method: "POST",
+      headers: {
+        ...github,
+        "x-hub-signature": "sha1=abc",
+        "x-github-hook-id": "1",
+      },
+      body: "{}",
+    });
+    expect(seen[0]!.headers).toMatchObject(github);
+    expect(seen[0]!.headers["x-hub-signature"]).toBeUndefined();
+    expect(seen[0]!.headers["x-github-hook-id"]).toBeUndefined();
   });
 
   it("is a 404 for a slug that did not opt in, one that does not exist, and any other path or verb", async () => {

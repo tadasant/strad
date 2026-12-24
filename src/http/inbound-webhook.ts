@@ -12,8 +12,8 @@ import { asyncRoute, jsonFailure } from "./async-route.ts";
  * that understands it.
  *
  * A supplementary image is internal-only, so a provider that can only push over
- * HTTP (Linear) has to be received here. This is core's whole part in it: find
- * the slug, bound the body, pass the exact bytes and the signature header on.
+ * HTTP (Linear, a GitHub App) has to be received here. This is core's whole part in it: find
+ * the slug, bound the body, pass the exact bytes and the signature headers on.
  *
  * NO STRAD TOKEN, BY DESIGN. The provider has none to send. The signature over
  * the raw body is the credential, only the mount holds the secret that checks
@@ -38,10 +38,15 @@ export const WEBHOOK_TIMEOUT_MS = 4_500;
 
 /**
  * The headers a mount may see, besides the content type. A provider's signature
- * header is added by name: passing everything on would hand a stranger's
+ * header, and what GitHub says about a delivery only in headers, are added by name: passing everything on would hand a stranger's
  * `authorization` and `x-strad-slug` to a hop that trusts both.
  */
-export const WEBHOOK_HEADERS = ["linear-signature"] as const;
+export const WEBHOOK_HEADERS = [
+  "linear-signature",
+  "x-hub-signature-256",
+  "x-github-event",
+  "x-github-delivery",
+] as const;
 
 const readBody = express.raw({
   type: () => true,

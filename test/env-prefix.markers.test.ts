@@ -49,6 +49,12 @@ describe("the marker names the bundle host looks for", () => {
     expect(host).toContain("ownNameOnly(env, slug, mod.GRAFANA_ALLOW_WRITE)");
   });
 
+  it("are github's App id and private key", () => {
+    const config = readFileSync("servers/github/shared/src/config.ts", "utf8");
+    expect(config).toContain("= [ENV.appId, ENV.privateKey]");
+    expect(host).toContain('extraSlugs("github", github.GITHUB_ENV_NAMES)');
+  });
+
   it("are discord's server allowlist, with every name it reads kept to its own slug", () => {
     // Discovered on the allowlist and not the token, which a human may enter in
     // the console after the deploy. The view is what stops a sibling's allowlist

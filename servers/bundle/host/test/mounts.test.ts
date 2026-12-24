@@ -1290,6 +1290,31 @@ describe("linear's environment, slug by slug", () => {
   });
 });
 
+describe("github's environment, slug by slug", () => {
+  it("reads the App, its repositories and its events under the slug's own name or not at all", async () => {
+    const tree = readFileSync(new URL("../../../github/shared/src/config.ts", import.meta.url), "utf8");
+    const events = readFileSync(new URL("../../../github/shared/src/events/config.ts", import.meta.url), "utf8");
+    const names = [...new Set(`${tree}${events}`.match(/"GITHUB_[A-Z_]+"/g)!.map((n) => n.slice(1, -1)))];
+    expect(names).toHaveLength(8);
+    // The bare names are a sibling's, as the renderer bakes them.
+    const env: NodeJS.ProcessEnv = { STRAD_STATE_GCS_BUCKET: "shared", GITHUB_B__GITHUB_APP_ID: "b" };
+    for (const name of names) env[name] = env[`GITHUB_A__${name}`] = `${name} of a`;
+    const view = (slug: string) => {
+      const v = slugEnvView(env, slug);
+      for (const name of names) ownNameOnly(v, slug, name, env);
+      return names.filter((name) => v[name] !== undefined);
+    };
+    expect(view("github-a")).toEqual(names);
+    expect(view("github-b")).toEqual(["GITHUB_APP_ID"]);
+    expect(view("github")).toEqual([]);
+
+    const index = readFileSync(new URL("../../../github/shared/src/index.ts", import.meta.url), "utf8");
+    expect(index).toContain("[...Object.values(ENV), ...GITHUB_EVENTS_OWN_ENV_NAMES]");
+    const host = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+    expect(host).toContain("for (const name of mod.GITHUB_OWN_ENV_NAMES) ownNameOnly(env, slug, name);");
+  });
+});
+
 describe("discord's environment, slug by slug", () => {
   const NAMES = ["DISCORD_BOT_TOKEN", "DISCORD_GUILD_IDS", "DISCORD_CHANNEL_IDS"];
   // The bare names are a sibling's, as the renderer bakes them.

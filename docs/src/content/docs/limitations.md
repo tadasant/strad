@@ -651,12 +651,12 @@ nothing warns beforehand. Publishing the OAuth app removes the expiry.
 
 ## The deployment
 
-### 24. Forty-seven servers share one process and one CPU
+### 24. Forty-eight servers share one process and one CPU
 
-The `bundle` component runs one Node process that mounts forty-seven MCP servers,
+The `bundle` component runs one Node process that mounts forty-eight MCP servers,
 launches one shared Chromium and supervises an `mcp-grafana` and an
 `mcp-victorialogs` child process per mount that uses one, on
-`apps-s-1vcpu-2gb`. A crash in the host takes all forty-seven down together, and
+`apps-s-1vcpu-2gb`. A crash in the host takes all forty-eight down together, and
 Chromium contends with every other server for the single vCPU.
 
 Measured working set is ~760MB with two browser servers logging in at once, against
@@ -1062,7 +1062,7 @@ rather than red — though each call still fails after eight refusals.
 keeps a listed parameter current in a supplementary container's environment
 without a redeploy. It cannot make the MCP server inside that container **look**
 at the new value — that is a property of the upstream, and the bundle image runs
-forty-seven of them, most written by other people.
+forty-eight of them, most written by other people.
 
 `strad-fetch` builds its scraping clients inside a factory the host invokes per
 request, so a rotated key is used by the next tool call; that is the case the
@@ -2317,7 +2317,7 @@ ever rebuilt with a rootless or hand-installed docker, where buildx lives in
 
 **Serialising the workflows was the alternative.** A `concurrency:` group would
 have ended it too, at the cost of every push taking the sum of its builds rather
-than the longest — the bundle alone is thirty-five dependency trees. Isolation costs a
+than the longest — the bundle alone is thirty-six dependency trees. Isolation costs a
 `mkdir`.
 
 ### 49. The Telegram MTProto library is archived upstream
@@ -2715,7 +2715,7 @@ leak. Nothing in the cache is a credential; it is public pages someone fetched.
 
 **What the fork DID bound is the memory.** Upstream's store grows for the life of
 the process, which is fine for a subprocess the OS reclaims and an out-of-memory
-kill in a container that hosts forty-seven mounts. The cache is LRU-bounded on both
+kill in a container that hosts forty-eight mounts. The cache is LRU-bounded on both
 entry count and bytes, and the filesystem backend is gone (App Platform gives the
 container no persistent volume, so it was memory with extra steps).
 
@@ -5581,7 +5581,7 @@ its own. It is the first flow-through source on the public bundle image.
 
 - **The grant belongs to the component.** Core can only tell which component is
   calling, and every mount on `bundle` shares one token. Any of the bundle's
-  forty-seven servers, most of them third-party code, could read or append to the
+  forty-eight servers, most of them third-party code, could read or append to the
   one pinned spreadsheet. A bundle of its own for `diet-tracker` closes that, at
   the cost of a component.
 - **Staging is not durable.** Staging runs the memory store, because it has no
@@ -6111,10 +6111,10 @@ See `HACKS.md` #199.
 ### 200. `/mcp-webhook/<slug>` accepts a request from anyone
 
 For a slug with [`inboundWebhook: true`](/servers/interface/), core takes a
-provider's webhook with no strad token, because Linear has none to send. The
+provider's webhook with no strad token, because Linear and GitHub have none to send. The
 mount checks the provider's signature and refuses everything else, so a stranger
 can cost strad a 2 MB read and one HMAC per request, and nothing more. The route
-has no rate limit. Without the field it is a 404, and Linear is polled.
+has no rate limit. Without the field it is a 404, and the provider is polled.
 
 See `HACKS.md` #200.
 
@@ -6149,3 +6149,23 @@ search fails without the Message Content intent.
   page of blank messages, because Discord reports no error.
 
 See `HACKS.md` #202.
+
+---
+
+### 203. The GitHub server has met a fake GitHub only
+
+The [GitHub server](/servers/github/) is tested against a fake whose answers were
+read off GitHub's public API. No real App has minted a token for it or sent it a
+delivery.
+
+- **A comment on an issue that has since been deleted or moved is not an event.**
+  Neither is a close of a deleted one.
+- **A merge queue, or an agent that closes issues, is a bot.** Its changes are not
+  events unless the trigger says `include_bots: true`.
+- **A pull request event reports labels as they are when it is read**, up to two
+  minutes after the change.
+- **After a very long outage the oldest changes can be lost**: a read stops at
+  10,000 entries of each kind. `get_events_status` says `cut: true`.
+- **A review with a verdict and no line comments is not an event.**
+
+See `HACKS.md` #203.
