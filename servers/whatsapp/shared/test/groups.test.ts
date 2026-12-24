@@ -959,8 +959,10 @@ test("somebody who left is recognised however their number is written", async ()
   w.server.canonical.set("5511955550011@s.whatsapp.net", filed);
   const add = (phone: string) =>
     call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [phone] });
-  // Added as filed, tried again as people write it: only the lookup can tell.
+  // Added as filed, tried again as people write it: only the lookup can tell,
+  // both that they are still there and, later, that they left.
   assert.deepEqual(statuses((await add("+551155550011")).json), ["added"]);
+  assert.deepEqual(statuses((await add("+5511955550011")).json), ["already_member"]);
   const g = w.server.group(chat_id);
   g.participants = g.participants.filter((p) => p.id !== filed);
   assert.deepEqual(statuses((await add("+5511955550011")).json), ["left_after_add"]);
@@ -1028,4 +1030,17 @@ test("the description change is the node the pinned Baileys sends", () => {
     "tag:'description',attrs:{...(description?{id:generateMessageIDV2()}:{delete:'true'})," +
       "...(prev?{prev}:{})},content:description?[{tag:'body',attrs:{},content:Buffer.from(description,'utf-8')}]:undefined",
   );
+});
+
+test("somebody refused by number who then joined is a member, however the number is written", async () => {
+  const w = await world();
+  const chat_id = w.server.make("G");
+  const filed = "551155550011@s.whatsapp.net";
+  w.server.canonical.set("5511955550011@s.whatsapp.net", filed);
+  w.server.addAnswers.set(filed, "403");
+  const add = (phone: string) =>
+    call(w.mcp, "whatsapp_add_group_members", { chat_id, phone_numbers: [phone] });
+  assert.deepEqual(statuses((await add("+551155550011")).json), ["invite_needed"]);
+  w.server.join(chat_id, filed);
+  assert.deepEqual(statuses((await add("+5511955550011")).json), ["already_member"]);
 });

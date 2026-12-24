@@ -273,7 +273,7 @@ const ADD_DETAIL: Partial<Record<AddStatus, string>> = {
     "They left this group recently, so WhatsApp refuses to add them back. Do not retry; " +
     "they can come back with the invite link.",
   left_after_add:
-    "Was in this group before, and is not any more: they left or were removed. Not added " +
+    "Was in this group before and is not shown in it any more: they left or were removed. Not added " +
     "again. If they want back in, send them the invite link.",
   blocked: "WhatsApp refused this person (401), usually because they blocked this account.",
   not_on_whatsapp: "No WhatsApp account has this number. Check it with them.",
@@ -976,7 +976,7 @@ export class GroupAdmin {
           continue;
         }
         try {
-          const status = await this.addOne(id, digits, key);
+          const status = await this.addOne(meta, id, digits, key);
           if (status.status === "added") size++;
           finish(status.status, status.detail);
         } catch (err) {
@@ -1006,6 +1006,7 @@ export class GroupAdmin {
   }
 
   private async addOne(
+    meta: GroupMetadata,
     chatId: string,
     digits: string,
     key: string,
@@ -1044,6 +1045,10 @@ export class GroupAdmin {
       target = normalizeJid(hit.jid) ?? jid;
       if (isPhoneJid(target)) jid = target;
       else if (isLidJid(target)) this.host.learnLid(target, jid);
+      // The lookup may have shown they are a member the caller's spelling hid.
+      if (this.findMember(meta, jid) ?? this.findMember(meta, target)) {
+        return await settle("already_member");
+      }
       const settled = jid === phoneJid(digits) ? undefined : this.settledAs(chatId, digits, jid);
       if (settled) return await settle(settled);
     } catch (err) {
