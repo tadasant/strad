@@ -630,6 +630,15 @@ laptop somebody had closed:
   advertised unconditionally, so an offline machine throws there on every session
   that lists them, whether or not anyone asked for that slug.
 
+A listing that times out on a connection cached while the machine was awake gets
+the same treatment, but only after a fresh handshake has also gone unanswered. A
+machine that answers the handshake and still does not list is a fault, and pages
+as `mcp.list_tools_failed` with `error.kind: timeout`, `attempts: 2` and `retry:
+deadline`. See
+[how that is decided](/intro/architecture/#a-local-tunnel-listing-that-times-out-asks-whether-the-machine-is-there).
+The first timeout still counts on the hop's own metrics as `timeout`, because at
+that point nothing knows better.
+
 A client that names the slug gets a **successful** listing carrying one tool,
 `<slug>__troubleshoot_host` — the slug stays connectable and says what to run on
 the machine, rather than returning `200 {"tools":[]}`, which would read as "this

@@ -969,7 +969,9 @@ const LocalTunnelServer = ServerBase.extend({
    * SEPARATE from `timeoutMs`, and much shorter, because they bound different
    * things. `timeoutMs` is how long a tool may take to RUN once the machine has
    * answered — and for this kind of server that can be genuinely long (driving a
-   * browser, taking a screenshot). This is how long to wait to find out whether
+   * browser, taking a screenshot). A LISTING gets neither: it has short
+   * deadlines of its own (`LOCAL_LISTING_MS` in gateway/adapters/http.ts), and
+   * one that expires is settled by a new handshake under this bound. This is how long to wait to find out whether
    * anyone is home at all, which should be fast whatever the answer.
    *
    * Without it the handshake inherits the MCP SDK's 60s default and a closed

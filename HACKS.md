@@ -10358,3 +10358,35 @@ human makes.
 
 **Undo.** Make the bot, turn the server on somewhere, and write down here what
 was measured.
+
+## 203. A laptop's server that hangs completely reads as a laptop that is off
+
+**What.** A `local-tunnel` listing that times out is settled by a fresh handshake
+(`listing()` in `src/gateway/adapters/http.ts`, #721). No answer inside
+`connectTimeoutMs` is "the machine is off", at Info. A server process that is
+wedged so badly it does not answer `initialize` gives the same silence, so it is
+reported the same way and does not page. One that answers `initialize` and hangs
+on `tools/list` does page.
+
+The deadlines are constants (`LOCAL_LISTING_MS`): 4s for the first look and 30s
+for the second. They come from one incident, not from a distribution of listing
+times.
+
+**Why.** From outside, a wedged process and an absent machine are both a tunnel
+that says nothing. A connection made from cold has always been read this way. The
+alternative reads every silence as a fault, and that pages each time a laptop
+sleeps with a connection open.
+
+**What it costs.**
+
+- A wedged server on a laptop that is awake is found by whoever wants to use it,
+  through `troubleshoot_host`, not by an alert.
+- The reachability probe stops waiting at 10s, before the second look ends, and
+  reads that as `offline` for this kind. So `/healthz` says `offline` about a
+  server that hangs on listings only, while a client's listing of it logs ERROR.
+- A machine that is up and takes more than 30s to list fails and pages, where a
+  long `timeoutMs` used to let it finish.
+
+**Undo.** Give hostd a health route that something other than the MCP server
+answers, and ask that instead of `initialize`. If a real server needs longer than
+30s to list, make the second deadline a config field.

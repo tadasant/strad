@@ -259,7 +259,8 @@ A `local-tunnel` adds one bound the others do not have: `connectTimeoutMs`
 an abort on the socket. Its upstream is a machine that is off much of the time,
 and without that cap a closed laptop costs a full minute per request — the run
 budget stays at `timeoutMs`, because driving a real desktop is legitimately
-slow. See [the kind's section](/servers/interface/#2-local-tunnel).
+slow. A listing on this kind does not get that budget either: see
+[below](#a-local-tunnel-listing-that-times-out-asks-whether-the-machine-is-there). See [the kind's section](/servers/interface/#2-local-tunnel).
 
 ### Events: a feed polled, or pushed, through the same door
 
@@ -457,7 +458,8 @@ have gone: a connection to a component being replaced can hang for seconds
 before it is reset, that failure is still transient, and measured against 5s it
 would get no retry at all (#494). A first retry that starts after 5s can be cut
 by the probe's deadline, which reports the slug unreachable either way. Each
-try is still bounded by `timeoutMs`. Each failure
+try is still bounded by `timeoutMs`, or on a `local-tunnel` by the shorter
+deadlines below. Each failure
 the budget absorbs is an `mcp.list_retry` record at Info, which pages nobody;
 `mcp.list_tools_failed` and `mcp.list_resources_failed` fire at ERROR only once
 the budget is spent, and carry `attempts` and `retry` — `budget`, `deadline`,
@@ -472,11 +474,42 @@ is still failing a moment later still does.
 
 Everything else fails on the first answer: any other `4xx` (`401`, `403` and
 `404` among them), any other JSON-RPC code (`-32601`, `-32602`, …), a
-timeout, a name that does not resolve (`ENOTFOUND`) or a TLS failure, a slug waiting on an unseeded credential, and a `local-tunnel` machine
+timeout (on every kind but `local-tunnel`), a name that does not resolve (`ENOTFOUND`) or a TLS failure, a slug waiting on an unseeded credential, and a `local-tunnel` machine
 that is off. A `401` on a minted credential keeps its own single retry above.
 `tools/call` is never retried, because a `5xx` does not say whether the tool
 ran. Each listing retries on its own, so an upstream answering `429` to every
 request sees up to three per listing.
+
+### A local-tunnel listing that times out asks whether the machine is there
+
+A `local-tunnel` connection is cached while the machine is awake, and it outlives
+the lid being closed. A listing sent on it then gets no answer. The handshake it
+runs on may be hours old, so a timeout there says nothing about whether the
+machine left or its server is stuck. The two need opposite answers: the first is
+this kind's normal state and the second is a fault.
+
+So `tools/list` and `resources/list` on this kind have deadlines of their own,
+and one that expires is settled by a fresh handshake:
+
+1. The listing gets 4s on the connection it was given. The slug's `timeoutMs`
+   does not apply unless it is shorter: that number is sized for tool calls that
+   run for minutes.
+2. If that expires, the connection is retired and a new handshake is made, under
+   `connectTimeoutMs`. No answer means the machine is **offline**, reported the
+   way any offline machine is. An answer that is a refusal, a `404` or a `500` is
+   reported as that.
+3. If the machine answers, the listing is sent once more on the new connection,
+   with 30s. A laptop that dropped off and came back lists its tools here, and the
+   record is one `mcp.list_retry` at Info.
+4. If that expires too, one more handshake decides. No answer is offline. An
+   answer means the machine is up and its server does not list, so
+   `mcp.list_tools_failed` fires at ERROR with `error.kind: timeout`,
+   `attempts: 2` and `retry: deadline`.
+
+Requests already running on the retired connection finish there. A `tools/call`
+is never settled this way: it cannot be sent twice, so its timeout stays an
+ordinary upstream timeout. Neither are the other kinds, whose listings are sent
+once with the whole `timeoutMs`. `events/list` never reaches a `local-tunnel`.
 
 Resource proxying asks the handshake rather than the error text: if an upstream
 never advertised the `resources` capability — which is every tools-only server,

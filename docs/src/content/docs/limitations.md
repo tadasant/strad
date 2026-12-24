@@ -6149,3 +6149,20 @@ search fails without the Message Content intent.
   page of blank messages, because Discord reports no error.
 
 See `HACKS.md` #202.
+
+### 203. A laptop's server that hangs completely reads as a laptop that is off
+
+When a [`local-tunnel`](/servers/interface/#2-local-tunnel) listing times out,
+strad makes a new handshake to tell a machine that has gone from a server that is
+stuck. A server so stuck that it does not answer the handshake either looks the
+same as a closed lid, so it is reported as offline: `troubleshoot_host`, an Info
+record, and no page. One that answers the handshake and hangs on the listing
+does page.
+
+- **`/healthz` is blunter.** Its probe waits 10s per slug, so a server that
+  answers handshakes and hangs on listings reads `offline` there while a client's
+  listing fails at ERROR.
+- **A listing slower than 30s fails**, on a machine that is up. It pages, whatever
+  the slug's `timeoutMs` allows.
+
+See `HACKS.md` #203.

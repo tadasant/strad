@@ -507,14 +507,12 @@ function toolLabel(
 /**
  * How long `troubleshoot_host` will wait for the machine before answering.
  *
- * The adapter's own bounds are wrong for this one question. `connectTimeoutMs`
- * (5s) covers only the handshake, and the REQUEST hop that follows it inherits
- * `timeoutMs` — two minutes by default, because a tool driving a browser on
- * somebody's desktop is legitimately slow. A half-open host, which accepts a
- * connection and then never answers, would therefore hang this tool for the
- * full two minutes. That is absurd for a tool whose entire job is a fast
- * re-check, and it is longer than most clients will wait, so the answer would
- * be lost anyway.
+ * The adapter's own bounds are too long for this one question. A machine that is
+ * gone is settled inside this deadline: a listing gets 4s on a cached
+ * connection, then a handshake gets `connectTimeoutMs` (5s). A machine that
+ * answers handshakes and hangs on the listing is not, because its second look
+ * gets 30s (`listing()` in adapters/http.ts). That is absurd for a tool whose
+ * entire job is a fast re-check, so this cuts it off and says what it knows.
  */
 const TROUBLESHOOT_PROBE_MS = 10_000;
 

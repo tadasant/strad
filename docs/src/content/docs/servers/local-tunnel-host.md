@@ -329,7 +329,9 @@ strad reads these as "that machine is not there":
 - `502`, `503`, `504` — a plain reverse proxy with nothing behind it;
 - `521`, `522`, `523`, `524`, `530` — Cloudflare's own origin-unreachable codes;
 - a connection refused, a DNS failure, or a handshake that does not finish inside
-  `connectTimeoutMs` (5s by default).
+  `connectTimeoutMs` (5s by default). A listing that times out on a connection
+  strad already held is checked with a new handshake, so a machine that dropped
+  off without a word lands here too.
 
 The tunnel edge stays up and answers on the machine's behalf, which is why this
 comes back as an HTTP response rather than a dead socket, and why it has to be

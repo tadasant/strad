@@ -373,6 +373,8 @@ export class HttpServerAdapter implements ServerAdapter {
        * Unset, a `401` is an ordinary upstream failure, as it always was.
        */
       onUnauthorized?: (rejected: HttpEndpoint) => void;
+      /** Shorter `LOCAL_LISTING_MS` deadlines. Tests only. */
+      localListingMs?: { first: number; second: number };
       /** The clock a handshake's age is measured on. Tests only. */
       now?: () => number;
     },
@@ -707,7 +709,11 @@ export class HttpServerAdapter implements ServerAdapter {
    * them separately from other upstream errors turns that into a one-glance
    * diagnosis.
    */
-  private async hop<T>(op: string, run: () => Promise<T>): Promise<T> {
+  private async hop<T>(
+    op: string,
+    run: () => Promise<T>,
+    timeoutMs = this.opts.timeoutMs,
+  ): Promise<T> {
     const inst = instruments();
     const attrs = {
       "mcp.server": this.slug,
@@ -716,7 +722,7 @@ export class HttpServerAdapter implements ServerAdapter {
     };
     const span = tracer().startSpan(`mcp.upstream.${op}`, {
       kind: SpanKind.CLIENT,
-      attributes: { ...attrs, "mcp.upstream.timeout_ms": this.opts.timeoutMs },
+      attributes: { ...attrs, "mcp.upstream.timeout_ms": timeoutMs },
     });
     const startedAt = process.hrtime.bigint();
 
@@ -786,9 +792,11 @@ export class HttpServerAdapter implements ServerAdapter {
     run: (client: Client) => Promise<T>,
     /** The caller cancelled: its failure says nothing about the connection. */
     callerGone?: () => boolean,
+    /** The deadline `run` is held to, when it is not the slug's own. */
+    timeoutMs?: number,
   ): Promise<T> {
     try {
-      return await this.hop(op, () => run(conn.client));
+      return await this.hop(op, () => run(conn.client), timeoutMs);
     } catch (err) {
       if (isConnectionFault(err) && !callerGone?.()) this.retire(conn);
       if (isUnauthorized(err)) this.opts.onUnauthorized?.(conn.endpoint);
@@ -796,8 +804,9 @@ export class HttpServerAdapter implements ServerAdapter {
       // one anyone sees: the connection is cached, so shutting a laptop is
       // discovered by a request running on a socket that has just died rather
       // than by a fresh handshake. What `phase` buys is the narrower reading of
-      // a DEADLINE here — the machine answered the handshake this request is
-      // running on, so a timeout now is a slow tool, not an absent machine.
+      // a DEADLINE here: on its own it cannot tell a slow tool from a machine
+      // that left after the handshake, so it is not a verdict. A listing can
+      // afford to find out which, and does (`listing()`); a tool call cannot.
       throw this.wrap(err, "request");
     } finally {
       conn.release();
@@ -822,6 +831,87 @@ export class HttpServerAdapter implements ServerAdapter {
       this.slug,
       new Error("every connection was retired before it could be used"),
     );
+  }
+
+  /**
+   * A leased connection whose handshake completed at `since` or later: the
+   * upstream answered that recently, or this throws what `connect()` threw.
+   *
+   * A cached connection older than that proves nothing about now, so it is
+   * retired and replaced. Requests a peer has running on it finish there.
+   */
+  private async leasedSince(since: number, attemptsLeft = 3): Promise<Conn> {
+    const conn = await this.leased();
+    if (conn.checkedAt >= since) return conn;
+    this.retire(conn);
+    conn.release();
+    if (attemptsLeft > 1) return this.leasedSince(since, attemptsLeft - 1);
+    throw new UpstreamError(
+      this.slug,
+      new Error("every connection was retired before it could be used"),
+    );
+  }
+
+  /**
+   * Send one listing, and on a `local-tunnel` find out what a timeout MEANT.
+   *
+   * Every other kind sends it once, with the slug's whole `timeoutMs`.
+   *
+   * A `local-tunnel` connection is cached while the machine is awake and
+   * outlives its lid being closed. A listing sent on it then gets no answer, and
+   * the handshake it is running on says nothing about whether the machine is
+   * there NOW. Reported as an ordinary timeout, that paged production over a
+   * laptop that had dropped off, after holding the client for the slug's whole
+   * tool-call budget (#721). So a listing has short deadlines of its own
+   * (`LOCAL_LISTING_MS`), and one that expires is checked against a FRESH
+   * handshake, bounded by `connectTimeoutMs`:
+   *
+   * - It fails: the machine is off, and `connect()` says so in the error
+   *   `listToolsFor` serves `troubleshoot_host` for. A host that answers it with
+   *   a refusal, a `404` or a `500` fails as that instead.
+   * - It succeeds: the machine is there, so the listing is sent once more on the
+   *   new connection. If that expires too, one more handshake decides. A machine
+   *   that answers it is up with a server that does not list, which is a fault:
+   *   the timeout escapes as itself and pages.
+   *
+   * Listings only: they read, so sending one twice is harmless.
+   */
+  private async listing<T>(
+    what: "tools" | "resources",
+    send: (conn: Conn, timeoutMs: number) => Promise<T>,
+  ): Promise<T> {
+    const conn = await this.leased();
+    if (this.kind !== "local-tunnel") return send(conn, this.opts.timeoutMs);
+
+    const bounds = this.opts.localListingMs ?? LOCAL_LISTING_MS;
+    const bound = (ms: number) => Math.min(ms, this.opts.timeoutMs);
+    let timedOut: unknown;
+    try {
+      return await send(conn, bound(bounds.first));
+    } catch (err) {
+      if (!isRequestTimeout(err) || this.closed) throw err;
+      timedOut = err;
+    }
+
+    const fresh = await this.leasedSince(this.clock());
+    event({
+      evt: "mcp.list_retry",
+      slug: this.slug,
+      listing: what,
+      attempt: 1,
+      delay_ms: 0,
+      error: errorText(timedOut),
+    });
+    try {
+      return await send(fresh, bound(bounds.second));
+    } catch (err) {
+      if (!isRequestTimeout(err) || this.closed) throw err;
+      (await this.leasedSince(this.clock())).release();
+      if (typeof err === "object" && err !== null) {
+        LIST_RETRY_OUTCOMES.set(err, { attempts: 2, retry: "deadline" });
+      }
+      throw err;
+    }
   }
 
   /**
@@ -883,7 +973,12 @@ export class HttpServerAdapter implements ServerAdapter {
       } catch (err) {
         const stop = (retry: ListRetryStop): unknown => {
           if (typeof err === "object" && err !== null) {
-            LIST_RETRY_OUTCOMES.set(err, { attempts: attempt + 1, retry });
+            // `listing()` has already counted a local-tunnel's second look.
+            const own = LIST_RETRY_OUTCOMES.get(err);
+            LIST_RETRY_OUTCOMES.set(err, {
+              attempts: attempt + (own?.attempts ?? 1),
+              retry: own?.retry ?? retry,
+            });
           }
           return err;
         };
@@ -933,9 +1028,14 @@ export class HttpServerAdapter implements ServerAdapter {
 
   private async listToolsOnce(): Promise<Tool[]> {
     return this.authorized(async () => {
-      const conn = await this.leased();
-      const res = await this.lease(conn, "list_tools", (client) =>
-        requestToolList(client, { timeout: this.opts.timeoutMs }),
+      const res = await this.listing("tools", (conn, timeout) =>
+        this.lease(
+          conn,
+          "list_tools",
+          (client) => requestToolList(client, { timeout }),
+          undefined,
+          timeout,
+        ),
       );
       const tools = res.tools.map((t) => ({ ...t, name: this.strip(t.name) }));
       this.listed = new Set(tools.map((t) => t.name));
@@ -1081,17 +1181,22 @@ export class HttpServerAdapter implements ServerAdapter {
   }
 
   private async listResourcesOnce(): Promise<Resource[]> {
-    const conn = await this.leased();
-    if (!conn.client.getServerCapabilities()?.resources) {
-      // Nothing was sent, so there is nothing to release but the lease itself.
-      conn.release();
-      return [];
-    }
     try {
-      const res = await this.lease(conn, "list_resources", (client) =>
-        client.listResources({}, { timeout: this.opts.timeoutMs }),
-      );
-      return res.resources;
+      return await this.listing("resources", async (conn, timeout) => {
+        if (!conn.client.getServerCapabilities()?.resources) {
+          // Nothing was sent, so there is nothing to release but the lease.
+          conn.release();
+          return [];
+        }
+        const res = await this.lease(
+          conn,
+          "list_resources",
+          (client) => client.listResources({}, { timeout }),
+          undefined,
+          timeout,
+        );
+        return res.resources;
+      });
     } catch (err) {
       if (isMethodNotFound(err)) return [];
       throw err;
@@ -1507,7 +1612,9 @@ function fingerprintOf(endpoint: HttpEndpoint): string {
  * Why a listing's retry loop let its error escape. A closed set, exported on
  * the `_failed` records: `budget` is a transient failure that outlasted every
  * try, `deadline` one that outlasted the wall clock, `not_transient` a failure
- * that was never retried, and `closed` an adapter torn down under it.
+ * that was never retried, and `closed` an adapter torn down under it. A
+ * `local-tunnel` listing that expired twice on a machine that answers a
+ * handshake is `deadline`, with two attempts.
  */
 export type ListRetryStop = "budget" | "deadline" | "not_transient" | "closed";
 
@@ -1647,6 +1754,23 @@ const LIST_RETRY_DEADLINE_MS = 5_000;
 const LIST_FIRST_RETRY_DEADLINE_MS = 10_000;
 
 /**
+ * How long a `local-tunnel` listing may take, by which look it is. See
+ * `listing()`; `timeoutMs` still caps both when it is shorter.
+ *
+ * The FIRST asks whether the cached connection still reaches the machine, and
+ * being wrong costs one handshake and one repeated read, so it is short. With
+ * the default 5s `connectTimeoutMs` it settles a machine that has gone inside
+ * the 10s that the reachability probe and `troubleshoot_host` wait.
+ *
+ * The SECOND runs on a machine that answered a moment ago, and expiring is what
+ * pages, so it is generous: listings that took over half a minute and then
+ * succeeded were seen while a laptop's network came and went (#721). All of it
+ * together, with three handshakes at the default bound, stays under the 60s an
+ * MCP client's SDK gives a request by default.
+ */
+const LOCAL_LISTING_MS = { first: 4_000, second: 30_000 };
+
+/**
  * Is this listing failure worth one more look?
  *
  * Positive matches only, and narrow ones; anything unrecognised fails on the
@@ -1673,7 +1797,8 @@ const LIST_FIRST_RETRY_DEADLINE_MS = 10_000;
  *   while its service is replaced. `ENOTFOUND` is a verdict, not a blip.
  *
  * NOT a timeout: a listing that already spent its whole deadline once would
- * spend it again. NOT a `LocalHostUnavailableError`: a machine that is off is a
+ * spend it again. (A `local-tunnel` listing's timeout has had its second look
+ * by the time it gets here; see `listing()`.) NOT a `LocalHostUnavailableError`: a machine that is off is a
  * verdict the listing reports on at once, with its own remedy, and it does not
  * page. NOT a `ServerUnconfiguredError`: nothing a second later changes a
  * credential that has not been seeded.
@@ -1779,9 +1904,11 @@ function offlineVerdict(
   phase: "connect" | "request",
 ): "timeout" | "unreachable" | null {
   if (err instanceof McpError) {
-    // A deadline expiring means "nobody answered" during the HANDSHAKE and
-    // "this tool is slow" during a request — the machine already proved it was
-    // there by completing the handshake this request is running on.
+    // A deadline expiring during the HANDSHAKE means "nobody answered". During
+    // a request it is not a verdict either way: the machine was there when the
+    // handshake this request runs on completed, which on a cached connection
+    // can be hours ago, and the tool may simply be slow. A listing settles it
+    // with a fresh handshake (`listing()`); anything else stays a timeout.
     if (err.code === ErrorCode.RequestTimeout) {
       return phase === "connect" ? "timeout" : null;
     }
@@ -1829,6 +1956,12 @@ function offlineVerdict(
 function isUnauthorized(err: unknown): boolean {
   const cause = err instanceof UpstreamError ? err.cause : err;
   return cause instanceof StreamableHTTPError && cause.code === 401;
+}
+
+/** A request that outlived its deadline, through the wrapper or raw. */
+function isRequestTimeout(err: unknown): boolean {
+  const cause = err instanceof UpstreamError ? err.cause : err;
+  return cause instanceof McpError && cause.code === ErrorCode.RequestTimeout;
 }
 
 /** A JSON-RPC `-32601`, through the `UpstreamError` wrapper or raw. */
