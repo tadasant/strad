@@ -376,6 +376,33 @@ export function onePasswordConfirmsWrites(
 }
 
 /**
+ * The environment one discord mount reads: `names` under its OWN slug, or not at all.
+ *
+ * What a slug may read is decided by its allowlists, so a sibling's must never
+ * stand in for them. The renderer also bakes every slug's `env:` under its bare
+ * name, and the bare name belongs to whichever slug it picked: inherited, a
+ * mount would read the servers another slug was allowed. So the bare names are
+ * never read, the conventional `/discord` included, and a discord slug is
+ * served on `path: /<its own slug>`.
+ *
+ * NOT {@link ownNameOnly}, which drops an empty value. A channel list that is
+ * set and empty must arrive as that, because the tree refuses every call on it;
+ * dropped, it would read as "no channel list" and open the whole server.
+ */
+export function discordEnvView(
+  slug: string,
+  names: readonly string[],
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Record<string, string | undefined> {
+  const view: Record<string, string | undefined> = {};
+  for (const name of names) {
+    const own = prefixedEnvName(slug, name);
+    if (own !== null && env[own] !== undefined) view[name] = env[own];
+  }
+  return view;
+}
+
+/**
  * The environment one hatchbox mount reads, cut down so no slug runs on a
  * sibling's key.
  *

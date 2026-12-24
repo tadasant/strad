@@ -49,6 +49,16 @@ describe("the marker names the bundle host looks for", () => {
     expect(host).toContain("ownNameOnly(env, slug, mod.GRAFANA_ALLOW_WRITE)");
   });
 
+  it("are discord's server allowlist, with every name it reads kept to its own slug", () => {
+    // Discovered on the allowlist and not the token, which a human may enter in
+    // the console after the deploy. The view is what stops a sibling's allowlist
+    // from standing in for a slug's own.
+    const config = readFileSync("servers/discord/shared/src/config.ts", "utf8");
+    expect(config).toContain("DISCORD_ENV_NAMES = [ENV.guildIds]");
+    expect(host).toContain('extraSlugs("discord", discord.DISCORD_ENV_NAMES)');
+    expect(host).toContain("discordEnvView(slug, mod.DISCORD_ALL_ENV_NAMES)");
+  });
+
   it("are google-sheets' OAuth app pair, and NOT its refresh token", () => {
     // This tree is the one whose credential is completed after the deploy, so
     // the marker set is deliberately a SUBSET of it: the two variables a human

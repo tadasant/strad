@@ -392,7 +392,7 @@ one (hack #4).
 **✅ RESOLVED.** Core presents the internal token to every `supplementary-image`
 component, and the `strad-bundle` host refuses a mount request without it.
 
-**What.** The `strad-bundle` container — forty-six mounts, and every upstream
+**What.** The `strad-bundle` container — forty-seven mounts, and every upstream
 credential behind them — serves every mount unauthenticated. Its only protection
 is the network boundary: an internal-only App Platform component
 (`internal_ports: [8080]`, no public route), reachable by core over the private
@@ -790,10 +790,10 @@ still what makes prod's read-only variants read-only.
 policies) → confirm → _then_ delete the per-server images, their workflows and the
 toggle plumbing.
 
-## 24. Forty-six servers share one process, and one Chromium
+## 24. Forty-seven servers share one process, and one Chromium
 
-The collapsed bundle is one container running forty-six MCP servers and one
-headless Chromium. An OOM there is a forty-six-server outage; it used to be a
+The collapsed bundle is one container running forty-seven MCP servers and one
+headless Chromium. An OOM there is a forty-seven-server outage; it used to be a
 one-server outage.
 
 Mitigated where it could be:
@@ -3838,7 +3838,7 @@ behaviour, which is the pre-change one.
 a listed parameter current in a supplementary container's `process.env` without a
 redeploy. What it cannot do is make the MCP server inside that container LOOK at
 the new value. That is a property of the upstream, and this image runs
-forty-six of them, most written by other people.
+forty-seven of them, most written by other people.
 
 The split is real and it is not subtle:
 
@@ -9276,7 +9276,7 @@ interface if the sheet turns out too slow.
   (`src/config/reach.ts`): every server on one component shares one
   `process.env`, and so one `STRAD_INTERNAL_TOKEN`. Until now the only
   flow-through sources ran on `bundle-internal`, which hosts strad's own code
-  alone. On `bundle`, any of the forty-six mounts — most of them vendored
+  alone. On `bundle`, any of the forty-seven mounts — most of them vendored
   upstream code — could call `/_strad/reach/diet-tracker/mcp` and read or append
   to the one pinned spreadsheet. The grant is narrow (four Sheets tools, one
   spreadsheet), and the data is a food diary, but it is standing authority that
@@ -10326,3 +10326,35 @@ closed to a small token: from v0.36.0 the Grafana plugin limits it to Admin.
 
 **Undo.** Drop the tool if VictoriaLogs or Grafana ever offers a token that can only
 count.
+
+## 202. The Discord server has met a fake Discord only
+
+**What.** `servers/discord` is tested against a fake written from Discord's
+published reference (`servers/discord/shared/test/fake-discord.ts`). What the
+reference states, the fake does. Where it is silent, the server assumes:
+
+| Assumed                                                              | If it is wrong                                                                                                          |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `after` returns the messages closest to that id, not the newest ones | `get_messages` with `after` skips messages. Reading by `since` or `before` does not use it                              |
+| a bot may read its own member object with no privileged intent       | an empty page says the permissions could not be checked                                                                 |
+| a search takes thread ids in `channel_id`                            | a search narrowed to channels misses what is in threads, or fails                                                       |
+| a missing intent or permission fails a search with a 403             | the error, or an empty result, does not name the fix. The reference says only that search is "restricted" by the intent |
+| App Platform keeps a variable whose value is empty                   | an empty `DISCORD_CHANNEL_IDS` reads as none, and the slug reads the whole server instead of refusing. Leave it out     |
+| archived threads take a `limit` from 2 to 100                        | the call fails with Discord's own message                                                                               |
+
+**Why.** A live test needs a bot, its intent, and a server to add it to, which a
+human makes.
+
+**What it costs.** The first deployment that turns it on is the test.
+
+- **A search narrowed to channels may miss archived threads.** Discord does not
+  say whether a channel's id covers its threads. Active ones are named in the
+  request. Every such result says archived ones may be missing.
+- **The intent warning is a guess**, from a page of blank messages. A page of
+  nothing but joins, or of the bot's own messages, says nothing either way.
+- **A private thread is read when the bot can see it**: it was added to the
+  thread, or may manage threads. It counts as its
+  channel, like any other, and is marked `everyone_can_view: false`.
+
+**Undo.** Make the bot, turn the server on somewhere, and write down here what
+was measured.

@@ -36,6 +36,7 @@ updates:
       - "/servers/bundle/host"
       - "/servers/diet-tracker"
       - "/servers/digitalocean"
+      - "/servers/discord"
       - "/servers/fetchpet"
       - "/servers/flightaware"
       - "/servers/glitchtip"

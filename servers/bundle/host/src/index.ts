@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * bundle — THE strad supplementary image. All 46 MCP servers (46
+ * bundle — THE strad supplementary image. All 47 MCP servers (47
  * mounts, see `buildMounts`), one container, one process, one Chromium, and one
  * mcp-grafana and one mcp-victorialogs child per mount that uses them. The
  * gateway's config names more SLUGS than that — 47 supplementary-image entries
@@ -11,20 +11,20 @@
  * is named by none BY DESIGN: every SSH host is its own store-served instance
  * at `/_instance/ssh/{slug}`, and the conventional mount is the degraded one.
  *
- * FORTY-SIX IS THE FLOOR, not a constant. Fifteen trees (telegram,
+ * FORTY-SEVEN IS THE FLOOR, not a constant. Sixteen trees (telegram,
  * remote-filesystem, google-sheets, google-search-console, google-drive, google-calendar, gmail,
- * google-docs, grafana, victorialogs, glitchtip, linear, postgres, hatchbox,
+ * google-docs, grafana, victorialogs, glitchtip, discord, linear, postgres, hatchbox,
  * onepassword) mount ONE INSTANCE PER SLUG the environment carries
  * per-slug values for — see
  * `extraSlugs` — so a container told about `telegram-ro` and `telegram-rw`
  * separately serves /telegram, /telegram-ro and /telegram-rw. google-sheets,
- * google-search-console, google-drive, google-calendar, gmail, google-docs, grafana, victorialogs, glitchtip, linear, postgres, hatchbox and onepassword are
+ * google-search-console, google-drive, google-calendar, gmail, google-docs, grafana, victorialogs, glitchtip, discord, linear, postgres, hatchbox and onepassword are
  * the cases a real deployment uses: an OAuth refresh token IS one Google account,
  * a service-account token IS one Grafana, an entrypoint IS one VictoriaLogs,
- * a URL and token IS one GlitchTip, a client id and secret IS one Linear app, a database URI IS one Postgres database, an app id IS one Hatchbox app (one slug per tier), and a 1Password service-account token
+ * a URL and token IS one GlitchTip, a server allowlist IS one Discord reader, a client id and secret IS one Linear app, a database URI IS one Postgres database, an app id IS one Hatchbox app (one slug per tier), and a 1Password service-account token
  * IS one 1Password account at one vault scope, so each extra account is another
  * mount here. The conventional path is always mounted, so a config that asks for
- * none of this sees exactly the forty-six it saw before.
+ * none of this sees exactly the forty-seven it saw before.
  *
  * STORE-SERVED INSTANCES are the other way in, and the one that needs no deploy.
  * A strad server on `path: /_instance/{tree}/{slug}` puts nothing on this
@@ -68,8 +68,8 @@
  * Capability variants (gmail-ro, gmail-rw) are two strad slugs pointing at the
  * SAME path here. This host neither knows nor cares that they exist.
  *
- * BLAST RADIUS, honestly. Forty-six servers share a process. A crash is
- * a 46-server outage, not a 1-server outage. Everything below that CAN be made
+ * BLAST RADIUS, honestly. Forty-seven servers share a process. A crash is
+ * a 47-server outage, not a 1-server outage. Everything below that CAN be made
  * survivable is: a browser server whose login fails is marked degraded rather
  * than killing the container (the standalone images exit — correct for them,
  * catastrophic here); a dead Chromium is relaunched on next use; an unhandled
@@ -97,6 +97,7 @@ import {
   extraSlugs,
   instanceEnv,
   dietTrackerEnvView,
+  discordEnvView,
   missingCredentialsDegraded,
   onePasswordConfirmsWrites,
   ownNameOnly,
@@ -424,6 +425,16 @@ async function buildMounts(): Promise<Mount[]> {
       slug,
       load: async () => loadGlitchTip(glitchtip, slug, true),
     });
+
+  // discord: the conventional mount (degraded until configured) plus one per slug
+  // the environment carries a server allowlist for.
+  const discord = (await loadFromTree(
+    "discord",
+    "shared/build/index.js",
+  )) as DiscordModule;
+  mounts.push(loadDiscord(discord, "discord"));
+  for (const slug of extraSlugs("discord", discord.DISCORD_ENV_NAMES))
+    deferred.push({ slug, load: async () => loadDiscord(discord, slug) });
 
   // linear: the conventional mount (degraded until configured) plus one per slug
   // the environment carries a whole Linear app — client id and secret — for.
@@ -1834,7 +1845,7 @@ async function loadXTwitter(): Promise<Mount> {
     // The client caches its OAuth provider for the host process, so the factory
     // is built once here and memoised inside registerHandlers. Building it
     // LAZILY matters: `createXClientFromEnv` throws when no X credential is
-    // configured at all, and a throw at boot would take all forty-six mounts down
+    // configured at all, and a throw at boot would take all forty-seven mounts down
     // over one unconfigured server.
     register: (s) =>
       created.registerHandlers(s, () =>
@@ -2158,6 +2169,44 @@ function loadGlitchTip(
     serverName: "strad-glitchtip",
     capabilities: { tools: {} },
     degraded: missingCredentialsDegraded(created.missing),
+    register: (s) => created.registerHandlers(s),
+  };
+}
+
+interface DiscordModule {
+  createMCPServer: (opts: {
+    version: string;
+    env: () => Record<string, string | undefined>;
+  }) => { registerHandlers: (server: unknown) => Promise<void> };
+  missingCredentials: (env: Record<string, string | undefined>) => string[];
+  /** The variable that makes one instance: the server allowlist. Owned by the tree. */
+  DISCORD_ENV_NAMES: readonly string[];
+  /** Every name the tree reads. */
+  DISCORD_ALL_ENV_NAMES: readonly string[];
+}
+
+/**
+ * discord — strad's own Discord server: six reads as a bot, every request a
+ * GET, inside an allowlist of servers and channels.
+ *
+ * ONE INSTANCE PER SLUG, and a slug is an allowlist: see `discordEnvView`. It is
+ * discovered on the allowlist and not the token, because the token may be
+ * entered in the console after the deploy. The view is taken afresh on each
+ * call, so `paramsRefresh:` delivers that token with no restart, and `degraded`
+ * is worked out when it is read, so `/healthz` stops saying it is missing.
+ */
+function loadDiscord(mod: DiscordModule, slug: string): Mount {
+  const env = () => discordEnvView(slug, mod.DISCORD_ALL_ENV_NAMES);
+  const created = mod.createMCPServer({ version: VERSION, env });
+  return {
+    slug,
+    tree: "discord",
+    serverName: "strad-discord",
+    capabilities: { tools: {} },
+    get degraded() {
+      return missingCredentialsDegraded(mod.missingCredentials(env()));
+    },
+    liveEnv: true,
     register: (s) => created.registerHandlers(s),
   };
 }
@@ -3199,7 +3248,7 @@ async function main(): Promise<void> {
   //
   // NOT AWAITED, and that is deliberate. A pass is one sequential read per
   // listed variable, each with its own timeout, so awaiting it would put a slow
-  // or unreachable core directly in front of `listen()` below — forty-six
+  // or unreachable core directly in front of `listen()` below — forty-seven
   // mounts held off serving because one credential could not be re-read. The
   // container starting with the value the deploy baked is exactly the behaviour
   // every deployment has today, so falling back to it costs nothing; blocking
@@ -3212,7 +3261,7 @@ async function main(): Promise<void> {
   // STORE-SERVED INSTANCES — the mounts no deploy named. See the header.
   //
   // The first sync is NOT awaited, for the reason the refresh pass above is
-  // not: a slow core must not stand in front of `listen()` for forty-six
+  // not: a slow core must not stand in front of `listen()` for forty-seven
   // mounts that need nothing from it. A request that arrives before the sync
   // lands takes the miss path in the route below, which syncs then.
   const instances = createInstanceReconciler<Mount>({
@@ -3265,7 +3314,7 @@ async function main(): Promise<void> {
   const internalOnly = requireInternalToken(process.env, timingSafeEqual);
 
   // Liveness for App Platform. Reports every mount and whether it is degraded —
-  // with 46 servers behind one health check, "ok: true" alone is not information.
+  // with 47 servers behind one health check, "ok: true" alone is not information.
   //
   // Deliberately OUTSIDE `internalOnly`. The platform's health prober holds no
   // token, and a 401 here is a component App Platform takes out of service — an
@@ -3478,8 +3527,8 @@ async function main(): Promise<void> {
     });
   });
 
-  // One stray rejection from one of forty-six servers must not kill the other
-  // forty-five. The standalone images exit here (correct, when the process IS the
+  // One stray rejection from one of forty-seven servers must not kill the other
+  // forty-six. The standalone images exit here (correct, when the process IS the
   // server); this one logs.
   process.on("unhandledRejection", (reason) => {
     logError("unhandledRejection", reason);
