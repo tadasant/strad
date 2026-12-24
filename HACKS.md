@@ -10394,3 +10394,43 @@ What only a real App can show is assumed:
 
 **Undo.** Make the App, turn the server on somewhere, and write down here what was
 measured.
+
+## 204. A laptop's server that is stuck or busy can read as a laptop that is off
+
+**What.** A `local-tunnel` listing that gets no answer is settled by a fresh
+handshake (`listing()` in `src/gateway/adapters/http.ts`, #721). No answer inside
+`connectTimeoutMs` is "the machine is off", at Info. Two servers on a machine that
+is awake give the same silence and are reported the same way, without a page: a
+process so wedged that it does not answer `initialize`, and one that does a single
+thing at a time and is running a long tool call. A server that answers
+`initialize` and hangs on `tools/list` does page.
+
+The waits are constants (`LOCAL_LISTING_MS`: 4s, 25s, 4s). They come from one
+incident, not from a distribution of listing times.
+
+**Why.** From outside, a wedged process and an absent machine are both a tunnel
+that says nothing. A connection made from cold has always been read this way. The
+alternative reads every silence as a fault, and that pages each time a laptop
+sleeps with a connection open.
+
+**What it costs.**
+
+- A wedged server on a laptop that is awake is found by whoever wants to use it,
+  through `troubleshoot_host`, not by an alert.
+- A busy one offers `troubleshoot_host` until its tool call ends, and the
+  commands in it restart a server that was working. hostd answers while a command
+  runs, so this is about other servers behind a tunnel.
+- A server that takes over 4s to list is asked twice and shakes hands again on
+  every listing, the probe's one a minute included.
+- The reachability probe stops waiting at 10s, before the looks run out, and
+  reads that as `offline` for this kind. So `/healthz` says `offline` about a
+  server that hangs on listings only, while a client's listing of it logs ERROR.
+- A machine that is up and takes more than about 33s to list fails and pages,
+  where a long `timeoutMs` used to let it finish. Listings averaging 38s did
+  succeed during the incident, on a laptop whose network was coming and going. A
+  request on a new connection is expected to beat those, and that has not been
+  measured.
+
+**Undo.** Give hostd a health route that something other than the MCP server
+answers, and ask that instead of `initialize`. If a real server needs longer to
+list, make the looks a config field.

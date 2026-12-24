@@ -972,6 +972,10 @@ const LocalTunnelServer = ServerBase.extend({
    * browser, taking a screenshot). This is how long to wait to find out whether
    * anyone is home at all, which should be fast whatever the answer.
    *
+   * A listing on this kind is not given `timeoutMs` either. When one goes
+   * unanswered, strad asks whether anyone is home again, under this same bound
+   * (`LOCAL_LISTING_MS` in gateway/adapters/http.ts).
+   *
    * Without it the handshake inherits the MCP SDK's 60s default and a closed
    * laptop costs a full minute per request. Five seconds is comfortably more
    * than a tunnel's round trip and comfortably less than a human's patience.

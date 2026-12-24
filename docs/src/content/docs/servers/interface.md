@@ -377,6 +377,9 @@ laptop is not an outage, so three things behave differently:
   instead of a minute. The bound is applied both as a request timeout and as an
   abort on the underlying socket — only the second covers a host that accepts a
   connection and then says nothing, which is how a dead tunnel usually presents.
+  A listing is bounded too, whatever `timeoutMs` says: when one gets no answer in
+  4s, strad makes a new handshake to see if the machine is there, so a laptop that drops off while strad holds
+  a connection to it reads as offline in about nine seconds.
 - **The failure names the machine.** A client gets `the machine hosting "anki"
   is not reachable … it works only while that machine is running the server and
   its tunnel is up`, rather than a generic upstream error — followed by your
@@ -539,8 +542,9 @@ Two failures reach this surface, and the tool tells them apart because their
 remedies have nothing in common:
 
 - **offline** — `502/503/504`, Cloudflare's `52x`, a refused connection, or a
-  handshake that does not finish inside `connectTimeoutMs`. The machine is not
-  there. Go and start it.
+  handshake that does not finish inside `connectTimeoutMs`, including the one
+  strad makes when a listing times out. The machine is not there. Go and start
+  it.
 - **refused** — a `401` or `403` from the far side. The machine **is** there and
   said no, which means a credential went stale: an access service token, or the
   bearer the server on that machine checks. Restarting the tunnel does nothing.

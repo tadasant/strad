@@ -117,7 +117,9 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      *
      * `slug` is the adapter's own, from the config. `listing` is one of three
      * words this repo wrote (`tools`, `resources`, `events`). `attempt` and
-     * `delay_ms` are numbers strad computed from its own budget. `error` is
+     * `delay_ms` are numbers strad computed from its own budget; a `delay_ms`
+     * of 0 is a `local-tunnel` listing sent again after a timeout, once a fresh
+     * handshake showed the machine is there (`listing()`). `error` is
      * not shipped; it becomes `error.kind`, as on the `_failed` records.
      *
      * Throttled per slug like the `_failed` records, so the exported stream

@@ -276,7 +276,9 @@ One entry per server. They share the hostname and differ by path and by key:
 ```
 
 `timeoutMs` is above the default because `run_command` can wait up to 300
-seconds. The computer-use servers are `/computer-headless/mcp` and
+seconds. It does not slow a listing down: strad
+[bounds those separately](/intro/architecture/#a-local-tunnel-listing-that-times-out-asks-whether-the-machine-is-there).
+The computer-use servers are `/computer-headless/mcp` and
 `/computer/mcp`, with the default timeout. The Messages server is
 `/messages/mcp` (`imessage-my-mbp`), with the default timeout and the same
 headers: its own `Authorization: Bearer` key, the shared Access token. No
