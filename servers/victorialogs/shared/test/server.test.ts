@@ -95,6 +95,7 @@ describe("the handlers the host registers", () => {
 
     const listed = await server.handlers.get("tools/list")!();
     assert.deepEqual(listed.tools.map((t: { name: string }) => t.name).sort(), [
+      "count_logs",
       "die",
       "echo_call",
       "echo_process",
@@ -120,7 +121,7 @@ describe("the handlers the host registers", () => {
     const server = recordingServer();
     await created.registerHandlers(server);
     const listed = await server.handlers.get("tools/list")!();
-    assert.equal(listed.tools.length, 3);
+    assert.equal(listed.tools.length, 4);
 
     const called = await server.handlers.get("tools/call")!({
       params: { name: "echo_call", arguments: {} },

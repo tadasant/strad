@@ -374,6 +374,9 @@ jobs:
   #               stray value would leave the proxy waiting on a pipe nobody
   #               writes), a dead child replaced, and a mount with no entrypoint
   #               that still lists. The real binary's count is `bundle_image`'s.
+  #               `count_logs`, the tree's own tool, promises that no log text
+  #               gets out, so it runs against a real Grafana and VictoriaLogs the
+  #               suite starts in Docker, and a missing Docker is a failure.
   #
   #   strad-fetch test. strad's fork of @pulsemcp/pulse-fetch. The bundle smoke
   #               test only proves the tool list; this suite pins the two

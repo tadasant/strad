@@ -1082,7 +1082,8 @@ function loadGrafana(
  * victorialogs — VictoriaMetrics' own MCP server for VictoriaLogs, hosted here
  * the way grafana is: a pinned Go binary on PATH, supervised over stdio by the
  * `victorialogs` tree (servers/victorialogs/shared/src/upstream.ts). Thirteen
- * tools, all read-only, because LogsQL's query API is all the binary wraps.
+ * tools, all read-only, because LogsQL's query API is all the binary wraps, and
+ * a fourteenth of the tree's own, `count_logs`, that returns counts and no text.
  *
  * ONE INSTANCE PER SLUG, for grafana's reason: an entrypoint is one
  * VictoriaLogs. Only the entrypoint is a marker — a VictoriaLogs on a private

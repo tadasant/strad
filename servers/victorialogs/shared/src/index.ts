@@ -10,6 +10,7 @@ export {
   VL_INSTANCE_HEADERS,
   type Env,
 } from "./config.js";
+export { COUNT_LOGS, COUNT_LOGS_ERRORS, COUNT_LOGS_TOOL } from "./count-logs.js";
 export {
   createMCPServer,
   type CreateOptions,

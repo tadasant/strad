@@ -5012,7 +5012,7 @@ pinned release, a SHA-256 digest committed here, a stdio child supervised by
 `servers/victorialogs`. See [VictoriaLogs](/servers/victorialogs/).
 
 - **A version bump moves three things**: the version and both digests in the
-  Dockerfile, the smoke test's `victorialogs: 13`, and the version on its page.
+  Dockerfile, the smoke test's `victorialogs: 14`, and the version on its page.
   The build cannot check which version it unpacked. The digest is the only check.
 - **An unconfigured mount points its child at `http://unconfigured.invalid`.**
   The binary will not start without an entrypoint, and the tools must still
@@ -5020,7 +5020,7 @@ pinned release, a SHA-256 digest committed here, a stdio child supervised by
   `documentation` before the child sees it.
 - **Its supervisor is a copy of grafana's.** A fix to one is a fix to make in
   the other.
-- **Through strad, it has met only a fake child and an entrypoint that does not
+- **Through strad, the binary has met only a fake child and an entrypoint that does not
   resolve.** The same binary ran against real VictoriaLogs from its Docker
   image before strad hosted it.
 
@@ -6117,3 +6117,21 @@ can cost strad a 2 MB read and one HMAC per request, and nothing more. The route
 has no rate limit. Without the field it is a 404, and Linear is polled.
 
 See `HACKS.md` #200.
+
+---
+
+### 201. `count_logs` keeps log text from the agent, not from the token
+
+[`count_logs`](/servers/victorialogs/#counts-without-log-text) returns counts over
+time and never log text. That is a property of the tool:
+
+- **The Grafana token behind it can still read logs** when it is used directly.
+  Grafana has no permission for counting only.
+- **Counts can confirm a guess**, and enough guesses spell out a value.
+- **It works only through Grafana**, on a mount with no tenant set.
+- **It refuses some valid filters**: a subquery with a pipe, a comment, the
+  unquoted word `options`, and Grafana's `$__interval` and `$__range`.
+- **A VictoriaLogs cluster that allows partial answers can count low**, and the
+  answer does not say so.
+
+See `HACKS.md` #201.

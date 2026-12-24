@@ -54,7 +54,8 @@ the same path in this one container.
 `-disable-write` by default, so the 13 write tools are not in it to withhold. A
 slug that needs them opts in under its own name. See below.
 `victorialogs` is read-only for a plainer reason: it has no write tool.
-mcp-victorialogs wraps LogsQL's query API and nothing else.
+mcp-victorialogs wraps LogsQL's query API and nothing else, and the tree's own
+`count_logs` returns counts.
 
 This host therefore **scrubs** every `*_ENABLED_TOOLGROUPS`-shaped variable out of
 its environment at boot. A stale one would not just be ignored — it would strip
@@ -91,7 +92,7 @@ thirty-four different places:
 | `pulse-subregistry` | `servers/pulse-subregistry` | pulse-subregistry |
 | `strad-fetch` | `servers/strad-fetch` | strad-fetch (web fetching, strad's own fork) |
 | `grafana` | `servers/grafana` | grafana (proxies the pinned `mcp-grafana` Go binary, baked in) |
-| `victorialogs` | `servers/victorialogs` | victorialogs (proxies the pinned `mcp-victorialogs` Go binary, baked in; read-only) |
+| `victorialogs` | `servers/victorialogs` | victorialogs (proxies the pinned `mcp-victorialogs` Go binary, baked in; read-only; plus strad's `count_logs`) |
 | `telegram` | `servers/telegram` | telegram (MTProto, a user session) |
 | `whatsapp` | `servers/whatsapp` | whatsapp (a WhatsApp linked device, Baileys) |
 | `messenger` | `servers/messenger` | messenger (Facebook Messenger, read-only; supervises the Go `strad-messenger-bridge`, AGPL-3.0, built in its own stage) |
@@ -186,7 +187,8 @@ four process variables. `servers/grafana/shared/src/config.ts` is that list.
 **mcp-victorialogs is the second, baked the same way** (Apache-2.0, v1.9.0,
 SHA-256 pinned per architecture) and supervised by `servers/victorialogs`, a copy
 of grafana's supervisor in its own tree. Three differences: it takes no flags,
-because all thirteen of its tools are reads; it gets `VL_INSTANCE_ENTRYPOINT`, an
+because all thirteen of its tools are reads (the mount's fourteenth, `count_logs`, is
+the tree's own); it gets `VL_INSTANCE_ENTRYPOINT`, an
 optional `VL_INSTANCE_BEARER_TOKEN`, `VL_INSTANCE_HEADERS` and
 `VL_DEFAULT_TENANT_ID`, with `MCP_SERVER_MODE` pinned to `stdio`; and because the
 binary will not start without an entrypoint, an unconfigured mount's child is
