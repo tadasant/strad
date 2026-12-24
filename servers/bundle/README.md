@@ -1,12 +1,12 @@
 # bundle — THE strad supplementary image
 
-Forty-seven MCP servers. One container. One Chromium. One `op` binary. One
+Forty-eight MCP servers. One container. One Chromium. One `op` binary. One
 `mcp-grafana` binary and one `mcp-victorialogs` binary.
 
 ```
 /slack /serpapi-hotels /tailscale /monarch-money /gcs /remote-filesystem-tmp-public
 /x-twitter /telegram /whatsapp /messenger /bill-spend /aws-device-farm /liveoak /icloud-photos /icloud-notes /ssh /image-diff
-/svg-tracer /nutrition-facts /diet-tracker /airtable /flightaware /digitalocean /hetzner /glitchtip /discord /linear /yunmai /vendor-billing /postgres /hatchbox
+/svg-tracer /nutrition-facts /diet-tracker /airtable /flightaware /digitalocean /hetzner /glitchtip /discord /linear /github /yunmai /vendor-billing /postgres /hatchbox
 /pulse-subregistry
 /strad-fetch /grafana /victorialogs
 /google-flights /gmail /google-calendar /google-docs /google-sheets /google-drive /google-search-console
@@ -14,9 +14,9 @@ Forty-seven MCP servers. One container. One Chromium. One `op` binary. One
 /good-eggs /fetchpet /pointsyeah
 ```
 
-Forty-seven is the floor, not a constant: sixteen of those mounts (`/telegram`,
+Forty-eight is the floor, not a constant: seventeen of those mounts (`/telegram`,
 `/remote-filesystem-tmp-public`, `/google-sheets`, `/google-search-console`, `/google-drive`, `/gmail`,
-`/google-docs`, `/google-calendar`, `/grafana`, `/victorialogs`, `/glitchtip`, `/discord`, `/linear`,
+`/google-docs`, `/google-calendar`, `/grafana`, `/victorialogs`, `/glitchtip`, `/discord`, `/linear`, `/github`,
 `/postgres`, `/hatchbox`, `/onepassword`) are re-mounted once more per slug the container holds a separate
 credential for, and four trees
 (telegram, google-sheets, grafana, ssh) also serve store-served instances at
@@ -76,10 +76,10 @@ binaries sit in the image unused. `/healthz` reports the sidecar under
 `tailnet` and never folds it into `ok`. See
 [`docs/operate/tailnet`](../../docs/src/content/docs/operate/tailnet.md).
 
-## How thirty-five projects become one image
+## How thirty-six projects become one image
 
 `Dockerfile`'s build context is the **repo root**, because the servers live in
-thirty-five different places:
+thirty-six different places:
 
 | tree | source | servers |
 | --- | --- | --- |
@@ -108,6 +108,7 @@ thirty-five different places:
 | `glitchtip` | `servers/glitchtip` | glitchtip (GlitchTip issues, events, projects and teams, read-only unless a slug sets `<SLUG>__GLITCHTIP_ALLOW_WRITE=true`; strad's own, over the Sentry-compatible API) |
 | `discord` | `servers/discord` | discord (Discord as a bot, six reads inside a server and channel allowlist, every request a GET; strad's own) |
 | `linear` | `servers/linear` | linear (Linear as an OAuth app: issues, comments, projects, views, GraphQL queries and mutations, and MCP Events; strad's own) |
+| `github` | `servers/github` | github (a GitHub App's read of issues and pull requests in a repository list, and MCP Events for them; strad's own) |
 | `yunmai` | `servers/yunmai` | yunmai (one Yunmai account's smart-scale weigh-ins and body composition, read-only, signed in the way the YUNMAI app signs in; strad's own) |
 | `vendor-billing` | `servers/vendor-billing` | vendor-billing (fixed billing reads: OpenRouter credits and key usage, OpenAI costs, a GCP billing export's month to date and its breakdown by project, service, SKU and day; strad's own) |
 | `postgres` | `servers/postgres` | postgres (one Postgres database: schemas, tables, one read-only statement; strad's own, over node-postgres) |
@@ -121,7 +122,7 @@ thirty-five different places:
 
 Each is built **in its own stage, with its own lockfile and its own
 `node_modules`**, exactly as its standalone image builds it, and lands at
-`/app/trees/<name>`. Nothing is merged. Merging thirty-five dependency trees is how
+`/app/trees/<name>`. Nothing is merged. Merging thirty-six dependency trees is how
 you find out in production that two of them wanted different Playwright versions.
 
 `host/` imports across the trees **by path** (`src/trees.ts`). Node resolves each
@@ -226,7 +227,7 @@ could perform one. See [`servers/secrets/README.md`](../secrets/README.md).
 
 ## Blast radius, honestly
 
-Forty-seven servers share a process. A crash is a forty-seven-server outage. Everything
+Forty-eight servers share a process. A crash is a forty-eight-server outage. Everything
 that *can* be made survivable is:
 
 - a browser server whose **login fails** is marked `degraded` in `/healthz`; the

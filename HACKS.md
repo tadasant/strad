@@ -392,7 +392,7 @@ one (hack #4).
 **✅ RESOLVED.** Core presents the internal token to every `supplementary-image`
 component, and the `strad-bundle` host refuses a mount request without it.
 
-**What.** The `strad-bundle` container — forty-seven mounts, and every upstream
+**What.** The `strad-bundle` container — forty-eight mounts, and every upstream
 credential behind them — serves every mount unauthenticated. Its only protection
 is the network boundary: an internal-only App Platform component
 (`internal_ports: [8080]`, no public route), reachable by core over the private
@@ -790,10 +790,10 @@ still what makes prod's read-only variants read-only.
 policies) → confirm → _then_ delete the per-server images, their workflows and the
 toggle plumbing.
 
-## 24. Forty-seven servers share one process, and one Chromium
+## 24. Forty-eight servers share one process, and one Chromium
 
-The collapsed bundle is one container running forty-seven MCP servers and one
-headless Chromium. An OOM there is a forty-seven-server outage; it used to be a
+The collapsed bundle is one container running forty-eight MCP servers and one
+headless Chromium. An OOM there is a forty-eight-server outage; it used to be a
 one-server outage.
 
 Mitigated where it could be:
@@ -3838,7 +3838,7 @@ behaviour, which is the pre-change one.
 a listed parameter current in a supplementary container's `process.env` without a
 redeploy. What it cannot do is make the MCP server inside that container LOOK at
 the new value. That is a property of the upstream, and this image runs
-forty-seven of them, most written by other people.
+forty-eight of them, most written by other people.
 
 The split is real and it is not subtle:
 
@@ -9276,7 +9276,7 @@ interface if the sheet turns out too slow.
   (`src/config/reach.ts`): every server on one component shares one
   `process.env`, and so one `STRAD_INTERNAL_TOKEN`. Until now the only
   flow-through sources ran on `bundle-internal`, which hosts strad's own code
-  alone. On `bundle`, any of the forty-seven mounts — most of them vendored
+  alone. On `bundle`, any of the forty-eight mounts — most of them vendored
   upstream code — could call `/_strad/reach/diet-tracker/mcp` and read or append
   to the one pinned spreadsheet. The grant is narrow (four Sheets tools, one
   spreadsheet), and the data is a food diary, but it is standing authority that
@@ -10283,13 +10283,13 @@ was measured.
 that declares `inboundWebhook: true`. The mount's check of the provider's
 signature is the only one.
 
-**Why.** Linear can push only over HTTP and has no strad token to send. A bundle
+**Why.** Linear and a GitHub App can push only over HTTP and have no strad token to send. A bundle
 has no public route.
 
 **What it costs.** Anybody can make core read up to 2 MB, pass it to the bundle
 and compute one HMAC, as often as they can send it. There is no rate limit on the
 route, as there is none on `/mcp-upload`. A stranger's request cannot start a read
-of Linear, change anything, or reach another path on the mount.
+of the provider, change anything, or reach another path on the mount.
 
 **Undo.** Leave the field out: polling needs no route. A rate limit belongs at the
 edge in front of the gateway.
@@ -10358,3 +10358,39 @@ human makes.
 
 **Undo.** Make the bot, turn the server on somewhere, and write down here what
 was measured.
+
+## 203. The GitHub server has met a fake GitHub only
+
+**What.** `servers/github` is tested against a fake
+(`servers/github/shared/test/fake-github.ts`). Its shapes were read off public
+repositories on api.github.com in December 2026: a close as "completed" whose issue
+event carries no reason, a merge that is two issue events, review comments dated
+from when they were drafted but updated when their review is submitted, and "not
+modified" answers that cost no rate limit.
+What only a real App can show is assumed:
+
+| Assumed                                                                                                   | If it is wrong                                                                                  |
+| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| read access to issues and pull requests is enough for the three repository-wide lists                     | the read fails with GitHub's message, in `get_events_status`                                    |
+| a conversation comment the App writes is by `<slug>[bot]`, or names the App in `performed_via_github_app` | the App's own comment is an event. This server cannot write one, but the same App elsewhere can |
+| a renamed repository answers `/repos/{owner}/{name}/installation` with a redirect                         | the error says "not installed" and not "renamed"                                                |
+| the repository-wide issue events list a close within 10 minutes of it                                     | that close is not an event                                                                      |
+
+**Why.** A live test needs an App, which a human makes.
+
+**What it costs.** The first deployment that turns it on is the test.
+
+- **The App's own comment on a diff can be an event**, when it was written with a
+  person's authorization. GitHub credits it to the person, and `/pulls/comments`
+  has no `performed_via_github_app`. This server cannot write one. Something else
+  that uses the same App, and answers `pull_request_commented` that way, could fire
+  on its own reply.
+- **A read stops at 100 pages of each list.** Past that the oldest changes are not
+  events, and `get_events_status` says `cut: true`.
+- **GitHub signs no timestamp**, so a captured delivery can be replayed for as long
+  as the secret lives. The last 5,000 delivery ids are remembered, in memory. A
+  replay past that costs one read and makes no event.
+- **`tools:` does not narrow events**, as with every event source (#131).
+
+**Undo.** Make the App, turn the server on somewhere, and write down here what was
+measured.

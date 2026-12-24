@@ -16,6 +16,7 @@ Each server gets its own folder and its own encryption key.
 | [iCloud Photos](/servers/icloud-photos/) and [Notes](/servers/icloud-notes/) session | `icloud-photos` (`icloud-photos/prod`)              | `ICLOUD_PHOTOS_STATE_ENCRYPTION_KEY` | `ICLOUD_PHOTOS_STATE_PREFIX` |
 | [Gmail events](/servers/events/#gmail-message_received) ingest                       | `gmail-events/<slug>`                               | `GMAIL_EVENTS_STATE_ENCRYPTION_KEY`  | `GMAIL_EVENTS_STATE_PREFIX`  |
 | [Linear events](/servers/events/#linear-comments-and-issues) ingest                  | `linear-events/<slug>`                              | `LINEAR_EVENTS_STATE_ENCRYPTION_KEY` | `LINEAR_EVENTS_STATE_PREFIX` |
+| [GitHub events](/servers/events/#github-issues-and-pull-requests) ingest             | `github-events/<slug>`                              | `GITHUB_EVENTS_STATE_ENCRYPTION_KEY` | `GITHUB_EVENTS_STATE_PREFIX` |
 | Core's [OAuth grant records](/auth/overview/#grant-records)                          | `mcp-oauth/<gateway.env>`                           | derived from the OAuth key           | none                         |
 
 The [WhatsApp `message_received` event](/servers/events/#whatsapp-message_received)
@@ -75,13 +76,13 @@ Each consumer's **key** belongs in that consumer's own namespace,
 
 **A folder cannot leave its consumer's root.** The WhatsApp bridge refuses a
 prefix that is not `whatsapp` or `whatsapp/…`, the Messenger bridge one
-outside `messenger/`, the iCloud Photos server one outside `icloud-photos/`, the Slack ingest one outside `slack-events/`, a Gmail events ingest one outside `gmail-events/`, and a Linear events ingest one outside `linear-events/`. The check runs at boot and names the variable, so no
+outside `messenger/`, the iCloud Photos server one outside `icloud-photos/`, the Slack ingest one outside `slack-events/`, a Gmail events ingest one outside `gmail-events/`, a Linear events ingest one outside `linear-events/`, and a GitHub events ingest one outside `github-events/`. The check runs at boot and names the variable, so no
 configuration can point one server at another's objects.
 
 **Every consumer has its own key.** A WhatsApp key together with its state is
 the account: whoever holds both reads every chat and posts as it. The Slack
 ingest has no business holding that. Each consumer also writes its own four-byte
-magic at the front of every object (`WAS1`, `SLE1`, `GME1`, `LNE1`), so an object of one does
+magic at the front of every object (`WAS1`, `SLE1`, `GME1`, `LNE1`, `GHE1`), so an object of one does
 not even parse as another's.
 
 Every object except a lease is AES-256-GCM, with the object's full name as

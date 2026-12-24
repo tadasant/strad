@@ -727,6 +727,23 @@ servers:
   #   params: true
   #   inboundWebhook: true
 
+  # GitHub, as a GitHub App, read-only, with MCP Events for issues and pull
+  # requests. The App's id and private key are seeded under the slug's own
+  # namespace, and the list below is all it may read. The path must be the slug's
+  # own. `inboundWebhook: true` opens POST /mcp-webhook/github for the App's own
+  # webhook, which is refused until GITHUB_APP_WEBHOOK_SECRET is seeded. Leave the
+  # field out and GitHub is polled. See docs/servers/github.
+  # - slug: github
+  #   kind: supplementary-image
+  #   image: ghcr.io/tadasant/strad-bundle:latest
+  #   bundle: bundle
+  #   path: /github
+  #   entitlements: [admin]
+  #   params: true
+  #   inboundWebhook: true
+  #   env:
+  #     GITHUB_APP_REPOS: "acme/app,acme/site"
+
   # X comes as a read tier and a write tier: `x-twitter` withholds
   # create_bookmark and remove_bookmark, and `x-twitter-rw` below is the twin
   # that adds them. Both write only the account's PRIVATE bookmarks. OAuth

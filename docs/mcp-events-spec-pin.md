@@ -16,7 +16,7 @@ breaking changes are expected to be rare. Treat the wire as able to change.
 | Not built            | push (`events/stream`), `notifications/events/list_changed`, `server/discover`                           |
 | Published copy       | `modelcontextprotocol/ext-events` `specification/beta/events/events.mdx`                                 |
 | Published copy built | `537c03d0815f422ce2b347651185164d53abbd32` (2026-12-11), tracked beside the SEP pin above                |
-| Re-checked           | 2026-12-23: SEP on `main` still `bbc31f8`; `ext-events` still `537c03d`                                  |
+| Re-checked           | 2026-12-24: SEP on `main` still `bbc31f8`; `ext-events` still `537c03d`                                  |
 
 Before changing anything under MCP Events, compare this commit with the SEP
 on `main` and the extension repository's copy. If the draft moved, decide what
@@ -148,8 +148,13 @@ change both.
   `issue_created` and `issue_updated`. The SEP on `main` is still at `bbc31f8`
   and `ext-events` still at `537c03d`. No wire change, no code change.
 
+- 2026-12-24 — re-checked while building GitHub's six issue and pull request
+  events. The SEP on `main` is still at `bbc31f8` and `ext-events` still at
+  `537c03d`. No wire change, no code change.
+
 Code: `src/gateway/events.ts` (core), `servers/bundle-api/fork/slack/src/events/`
 (the Slack `message_posted` event, and the webhook engine every source shares),
 `images/bundle-google/src/events/` (the Gmail `message_received` event),
 `servers/whatsapp/shared/src/events/` (the WhatsApp `message_received` event),
-`servers/linear/shared/src/events/` (Linear's comment and issue events). Prose: `docs/src/content/docs/servers/events.md`.
+`servers/linear/shared/src/events/` (Linear's comment and issue events),
+`servers/github/shared/src/events/` (GitHub's issue and pull request events). Prose: `docs/src/content/docs/servers/events.md`.

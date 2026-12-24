@@ -15,7 +15,7 @@
  * credential-dependent. CI has no credential, the probe fails closed, and the
  * count is the read-only 4 below.
  *
- * What it is really checking is that forty-seven servers, thirty-five dependency trees and
+ * What it is really checking is that forty-eight servers, thirty-six dependency trees and
  * one Chromium came up in ONE process without stepping on each other. Pass
  * `--tools` to print the names too.
  *
@@ -167,6 +167,9 @@ const EXPECT = {
   // Linear: thirteen reads and fifteen writes — strad's own server. A new read
   // belongs on a read-only slug's allow list, and must send nothing but queries.
   linear: 28,
+  // GitHub: three reads and the events status — strad's own server. It has no write
+  // tool, and a token it mints could not write.
+  github: 4,
   // yunmai: one read, an account's weigh-ins — strad's own. Nothing on this
   // mount writes; a second tool is a new capability, not a version bump.
   yunmai: 1,
@@ -364,7 +367,7 @@ if (unchecked.length || absent.length) {
 
 // Two trees registering the SAME slug is the collision a twelve-tree single process
 // invites, and it collapses to one route — the set above cannot see it, because a
-// Set of 47 mounts' slugs is 46 entries wide and matches EXPECT exactly.
+// Set of 48 mounts' slugs is 47 entries wide and matches EXPECT exactly.
 if (health.servers.length !== mounted.size) {
   failed += 1;
   console.log(

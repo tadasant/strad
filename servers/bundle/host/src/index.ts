@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * bundle — THE strad supplementary image. All 47 MCP servers (47
+ * bundle — THE strad supplementary image. All 48 MCP servers (48
  * mounts, see `buildMounts`), one container, one process, one Chromium, and one
  * mcp-grafana and one mcp-victorialogs child per mount that uses them. The
  * gateway's config names more SLUGS than that — 47 supplementary-image entries
@@ -11,20 +11,20 @@
  * is named by none BY DESIGN: every SSH host is its own store-served instance
  * at `/_instance/ssh/{slug}`, and the conventional mount is the degraded one.
  *
- * FORTY-SEVEN IS THE FLOOR, not a constant. Sixteen trees (telegram,
+ * FORTY-EIGHT IS THE FLOOR, not a constant. Seventeen trees (telegram,
  * remote-filesystem, google-sheets, google-search-console, google-drive, google-calendar, gmail,
- * google-docs, grafana, victorialogs, glitchtip, discord, linear, postgres, hatchbox,
+ * google-docs, grafana, victorialogs, glitchtip, discord, linear, github, postgres, hatchbox,
  * onepassword) mount ONE INSTANCE PER SLUG the environment carries
  * per-slug values for — see
  * `extraSlugs` — so a container told about `telegram-ro` and `telegram-rw`
  * separately serves /telegram, /telegram-ro and /telegram-rw. google-sheets,
- * google-search-console, google-drive, google-calendar, gmail, google-docs, grafana, victorialogs, glitchtip, discord, linear, postgres, hatchbox and onepassword are
+ * google-search-console, google-drive, google-calendar, gmail, google-docs, grafana, victorialogs, glitchtip, discord, linear, github, postgres, hatchbox and onepassword are
  * the cases a real deployment uses: an OAuth refresh token IS one Google account,
  * a service-account token IS one Grafana, an entrypoint IS one VictoriaLogs,
- * a URL and token IS one GlitchTip, a server allowlist IS one Discord reader, a client id and secret IS one Linear app, a database URI IS one Postgres database, an app id IS one Hatchbox app (one slug per tier), and a 1Password service-account token
+ * a URL and token IS one GlitchTip, a server allowlist IS one Discord reader, a client id and secret IS one Linear app, a GitHub App's key and a repository list IS one GitHub reader, a database URI IS one Postgres database, an app id IS one Hatchbox app (one slug per tier), and a 1Password service-account token
  * IS one 1Password account at one vault scope, so each extra account is another
  * mount here. The conventional path is always mounted, so a config that asks for
- * none of this sees exactly the forty-seven it saw before.
+ * none of this sees exactly the forty-eight it saw before.
  *
  * STORE-SERVED INSTANCES are the other way in, and the one that needs no deploy.
  * A strad server on `path: /_instance/{tree}/{slug}` puts nothing on this
@@ -68,8 +68,8 @@
  * Capability variants (gmail-ro, gmail-rw) are two strad slugs pointing at the
  * SAME path here. This host neither knows nor cares that they exist.
  *
- * BLAST RADIUS, honestly. Forty-seven servers share a process. A crash is
- * a 47-server outage, not a 1-server outage. Everything below that CAN be made
+ * BLAST RADIUS, honestly. Forty-eight servers share a process. A crash is
+ * a 48-server outage, not a 1-server outage. Everything below that CAN be made
  * survivable is: a browser server whose login fails is marked degraded rather
  * than killing the container (the standalone images exit — correct for them,
  * catastrophic here); a dead Chromium is relaunched on next use; an unhandled
@@ -446,6 +446,16 @@ async function buildMounts(): Promise<Mount[]> {
   mounts.push(loadLinear(linear, "linear", false, linearSlugs));
   for (const slug of linearSlugs)
     deferred.push({ slug, load: async () => loadLinear(linear, slug, true) });
+
+  // github: the conventional mount (degraded until configured) plus one per slug
+  // the environment carries a whole GitHub App — id and private key — for.
+  const github = (await loadFromTree(
+    "github",
+    "shared/build/index.js",
+  )) as GitHubModule;
+  mounts.push(loadGitHub(github, "github"));
+  for (const slug of extraSlugs("github", github.GITHUB_ENV_NAMES))
+    deferred.push({ slug, load: async () => loadGitHub(github, slug) });
 
   // postgres: the conventional mount (degraded until configured) plus one per
   // slug the environment carries a whole database URI for.
@@ -1845,7 +1855,7 @@ async function loadXTwitter(): Promise<Mount> {
     // The client caches its OAuth provider for the host process, so the factory
     // is built once here and memoised inside registerHandlers. Building it
     // LAZILY matters: `createXClientFromEnv` throws when no X credential is
-    // configured at all, and a throw at boot would take all forty-seven mounts down
+    // configured at all, and a throw at boot would take all forty-eight mounts down
     // over one unconfigured server.
     register: (s) =>
       created.registerHandlers(s, () =>
@@ -2281,6 +2291,68 @@ function loadLinear(
       const { status, body: answer } = created.receiveWebhook({
         body,
         signature: header("linear-signature"),
+      });
+      return { status, body: answer };
+    },
+    // Flushes the event buffer and the delivery watermarks on SIGTERM.
+    close: () => created.close(),
+  };
+}
+
+interface GitHubModule {
+  createMCPServer: (opts: {
+    version: string;
+    env: Record<string, string | undefined>;
+    slug: string;
+  }) => {
+    registerHandlers: (server: unknown) => Promise<void>;
+    missing: string[];
+    degraded: string | null;
+    events: { readonly configured: boolean; start(): Promise<void> };
+    receiveWebhook: (request: {
+      body: Buffer;
+      signature: string | undefined;
+      event: string | undefined;
+      delivery: string | undefined;
+    }) => WebhookOutcome;
+    close: () => Promise<void>;
+  };
+  /** The App id and private key that make one instance. Owned by the tree. */
+  GITHUB_ENV_NAMES: readonly string[];
+  /** Every name of GitHub's the tree reads. */
+  GITHUB_OWN_ENV_NAMES: readonly string[];
+}
+
+/**
+ * github — strad's own GitHub server, acting as a GitHub App: reads of issues
+ * and pull requests in the configured repositories, and MCP Events for them.
+ *
+ * EVERY GITHUB NAME IS READ UNDER THE SLUG'S OWN NAME, on the conventional mount
+ * too, for discord's reason: the repository list is what a slug may read, and a
+ * bare name belongs to whichever slug the renderer picked. What is left to the
+ * ordinary view is the shared state store and the edge credential.
+ *
+ * `receiveWebhook` is the App's webhook, through core's `/mcp-webhook/<slug>`.
+ * It answers 404 on a mount with no webhook secret.
+ */
+function loadGitHub(mod: GitHubModule, slug: string): Mount {
+  const env = slugEnvView(process.env, slug);
+  for (const name of mod.GITHUB_OWN_ENV_NAMES) ownNameOnly(env, slug, name);
+  const created = mod.createMCPServer({ version: VERSION, env, slug });
+  if (created.events.configured) void created.events.start().catch(() => {});
+  return {
+    slug,
+    tree: "github",
+    serverName: "strad-github",
+    capabilities: { tools: {} },
+    degraded: missingCredentialsDegraded(created.missing) ?? created.degraded,
+    register: (s) => created.registerHandlers(s),
+    webhook: ({ body, header }) => {
+      const { status, body: answer } = created.receiveWebhook({
+        body,
+        signature: header("x-hub-signature-256"),
+        event: header("x-github-event"),
+        delivery: header("x-github-delivery"),
       });
       return { status, body: answer };
     },
@@ -3248,7 +3320,7 @@ async function main(): Promise<void> {
   //
   // NOT AWAITED, and that is deliberate. A pass is one sequential read per
   // listed variable, each with its own timeout, so awaiting it would put a slow
-  // or unreachable core directly in front of `listen()` below — forty-seven
+  // or unreachable core directly in front of `listen()` below — forty-eight
   // mounts held off serving because one credential could not be re-read. The
   // container starting with the value the deploy baked is exactly the behaviour
   // every deployment has today, so falling back to it costs nothing; blocking
@@ -3261,7 +3333,7 @@ async function main(): Promise<void> {
   // STORE-SERVED INSTANCES — the mounts no deploy named. See the header.
   //
   // The first sync is NOT awaited, for the reason the refresh pass above is
-  // not: a slow core must not stand in front of `listen()` for forty-seven
+  // not: a slow core must not stand in front of `listen()` for forty-eight
   // mounts that need nothing from it. A request that arrives before the sync
   // lands takes the miss path in the route below, which syncs then.
   const instances = createInstanceReconciler<Mount>({
@@ -3314,7 +3386,7 @@ async function main(): Promise<void> {
   const internalOnly = requireInternalToken(process.env, timingSafeEqual);
 
   // Liveness for App Platform. Reports every mount and whether it is degraded —
-  // with 47 servers behind one health check, "ok: true" alone is not information.
+  // with 48 servers behind one health check, "ok: true" alone is not information.
   //
   // Deliberately OUTSIDE `internalOnly`. The platform's health prober holds no
   // token, and a 401 here is a component App Platform takes out of service — an
@@ -3527,8 +3599,8 @@ async function main(): Promise<void> {
     });
   });
 
-  // One stray rejection from one of forty-seven servers must not kill the other
-  // forty-six. The standalone images exit here (correct, when the process IS the
+  // One stray rejection from one of forty-eight servers must not kill the other
+  // forty-seven. The standalone images exit here (correct, when the process IS the
   // server); this one logs.
   process.on("unhandledRejection", (reason) => {
     logError("unhandledRejection", reason);
