@@ -40,8 +40,8 @@ const reasonOf = (run: () => unknown): string | null => {
 describe("the filter check", () => {
   it.each([
     "*", "error", '{app="web"} level:error', '_msg:~"a|b"', "_msg:~'a|b'", "_msg:~`a|\\d#`",
-    '"\\"|"', "'\\'|'", '"\\x7c|\\u00e9\\101\\\\"', '"#|" or `|`', "a\nor b", "options", '"options(x)"',
-    "myoptions(x)", "_msg:in(a, b)",
+    '"\\"|"', "'\\'|'", '"\\x7c|\\u00e9\\101\\\\"', '"#|" or `|`', "a\nor b", '"options"', '"options(x)"', "optionset",
+    "myoptions(x)", "$__other", "_msg:in(a, b)",
   ])("accepts %j", (filter) => {
     expect(reasonOf(() => checkFilter(filter))).toBeNull();
   });
@@ -51,7 +51,9 @@ describe("the filter check", () => {
     ["pipe", "a | b"], ["pipe", "a|b"], ["pipe", '"a" | "b"'], ["pipe", "in(* | fields x)"],
     ["pipe", '"\\\\" | b"'], ["pipe", "`\\` | b`"], ["pipe", "a\n|b"],
     ["comment", "a # b"], ["comment", "a #"], ["comment", "# '\n| b '"],
-    ["options", "options(x=1) a"], ["options", "OPTIONS (x=1) a"], ["options", "in(options(x=1) a)"],
+    ["options", "options(x=1) a"], ["options", "OPTIONS (x=1) a"], ["options", "in(options(x=1) a)"], ["options", "options"],
+    ["options", "options\u0085(time_offset=1h) *"], ["options", "opt\u0130ons(time_offset=1h) *"],
+    ["variable", '"cost $__interval"'], ["variable", "$__interval_ms"], ["variable", "`$__range`"],
     ["quote", '"a'], ["quote", "'a"], ["quote", "`a"], ["quote", '"a\n"'], ["quote", '"\\d|"'],
     ["quote", '"\\\'|"'], ["quote", "'\\\"|'"], ["quote", '"\\ud800|"'], ["quote", '"\\U00110000|"'],
     ["quote", '"\\400|"'], ["quote", '"\\x4|"'], ["quote", '"\\'],
@@ -68,9 +70,10 @@ describe("the arguments", () => {
     ["arguments", { ...ARGS, filter: ["*"] }], ["arguments", { filter: "*", start: ARGS.start, end: ARGS.end }],
     ["time", { ...ARGS, start: "now-1h" }], ["time", { ...ARGS, start: "2026-01-31T09:00:00" }],
     ["time", { ...ARGS, start: "2026-02-30T09:00:00Z", end: "2026-03-05T00:00:00Z" }],
+    ["time", { ...ARGS, start: "1979-12-31T00:00:00Z", step: "366d" }], ["time", { ...ARGS, end: "2200-01-02T00:00:00Z", step: "366d" }],
     ["time", { ...ARGS, start: ARGS.end, end: ARGS.start }], ["time", { ...ARGS, end: ARGS.start }],
     ["step", { ...ARGS, step: "0m" }], ["step", { ...ARGS, step: "10" }], ["step", { ...ARGS, step: "10m offset 1s" }],
-    ["step", { ...ARGS, step: "1ms" }], ["buckets", { ...ARGS, step: "1s" }],
+    ["step", { ...ARGS, step: "1ms" }], ["step", { ...ARGS, step: "367d" }], ["step", { ...ARGS, step: "999999w" }], ["buckets", { ...ARGS, step: "1s" }],
   ])("refuses as %s: %j", (reason, args) => {
     expect(reasonOf(() => parseArguments(args))).toBe(reason);
   });
@@ -209,6 +212,8 @@ describe("the request", () => {
     ["notGrafana", { VL_INSTANCE_ENTRYPOINT: "https://g/api/datasources/proxy/uid/x/select" }],
     ["notGrafana", { VL_INSTANCE_ENTRYPOINT: "not a url" }],
     ["tenant", { VL_INSTANCE_ENTRYPOINT: "https://g/api/datasources/proxy/uid/x", VL_DEFAULT_TENANT_ID: "1" }],
+    ["tenant", { VL_INSTANCE_ENTRYPOINT: "https://g/api/datasources/proxy/uid/x", VL_INSTANCE_HEADERS: "X-A=1,AccountID=5" }],
+    ["tenant", { VL_INSTANCE_ENTRYPOINT: "https://g/api/datasources/proxy/uid/x", VL_INSTANCE_HEADERS: "projectid=5" }],
   ])("says %s for %j", async (reason, env) => {
     expect(await run(env)).toEqual(failure(reason));
   });

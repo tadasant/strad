@@ -39,6 +39,25 @@ function docker(...args: string[]): string {
   }).trim();
 }
 
+/** A registry that hiccups once should not fail a pull request. */
+async function pull(image: string): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      docker("image", "inspect", image);
+      return;
+    } catch {
+      // Not here yet.
+    }
+    try {
+      docker("pull", "-q", image);
+      return;
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await new Promise((r) => setTimeout(r, attempt * 5_000));
+    }
+  }
+}
+
 function origin(id: string, port: number): string {
   const mapped = docker("port", id, `${port}/tcp`).split("\n")[0]!;
   return `http://127.0.0.1:${mapped.slice(mapped.lastIndexOf(":") + 1)}`;
@@ -79,6 +98,8 @@ export async function startBackend(): Promise<Backend> {
   };
 
   try {
+    await pull(VICTORIALOGS_IMAGE);
+    await pull(GRAFANA_IMAGE);
     docker("network", "create", run);
     const logsId = docker(
       "run", "-d", "--network", run, "--network-alias", "logs",

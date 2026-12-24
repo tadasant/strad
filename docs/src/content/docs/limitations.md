@@ -6129,7 +6129,9 @@ time and never log text. That is a property of the tool:
   Grafana has no permission for counting only.
 - **Counts can confirm a guess**, and enough guesses spell out a value.
 - **It works only through Grafana**, on a mount with no tenant set.
-- **It refuses some valid filters**: a subquery with a pipe, a comment, and
-  `options(...)`.
+- **It refuses some valid filters**: a subquery with a pipe, a comment, the
+  unquoted word `options`, and Grafana's `$__interval` and `$__range`.
+- **A VictoriaLogs cluster that allows partial answers can count low**, and the
+  answer does not say so.
 
 See `HACKS.md` #201.

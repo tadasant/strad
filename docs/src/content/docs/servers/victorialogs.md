@@ -46,8 +46,8 @@ docs); strad forwards tools only.
 ## Counts without log text
 
 `count_logs` is for an agent that may know how many lines match and when, and may
-not read them. Every tool of the binary's, the stats and hits ones included,
-takes any query and can return field values.
+not read them. Every query tool of the binary's, the stats and hits ones
+included, takes any query and can return field values.
 
 It takes exactly four arguments, and refuses any other: `filter` (a LogsQL
 filter), `start` and `end` (RFC 3339 with a time zone) and `step` (`10m`, `1h`,
@@ -58,13 +58,16 @@ at most 500 steps). It answers with pairs of a time and a number:
 ```
 
 - **A bucket with no matches is `0`, not missing.** A query that could not be
-  answered is an error, so zeros always mean that VictoriaLogs answered. They do
-  not prove that logs are arriving: a filter on a field that does not exist
-  counts 0 as well. Counting `*` tells the two apart.
+  answered is an error. Zeros do not prove that logs are arriving, though: a
+  filter on a field that does not exist counts 0 as well, and so does an empty
+  answer from something between Grafana and VictoriaLogs. Counting `*` shows
+  whether anything arrives. A VictoriaLogs cluster that is set to allow partial
+  answers can count low, and nothing in the answer says so.
 - **Buckets are whole**, cut at multiples of the step in UTC. The range is widened
   to fit, so the first and last can count lines just outside it.
-- **The filter is only a filter.** A pipe, a comment or `options(...)` outside
-  quotes is refused, so subqueries that need a pipe are too. A `|` inside a quoted
+- **The filter is only a filter.** A pipe, a comment or the word `options` outside
+  quotes is refused, so subqueries that need a pipe are too. So are `$__interval`
+  and `$__range`, which the Grafana plugin replaces even inside quotes. A `|` inside a quoted
   value or regular expression is fine. strad appends `| stats count() as n` on
   its own line.
 - **The answer is rebuilt from numbers.** One series of whole numbers on the
@@ -77,8 +80,9 @@ It works only for a VictoriaLogs **behind Grafana**, with the entrypoint in the
 datasource proxy form shown below. It does not use that proxy: it takes the
 Grafana address and the datasource from the entrypoint and asks Grafana's query
 API, `/api/ds/query`. A token with the Viewer role is enough. On any other
-entrypoint, or with `VL_DEFAULT_TENANT_ID` set (through Grafana the datasource
-chooses the tenant), it says so and sends nothing.
+entrypoint, or with a tenant set (`VL_DEFAULT_TENANT_ID`, or an `AccountID` or
+`ProjectID` in `VL_INSTANCE_HEADERS`; through Grafana the datasource chooses the
+tenant), it says so and sends nothing.
 
 To offer it alone, name it in the slug's `tools:` policy. The other tools are then
 neither listed nor callable:

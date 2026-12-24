@@ -65,14 +65,19 @@ export const COUNT_LOGS_ERRORS = {
   options:
     "filter must not set query options(...): to search for the word options, put it in quotes. " +
     "Nothing was sent.",
+  variable:
+    "filter must not contain $__interval or $__range: Grafana replaces them, also inside quotes, so the " +
+    "count would be of something else. Nothing was sent.",
   quote:
     "filter has a quoted value that LogsQL cannot read: a quote that is never closed, a line break inside " +
     'single or double quotes, or a backslash escape that does not exist. For a regular expression, use ' +
     "backquotes, which need no escaping: _msg:~`\\d+ (failed|error)`. Nothing was sent.",
   time:
-    "start and end must be RFC 3339 timestamps with a time zone, for example 2026-01-31T09:00:00Z, and " +
-    "start must be before end. Nothing was sent.",
-  step: "step must be a whole number and a unit (s, m, h, d or w), for example 10m. Nothing was sent.",
+    "start and end must be RFC 3339 timestamps with a time zone, for example 2026-01-31T09:00:00Z, " +
+    "between 1980 and 2200, and start must be before end. Nothing was sent.",
+  step:
+    "step must be a whole number and a unit (s, m, h, d or w), for example 10m, and at most 366d. " +
+    "Nothing was sent.",
   buckets:
     `The range from start to end holds more than ${MAX_BUCKETS} steps. Use a larger step or a shorter ` +
     "range. Nothing was sent.",
@@ -80,7 +85,8 @@ export const COUNT_LOGS_ERRORS = {
     "count_logs is not available on this mount: it needs VL_INSTANCE_ENTRYPOINT to be a Grafana datasource " +
     "proxy URL, https://<grafana>/api/datasources/proxy/uid/<uid>. Nothing was sent.",
   tenant:
-    "count_logs is not available on this mount: VL_DEFAULT_TENANT_ID is set, and through Grafana the " +
+    "count_logs is not available on this mount: a tenant is set on it (VL_DEFAULT_TENANT_ID, or an " +
+    "AccountID or ProjectID header in VL_INSTANCE_HEADERS), and through Grafana the " +
     "datasource's own settings choose the tenant, so the counts could be another tenant's. Nothing was sent.",
   refused:
     "Grafana refused this mount's credential. The token needs permission to query the datasource; a human " +
@@ -111,7 +117,7 @@ const PARAMS = {
     "Start of the range, RFC 3339 with a time zone. Example: 2026-01-31T09:00:00Z",
   end: "End of the range (not included), same format, after start. Example: 2026-01-31T12:00:00Z",
   step:
-    `Bucket size: a whole number and s, m, h, d or w. At most ${MAX_BUCKETS} buckets per call. ` +
+    `Bucket size: a whole number and s, m, h, d or w, up to 366d. At most ${MAX_BUCKETS} buckets per call. ` +
     "Examples: 10m, 1h, 1d",
 } as const;
 
@@ -120,7 +126,7 @@ const DESCRIPTION = `Count the log lines that match a filter, per time bucket. R
 Returns a JSON list of [bucket start, count] pairs, oldest first, with every bucket in the range present:
 [["2026-01-31T09:00:00Z",0],["2026-01-31T09:10:00Z",42]]
 
-- A bucket with no matching lines is 0. A query that could not be answered is an error, never zeros. A filter that names a field which does not exist also counts 0, so if everything is 0, check with filter * that lines arrive at all.
+- A bucket with no matching lines is 0. A query that failed is an error, not zeros. A filter that names a field which does not exist also counts 0, so if everything is 0, check with filter * that lines arrive at all.
 - Buckets start at whole multiples of step in UTC (weeks start on a Thursday). The range is widened to whole buckets, so the first and last can count lines just before start or after end.
 - Errors do not say what the log store answered, because that can quote log data.
 
@@ -266,11 +272,19 @@ export function checkFilter(filter: string): void {
     unquoted += c;
     i += 1;
   }
-  // `options(...)` in front of a query, or of a subquery, is not part of the
-  // filter: it can widen the time range or allow a partial answer.
-  if (/(?<![\p{L}\p{Nd}_.])options\s*\(/iu.test(unquoted)) {
+  // `options(...)` in front of a query is not part of the filter: it can shift
+  // or widen the time range. The bare WORD is refused, wherever it is and
+  // whatever follows it, because what counts as a space before the bracket, or
+  // as a small letter, is Go's to say: it skips U+0085, and lowers U+0130 to i.
+  if (
+    /(?<![\p{L}\p{Nd}_])options(?![\p{L}\p{Nd}_])/iu.test(
+      unquoted.replaceAll("\u0130", "i"),
+    )
+  ) {
     throw new CountRefusal("options");
   }
+  // The Grafana plugin replaces its variables in the whole text, quotes or not.
+  if (/\$__(?:interval|range)/.test(filter)) throw new CountRefusal("variable");
 }
 
 /** The index after the quoted value that opens at `start`. */
@@ -310,6 +324,9 @@ function endOfQuoted(text: string, start: number): number {
 const TIME =
   /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
+const EARLIEST_MS = Date.UTC(1980, 0);
+const LATEST_MS = Date.UTC(2200, 0);
+
 function parseTime(value: string): number {
   const parts = TIME.exec(value);
   const ms = parts ? Date.parse(value) : Number.NaN;
@@ -319,6 +336,9 @@ function parseTime(value: string): number {
     Date.UTC(Number(parts[1]), Number(parts[2]), 0),
   ).getUTCDate();
   if (Number(parts[3]) > days) throw new CountRefusal("time");
+  // Outside these years VictoriaLogs misreads the unit of the timestamp, or
+  // overflows, and answers with no lines instead of an error.
+  if (ms < EARLIEST_MS || ms > LATEST_MS) throw new CountRefusal("time");
   return ms;
 }
 
@@ -333,7 +353,10 @@ const UNIT_MS = {
 function parseStep(value: string): number {
   const parts = /^([1-9]\d{0,5})([smhdw])$/.exec(value);
   if (!parts) throw new CountRefusal("step");
-  return Number(parts[1]) * UNIT_MS[parts[2] as keyof typeof UNIT_MS];
+  const ms = Number(parts[1]) * UNIT_MS[parts[2] as keyof typeof UNIT_MS];
+  // Widening to whole buckets must not carry `start` back to the epoch.
+  if (ms > 366 * UNIT_MS.d) throw new CountRefusal("step");
+  return ms;
 }
 
 // ---- the request ------------------------------------------------------------
@@ -371,6 +394,11 @@ export function grafanaTarget(env: Env): GrafanaTarget {
   for (const pair of (env[VL_INSTANCE_HEADERS] ?? "").split(",")) {
     const at = pair.indexOf("=");
     if (at > 0) headers.set(pair.slice(0, at).trim(), pair.slice(at + 1).trim());
+  }
+  // Grafana does not pass these on, so the count would be of the tenant in the
+  // datasource's settings, while the other tools on this mount read this one.
+  if (headers.has("accountid") || headers.has("projectid")) {
+    throw new CountRefusal("tenant");
   }
   const token = env[VL_INSTANCE_BEARER_TOKEN];
   if (token) headers.set("authorization", `Bearer ${token}`);

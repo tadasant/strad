@@ -10303,7 +10303,7 @@ log text (`servers/victorialogs/shared/src/count-logs.ts`). It asks Grafana's
 from a `VL_INSTANCE_ENTRYPOINT` in the datasource proxy form.
 
 **Why.** An agent may need to know when errors started without being allowed to read
-them, and every tool of the binary's can return field values. The proxy route is
+them, and every query tool of the binary's can return field values. The proxy route is
 closed to a small token: from v0.36.0 the Grafana plugin limits it to Admin.
 
 **What it costs.**
@@ -10317,8 +10317,12 @@ closed to a small token: from v0.36.0 the Grafana plugin limits it to Admin.
   in `servers/victorialogs/shared/test/real-backend.ts`, so bump that pin to find
   out. A pipe that got past the check would still meet the fixed last step and the
   rebuilt answer.
-- It refuses some valid filters: a subquery with a pipe, a comment, `options(...)`.
-- Its suite needs Docker, and downloads the plugin from GitHub on every run.
+- It refuses some valid filters: a subquery with a pipe, a comment, the unquoted
+  word `options`, and `$__interval` and `$__range`, which the plugin replaces.
+- A VictoriaLogs cluster that allows partial answers can count low, unseen.
+- An empty 200 from something between Grafana and VictoriaLogs reads as zeros.
+- Its suite needs Docker, and every CI run pulls two images from Docker Hub and the
+  plugin from GitHub.
 
 **Undo.** Drop the tool if VictoriaLogs or Grafana ever offers a token that can only
 count.

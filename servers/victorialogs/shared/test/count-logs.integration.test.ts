@@ -160,6 +160,9 @@ const HOSTILE: Record<string, string> = {
   "a line break in a quote": `"${MARKER}\n" | fields _msg`,
   "a bad escape before a pipe": `"\\z${MARKER}" | stats by (_msg) count() n #"`,
   "query options": "options(ignore_global_time_filter=true) *",
+  "query options after a space only Go knows": "options\u0085(time_offset=1h) *",
+  "query options in letters only Go lowers": "opt\u0130ons(time_offset=1h) *",
+  "a variable Grafana replaces": '"$__interval"',
   "a bad regular expression": `_msg:~"${MARKER}("`,
   "a bad value": `_time:${MARKER}`,
 };
@@ -270,13 +273,15 @@ describe("2. the marker never comes back", () => {
 describe("the filter check agrees with VictoriaLogs' own parser", () => {
   /**
    * `| nosuchpipe` anywhere VictoriaLogs reads as a pipe is an error that names
-   * it. So: glue nasty fragments together, and wherever the check says "no pipe
-   * here", VictoriaLogs must not have found one.
+   * it, and so is `options(nosuchoption=1)`. So: glue nasty fragments together,
+   * and wherever the check says "neither here", VictoriaLogs must not have found
+   * one.
    */
   const PIECES = [
     '"', '"', "'", "'", "`", "`", "\\", "\\\\", '\\"', "\\'", "\\n", "\\x4", "\\x41",
     "\\u12", "\\ud800", "\\777", "\\101", "\n", "\r", "#", " ", "a", "_msg:", "(", ")",
     "or ", "\u00a0", "\u2028", "\ufffd", "é", "| nosuchpipe ", "| nosuchpipe ", "|",
+    "\u0085", "options", "(nosuchoption=1) ",
   ];
   let seed = 20261224;
   const random = (n: number) => {
@@ -288,6 +293,7 @@ describe("the filter check agrees with VictoriaLogs' own parser", () => {
     let accepted = 0;
     let quotedPipe = 0;
     let seenByVictoriaLogs = 0;
+    let optionsSeen = 0;
     const one = async (filter: string) => {
       let ok = true;
       try {
@@ -301,16 +307,24 @@ describe("the filter check agrees with VictoriaLogs' own parser", () => {
       ).text();
       const ran = /unexpected pipe|unknown pipe/i.test(text);
       if (ran) seenByVictoriaLogs += 1;
+      const options = /unexpected option inside/.test(text);
+      if (options) optionsSeen += 1;
       if (!ok) return;
       accepted += 1;
       if (filter.includes("nosuchpipe")) quotedPipe += 1;
-      expect(ran, JSON.stringify(filter)).toBe(false);
+      expect(ran || options, JSON.stringify(filter)).toBe(false);
     };
     const some = (max: number) =>
       Array.from({ length: random(max + 1) }, () => PIECES[random(PIECES.length)]).join("");
-    // Half at random, half aimed: a pipe with a quote on either side of it.
+    // A third at random, a third aimed at a pipe with a quote on either side,
+    // a third at options with something odd inside the word or before the bracket.
     const filters = Array.from({ length: 6_000 }, (_, i) => {
-      if (i % 2 === 0) return `a${some(7)}`;
+      if (i % 3 === 0) return `a${some(7)}`;
+      if (i % 3 === 1) {
+        const word = ["options", "OPTIONS", "opt\u0130ons", "option\u017f", '"options"'][random(5)]!;
+        const gap = ["", " ", "\n", "\u0085", "\u00a0", "\u2028", "\ufeff", "\u200b"][random(8)]!;
+        return `${gap}${word}${gap}(nosuchoption=1) a${some(2)}`;
+      }
       const quote = ['"', "'", "`"][random(3)]!;
       return `a ${some(1)}${quote}${some(2)}| nosuchpipe ${some(1)}${quote}${some(1)}`;
     });
@@ -319,12 +333,14 @@ describe("the filter check agrees with VictoriaLogs' own parser", () => {
     }
     process.stdout.write(
       `filter check vs VictoriaLogs: ${filters.length} generated, ${accepted} accepted ` +
-        `(${quotedPipe} with a quoted pipe), ${seenByVictoriaLogs} where VictoriaLogs saw a pipe\n`,
+        `(${quotedPipe} with a quoted pipe), ${seenByVictoriaLogs} where VictoriaLogs saw a pipe, ` +
+        `${optionsSeen} where it saw options\n`,
     );
     // Without these, agreement could mean nothing was ever at stake.
     expect(accepted).toBeGreaterThan(100);
     expect(quotedPipe).toBeGreaterThan(20);
     expect(seenByVictoriaLogs).toBeGreaterThan(100);
+    expect(optionsSeen).toBeGreaterThan(100);
   }, 120_000);
 });
 

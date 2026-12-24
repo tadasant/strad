@@ -24,8 +24,8 @@ import {
  * THE CHILD'S TOOLS ARE THE CHILD'S, NOT A COPY, read from the running binary on
  * every `tools/list`, so a version bump cannot leave a stale definition here.
  *
- * `count_logs` IS THE EXCEPTION, answered here and never forwarded. Every tool of
- * the child's takes any query and can return field values, so none of them can
+ * `count_logs` IS THE EXCEPTION, answered here and never forwarded. Every query
+ * tool of the child's takes any query and can return field values, so none can
  * be handed to an agent that may not read log text; count-logs.ts returns counts
  * and nothing else. Offering it ALONE is the gateway's `tools.allow`, as for any
  * other tool. If the binary ever ships a tool by that name, strad's wins in the
