@@ -268,6 +268,15 @@ describe("the App's own comments are never events", () => {
     expect((await all(w, cursor)).map((e) => e.data.body)).toEqual(["Ada's own"]);
   });
 
+  it("except one on a diff that it wrote for a person, which GitHub credits to them and nobody else", async () => {
+    const w = await eventsWorld();
+    const pull = w.fake.pull(APP);
+    const cursor = await start(w);
+    w.fake.reviewComment(pull, "my reply, for Ada", ADA);
+    await interval(w);
+    expect(await all(w, cursor)).toHaveLength(1);
+  });
+
   it("reads nothing until GitHub has said which App it is, and learns a new name", async () => {
     const w = await world({ env: eventsEnv() });
     const issue = w.fake.issue(APP);
@@ -554,6 +563,43 @@ describe("polling", () => {
     expect(await all(w, cursor)).toHaveLength(1);
   });
 
+  it("a read that needs more than the rate limit allows goes on from where it was stopped", async () => {
+    const w = await eventsWorld();
+    const issues = Array.from({ length: 60 }, () => w.fake.issue(APP));
+    const cursor = await start(w);
+    for (const i of issues) w.fake.comment(i, `on ${i.number}`);
+    const limit = (at: number) =>
+      w.fake.fail.push({ match: new RegExp(`acme/app/issues/${at}$`), answer: { status: 403, headers: { "retry-after": "3600" }, body: { message: "API rate limit exceeded" } } });
+    for (const seen of [25, 50]) {
+      limit(seen + 1);
+      await interval(w, 3_600_000);
+      expect(w.fake.reads(/issues\/\d+$/).filter((r) => r.status === 200)).toHaveLength(seen);
+    }
+    await interval(w, 3_600_000);
+    expect(await all(w, cursor)).toHaveLength(60);
+    expect(w.fake.reads(/issues\/\d+$/).filter((r) => r.status === 200)).toHaveLength(60);
+  });
+
+  it("says when more changed than a read follows", async () => {
+    const w = await eventsWorld();
+    const issue = w.fake.issue(APP);
+    for (let i = 0; i <= MAX_PAGES * 100; i++) w.fake.other(issue, "labeled");
+    await interval(w);
+    expect(w.mount.events.status()).toMatchObject({ repositories: [{ last_read: { cut: true } }, { last_read: { cut: false } }] });
+    expect(w.warnings.join()).toContain("the oldest are not events");
+  });
+
+  it("puts what two lists found in the order it happened", async () => {
+    const w = await eventsWorld();
+    const pull = w.fake.pull(APP);
+    const cursor = await start(w);
+    w.fake.reviewComment(pull, "first");
+    w.clock.advance(1_000);
+    w.fake.comment(pull, "second");
+    await interval(w);
+    expect((await all(w, cursor)).map((e) => e.data.body)).toEqual(["first", "second"]);
+  });
+
   it("reads many repositories a few at a time, and all of them", async () => {
     const repos = Array.from({ length: 23 }, (_, i) => `acme/r${i}`);
     const w = await world({ env: eventsEnv({ GITHUB_APP_REPOS: repos.join() }) });
@@ -630,6 +676,53 @@ describe("the buffer, across processes", () => {
     expect(old.mount.events.state).toBe("running");
     await old.mount.events.schedulerTick();
     expect((await all(old, cursor)).map((e) => e.data.body)).toEqual(["to the new one", "while nobody read"]);
+    // It only acknowledged that delivery, so it does not take it for one it has read for.
+    expect(old.mount.receiveWebhook(d).body).not.toHaveProperty("duplicate");
+  });
+
+  it("a read that ends after another process took over writes nothing", async () => {
+    const env = eventsEnv();
+    const old = await eventsWorld({ env });
+    const issue = old.fake.issue(APP);
+    await old.mount.events.flush();
+    await eventsWorld({ env, fake: old.fake, clock: old.clock, blobs: old.blobs });
+    old.fake.close(issue);
+    old.clock.advance(POLL_MS);
+    const reading = old.mount.events.schedulerTick();
+    await old.mount.events.leaseTick();
+    expect(old.mount.events.state).toBe("superseded");
+    await reading;
+    expect(old.mount.events.status()).toMatchObject({ buffer: { events: 0 } });
+  });
+
+  it("one that takes the lease back reads again what it had seen, because the buffer is no longer its own", async () => {
+    const env = eventsEnv();
+    const old = await eventsWorld({ env });
+    const issue = old.fake.issue(APP);
+    const cursor = await start(old);
+    await old.mount.events.flush();
+    old.fake.close(issue);
+    await interval(old);
+    expect(await all(old, cursor)).toHaveLength(1);
+    // Never flushed. The newer process claims the lease, and dies.
+    await world({ env, fake: old.fake, clock: old.clock, blobs: old.blobs }).then((n) => n.mount.events.start());
+    old.clock.advance(30_000);
+    await old.mount.events.leaseTick();
+    old.clock.advance(5 * 60_000);
+    await old.mount.events.leaseTick();
+    expect(old.mount.events.state).toBe("running");
+    await old.mount.events.schedulerTick();
+    expect(await all(old, cursor)).toHaveLength(1);
+  });
+
+  it("after an outage longer than the retention, asks about nothing older", async () => {
+    const env = eventsEnv();
+    const w = await eventsWorld({ env });
+    w.fake.comment(w.fake.issue(APP), "too old");
+    await w.mount.close();
+    w.clock.advance(8 * 86_400_000);
+    await eventsWorld({ env, fake: w.fake, clock: w.clock, blobs: w.blobs });
+    expect(w.fake.reads(/issues\/\d+$/)).toEqual([]);
   });
 
   it("closing during a read does not wait for GitHub, and the next process repeats the read", async () => {

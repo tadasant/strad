@@ -87,6 +87,22 @@ describe("the tools", () => {
     expect(got.comments[0].body_truncated).toBe(true);
   });
 
+  it("leave out the oldest when the comments are long, never the newest", async () => {
+    const { fake, clock, mcp } = await world();
+    const pull = fake.pull(APP);
+    for (let i = 0; i < 20; i++) {
+      clock.advance(1_000);
+      fake.comment(pull, `c${i} ${"x".repeat(7_000)}`);
+      fake.submit(fake.draft(pull, `r${i} ${"x".repeat(7_000)}`), "COMMENTED", `v${i} ${"x".repeat(7_000)}`);
+    }
+    const last = (list: any[]) => list.at(-1).body.split(" ")[0];
+    const issue = await ok(mcp, "get_issue", { repo: APP, number: 1 });
+    expect([last(issue.comments), issue.comments.length, issue.comments_total]).toEqual(["c19", 4, 20]);
+    const got = await ok(mcp, "get_pull_request", { repo: APP, number: 1 });
+    expect([last(got.comments), last(got.review_comments), last(got.reviews)]).toEqual(["c19", "r19", "v19"]);
+    expect(got.comments).toHaveLength(1);
+  });
+
   it("say what is wrong with a number, an argument and a rate limit", async () => {
     const { fake, clock, mcp } = await world();
     fake.issue(APP);

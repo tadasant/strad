@@ -44,8 +44,8 @@ export interface Repo {
 export interface GitHubConfig {
   appId: string;
   privateKey: KeyObject;
-  /** The key as it was given, for the scrubber. */
-  privateKeyText: string;
+  /** The key as it was given and as PEM, for the scrubber. */
+  privateKeyTexts: string[];
   repos: ReadonlyMap<string, Repo>;
 }
 
@@ -81,9 +81,13 @@ export function parseRepos(raw: string): Map<string, Repo> {
   return repos;
 }
 
-export function parsePrivateKey(raw: string): KeyObject {
+function toPem(raw: string): string {
   const unescaped = raw.replace(/\\n/g, "\n");
-  const pem = unescaped.includes("-----BEGIN") ? unescaped : Buffer.from(raw, "base64").toString("utf8");
+  return unescaped.includes("-----BEGIN") ? unescaped : Buffer.from(raw, "base64").toString("utf8");
+}
+
+export function parsePrivateKey(raw: string): KeyObject {
+  const pem = toPem(raw);
   let key: KeyObject | null = null;
   try {
     key = createPrivateKey(pem);
@@ -117,7 +121,7 @@ export function loadConfig(env: EnvLike): GitHubConfig {
   return {
     appId,
     privateKey: parsePrivateKey(privateKeyText),
-    privateKeyText,
+    privateKeyTexts: [privateKeyText, toPem(privateKeyText).trim()],
     repos: parseRepos(readVar(env, ENV.repos)!),
   };
 }

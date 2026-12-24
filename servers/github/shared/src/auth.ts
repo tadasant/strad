@@ -16,7 +16,7 @@
  * from any text on its way out.
  */
 import { createSign } from "node:crypto";
-import { API_ORIGIN, ENV, type GitHubConfig, type Repo } from "./config.js";
+import { API_ORIGIN, ENV, MAX_REPOS, type GitHubConfig, type Repo } from "./config.js";
 import { GitHubApiError, GitHubAuthError } from "./errors.js";
 
 export const PERMISSIONS = { metadata: "read", issues: "read", pull_requests: "read" } as const;
@@ -25,8 +25,10 @@ export const REQUEST_TIMEOUT_MS = 20_000;
 /** GitHub allows ten minutes, and refuses an `iat` in its future: hence a minute back. */
 const JWT_BACKDATE_S = 60;
 const JWT_LIFE_S = 9 * 60;
-/** Tokens still scrubbed after they are replaced. */
-const REMEMBERED = 250;
+/** Tokens scrubbed: every live one ({@link MAX_REPOS}), and the ones they replaced. */
+const REMEMBERED_TOKENS = 3 * MAX_REPOS;
+/** One is good for ten minutes. Kept apart, so a burst of them cannot push out a live token. */
+const REMEMBERED_JWTS = 3 * MAX_REPOS;
 const RATE_LIMIT_DEFAULT_MS = 60_000;
 export const REDACTED = "[redacted]";
 
@@ -58,7 +60,8 @@ interface RepoAuth {
 
 export class AppAuth {
   private readonly byRepo = new Map<string, RepoAuth>();
-  private readonly seen: string[] = [];
+  private readonly tokens: string[] = [];
+  private readonly jwts: string[] = [];
   private readonly clock: () => number;
 
   constructor(
@@ -138,7 +141,7 @@ export class AppAuth {
       permissions: PERMISSIONS,
     });
     const made = body as { token?: unknown; expires_at?: unknown } | null;
-    if (typeof made?.token === "string") this.remember(made.token);
+    if (typeof made?.token === "string") remember(this.tokens, made.token, REMEMBERED_TOKENS);
     if (status !== 201 || typeof made?.token !== "string") {
       throw this.failure(
         status,
@@ -164,7 +167,7 @@ export class AppAuth {
       iss: this.config.appId,
     })}`;
     const jwt = `${signed}.${createSign("RSA-SHA256").update(signed).sign(this.config.privateKey, "base64url")}`;
-    this.remember(jwt);
+    remember(this.jwts, jwt, REMEMBERED_JWTS);
     return jwt;
   }
 
@@ -230,15 +233,14 @@ export class AppAuth {
     return typeof message === "string" ? this.scrub(message).slice(0, 300) : "";
   }
 
-  private remember(secret: string): void {
-    this.seen.unshift(secret);
-    this.seen.length = Math.min(this.seen.length, REMEMBERED);
-  }
-
   scrub(text: string): string {
-    const { privateKeyText } = this.config;
-    return scrubValues(text, [privateKeyText, privateKeyText.replace(/\\n/g, "\n"), ...this.seen]);
+    return scrubValues(text, [...this.config.privateKeyTexts, ...this.tokens, ...this.jwts]);
   }
+}
+
+function remember(list: string[], secret: string, most: number): void {
+  list.unshift(secret);
+  list.length = Math.min(list.length, most);
 }
 
 export function renamed(repo: Repo): GitHubAuthError {
@@ -269,12 +271,16 @@ export function rateLimitMs(status: number, headers: Headers, said: string, now:
   return status === 429 || /rate limit/i.test(said) ? RATE_LIMIT_DEFAULT_MS : null;
 }
 
-/** Replaces each literal value. Too short a value would shred every message. */
+/**
+ * Replaces each literal value, and what it looks like inside JSON: a PEM's
+ * newlines are escaped by the time a result is text. Too short a value would
+ * shred every message.
+ */
 export function scrubValues(text: string, values: readonly (string | undefined)[]): string {
   let out = text;
   for (const value of values) {
     if (value === undefined || value.length < 8) continue;
-    out = out.split(value).join(REDACTED);
+    for (const form of new Set([value, JSON.stringify(value).slice(1, -1)])) out = out.split(form).join(REDACTED);
   }
   return out;
 }

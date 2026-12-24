@@ -10365,21 +10365,26 @@ was measured.
 (`servers/github/shared/test/fake-github.ts`). Its shapes were read off public
 repositories on api.github.com in December 2026: a close as "completed" whose issue
 event carries no reason, a merge that is two issue events, review comments dated
-from when they were drafted, and "not modified" answers that cost no rate limit.
+from when they were drafted but updated when their review is submitted, and "not
+modified" answers that cost no rate limit.
 What only a real App can show is assumed:
 
-| Assumed                                                                                                | If it is wrong                                                                                  |
-| ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| read access to issues and pull requests is enough for the three repository-wide lists                  | the read fails with GitHub's message, in `get_events_status`                                    |
-| a comment the App writes is by `<slug>[bot]`, or names the App in `performed_via_github_app`           | the App's own comment is an event. This server cannot write one, but the same App elsewhere can |
-| a renamed repository answers `/repos/{owner}/{name}/installation` with a redirect                      | the error says "not installed" and not "renamed"                                                |
-| a review comment's `updated_at` is never earlier than its review's submission, give or take 10 minutes | a comment drafted long before its review is submitted is missed                                 |
-| the repository-wide issue events list a close within 10 minutes of it                                  | that close is not an event                                                                      |
+| Assumed                                                                                                   | If it is wrong                                                                                  |
+| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| read access to issues and pull requests is enough for the three repository-wide lists                     | the read fails with GitHub's message, in `get_events_status`                                    |
+| a conversation comment the App writes is by `<slug>[bot]`, or names the App in `performed_via_github_app` | the App's own comment is an event. This server cannot write one, but the same App elsewhere can |
+| a renamed repository answers `/repos/{owner}/{name}/installation` with a redirect                         | the error says "not installed" and not "renamed"                                                |
+| the repository-wide issue events list a close within 10 minutes of it                                     | that close is not an event                                                                      |
 
 **Why.** A live test needs an App, which a human makes.
 
 **What it costs.** The first deployment that turns it on is the test.
 
+- **The App's own comment on a diff can be an event**, when it was written with a
+  person's authorization. GitHub credits it to the person, and `/pulls/comments`
+  has no `performed_via_github_app`. This server cannot write one. Something else
+  that uses the same App, and answers `pull_request_commented` that way, could fire
+  on its own reply.
 - **A read stops at 100 pages of each list.** Past that the oldest changes are not
   events, and `get_events_status` says `cut: true`.
 - **GitHub signs no timestamp**, so a captured delivery can be replayed for as long

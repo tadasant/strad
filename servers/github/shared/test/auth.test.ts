@@ -115,6 +115,19 @@ describe("installation tokens", () => {
   });
 });
 
+it("scrubs every live token of as many repositories as there can be", async () => {
+  const repos = Array.from({ length: 100 }, (_, i) => `acme/r${i}`);
+  const { fake, mcp } = await world({ env: { ...APP_ENV, GITHUB_APP_REPOS: repos.join() } });
+  for (const r of repos) {
+    fake.installed.set(r, 11);
+    fake.issue(r);
+    await ok(mcp, "get_issue", { repo: r, number: 1 });
+  }
+  const all = fake.issue(repos[0]!, { body: fake.tokens.map((t) => t.token).join(" ") });
+  const { body } = await ok(mcp, "get_issue", { repo: repos[0], number: all.number });
+  expect(body).toBe(Array(100).fill("[redacted]").join(" "));
+});
+
 describe("a repository that is not configured", () => {
   it("is refused by every tool before anything is sent, even when the App is installed on it", async () => {
     const { fake, mcp } = await world();
@@ -139,6 +152,11 @@ describe("secrets", () => {
     const leaky = w.fake.issue(APP, { title: `leaked ${token} ${SECRET} ${jwt}`, body: PRIVATE_KEY.trim() }, ADA);
     const got = await ok(w.mcp, "get_issue", { repo: APP, number: leaky.number });
     expect(got.title).toBe("leaked [redacted] [redacted] [redacted]");
+    expect(got.body).toBe("[redacted]");
+    for (const given of [PRIVATE_KEY.replace(/\n/g, "\\n"), Buffer.from(PRIVATE_KEY).toString("base64")]) {
+      const other = await world({ fake: w.fake, env: { ...APP_ENV, GITHUB_APP_PRIVATE_KEY: given } });
+      expect((await ok(other.mcp, "get_issue", { repo: APP, number: leaky.number })).body).toBe("[redacted]");
+    }
     w.fake.fail.push({ match: /issues\/1$/, answer: { status: 500, body: { message: `${"x".repeat(290)}${token}` } } });
     expect(await refused(w.mcp, "get_issue", { repo: APP, number: 1 })).not.toContain(token.slice(0, 8));
     await w.mount.events.start();

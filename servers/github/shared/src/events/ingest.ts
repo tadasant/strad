@@ -13,8 +13,8 @@
  *   Either way the READ makes the events, so the two cannot disagree, and an
  *   event read twice has one id.
  *
- * EACH REPOSITORY IS ITS OWN. Its progress, its errors and its backoff are, so
- * one that was deleted or that the App lost holds up no other. A repository's
+ * EACH REPOSITORY IS ITS OWN. Its progress and its errors are, so one that was
+ * deleted or that the App lost holds up no other. A rate limit is the account's. A repository's
  * first-ever read takes nothing older than itself.
  *
  * WHO WE ARE COMES FIRST. Nothing is read until GitHub has said which App this
@@ -116,6 +116,12 @@ interface Watch {
   lastDeliveryAt: number | null;
   /** By list. Only from a read whose every event reached the buffer. */
   etags: Map<string, string>;
+  /**
+   * Issues and reviews looked up by a read that a rate limit cut short, for the
+   * next one. Without them a read that needs more than an hour's allowance
+   * would start over every hour and never end.
+   */
+  lookups: Map<string, unknown>;
   last: { at: number; added: number; cut: boolean } | null;
   error: string | null;
 }
@@ -240,6 +246,7 @@ export class GitHubEventsIngest {
         pushGap: PUSH_GAP_MS,
         lastDeliveryAt: null,
         etags: new Map(),
+        lookups: new Map(),
         last: null,
         error: null,
       });
@@ -434,6 +441,7 @@ export class GitHubEventsIngest {
       for (const e of events) if (buffer.add(e)) added++;
       buffer.setProgress(w.repo.key, { ...progress, live_through: started });
       w.etags = etags;
+      w.lookups = new Map();
       this.scheduleFlush();
       w.last = { at: started, added, cut };
       w.error = null;
@@ -445,6 +453,8 @@ export class GitHubEventsIngest {
       if (!current()) return;
       if (err instanceof GitHubApiError && err.retryAfterMs !== undefined) {
         this.notBefore.set(w.repo.owner.toLowerCase(), this.clock() + err.retryAfterMs);
+      } else {
+        w.lookups = new Map();
       }
       const message = errText(err);
       if (message !== w.error) this.warn(`reading ${w.repo.fullName}: ${message}`);
@@ -505,22 +515,18 @@ export class GitHubEventsIngest {
       cut = true;
       return nodes.reverse();
     };
-    const once = <T>(get: (path: string) => Promise<T>) => {
-      const asked = new Map<string, Promise<T | null>>();
-      return (path: string): Promise<T | null> => {
-        let answer = asked.get(path);
-        if (!answer) {
-          answer = get(path).catch((err: unknown) => {
-            if (gone(err)) return null;
-            throw err;
-          });
-          asked.set(path, answer);
-        }
-        return answer;
-      };
+    const lookUp = async <T>(path: string): Promise<T | null> => {
+      if (!w.lookups.has(path)) {
+        const found = await client.get<T>(repo, path).catch((err: unknown) => {
+          if (gone(err)) return null;
+          throw err;
+        });
+        w.lookups.set(path, found);
+      }
+      return w.lookups.get(path) as T | null;
     };
-    const issueAt = once((path) => client.get<IssueNode>(repo, path));
-    const reviewAt = once((path) => client.get<{ submitted_at?: string | null }>(repo, path));
+    const issueAt = (path: string) => lookUp<IssueNode>(path);
+    const reviewAt = (path: string) => lookUp<{ submitted_at?: string | null }>(path);
 
     const issueEvents = await list<IssueEventNode>("/issues/events", {}, (e) => e.created_at);
     const merged = new Set(issueEvents.filter((e) => e.event === "merged" && e.issue).map((e) => e.issue!.number));
@@ -618,7 +624,7 @@ export class GitHubEventsIngest {
   /** The buffer is another process's from here: what was unchanged since our last read says nothing about it. */
   private newEpoch(): void {
     this.epoch++;
-    for (const w of this.watches.values()) w.etags = new Map();
+    for (const w of this.watches.values()) [w.etags, w.lookups] = [new Map(), new Map()];
   }
 
   private onSuperseded(): void {

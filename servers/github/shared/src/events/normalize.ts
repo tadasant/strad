@@ -71,10 +71,10 @@ interface CommentFields {
   body?: string | null;
   created_at: string;
   updated_at: string;
-  performed_via_github_app?: { id: number } | null;
 }
 export interface IssueCommentNode extends CommentFields {
   issue_url: string;
+  performed_via_github_app?: { id: number } | null;
 }
 export interface ReviewCommentNode extends CommentFields {
   pull_request_url: string;
@@ -87,9 +87,14 @@ export interface ReviewCommentNode extends CommentFields {
  * True for the App's own comment. It writes as `<slug>[bot]`; written for a
  * person who authorized it, the comment is theirs and names the App beside
  * them, and it is still what the App said.
+ *
+ * GitHub names the App on conversation comments only. A comment on a DIFF that
+ * the App wrote with a person's authorization is that person's, and nothing in
+ * GitHub's REST API tells it from their own (`HACKS.md` #203).
  */
-export function isOwn(c: CommentFields, app: AppIdentity): boolean {
-  return c.performed_via_github_app?.id === app.id || c.user?.login.toLowerCase() === `${app.slug}[bot]`.toLowerCase();
+export function isOwn(c: IssueCommentNode | ReviewCommentNode, app: AppIdentity): boolean {
+  const via = "performed_via_github_app" in c ? c.performed_via_github_app : null;
+  return via?.id === app.id || c.user?.login.toLowerCase() === `${app.slug}[bot]`.toLowerCase();
 }
 
 // --- events -----------------------------------------------------------------------

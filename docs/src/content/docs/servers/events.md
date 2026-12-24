@@ -783,7 +783,11 @@ also records a close.
 **The App's own comments are never events**, so a trigger cannot fire on its own
 reply. The server asks GitHub which App it is before it reads anything else, and
 leaves out comments by `<app>[bot]` and comments the App wrote for a person who
-authorized it. Its own closes and merges cannot exist: it has no write access.
+authorized it. One case gets through: a comment **on a diff** that the App wrote
+with a person's authorization. GitHub credits it to the person and names no App.
+This server cannot write, so any of these comes from something else that uses the
+same App. If that something closes issues or merges, those are events too, with
+`include_bots: true`.
 
 Also never an event: an edit, a review's verdict and summary (read those with
 `get_pull_request`), a reopened pull request, an issue being opened, and anything

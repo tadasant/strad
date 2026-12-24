@@ -159,7 +159,7 @@ function descriptor(spec: {
   };
 }
 
-const NEVER_OWN = "Never an event: this App's own comment, whatever include_bots says, or an edit.";
+const NEVER_OWN = "Never an event: an edit, or this App's own comment, whatever include_bots says.";
 
 const DESCRIPTORS: Record<EventType, ReturnType<typeof descriptor>> = {
   issue_closed: descriptor({
@@ -193,7 +193,7 @@ const DESCRIPTORS: Record<EventType, ReturnType<typeof descriptor>> = {
     description:
       "Somebody commented on a pull request, in the conversation or on a line of the diff. A comment in a review " +
       "is an event when the review is submitted; the review's own summary and verdict are not one, so read them " +
-      `with get_pull_request. ${NEVER_OWN}`,
+      `with get_pull_request. ${NEVER_OWN} One it wrote on the diff with a person's authorization reads as theirs, and is one.`,
   }),
   pull_request_merged: descriptor({
     name: "pull_request_merged",

@@ -6158,6 +6158,10 @@ The [GitHub server](/servers/github/) is tested against a fake whose answers wer
 read off GitHub's public API. No real App has minted a token for it or sent it a
 delivery.
 
+- **The App's own comment on a diff is an event when it wrote it with a person's
+  authorization.** GitHub credits it to the person and names no App. A trigger that
+  answers that way could fire on itself. The App's comments under its own name are
+  never events.
 - **A comment on an issue that has since been deleted or moved is not an event.**
   Neither is a close of a deleted one.
 - **A merge queue, or an agent that closes issues, is a bot.** Its changes are not
