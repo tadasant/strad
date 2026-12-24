@@ -8218,7 +8218,7 @@ configured.
 **What it costs.**
 
 - A version bump moves three things, as #68's does: `MCP_VICTORIALOGS_VERSION`
-  and both digests in the Dockerfile, `victorialogs: 13` in the bundle smoke
+  and both digests in the Dockerfile, `victorialogs: 14` in the bundle smoke
   test, and the version named on `docs/servers/victorialogs`. Unlike
   `mcp-grafana`, the build cannot assert the version it unpacked; the digest is
   the only check.
@@ -10293,3 +10293,32 @@ of Linear, change anything, or reach another path on the mount.
 
 **Undo.** Leave the field out: polling needs no route. A rate limit belongs at the
 edge in front of the gateway.
+
+## 201. `count_logs` is a boundary in the tool, not in the token
+
+**What.** The VictoriaLogs mount serves one tool that is not the binary's:
+`count_logs`, which returns how many lines match a filter per time bucket and never
+log text (`servers/victorialogs/shared/src/count-logs.ts`). It asks Grafana's
+`/api/ds/query` with the mount's token, whose address and datasource it works out
+from a `VL_INSTANCE_ENTRYPOINT` in the datasource proxy form.
+
+**Why.** An agent may need to know when errors started without being allowed to read
+them, and every tool of the binary's can return field values. The proxy route is
+closed to a small token: from v0.36.0 the Grafana plugin limits it to Admin.
+
+**What it costs.**
+
+- The token can still read log text when used directly. Grafana has no permission
+  for counting only, so the tool is the whole boundary.
+- Counts can confirm a guess, and many guesses spell out a value.
+- The filter check is a second reading of LogsQL's quoting rules. If VictoriaLogs
+  gains a new kind of quote or comment, the check has to learn it. The suite
+  compares the two over generated filters, against the VictoriaLogs version pinned
+  in `servers/victorialogs/shared/test/real-backend.ts`, so bump that pin to find
+  out. A pipe that got past the check would still meet the fixed last step and the
+  rebuilt answer.
+- It refuses some valid filters: a subquery with a pipe, a comment, `options(...)`.
+- Its suite needs Docker, and downloads the plugin from GitHub on every run.
+
+**Undo.** Drop the tool if VictoriaLogs or Grafana ever offers a token that can only
+count.

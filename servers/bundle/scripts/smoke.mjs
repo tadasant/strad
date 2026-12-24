@@ -201,8 +201,8 @@ const EXPECT = {
   // mcp-victorialogs v1.9.0 serves thirteen tools, every one annotated
   // read-only: LogsQL's query API is all it wraps. Booted here against an
   // entrypoint that cannot resolve (no credential in CI), which is still the
-  // binary's own list.
-  victorialogs: 13,
+  // binary's own list. The fourteenth is strad's `count_logs`.
+  victorialogs: 14,
 };
 
 /**

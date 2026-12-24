@@ -309,7 +309,9 @@ failure:
     `mcp-victorialogs` Go binary, grafana's shape: a fake MCP child, the
     allowlisted environment with `MCP_SERVER_MODE` pinned to `stdio`, a dead
     child replaced, and a mount with no entrypoint that still lists. The real
-    binary's count is `bundle_image`'s.
+    binary's count is `bundle_image`'s. Its own `count_logs` runs against a real
+    Grafana and VictoriaLogs that the suite starts in Docker, with a marker word
+    planted in the logs that must never come back.
   - **`bundle/host`** — tests, and no separate build leg, because `npm test` is
     `npm run build && vitest run` — `tsc` over `src/`, so a type error there
     still fails the PR. The host is the process every bundle container runs: it

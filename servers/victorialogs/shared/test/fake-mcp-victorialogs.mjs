@@ -42,6 +42,11 @@ const TOOLS = [
     description: "Answers, then exits — a child that went away mid-session.",
     inputSchema: { type: "object", properties: {} },
   },
+  {
+    name: "count_logs",
+    description: "A name strad serves itself; the mount must not list this one.",
+    inputSchema: { type: "object", properties: {} },
+  },
 ];
 
 function send(message) {

@@ -286,7 +286,7 @@ not a confession.
 | `servers/postgres/**` — a tool, the statement guard, the read-only transaction, the TLS rule, a cap                                  | `servers/postgres.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                    |
 | `servers/hatchbox/**` — a tool, a credential group, the SSH command, a refused upstream variable                                     | `servers/hatchbox.md`, `limitations.md`, `servers/hatchbox/README.md`, the counts in `servers/bundle/scripts/smoke.mjs`, and `npm run sshpin:sync` if `servers/ssh/shared/src/host-key.ts` moved |
 | `servers/grafana/**` — the pinned version, the read-only flags and write opt-in, the env allowlist                                   | `servers/grafana.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                     |
-| `servers/victorialogs/**` — the pinned version, the env allowlist, the unconfigured placeholder                                      | `servers/victorialogs.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                |
+| `servers/victorialogs/**` — the pinned version, the env allowlist, the unconfigured placeholder, `count_logs`                        | `servers/victorialogs.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                |
 | `servers/good-eggs/**` — the basket read, a cart tool, what a result may claim                                                       | `limitations.md`, and `servers/good-eggs/FORK.md`                                                                                                                                                |
 | `servers/strad-fetch/**` — a strategy, the cache bounds, an env name, the tool                                                       | `servers/strad-fetch.md`, `limitations.md`, and `servers/strad-fetch/FORK.md`                                                                                                                    |
 | `scripts/check-config.ts`, `src/config/strict.ts` — the config CI gate                                                               | `operate/deploy-model.md`, `servers/interface.md`                                                                                                                                                |
@@ -505,7 +505,8 @@ slop behind when you fix a stale fact.
   Met only fakes — `HACKS.md` #145.
 - `servers/victorialogs/` — VictoriaMetrics' `mcp-victorialogs`, the second
   pinned Go binary in the bundle image, supervised over stdio the way grafana's
-  is. Thirteen tools, all reads. Only the entrypoint is required, so a per-slug
+  is. Its thirteen tools, all reads, plus strad's own `count_logs`: counts over
+  time through Grafana's query API, never log text (`HACKS.md` #201). Only the entrypoint is required, so a per-slug
   instance never inherits a sibling's bare token, and an unconfigured mount
   points its child at a `.invalid` host so the binary starts and lists.
   `HACKS.md` #153.
