@@ -158,9 +158,10 @@ async function clickOnce(
     if (!at) return { clicked: false, reason: "no-match" };
     if (at.hidden) return { clicked: false, reason: "hidden" };
     const base = { x: at.x, y: at.y, button: "left", clickCount: 1 };
-    // Not `once`: a press or a release sent twice is still one click, and a
-    // click is what makes a password manager's frame arrive and drop the
-    // debugger. The caller still has to read what the click produced.
+    // Not `once`: a press or a release sent twice is still one `click`, with a
+    // spare mousedown or mouseup, and a click is what makes a password
+    // manager's frame arrive and drop the debugger. The caller still has to
+    // read what the click produced.
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
       await s.send(tabId, "Input.dispatchMouseEvent", { ...base, type });
     return { clicked: true, tag: at.tag };
@@ -529,10 +530,12 @@ Do not type credentials the owner did not give you for this purpose: their brows
           { type: "keyDown", ...key },
           { once: true },
         );
-        await s.send(a.tab_id, "Input.dispatchKeyEvent", {
-          type: "keyUp",
-          ...key,
-        });
+        await s.send(
+          a.tab_id,
+          "Input.dispatchKeyEvent",
+          { type: "keyUp", ...key },
+          { once: true },
+        );
         await new Promise((r) => setTimeout(r, 250));
         await s.waitForLoad(a.tab_id, 8000);
       }

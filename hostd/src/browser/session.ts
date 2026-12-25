@@ -100,7 +100,7 @@ export class BrowserSession {
 
   /**
    * Evaluate in the page and return the value, or throw the page's own error.
-   * strad's own scripts are safe to run twice; pass `once` for a caller's.
+   * Pass `once` for a caller's script. strad's own may be sent again.
    */
   async evaluate<T = unknown>(
     tabId: string,

@@ -36,8 +36,7 @@ import {
  * them back on `detach`. A frame that arrives later makes Chrome drop the
  * attachment, which reaches this side as a `detached` event; the next
  * command re-attaches and moves it aside too. A command that was running when
- * it dropped is sent again only if running it twice is harmless
- * (`SendOptions.once`).
+ * it dropped is sent again unless its caller marked it `SendOptions.once`.
  *
  * WHY THIS EXISTS. Chrome ignores `--remote-debugging-port` on the default
  * profile (136+) and its `chrome://inspect` toggle asks a person on every

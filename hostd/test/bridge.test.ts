@@ -502,6 +502,11 @@ describe("the debugger dropped while a command was running", () => {
       "Input.insertText:100",
       "Input.dispatchKeyEvent:keyDown",
     ]);
+    const released = await dropping((_m, p) => p.type === "keyUp", type);
+    expect(released.res.isError).toBe(true);
+    expect(
+      released.ran.filter((r) => r === "Input.dispatchKeyEvent:keyUp"),
+    ).toHaveLength(1);
   });
 
   it("sends its own reads and a click's release again, and answers", async () => {
@@ -516,8 +521,13 @@ describe("the debugger dropped while a command was running", () => {
     );
     expect(click.res.isError).toBeFalsy();
     expect(
-      click.ran.filter((r) => r === "Input.dispatchMouseEvent:mousePressed"),
-    ).toHaveLength(1);
+      click.ran.filter((r) => r.startsWith("Input.dispatchMouseEvent")),
+    ).toEqual([
+      "Input.dispatchMouseEvent:mouseMoved",
+      "Input.dispatchMouseEvent:mousePressed",
+      "Input.dispatchMouseEvent:mouseReleased",
+      "Input.dispatchMouseEvent:mouseReleased",
+    ]);
   });
 
   it("still sends a script the extension refused before the page saw it", async () => {
