@@ -573,11 +573,14 @@ export const LIST_DEADLINE_MS = 30_000;
 /**
  * One slug's listing, held to `LIST_DEADLINE_MS`.
  *
- * The expiry is reported as the timeout it is, in the shape the adapter's own
- * timeouts have, so both read the same in the `_failed` record.
+ * The expiry is reported as the timeout it is, with the class and code of the
+ * adapter's own timeouts. The `_failed` record has no `attempts` or `retry`:
+ * the adapter is still trying, so there is no count to give. For the same reason
+ * a slug nobody has connected yet, whose upstream also hangs, reads here as a
+ * timeout rather than as unconfigured.
  *
- * Not a `local-tunnel`. Its adapter already bounds a listing under 60s, and uses
- * the time to tell a laptop that is off from one that is slow. Cutting that
+ * Not a `local-tunnel`. One pass of its adapter's looks fits in 60s at the
+ * default handshake bound, and uses the time to tell a laptop that is off from one that is slow. Cutting that
  * short would turn "off", which offers `troubleshoot_host`, into a fault.
  */
 async function listWithin<T>(
