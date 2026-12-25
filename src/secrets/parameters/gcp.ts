@@ -529,27 +529,58 @@ export function createGcpParameterStore(
   /** Since when no Parameter Manager read has succeeded, and when that was last said. */
   let unanswered: { since: number; saidAt: number } | undefined;
 
+  /** A confirming read is in flight. See `readFailed`. */
+  let confirming = false;
+
   /**
-   * One read failed for good. A refusal that is about the parameter — a `404`,
-   * a `400` — is an answer, and says nothing about the store.
+   * One read failed for good.
+   *
+   * A refusal that is about the parameter — a `404`, a `400` — is an answer,
+   * and says nothing about the store. A refused TOKEN is never about a
+   * parameter, whatever its status: Google answers a deleted key with a `400`.
+   *
+   * Before it is said, the store is asked for something else. While a reading
+   * is held, the only requests may be retries of one parameter that will never
+   * read, and a client that is rarely used may fail twice hours apart; neither
+   * is an outage. An answer resets `unanswered` like any other.
    */
   function readFailed(err: unknown): void {
     const status = statusOf(err);
-    if (!isTransient(err) && status !== 401 && status !== 403) return;
+    if (
+      !(err instanceof ServiceAccountAuthError) &&
+      !isTransient(err) &&
+      status !== 401 &&
+      status !== 403
+    )
+      return;
     const at = now();
     unanswered ??= { since: at, saidAt: -Infinity };
     if (
+      confirming ||
       at - unanswered.since < STORE_OUTAGE_MS ||
       at - unanswered.saidAt < STORE_OUTAGE_REPEAT_MS
     )
       return;
-    unanswered.saidAt = at;
-    event({
-      evt: "strad.store_reads_failed",
-      ...(status !== undefined ? { status } : {}),
-      since_ms: at - unanswered.since,
-      error: errorSummary(err),
-    });
+    confirming = true;
+    void pm("GET", `${pmParent}/parameters?pageSize=1`)
+      .then(
+        () => {},
+        (again: unknown) => {
+          // Another read may have been answered while this one was out.
+          if (!unanswered) return;
+          const code = statusOf(again);
+          unanswered.saidAt = now();
+          event({
+            evt: "strad.store_reads_failed",
+            ...(code !== undefined ? { status: code } : {}),
+            since_ms: now() - unanswered.since,
+            error: errorSummary(again),
+          });
+        },
+      )
+      .finally(() => {
+        confirming = false;
+      });
   }
 
   const pm = (m: string, p: string, b?: unknown) => call(pmBase, m, p, b);
@@ -1216,8 +1247,9 @@ export function createGcpParameterStore(
     namespace: string,
   ): Promise<ParameterMeta[]> {
     // A namespace none of the parameters being re-read can belong to reads the
-    // same from the reading before, so it does not wait: one parameter that
-    // hangs to its deadline holds up its own namespace and no other.
+    // same from the reading before, so it does not wait: a parameter that
+    // hangs to its deadline holds up its own namespace, and any other with a
+    // re-read outstanding, but nobody else.
     const { splicing } = snap;
     const roster =
       splicing && ![...splicing.ids].some((id) => mayHold(namespace, id))

@@ -1032,7 +1032,8 @@ Such a parameter is asked for again on its own, at most every 30 seconds, so its
 namespace can stay down that long after the store recovers.
 One gap is left. A labelled parameter whose id is NOT its path's fold, and
 that this process has never read, is judged by that id alone. While it cannot be
-read, its own namespace resolves without it. No strad writer creates one. Zimmer
+read, and until the next re-read or the TTL after that, its own namespace resolves
+without it. No strad writer creates one. Zimmer
 writes into the same stores with its own implementation of the fold
 (`app/services/parameter_store/write_client.rb` in tadasant/zimmer), so this
 rests on that implementation matching `parameterId`, and nothing tests the two

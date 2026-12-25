@@ -210,13 +210,6 @@ export class Registry {
           label: "server parameters",
         })
       : null;
-    // This view holds values of its own, so it has to hear about a write: a
-    // rotated value must not be what a failing re-read falls back on.
-    const unsubscribe =
-      paramCache &&
-      secrets.onInvalidate?.((write) => {
-        paramCache.written(write);
-      });
 
     // This returns a THUNK, not a value: it is invoked per tool call, so a
     // rotated `${SECRET}` or a re-set parameter is picked up by a running
@@ -631,6 +624,13 @@ export class Registry {
       }
     }
 
+    // This view holds values of its own, so it has to hear about a write: a
+    // rotated value must not be what a failing re-read falls back on.
+    const unsubscribe =
+      paramCache &&
+      secrets.onInvalidate?.((write) => {
+        paramCache.written(write);
+      });
     return new Registry(adapters, slugs, unsubscribe ?? undefined);
   }
 }

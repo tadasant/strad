@@ -79,6 +79,8 @@ async function gateway() {
   /** Which reads wait for `release` before they are answered. */
   let hang: (url: string) => boolean = () => false;
   let release = () => {};
+  /** Whether the client's own key has been deleted. */
+  let revoked = false;
   const released = new Promise<void>((resolve) => (release = resolve));
   const resolver = createGcpParameterStore({
     projectId: gcp.endpoints.projectId,
@@ -92,6 +94,8 @@ async function gateway() {
     tokenUrl: gcp.endpoints.tokenUrl,
     fetchImpl: async (input, init) => {
       const url = String(input);
+      if (revoked && url === gcp.endpoints.tokenUrl)
+        return new Response('{"error":"invalid_grant"}', { status: 400 });
       if (url.startsWith(gcp.endpoints.pmApiBase)) {
         requests.push(url.split("?")[0]!.split("/parameters")[1] ?? "");
         if (hang(url)) await released;
@@ -141,6 +145,7 @@ async function gateway() {
     refuse: (when: (url: string) => boolean) => (refuse = when),
     hang: (when: (url: string) => boolean) => (hang = when),
     release: () => release(),
+    revokeKey: () => (revoked = true),
     /** The Parameter Manager requests `run` made. */
     async cost(run: () => Promise<unknown>): Promise<string[]> {
       requests = [];
@@ -368,7 +373,11 @@ describe("a parameter that stays unreadable", () => {
         expect((await g.verify(alice.plaintext)).ok).toBe(true);
       }
     });
-    expect(new Set(cost)).toEqual(new Set([`/${parameterId(bad)}/versions`]));
+    // Plus one cheap listing now and then, to tell this from an outage.
+    expect(new Set(cost)).toEqual(
+      new Set([`/${parameterId(bad)}/versions`, ""]),
+    );
+    expect(cost.filter((path) => path === "").length).toBeLessThanOrEqual(4);
     expect(cost.length).toBeLessThanOrEqual(3600 / 30 + 5);
     expect(cost.length).toBeGreaterThan(100);
 
@@ -439,6 +448,8 @@ describe("a store that stays unreadable is said at ERROR", () => {
           .get("TOKEN")
           .catch(() => {});
         expect((await g.verify(alice.plaintext)).ok).toBe(true);
+        // A confirming read may still be out.
+        await new Promise((resolve) => setTimeout(resolve, 5));
         g.advance(60_000);
       };
       for (let m = 0; m < 15; m++) await minute();
@@ -455,6 +466,54 @@ describe("a store that stays unreadable is said at ERROR", () => {
       await g.writeBack(slugPath("granola"), "newer");
       for (let m = 0; m < 14; m++) await minute();
       expect(said(error)).toBe(3);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("when the resolver's own key is deleted, which Google answers with a 400", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const real = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(real);
+      const g = await gateway();
+      await g.warm();
+      // Past the bearer already held.
+      vi.setSystemTime(real + 2 * 3_600_000);
+      g.revokeKey();
+      await g.writeBack(slugPath("granola"), "new");
+      for (let m = 0; m < 20; m++) {
+        await g.providers
+          .forServer("granola")
+          .get("TOKEN")
+          .catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        g.advance(60_000);
+      }
+      expect(said(error)).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+      error.mockRestore();
+    }
+  });
+
+  it("and not for one bad parameter, or two failures hours apart, on a store that answers", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const g = await gateway();
+      await g.warm();
+      g.refuse(about(slugPath("granola")));
+      await g.writeBack(slugPath("granola"), "new");
+      for (let m = 0; m < 90; m++) {
+        await g.providers
+          .forServer("granola")
+          .get("TOKEN")
+          .catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        g.advance(m === 60 ? 6 * 3_600_000 : 60_000);
+      }
+      expect(said(error)).toBe(0);
     } finally {
       error.mockRestore();
     }

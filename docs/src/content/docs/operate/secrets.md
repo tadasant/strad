@@ -1179,7 +1179,8 @@ The rest of the reading is kept, and only the unreadable parameter is asked for
 again: on the very next read after its first failure, then after 5s, 10s, 20s
 and every 30s. In between, its namespace fails on every read, so a parameter that
 stays unreadable keeps paging. It comes back within 30 seconds of the store
-answering. Only its own namespace waits for that re-read. What it does not do is
+answering. Its own namespace waits for that re-read, and so does one with
+a write of its own to read back. No other does. What it does not do is
 make every request read the whole store.
 
 Every read that ends with a hole also records
