@@ -22,10 +22,11 @@ import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
  * Left alone:
  *
  * - A stream that carried an SSE event id. The SDK resumes one with a GET, so
- *   its end is not the end of the request.
+ *   its end is not the end of the request. If resuming fails too, the SDK is
+ *   silent about that as well, and the request waits for its timeout.
  * - A stream ended by the request's own signal. That is a caller leaving or a
  *   deadline passing, and whoever fired it reports it.
- * - Anything that is not one JSON-RPC request answered with `200` SSE.
+ * - Anything that is not one JSON-RPC request answered with a 2xx SSE stream.
  */
 export function answerIfCut(
   response: Response,
@@ -116,16 +117,19 @@ const CR = 13;
 const ID_FIELD = [..."id:"].map((c) => c.charCodeAt(0));
 
 /**
- * Has any line of this stream been an `id:` field?
+ * Has this stream carried a whole event with an `id:` field?
  *
- * Hops from line break to line break, because one `data:` line can be
+ * A whole one, ended by its blank line, because the SDK never sees the other
+ * kind and so never resumes from it. Hops from line break to line break, because one `data:` line can be
  * megabytes. A line's first bytes may arrive in different chunks, so how many
  * of them have matched is carried over.
  */
 class EventIdScanner {
   seen = false;
-  /** Bytes of `id:` matched on the current line; -1 once it is another field. */
+  /** Bytes of `id:` matched on this line; -1 once its start is decided. */
   private matched = 0;
+  /** The event being read has an `id:` line. */
+  private hasId = false;
 
   scan(chunk: Uint8Array): void {
     let at = 0;
@@ -140,9 +144,14 @@ class EventIdScanner {
       const byte = chunk[at++]!;
       if (byte === ID_FIELD[this.matched]) {
         this.matched += 1;
-        this.seen = this.matched === ID_FIELD.length;
+        if (this.matched === ID_FIELD.length) {
+          this.hasId = true;
+          this.matched = -1;
+        }
+      } else if (this.matched === 0 && (byte === LF || byte === CR)) {
+        this.seen = this.hasId;
       } else {
-        this.matched = byte === LF || byte === CR ? 0 : -1;
+        this.matched = byte === LF ? 0 : -1;
       }
     }
   }

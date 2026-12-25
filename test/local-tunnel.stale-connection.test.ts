@@ -249,6 +249,19 @@ describe("a listing on a cached connection to a machine that has gone", () => {
     });
   });
 
+  it("says a machine that cuts every listing hung up, not that it timed out", async () => {
+    const laptop = await machine();
+    const adapter = adapterFor(laptop.url);
+    await adapter.listTools();
+    laptop.answer((method) => (method === "tools/list" ? "cut" : "ok"));
+
+    await expect(namedListing(adapter)).rejects.toThrow(/could not be listed/);
+    expect(named("mcp.list_tools_failed")?.attributes).toMatchObject({
+      "error.kind": "upstream_unavailable",
+      retry: "budget",
+    });
+  });
+
   it("is offline when the stream is cut and the machine is gone", async () => {
     const laptop = await machine();
     const adapter = adapterFor(laptop.url);

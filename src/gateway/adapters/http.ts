@@ -909,7 +909,7 @@ export class HttpServerAdapter implements ServerAdapter {
     const answer = new Promise<{ value: T }>((resolve) => (settle = resolve));
 
     for (let sent = 1; ; sent++) {
-      let cut = false;
+      let cut: unknown;
       const request = send(conn, lifetimeMs).then((value) => {
         settle({ value });
         return { value };
@@ -928,7 +928,9 @@ export class HttpServerAdapter implements ServerAdapter {
         //
         // A response stream cut short counts as silence: whether the machine
         // is still there is for the handshake below to say.
-        cut = isStreamCut(err instanceof UpstreamError ? err.cause : err);
+        if (isStreamCut(err instanceof UpstreamError ? err.cause : err)) {
+          cut = err;
+        }
         const silent =
           cut || err instanceof DeadlineError || isRequestTimeout(err);
         if (!silent || this.closed) throw this.counted(err, sent);
@@ -950,6 +952,9 @@ export class HttpServerAdapter implements ServerAdapter {
       }
       if (sent === looks.length) {
         next.release();
+        // Not a timeout: nothing was waited for. `transient()` backs off and
+        // looks again, as it does for a hosted upstream that drops a listing.
+        if (cut) throw this.counted(cut, sent);
         throw this.counted(
           this.wrap(
             new McpError(ErrorCode.RequestTimeout, "Request timed out"),

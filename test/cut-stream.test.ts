@@ -54,10 +54,15 @@ describe("answerIfCut", () => {
       expect(await out.text()).toBe(chunks.join(""));
     }
     await expect(
-      answerIfCut(sse(["id: 1\n"], new TypeError("terminated")), {
+      answerIfCut(sse(["id: 1\n\n"], new TypeError("terminated")), {
         body: REQUEST,
       }).text(),
     ).rejects.toThrow("terminated");
+  });
+
+  it("answers when the event carrying the id never finished", async () => {
+    const out = answerIfCut(sse(["data: x\n\nid: 1\n"]), { body: REQUEST });
+    expect(appended(await out.text())).toMatchObject({ id: 7 });
   });
 
   it("does not take text inside a data line for an event id", async () => {
