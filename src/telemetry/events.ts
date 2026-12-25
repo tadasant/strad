@@ -299,6 +299,23 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
       "error_class",
     ],
     /**
+     * An `events/list` that nothing answered, on a bundle that is answering
+     * nothing else either (src/gateway/events-outage.ts), at Info: it is asked
+     * again until it answers, and `mcp.events_list_failed` follows at ERROR if
+     * it has not in two minutes. Not throttled: a slug gets two of these
+     * in half an hour, and a third outage is the ERROR at once. The fields are that record's. `after_ms` is a
+     * duration strad measured.
+     */
+    "mcp.events_list_unreachable": [
+      "slug",
+      "attempts",
+      "retry",
+      "status",
+      "rpc_code",
+      "error_class",
+    ],
+    "mcp.events_list_recovered": ["slug", "after_ms"],
+    /**
      * A flow-through call refused for sending a value other than the one its
      * grant pins (src/config/reach.ts). `slug` has matched the selection and
      * `argument` is a KEY of the grant's own `pin:` map or the literal

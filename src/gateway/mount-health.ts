@@ -1,4 +1,5 @@
 import type { StradConfig } from "../config/schema.ts";
+import type { ToolSurfaceSnapshot } from "./reachability.ts";
 import { bundleUrlEnvName } from "./registry.ts";
 
 /**
@@ -188,6 +189,35 @@ export async function probeMountHealth(
     mounts,
     bundles,
     unread: opts.targets.filter((t) => !mounts.has(t.slug)).map((t) => t.slug),
+  };
+}
+
+/**
+ * Is the component hosting `slug` answering nothing at all?
+ *
+ * Two witnesses, and either is enough. The monitor's last look, because a
+ * listing that waited out its deadline failed seconds ago and the component may
+ * be back by the time anyone asks; and a `/healthz` read now, because the
+ * monitor looks once a minute while all is well. The monitor has to have missed
+ * the bundle's own report as well as the slug's tools: one broken mount on a
+ * bundle that is up is a fault. A `5xx` from `/healthz` counts as down, as it
+ * does everywhere in this file. A slug with no component never is.
+ */
+export function componentDownProbe(
+  opts: MountHealthOptions & {
+    surfaces?: () => ToolSurfaceSnapshot | null;
+  },
+): (slug: string) => Promise<boolean> {
+  return async (slug) => {
+    const target = opts.targets.find((t) => t.slug === slug);
+    if (!target) return false;
+    const seen = opts.surfaces?.();
+    if (
+      seen?.mountUnread?.includes(slug) &&
+      seen.surfaces.some((s) => s.slug === slug && s.state === "unreachable")
+    )
+      return true;
+    return (await readBundle(target.bundle, opts)).outcome === "unreachable";
   };
 }
 

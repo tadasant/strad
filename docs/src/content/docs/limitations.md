@@ -6227,3 +6227,23 @@ as a list.
 `unconfirmed`, or somebody is reported `blocked` who says they blocked nobody.
 
 See `HACKS.md` #205.
+
+---
+
+### 206. A bundle that dies pages two minutes late from `events/list`
+
+When nothing answers an `events/list` and the bundle behind the slug answers
+nothing either, core waits up to two minutes before it logs the failure at ERROR.
+That is what a deploy replacing a bundle looks like, and those last some tens of
+seconds. A bundle that is really down therefore pages up to two and a half minutes later on
+this path. `mcp.events_list_unreachable` marks the start.
+
+- **A bundle that dies and returns inside two minutes does not page here.** The
+  two Info records are the trace. A third time in half an hour pages at once.
+- **A restart of core loses the wait.** A new core has no handshake with a dead
+  bundle, so its `events/list` skips the slug quietly and never logs this ERROR. A
+  client's `tools/list` for that slug still does.
+- **Only `events/list` does this.** A `tools/list` caught in the same window still
+  pages ([#147](#147-a-listing-during-a-bundle-restart-can-page)).
+
+See `HACKS.md` #206.

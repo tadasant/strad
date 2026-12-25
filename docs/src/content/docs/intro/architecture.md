@@ -487,7 +487,8 @@ carries neither, because the adapter is still trying. They also carry what KIND 
 was, since the upstream's text never leaves the box: `status` (the HTTP
 status), `rpc_code` (the JSON-RPC error code) and `error_class` (the error's
 class, from a closed list, else `other`). `mcp.events_list_failed` carries the
-same five. One bad
+same five, and is [held for two minutes](/servers/events/) while the bundle behind
+a slug answers nothing, so that a deploy replacing it does not page. One bad
 second at a hosted server's edge therefore does not page, and an upstream that
 is still failing a moment later still does.
 
