@@ -23,7 +23,7 @@
  *
  * DELIVERY, PER SUBSCRIPTION:
  *
- *   - Events go out in buffer order, at most {@link MAX_IN_FLIGHT} at a time.
+ *   - Events go out in buffer order, {@link MAX_IN_FLIGHT} at a time.
  *     Each is retried on its own: attempts at 0, 30 s, 2½ min, 7½ min and
  *     14½ min ({@link RETRY_DELAYS_MS}), the same `webhook-id` every time and a
  *     fresh timestamp and signature on each.
@@ -47,7 +47,9 @@
  *     attempts, and is judged on what the endpoint answered during that. When
  *     events in their last round fill the queue, one more is let in beside them:
  *     without it nothing could be accepted, and ten events the receiver always
- *     fails would suspend a healthy subscription on every refresh.
+ *     fails would suspend a healthy subscription on every refresh. That stops at
+ *     {@link MAX_QUEUED}, because each refresh of a long outage lets one in, and
+ *     all of them are sent at once when the receiver comes back.
  *   - A GAP — the watermark fell behind what the buffer evicted — is announced
  *     with a signed `{"type":"gap","cursor":…}` envelope before delivery
  *     carries on from the oldest event still held.
@@ -84,6 +86,8 @@ export const RETRY_DELAYS_MS = [30_000, 120_000, 300_000, 420_000] as const;
 export const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
 /** Deliveries outstanding per subscription. Keeps order close to buffer order. */
 export const MAX_IN_FLIGHT = 10;
+/** The most a queue grows to when events in their last round fill it. */
+export const MAX_QUEUED = 2 * MAX_IN_FLIGHT;
 /** How often the lease holder re-reads the registry for subscriptions made elsewhere. */
 export const RELOAD_MS = 15_000;
 /** How often the lease holder writes delivery progress back. */
@@ -635,9 +639,12 @@ export class WebhookDelivery<A> {
       live.scannedThrough = evicted;
     }
     let room = MAX_IN_FLIGHT - live.queue.size;
-    // The one let in beside a full queue of last rounds (see the header).
-    if (room <= 0 && [...live.queue.values()].every((p) => p.finalRound)) room = 1;
-    if (room <= 0) return;
+    if (room <= 0) {
+      // The one let in beside a full queue of last rounds (see the header).
+      const stuck = [...live.queue.values()].every((p) => p.finalRound);
+      if (!stuck || live.queue.size >= MAX_QUEUED) return;
+      room = 1;
+    }
     const notBefore = live.record.notBefore;
     const due: DeliverableEvent[] = [];
     let scanned = live.scannedThrough;

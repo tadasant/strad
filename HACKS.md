@@ -7545,10 +7545,12 @@ tadasant/zimmer#1484. Polling stays as Zimmer's catch-up path.
   the subscription and gives nothing up, and a refresh resumes delivery from
   the watermark. An endpoint that answered one event of a burst and then went
   silent gets a second round of attempts before that verdict. Two holes are
-  left, each losing at most the ten events in flight: an outage that answers
+  left, each losing at most the events in flight (ten, or up to twenty after
+  repeated refreshes of a long outage): an outage that answers
   `4xx` (not `429`) reads as a refusal, and a receiver that goes down again
   during that second round, or in the first round after a refresh revived it,
-  having accepted something in it, gets no third. A receiver that is down longer
+  having accepted something in it, gets no third. And twenty events the receiver
+  always fails with a `5xx` can still block a subscription. A receiver that is down longer
   than the buffer's retention (7 days) gets a `gap` envelope and loses those
   events from webhook delivery.
 - **Delivery runs in the lease holder only**, every second, and re-reads the

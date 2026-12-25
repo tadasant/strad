@@ -37,6 +37,7 @@ import {
   CallbackEndpointError,
   MAX_ATTEMPTS,
   MAX_IN_FLIGHT,
+  MAX_QUEUED,
   RELOAD_MS,
   RETRY_DELAYS_MS,
   SubscriptionNotFound,
@@ -730,6 +731,26 @@ describe('delivery', () => {
     const res = await w.delivery.subscribe(w.input());
     expect(res.deliveryStatus!.active).toBe(true);
     expect(decodeCursor(res.cursor)).toBe(w.buffer.head);
+  });
+
+  it('a long outage with many refreshes keeps the queue bounded, and loses nothing', async () => {
+    const w = world();
+    await w.delivery.subscribe(w.input());
+    w.receiver.answer = () => ({ status: 503, body: '' });
+    for (let i = 1; i <= 50; i++) w.buffer.add(message(i));
+    // Two days down, refreshed every hour.
+    for (let minute = 0; minute < 2 * 24 * 60; minute++) {
+      if (minute % 60 === 0) await w.delivery.subscribe(w.input());
+      await w.tick();
+      w.advance(60_000);
+    }
+    expect(w.delivery.status()[0]!.in_flight).toBeLessThanOrEqual(MAX_QUEUED);
+    w.receiver.received = [];
+    w.receiver.answer = () => ({ status: 200, body: '' });
+    await w.delivery.subscribe(w.input());
+    w.advance(RELOAD_MS);
+    for (let i = 0; i < 10; i++) await w.tick();
+    expect(new Set(w.receiver.deliveries.map(textOf)).size).toBe(50);
   });
 
   it('an event that alone suspends a subscription is given up after a refresh, once another is accepted', async () => {

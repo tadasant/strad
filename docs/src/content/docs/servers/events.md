@@ -287,8 +287,9 @@ x-mcp-subscription-id: sub_<32 hex>
   new each time. An event can get a second round (below), nine attempts in all
   over about 29 minutes. `2xx` is accepted. `410` and `413` are not retried. Anything
   else is, `429` included. A request is given 10 seconds.
-- **Order.** At most ten events are in flight per subscription, oldest first,
-  so arrival order is close to buffer order but not guaranteed.
+- **Order.** At most ten events are in flight per subscription, oldest first
+  (up to twenty when ten are stuck in their last round, so that the receiver has
+  something else to accept), so arrival order is close to buffer order but not guaranteed.
 - **Sustained failure suspends, it does not discard.** An event whose five
   attempts all fail is given up only if the endpoint has answered since that
   event's first attempt with a `2xx`, `410` or `413`: the endpoint is up and
