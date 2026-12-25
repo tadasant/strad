@@ -475,13 +475,15 @@ have gone: a connection to a component being replaced can hang for seconds
 before it is reset, that failure is still transient, and measured against 5s it
 would get no retry at all (#494). A first retry that starts after 5s can be cut
 by the probe's deadline, which reports the slug unreachable either way. Each
-try is still bounded by `timeoutMs`, or on a `local-tunnel` by the shorter
+try is still bounded by `timeoutMs`, though an unfiltered listing stops waiting
+for a slug after 30s (below), or on a `local-tunnel` by the shorter
 looks below. Each failure
 the budget absorbs is an `mcp.list_retry` record at Info, which pages nobody;
 `mcp.list_tools_failed` and `mcp.list_resources_failed` fire at ERROR only once
 the budget is spent, and carry `attempts` and `retry` — `budget`, `deadline`,
 `not_transient` or `closed` — so a page says whether the failure outlasted the
-retry or was never eligible for one. They also carry what KIND of failure it
+retry or was never eligible for one. A listing that stopped waiting at 30s
+carries neither, because the adapter is still trying. They also carry what KIND of failure it
 was, since the upstream's text never leaves the box: `status` (the HTTP
 status), `rpc_code` (the JSON-RPC error code) and `error_class` (the error's
 class, from a closed list, else `other`). `mcp.events_list_failed` carries the
@@ -550,7 +552,11 @@ A failing upstream is handled differently depending on **who chose that server**
   Any named server failing fails the listing, not all of them.
 - **The request did not** (no `?servers=`, meaning "everything I'm entitled to")
   — the failing server contributes **zero tools** and a log line, rather than
-  taking the other thirty down with it.
+  taking the other thirty down with it. An upstream that accepts the request and
+  never answers counts as failing after 30 seconds, because the client asking is
+  likely to give up at 60. `resources/list` holds every slug to the same 30
+  seconds, named or not, since it always goes on without a server that failed. A
+  `local-tunnel` keeps its own, longer looks, described below.
 
 There is exactly one exception, and it is `local-tunnel`. The rule above exists
 because a silently smaller toolset **hides a fault**; for a server on a machine
