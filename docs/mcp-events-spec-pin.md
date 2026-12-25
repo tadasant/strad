@@ -71,7 +71,9 @@ change both.
   timeout per request; `429` retried.
 - **Suspension.** Not the draft's rate-over-a-window example. An event that
   exhausts its retries suspends the subscription when the endpoint has not
-  answered since that event's first attempt, and is given up when it has. A
+  answered since that event's first attempt, and is given up when it has. An
+  endpoint that answered early and then went silent gets a second round of
+  attempts first, unless it refused the event with a `4xx` other than `429`. A
   refresh reactivates, and delivery resumes from the watermark.
 - **Secret rotation.** The previous secret also signs for 10 minutes.
 - **Edge credentials.** Extra headers (a Cloudflare Access service token) on

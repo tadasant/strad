@@ -20,7 +20,7 @@
  *
  * DELIVERY, PER SUBSCRIPTION:
  *
- *   - Events go out in buffer order, at most {@link MAX_IN_FLIGHT} at a time.
+ *   - Events go out in buffer order, {@link MAX_IN_FLIGHT} at a time.
  *     Each is retried on its own: attempts at 0, 30 s, 2½ min, 7½ min and
  *     14½ min ({@link RETRY_DELAYS_MS}), the same `webhook-id` every time and a
  *     fresh timestamp and signature on each.
@@ -31,13 +31,22 @@
  *     each refresh's `cursor` carry, and it is persisted, so a restarted
  *     container resumes where the last one stopped.
  *   - SUSTAINED FAILURE SUSPENDS, IT DOES NOT DISCARD. An event whose retries
- *     run out is given up only if the endpoint has answered since that event's
- *     first attempt — the endpoint is up and refuses this one event. If it has
- *     not answered at all, the subscription is SUSPENDED (`active: false`)
- *     instead: nothing is given up, the watermark holds, and the next refresh
- *     reactivates it and delivery resumes from the watermark. A receiver that
- *     was down catches up from the buffer, for as long as the buffer keeps the
- *     events (7 days by default).
+ *     run out is given up only if the endpoint is up and refuses this one
+ *     event. If it has not answered at all since the event's first attempt, the
+ *     subscription is SUSPENDED (`active: false`) instead: nothing is given up,
+ *     the watermark holds, and the next refresh reactivates it and delivery
+ *     resumes from the watermark. A receiver that was down catches up from the
+ *     buffer, for as long as the buffer keeps the events (7 days by default).
+ *   - AN ANSWER THAT CAME EARLY AND THEN STOPPED is neither. A receiver that
+ *     goes down in the middle of a burst has accepted one event of it and
+ *     nothing since. So an event refused by nobody, whose endpoint has been
+ *     silent since the attempt before its last, gets one more round of
+ *     attempts, and is judged on what the endpoint answered during that. When
+ *     events in their last round fill the queue, one more is let in beside them:
+ *     without it nothing could be accepted, and ten events the receiver always
+ *     fails would suspend a healthy subscription on every refresh. That stops at
+ *     {@link MAX_QUEUED}, because each refresh of a long outage lets one in, and
+ *     all of them are sent at once when the receiver comes back.
  *   - A GAP — the watermark fell behind what the buffer evicted — is announced
  *     with a signed `{"type":"gap","cursor":…}` envelope before delivery
  *     carries on from the oldest event still held.
@@ -74,6 +83,8 @@ export const RETRY_DELAYS_MS = [30_000, 120_000, 300_000, 420_000] as const;
 export const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
 /** Deliveries outstanding per subscription. Keeps order close to buffer order. */
 export const MAX_IN_FLIGHT = 10;
+/** The most a queue grows to when events in their last round fill it. */
+export const MAX_QUEUED = 2 * MAX_IN_FLIGHT;
 /** How often the lease holder re-reads the registry for subscriptions made elsewhere. */
 export const RELOAD_MS = 15_000;
 /** How often the lease holder writes delivery progress back. */
@@ -176,6 +187,9 @@ interface Pending {
   attempts: number;
   nextAt: number;
   firstAt: number;
+  lastFailedAt: number | null;
+  /** In its last round (see the header). A reactivation starts every event there. */
+  finalRound: boolean;
   sending: boolean;
   /** The body, minus the cursor, which is the watermark at send time. */
   envelope:
@@ -598,6 +612,7 @@ export class WebhookDelivery<A> {
     for (const p of live.queue.values()) {
       p.attempts = 0;
       p.firstAt = now;
+      p.finalRound = true;
       p.nextAt = now;
     }
     live.dirty = true;
@@ -613,13 +628,20 @@ export class WebhookDelivery<A> {
         attempts: 0,
         nextAt: now,
         firstAt: now,
+        lastFailedAt: null,
+        finalRound: false,
         sending: false,
         envelope: { kind: 'gap' },
       });
       live.scannedThrough = evicted;
     }
-    const room = MAX_IN_FLIGHT - live.queue.size;
-    if (room <= 0) return;
+    let room = MAX_IN_FLIGHT - live.queue.size;
+    if (room <= 0) {
+      // The one let in beside a full queue of last rounds (see the header).
+      const stuck = [...live.queue.values()].every((p) => p.finalRound);
+      if (!stuck || live.queue.size >= MAX_QUEUED) return;
+      room = 1;
+    }
     const notBefore = live.record.notBefore;
     const due: DeliverableEvent[] = [];
     let scanned = live.scannedThrough;
@@ -639,6 +661,8 @@ export class WebhookDelivery<A> {
         attempts: 0,
         nextAt: now,
         firstAt: now,
+        lastFailedAt: null,
+        finalRound: false,
         sending: false,
         envelope: { kind: 'event', event: e },
       });
@@ -742,13 +766,28 @@ export class WebhookDelivery<A> {
     }
     record.lastError = failure;
     record.failedSince ??= now;
+    const previousFailure = pending.lastFailedAt ?? pending.firstAt;
+    pending.lastFailedAt = now;
     pending.attempts++;
     if (pending.attempts < MAX_ATTEMPTS) {
       pending.nextAt = now + RETRY_DELAYS_MS[pending.attempts - 1]!;
       return;
     }
     if (live.lastContactAt !== null && live.lastContactAt >= pending.firstAt) {
-      // The endpoint is up and has refused this event five times: give it up.
+      // A 4xx is the receiver refusing this event. Anything else, a redirect to
+      // a login page included, may be a receiver that went down after it
+      // accepted another one.
+      const refused = status !== null && status >= 400 && status < 500 && status !== 429;
+      if (!refused && !pending.finalRound && live.lastContactAt < previousFailure) {
+        pending.finalRound = true;
+        // This attempt is the round's first.
+        pending.attempts = 1;
+        pending.firstAt = now;
+        pending.nextAt = now + RETRY_DELAYS_MS[0];
+        return;
+      }
+      // The endpoint is up and this event has failed every attempt: give it up.
+      this.warn(`webhook subscription ${record.id} gave up one delivery whose retries ran out (${failure})`);
       live.queue.delete(pending.seq);
       this.advance(live);
       return;
