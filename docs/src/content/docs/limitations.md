@@ -5358,6 +5358,8 @@ calendar it came from.
   answer.
 - **One invite on two calendars is listed once**, read from the first calendar
   (primary first), with the other named.
+- **With no `time_min` the list starts from now**, and says so. To search the
+  past, `query` or not, pass `time_min`.
 
 ---
 

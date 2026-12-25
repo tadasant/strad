@@ -8852,6 +8852,11 @@ never looked at it, and missed events because of it.
    field widens to every calendar. `"primary"` named beside the primary
    calendar's own id is queried twice; the list collapses the copies, and
    freebusy prints both.
+9. **With no `time_min` the list starts from now**, a query included, and the
+   result says so on a `**From:**` line. Google's own default is no lower
+   bound, which answers "what's next" with the oldest events in the calendar.
+   A search for a past event has to pass `time_min`. A `time_max` that is not
+   in the future gets no default, because Google refuses an empty range.
 
 **Undo.** Pass `calendar_ids: ["primary"]` for the old behaviour on one call.
 Reverting the delta takes `src/utils/calendar-fanout.ts` and the two tools back

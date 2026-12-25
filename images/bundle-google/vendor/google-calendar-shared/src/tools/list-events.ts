@@ -38,7 +38,9 @@ export const ListEventsSchema = z.object({
     .string()
     .optional()
     .describe(
-      'Lower bound (inclusive) for event start time in RFC3339 format (e.g., "2024-01-01T00:00:00Z"). Defaults to current time if not specified.',
+      'Only events that END after this time, in RFC3339 format (e.g., "2024-01-01T00:00:00Z"), so an event already in progress is included. ' +
+        'Defaults to the current time, with or without a query: pass an earlier time to find past events. ' +
+        'The one exception is a time_max that is not in the future, which leaves no lower bound: pass time_min with it.',
     ),
   time_max: z
     .string()
@@ -72,6 +74,18 @@ export const ListEventsSchema = z.object({
     ),
 });
 
+/**
+ * The lower bound for a call that names none: now. Google's own default is no
+ * bound at all, and ordered by start that answers "what's next" with the oldest
+ * events in the calendar's history. A `time_max` that is not in the future gets
+ * no default, because Google refuses a `timeMin` at or after `timeMax`.
+ */
+function defaultTimeMin(timeMax: string | undefined): string | undefined {
+  const now = Date.now();
+  if (timeMax && !(Date.parse(timeMax) > now)) return undefined;
+  return new Date(now).toISOString();
+}
+
 interface CalendarResult {
   target: CalendarTarget;
   list: CalendarEventList;
@@ -81,7 +95,7 @@ export function listEventsTool(server: Server, clientFactory: ClientFactory) {
   return {
     name: 'list_calendar_events',
     description:
-      'Lists events within an optional time range. ' +
+      'Lists events within an optional time range, from now on unless time_min says otherwise. ' +
       'By default it searches EVERY calendar shown in the user\'s calendar list (their own calendars and the calendars shared with them, the "Selected: Yes" ones in list_calendars, plus primary) and merges the results by start time; ' +
       'each event says which calendar it came from. ' +
       'Pass calendar_ids (or calendar_id) to narrow the search to specific calendars, e.g. ["primary"] for the user\'s own primary calendar only. ' +
@@ -147,9 +161,12 @@ export function listEventsTool(server: Server, clientFactory: ClientFactory) {
         // With no order (single_events false, no order_by) Google's cut per
         // calendar is unordered and the merge is approximate; the result says so.
         const orderBy = parsed.order_by ?? (parsed.single_events ? 'startTime' : undefined);
+        // One bound for every calendar, so they are all cut at the same instant.
+        const defaulted = parsed.time_min ? undefined : defaultTimeMin(parsed.time_max);
+        const timeMin = parsed.time_min || defaulted;
         const settled = await settleAll(resolved.targets, (target) =>
           client.listEvents(target.id, {
-            timeMin: parsed.time_min,
+            timeMin,
             timeMax: parsed.time_max,
             maxResults: parsed.max_results,
             q: parsed.query,
@@ -204,6 +221,9 @@ export function listEventsTool(server: Server, clientFactory: ClientFactory) {
         } else {
           output += `**Calendars searched:** ${resolved.scope}. Narrow with calendar_ids.\n`;
           for (const r of ok) output += `  - ${calendarLabel(r.target)}\n`;
+        }
+        if (defaulted) {
+          output += `**From:** now (${defaulted}). Earlier events are not included; pass time_min to see them.\n`;
         }
         if (resolved.warning) output += `**Note:** ${resolved.warning}\n`;
         if (!orderBy && !single) {
