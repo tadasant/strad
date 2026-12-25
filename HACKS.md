@@ -10498,3 +10498,27 @@ They bound how fast a mistake can go. They do not make adding strangers safe.
 **Undo.** Run the plan once on an account and members who agreed to it, all of
 them the operator's own, then correct the table and delete what turned out true.
 Unset the switch and every write refuses.
+
+## 206. An `events/list` that met a dead bundle waits two minutes before it is a fault
+
+**What.** `src/gateway/events-outage.ts` holds `mcp.events_list_failed` when three
+things are true: nothing answered, the slug is a `supplementary-image`, and its
+bundle's `/healthz` does not answer either (or the monitor's last look found the
+slug unreachable). It then asks again every ten seconds. An answer ends it with an
+Info record. Two minutes without one emits the same record at the same ERROR
+severity, whether or not a client asked again.
+
+**Why.** App Platform replaces a bundle component with a gap in which nothing
+answers. Two on record took 20 seconds (2026-12-25, strad#736) and 28 (#147) from
+the failure to the recovery. An `events/list` inside the gap paged for a deploy that was going
+well. Nothing in the first seconds tells that from a dead bundle.
+
+**What it costs.** A bundle that is down pages up to about two minutes and ten
+seconds later on this path, and one that dies and returns inside that does not page
+from it. The wait is in core's memory: a core that restarts, or a roster change
+that rebuilds the adapters, drops it, and the next `events/list` starts another. A
+listing that hangs on a bundle that just came back, before the monitor has looked,
+is reported at once. `tools/list` is not covered and still pages (#147).
+
+**Undo.** A bundle that drains before it stops listening closes the gap. Then
+delete the module and log the failure where it is caught.

@@ -44,7 +44,13 @@ Three things, all on the ordinary `/mcp` endpoint:
 - **`events/list`** only asks a slug whose handshake advertised events, so an
   unconfigured, offline or tools-only slug is skipped quietly. A listing that
   fails after the handshake advertised events is a fault, and exports
-  `mcp.events_list_failed`.
+  `mcp.events_list_failed` at ERROR. One case is held first: nothing answered, and
+  the bundle hosting the slug is not answering anything else either. A bundle
+  being replaced in a deploy looks like that for some tens of seconds. Core logs
+  `mcp.events_list_unreachable` at Info and asks again every ten seconds, whether
+  or not a client does. It logs `mcp.events_list_recovered` when the slug answers,
+  or the ERROR if it has not in two minutes. The caller gets the other slugs'
+  events at once either way.
 - **`events/list`** `{cursor?}` returns `{events: [...]}`, the union over the
   selected slugs. Each name is prefixed `<slug>__`, like a tool:
   `slack-zimmer__message_posted`. There is one page and no `nextCursor`.
