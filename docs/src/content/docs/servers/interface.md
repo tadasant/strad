@@ -226,6 +226,12 @@ cost a token-endpoint round trip per request. Seeding a new refresh token clears
 the backoff on the next call. A token still inside its lifetime keeps being
 served through a failed refresh.
 
+**One unanswered refresh does not page.** The first is
+`strad.upstream_token_refresh_unavailable`, at Info.
+`strad.upstream_token_refresh_failed` follows at ERROR if no refresh has succeeded
+two minutes later, whether or not anything asked again. A refusal is an ERROR at
+once, and so is a third outage of one server in a day.
+
 **One refresh token, one server.** Each slug gets its own minter. No cache is
 shared between servers, and everything a minter holds is tied to the refresh
 token the store handed it. Re-seed the slug with another account's token and

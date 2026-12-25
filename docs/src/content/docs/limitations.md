@@ -6272,3 +6272,18 @@ A read that fails at boot, a payload that does not parse, and an overlay that do
 not validate still page at once.
 
 See `HACKS.md` #207.
+
+---
+
+### 208. A token endpoint that goes down pages two minutes late
+
+When the token endpoint of an `oauthRefresh:` server does not answer, core records
+`strad.upstream_token_refresh_unavailable` and waits two minutes before it logs the
+ERROR. A refusal is still an ERROR at once.
+
+- **Two short outages of one server in a day do not page.** The third does. A
+  restart of core starts the count, and any wait in progress, over.
+- **A client that lists the server's tools in that window can still page**, as
+  `mcp.list_tools_failed`, unless the token core holds still works.
+
+See `HACKS.md` #208.
