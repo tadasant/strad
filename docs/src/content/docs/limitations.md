@@ -1803,7 +1803,8 @@ back.
 
 Paths under `/proc`, `/sys`, `/dev`, `/app`, `/root` and `/etc` are refused, which
 closes the obvious one (`file:///proc/self/environ` returns every secret in the
-bundle in a single call). That is a denylist, not a sandbox: the real boundary is
+bundle in a single call). The check is on the file a path reaches, symlinks
+resolved. That is a denylist, not a sandbox: the real boundary is
 that reaching this tool at all requires a token entitled to the slug. A confined
 upload directory would be the stronger answer and is not implemented.
 

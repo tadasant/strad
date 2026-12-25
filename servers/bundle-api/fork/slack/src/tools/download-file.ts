@@ -1,6 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { z } from 'zod';
 import { mintDownloadToken } from '../download-link.js';
+import { assertSlackFileUrl } from '../slack-client/lib/download-file.js';
 import type { ClientFactory } from '../server.js';
 
 /** What this tool needs to mint a link. Built once in `createMCPServer`. */
@@ -41,8 +42,11 @@ costs nothing.
 **Use cases:**
 - Read a document, PDF or archive somebody attached to a message
 - Pull down an image to look at it
-- Retrieve any file attachment, at any size — the bytes stream, so a large archive works
-  the same way a small screenshot does
+- Retrieve any file uploaded to Slack, at any size — the bytes stream, so a large archive
+  works the same way a small screenshot does
+
+**Not for:** a file Slack only links to, such as a Google Drive document. The call fails and
+names the host; open it through that service.
 
 **Note:** File IDs (e.g., "F1234567890") are shown in message outputs from slack_get_channel
 and slack_get_thread.`;
@@ -93,7 +97,8 @@ export function downloadFileTool(
         // reason, rather than turning into a signed URL that 404s later.
         const fileInfo = await client.getFileInfo(parsed.file_id);
 
-        if (!fileInfo.url_private_download && !fileInfo.url_private) {
+        const fileUrl = fileInfo.url_private_download || fileInfo.url_private;
+        if (!fileUrl) {
           return {
             content: [
               {
@@ -104,6 +109,9 @@ export function downloadFileTool(
             isError: true,
           };
         }
+
+        // Same reason: a file kept outside Slack fails here, not on the fetch.
+        assertSlackFileUrl(fileUrl);
 
         const { token, expiresAt } = mintDownloadToken({
           key: link.key,

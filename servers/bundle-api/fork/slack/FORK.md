@@ -257,7 +257,7 @@ route this tree also implements.
 | --- | --- |
 | `src/download-link.ts` | **New.** Mint and verify the signed token, and the spent-nonce ledger that makes a link single-use. |
 | `src/tools/download-file.ts` | Returns `download_url` + `expires_at` + a `curl` line. Writes nothing to disk. |
-| `src/slack-client/lib/download-file.ts` | `downloadFile` → `openFile`: returns the live response so the bytes stream. Redirects are refused rather than followed, because undici drops the Authorization header cross-origin. |
+| `src/slack-client/lib/download-file.ts` | `downloadFile` → `openFile`: returns the live response so the bytes stream. Redirects are followed only within one origin, because undici drops the Authorization header cross-origin. Every request, the first included, goes to `https://files.slack.com` or is refused. |
 | `src/server.ts` | `handleDownload` — verify, re-check with `files.info`, open the stream. Plus the `download:` option it is configured by. |
 | `src/tools.ts` | Threads a third `ctx` argument to tool factories, so the twelve tools that need none keep their signatures. |
 

@@ -2007,8 +2007,9 @@ V4 cap, delete the V2 branch instead.
 **What.** `servers/remote-filesystem`'s `upload_file` accepts a `file://` URI and
 uploads whatever it reads. It runs in the bundle, whose environment holds twenty
 other servers' credentials — one of them a whole Telegram account — so
-`file:///proc/self/environ` was a one-call way to publish all of them. `readSource` now refuses `/proc`, `/sys`, `/dev`, `/app`,
-`/root` and `/etc`.
+`file:///proc/self/environ` was a one-call way to publish all of them. `readSource` refuses `/proc`, `/sys`, `/dev`, `/app`,
+`/root` and `/etc`. It checks the path as given and again with every symlink
+resolved, and reads the file it checked.
 
 **Why it is a hack.** A denylist is not a sandbox. Anything else the process can
 read — a temp file another server wrote, a mounted config — is still reachable.

@@ -149,6 +149,22 @@ describe('slack_download_file', () => {
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toContain('no downloadable URL');
   });
+
+  it('refuses a file kept outside Slack, naming the host and minting no link', async () => {
+    const linked = {
+      ...FILE,
+      url_private_download: undefined,
+      url_private: 'https://drive.example.com/file/1',
+    };
+    const result = await callTool(stubClient({ getFileInfo: async () => linked as SlackFile }), {
+      downloadLink: LINK,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain('not stored in Slack');
+    expect(result.content[0]!.text).toContain('drive.example.com');
+    expect(result.content[0]!.text).not.toContain('mcp-download');
+  });
 });
 
 describe('handleDownload', () => {
