@@ -39,7 +39,7 @@ import {
  */
 
 /** What the machine does with one request, by JSON-RPC method. */
-type Answer = "ok" | "hang" | { afterMs: number } | number;
+type Answer = "ok" | "hang" | "cut" | { afterMs: number } | number;
 
 interface Machine {
   url: string;
@@ -101,6 +101,12 @@ async function machine(): Promise<Machine> {
       seen.push(method);
       const answer = decide(method, count(method));
       if (answer === "hang") return;
+      if (answer === "cut") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(": working\n\n");
+        setTimeout(() => req.socket.destroy(), 20);
+        return;
+      }
       if (typeof answer === "object") {
         await new Promise((resolve) => setTimeout(resolve, answer.afterMs));
       }
@@ -225,6 +231,45 @@ describe("a listing on a cached connection to a machine that has gone", () => {
       attempt: 1,
       "error.kind": "timeout",
     });
+  });
+
+  it("asks the machine when a listing's stream is cut, and lists if it answers", async () => {
+    const laptop = await machine();
+    const adapter = adapterFor(laptop.url);
+    await adapter.listTools();
+    laptop.answer((method, nth) =>
+      method === "tools/list" && nth === 1 ? "cut" : "ok",
+    );
+
+    expect(await namedListing(adapter)).toHaveLength(2);
+    expect(errors()).toEqual([]);
+    expect(named("mcp.list_retry")?.attributes).toMatchObject({
+      attempt: 1,
+      "error.kind": "upstream_unavailable",
+    });
+  });
+
+  it("says a machine that cuts every listing hung up, not that it timed out", async () => {
+    const laptop = await machine();
+    const adapter = adapterFor(laptop.url);
+    await adapter.listTools();
+    laptop.answer((method) => (method === "tools/list" ? "cut" : "ok"));
+
+    await expect(namedListing(adapter)).rejects.toThrow(/could not be listed/);
+    expect(named("mcp.list_tools_failed")?.attributes).toMatchObject({
+      "error.kind": "upstream_unavailable",
+      retry: "budget",
+    });
+  });
+
+  it("is offline when the stream is cut and the machine is gone", async () => {
+    const laptop = await machine();
+    const adapter = adapterFor(laptop.url);
+    await adapter.listTools();
+    laptop.answer((method) => (method === "tools/list" ? "cut" : "hang"));
+
+    expect(await namedListing(adapter)).toEqual(["laptop__troubleshoot_host"]);
+    expect(errors()).toEqual([]);
   });
 
   it("lists when two requests are lost and the machine is still there", async () => {

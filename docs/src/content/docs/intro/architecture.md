@@ -446,6 +446,21 @@ retired, and the operation is tried once more against whatever the thunk
 resolves next. A `401` is the upstream refusing the request before running it,
 so the retry cannot run a tool twice.
 
+### A stream that dies fails its request at once
+
+An upstream answers a POST as SSE and sends the headers before the tool has
+finished. If the process behind it dies after that, which is what a deploy does
+to a bundle, the MCP SDK's client notices and tells nobody, and the request waits
+out its `timeoutMs` for an answer that cannot arrive.
+`src/gateway/adapters/cut-stream.ts` gives that one request a `-32000` instead,
+as soon as the stream is over. Other requests on the shared connection carry on.
+A `tools/call` is not sent again, and its error says the outcome is unknown,
+because the tool may have run. A listing goes to the retry below, and on a
+`local-tunnel` ends the current look, so a fresh handshake says whether the
+machine is still there. Two cases still wait for the timeout: a machine that goes
+silent without closing its connection, and a resumable stream (one that carried
+an SSE event id) that the SDK then fails to resume.
+
 ### A listing gets a second look; a tool call does not
 
 `tools/list`, `resources/list` and `events/list` retry a **transient** upstream failure: a

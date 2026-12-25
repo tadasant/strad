@@ -59,6 +59,7 @@ import { EVENTS_EXTENSION } from "../events.ts";
 import { requestToolList } from "../list-tools.ts";
 import { DeadlineError, withDeadline } from "../../util/deadline.ts";
 import { errorText } from "../../util/error-text.ts";
+import { answerIfCut, isStreamCut } from "./cut-stream.ts";
 import {
   isRetryableStatus,
   retryDelayMs,
@@ -490,7 +491,7 @@ export class HttpServerAdapter implements ServerAdapter {
           // construction), so the per-request context has to be injected here.
           // When no SDK is registered, `propagation.inject` is a no-op and this
           // adds exactly one empty object to each call.
-          fetch: (url, init) => {
+          fetch: async (url, init) => {
             const headers = new Headers(init?.headers);
             propagation.inject(context.active(), headers, {
               set: (h, k, v) => h.set(k, v),
@@ -509,13 +510,17 @@ export class HttpServerAdapter implements ServerAdapter {
               call && init?.signal
                 ? AbortSignal.any([init.signal, call])
                 : (call ?? init?.signal);
-            if (!handshaking || isGet || deadline === undefined) {
-              return fetch(url, { ...init, headers, signal: own });
-            }
+            if (isGet) return fetch(url, { ...init, headers, signal: own });
             // Compose rather than replace: the SDK sets its own signal on this
             // request, and dropping it would strip the caller's cancellation.
-            const signal = own ? AbortSignal.any([own, deadline]) : deadline;
-            return fetch(url, { ...init, headers, signal });
+            const signal =
+              !handshaking || deadline === undefined
+                ? own
+                : own
+                  ? AbortSignal.any([own, deadline])
+                  : deadline;
+            const sent = { ...init, headers, signal };
+            return answerIfCut(await fetch(url, sent), sent);
           },
         },
       );
@@ -904,6 +909,7 @@ export class HttpServerAdapter implements ServerAdapter {
     const answer = new Promise<{ value: T }>((resolve) => (settle = resolve));
 
     for (let sent = 1; ; sent++) {
+      let cut: unknown;
       const request = send(conn, lifetimeMs).then((value) => {
         settle({ value });
         return { value };
@@ -919,7 +925,14 @@ export class HttpServerAdapter implements ServerAdapter {
         // Its own failure, rather than silence, is this listing's answer. An
         // OLDER request's failure is not: it ran on a connection already given
         // up on, and nothing here waits for it.
-        const silent = err instanceof DeadlineError || isRequestTimeout(err);
+        //
+        // A response stream cut short counts as silence: whether the machine
+        // is still there is for the handshake below to say.
+        if (isStreamCut(err instanceof UpstreamError ? err.cause : err)) {
+          cut = err;
+        }
+        const silent =
+          cut || err instanceof DeadlineError || isRequestTimeout(err);
         if (!silent || this.closed) throw this.counted(err, sent);
       }
 
@@ -939,6 +952,9 @@ export class HttpServerAdapter implements ServerAdapter {
       }
       if (sent === looks.length) {
         next.release();
+        // Not a timeout: nothing was waited for. `transient()` backs off and
+        // looks again, as it does for a hosted upstream that drops a listing.
+        if (cut) throw this.counted(cut, sent);
         throw this.counted(
           this.wrap(
             new McpError(ErrorCode.RequestTimeout, "Request timed out"),
@@ -953,8 +969,9 @@ export class HttpServerAdapter implements ServerAdapter {
         listing: what,
         attempt: sent,
         delay_ms: 0,
-        // Worded so `errorKind()` reads it as the `timeout` it is.
-        error: `${what}/list timed out`,
+        // Worded so `errorKind()` reads the first as the `upstream_unavailable`
+        // it is, and the second as the `timeout` it is.
+        error: `${what}/list ${cut ? "ended in a socket hang up" : "timed out"}`,
       });
       conn = next;
     }
@@ -1842,7 +1859,8 @@ const LOCAL_LISTING_MS = [4_000, 25_000, 4_000] as const;
  *   listing. Every other status is a real answer, a `401` included —
  *   `authorized()` owns that one — and `403` / `404` with it.
  * - The connection closing under the request (`-32000`), which is also how a
- *   request on a connection a peer just retired ends.
+ *   request on a connection a peer just retired ends, and what a response
+ *   stream that dies after its headers is turned into (`cut-stream.ts`).
  * - An upstream's JSON-RPC `InternalError` (`-32603`): the server is up, it
  *   answered, and it threw. A hosted server answering one listing with it and
  *   the next one normally paged prod on one record (#475). Listings only — a
@@ -1972,6 +1990,10 @@ function offlineVerdict(
     if (err.code === ErrorCode.RequestTimeout) {
       return phase === "connect" ? "timeout" : null;
     }
+    // A response stream cut short is the same question: the machine answered
+    // this request's headers, and the tool may have run. "It is off" would send
+    // the caller to retry something that worked.
+    if (isStreamCut(err) && phase === "request") return null;
     if (err.code === ErrorCode.ConnectionClosed) return "unreachable";
     // Any other code ARRIVED, in a JSON-RPC response, over a working
     // transport. The machine is up and said no.

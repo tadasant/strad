@@ -60,6 +60,8 @@ interface Stub {
   fail: (method: string, status: number, times: number) => void;
   /** Destroy the socket under the next `times` requests for `method`. */
   drop: (method: string, times: number) => void;
+  /** Send SSE headers for the next `times` requests, then kill the socket. */
+  cut: (method: string, times: number) => void;
   /** Answer the next `times` requests for `method` with a JSON-RPC error. */
   rpcError: (method: string, code: number, times: number) => void;
   /**
@@ -74,6 +76,7 @@ function startStub(): Promise<Stub> {
   const counts = new Map<string, number>();
   const failing = new Map<string, { status: number; left: number }>();
   const dropping = new Map<string, number>();
+  const cutting = new Map<string, number>();
   const erroring = new Map<string, { code: number; left: number }>();
   const slow = new Map<string, number>();
   let skewMs = 0;
@@ -106,6 +109,14 @@ function startStub(): Promise<Stub> {
       dropping.set(method, d - 1);
       stall(method);
       req.socket.destroy();
+      return;
+    }
+    const c = method ? (cutting.get(method) ?? 0) : 0;
+    if (method && c > 0) {
+      cutting.set(method, c - 1);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(": working\n\n");
+      setTimeout(() => req.socket.destroy(), 20);
       return;
     }
     const e = method ? erroring.get(method) : undefined;
@@ -156,6 +167,7 @@ function startStub(): Promise<Stub> {
         seen: (m) => counts.get(m) ?? 0,
         fail: (m, status, times) => failing.set(m, { status, left: times }),
         drop: (m, times) => dropping.set(m, times),
+        cut: (m, times) => cutting.set(m, times),
         rpcError: (m, code, times) => erroring.set(m, { code, left: times }),
         slowFailures: (m, ms) => {
           slow.set(m, ms);
@@ -291,6 +303,20 @@ describe("a listing rides out a transient upstream failure", () => {
     expect(faults().filter((l) => l.includes("_failed"))).toEqual([]);
     expect(retries()).toEqual([
       expect.objectContaining({ listing: "resources", attempt: 1 }),
+    ]);
+  });
+
+  it("tools/list: a stream that dies after its headers is retried, not waited out", async () => {
+    const { stub, registry, faults, retries } = await setup();
+    stub.cut("tools/list", 1);
+
+    const startedAt = performance.now();
+    expect(await listTools(registry)).toEqual(["apify__ping"]);
+    expect(performance.now() - startedAt).toBeLessThan(5_000);
+    expect(stub.seen("tools/list")).toBe(2);
+    expect(faults().filter((l) => l.includes("_failed"))).toEqual([]);
+    expect(retries()).toEqual([
+      expect.objectContaining({ listing: "tools", attempt: 1 }),
     ]);
   });
 
