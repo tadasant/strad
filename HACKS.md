@@ -1539,7 +1539,7 @@ the TTL to change a row, and the store can be broken for that long before the
 diagnosis says so. The staleness is therefore printed rather than hidden —
 `StoreDiagnostics.ageMs` is the age of the READING, not of the pass; the
 console's "was read 12s ago"; and `store.diagnosis.ageSeconds` in the readiness
-JSON — and a write THROUGH the console drops the reading, so a rotation is not
+JSON — and a write THROUGH the console re-reads what it wrote, so a rotation is not
 contradicted by the row it was performed from. A pass whose index or render half
 did NOT read is held for five seconds instead of the full TTL, because a shrug
 cached for a minute would extend an outage; a namespace-wide render REFUSAL is
@@ -3671,7 +3671,7 @@ at the default day's, instead of 558,720 per core process.
 **What that costs.** A rotation nobody announced — written straight into the
 parameter store some other way, by hand with `gcloud` say — lands within a day, not a minute,
 or when somebody presses the button. A write through the console, or through the parameter write-back route,
-drops the reading and lands at once — which it did NOT before this change: the
+re-reads the parameter it wrote and lands at once — which it did NOT before this change: the
 console only ever dropped the diagnosis cache, so the "instant on the process
 that wrote it" the docs promised was never true of the runtime provider. The
 console also grew a **Re-read the store** button, the explicit signal for a
@@ -3706,8 +3706,15 @@ rendered "No parameters in this namespace yet". Three changes, counted in
   that moved.
 - A parameter whose read fails is kept apart instead of failing the
   enumeration. The console shows the rest and names it; the strict `list()`,
-  and so `resolve()`, still throw its error, and a reading with a gap is not
-  held.
+  and so `resolve()`, still throw its error for the namespaces it may be under.
+  The reading is held with its gap, and only the missing parameter is asked for
+  again, backing off to 30 seconds (strad#736). So its namespace can stay down
+  up to 30 seconds after the store recovers.
+- The gateway's resolver treats a write that names its parameter the same way,
+  though another client made it: that one is re-read and the rest stands
+  (`forget` in `src/secrets/parameters/gcp.ts`). A value rotated with `gcloud`
+  is therefore not picked up by the next unrelated write, only by the TTL, the
+  button or `refresh_gateway`.
 
 **What is still true.** A single cold read still costs 2P, and a warm one P:
 a store that grew to 500 parameters would cost 500 version listings per
@@ -9947,7 +9954,8 @@ because Parameter Manager answered one `400` for a parameter it rendered before
 and after with no write in between, and strad held that answer for the snapshot
 TTL: a slug was dead until the core process restarted (strad#618). What had
 re-rendered a healthy value at all was another slug's hourly token write-back,
-which drops the process's whole reading of the store.
+which dropped the process's whole reading of the store. A write that names
+another parameter no longer re-renders this one (#69).
 
 **What it costs.**
 

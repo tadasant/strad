@@ -1011,10 +1011,11 @@ parameter per TTL, ~68 billed reads at production's 34 parameters, whatever the
 server count. The console's own admin client holds a reading of its own for
 five minutes: a write through it re-reads only the parameter it touched, so a
 page load reads nothing and an action costs a few requests rather than two per
-parameter in the project. Every write through the console, its **Re-read the
-store** button, and the `secrets` MCP server's `refresh_gateway` tool (which its
-write tools call for you) drop the gateway's reading so the next read reaches
-the store; the button and `refresh_gateway` drop the console's too. See [what "immediately"
+parameter in the project. The gateway does the same for a write that names its
+parameter: a console write, a deposit, an OAuth write-back. The console's
+**Re-read the store** button and the `secrets` MCP server's `refresh_gateway`
+tool (which its write tools call for you) drop both readings, so the next read
+reaches the store for everything. See [what "immediately"
 means](/operate/secrets/#what-immediately-means) for the resulting bounds and
 [the cost model](/operate/secrets/#one-reading-of-the-store-per-process) for the
 numbers.
@@ -1027,9 +1028,14 @@ read fails no longer fails the console's listing: the page shows the rest and
 names the one it could not read. The resolver's strict read still fails on it,
 but only for a namespace the parameter's id says it may be under ([how that is
 decided](/operate/secrets/#one-unreadable-parameter-fails-its-own-namespace-not-the-store)).
+A store that still lists but answers every render with a throttle or a 5xx is
+served through from memory, and only `strad.param_render_refused` at Info says so.
+A parameter that cannot be read is asked for again on its own, at most every 30 seconds, so its
+namespace can stay down that long after the store recovers.
 One gap is left. A labelled parameter whose id is NOT its path's fold, and
 that this process has never read, is judged by that id alone. While it cannot be
-read, its own namespace resolves without it. No strad writer creates one. Zimmer
+read, and until the next re-read or the TTL after that, its own namespace resolves
+without it. No strad writer creates one. Zimmer
 writes into the same stores with its own implementation of the fold
 (`app/services/parameter_store/write_client.rb` in tadasant/zimmer), so this
 rests on that implementation matching `parameterId`, and nothing tests the two
@@ -1292,7 +1298,7 @@ up to the TTL to change a row, and a store that breaks — a revoked resolver ke
 lost IAM — can look healthy for that long, which at the default is a day. So the
 age is printed rather than hidden — the console says when the store
 was read, and the readiness JSON carries `store.diagnosis.ageSeconds` — and a
-write through the console drops the reading,
+write through the console re-reads what it wrote,
 so a rotation is not contradicted by the row it was performed from. A pass whose
 index or render half did not answer is held for five seconds only, because a
 shrug cached for a minute would extend an outage; a namespace-wide render
