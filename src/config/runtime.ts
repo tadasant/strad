@@ -112,7 +112,10 @@ export class RuntimeConfig {
     this.store = opts.store;
     this.rebuild = opts.rebuild;
     this.env = opts.env ?? process.env;
-    this.reads = new RosterReads(opts.unreadAtBoot);
+    this.reads = new RosterReads(
+      opts.config.gateway.configStore.pollSeconds * 1000,
+      opts.unreadAtBoot,
+    );
   }
 
   /**

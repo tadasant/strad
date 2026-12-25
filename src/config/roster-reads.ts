@@ -2,7 +2,10 @@ import {
   ParameterStoreError,
   UnreadablePayloadError,
 } from "../secrets/parameters/index.ts";
-import { ServiceAccountAuthError } from "../secrets/parameters/service-account.ts";
+import {
+  ServiceAccountAuthError,
+  UnusableTokenError,
+} from "../secrets/parameters/service-account.ts";
 import { event } from "../telemetry/index.ts";
 import { MalformedOverlay } from "./overlay.ts";
 
@@ -23,7 +26,7 @@ import { MalformedOverlay } from "./overlay.ts";
  *
  *   - a payload that was read and does not parse. It is the same bytes on the
  *     next poll;
- *   - a third run of misses inside `ROSTER_FLAP_WINDOW_MS`. A store that is
+ *   - a run of misses when two others were held inside the flap window. A store that is
  *     always back within the grace is not healthy, and must not stay quiet;
  *   - a run that began at BOOT. Core is then serving the checked-in roster
  *     without the stored changes, so servers somebody added are gone and ones
@@ -35,9 +38,14 @@ export const ROSTER_GRACE_MS = 90_000;
 /** The longest wait before a missed read is tried again, whatever `pollSeconds` is. */
 export const ROSTER_RETRY_MS = 60_000;
 
-/** One stray miss was recorded in thirty days, so three in one is a pattern. */
+/**
+ * One stray miss was recorded in thirty days, so three in one day is a pattern.
+ * The window stretches with a long `pollSeconds`: two runs are at least one
+ * interval apart, so a fixed day could never hold three of them.
+ */
 const FLAP_ALLOWANCE = 2;
 export const ROSTER_FLAP_WINDOW_MS = 86_400_000;
+const FLAP_WINDOW_POLLS = 4;
 
 /**
  * Why a read failed, in words this module wrote.
@@ -53,6 +61,7 @@ export type ReadFailureCause =
   | "no_answer"
   /** The payload was read, and it is not a roster. */
   | "unparseable"
+  /** Anything else, a token endpoint's `2xx` with no usable token included. */
   | "other";
 
 export interface ReadFailure {
@@ -64,6 +73,7 @@ export function readFailure(err: unknown): ReadFailure {
   // Before the status: `UnreadablePayloadError` carries a `502` nobody sent.
   if (err instanceof MalformedOverlay || err instanceof UnreadablePayloadError)
     return { cause: "unparseable" };
+  if (err instanceof UnusableTokenError) return { cause: "other" };
   if (
     err instanceof ParameterStoreError ||
     err instanceof ServiceAccountAuthError
@@ -96,8 +106,14 @@ export class RosterReads {
   /** When each recent run that was held began. */
   private held: number[] = [];
 
+  private readonly flapWindowMs: number;
+
   /** `unreadAtBoot`: the boot read failed, and has been reported. */
-  constructor(unreadAtBoot = false) {
+  constructor(pollMs: number, unreadAtBoot = false) {
+    this.flapWindowMs = Math.max(
+      ROSTER_FLAP_WINDOW_MS,
+      FLAP_WINDOW_POLLS * pollMs,
+    );
     if (unreadAtBoot) this.run = { since: Date.now(), misses: 1, paged: true };
   }
 
@@ -145,7 +161,7 @@ export class RosterReads {
   }
 
   private mayHold(at: number): boolean {
-    this.held = this.held.filter((t) => at - t < ROSTER_FLAP_WINDOW_MS);
+    this.held = this.held.filter((t) => at - t < this.flapWindowMs);
     if (this.held.length >= FLAP_ALLOWANCE) return false;
     this.held.push(at);
     return true;

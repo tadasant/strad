@@ -6262,8 +6262,10 @@ One failed read of the stored server roster is an Info record,
 `strad.config_read_missed`. The ERROR follows after three failures in a row over at
 least ninety seconds. Core serves the roster it holds throughout.
 
-- **If console edits have stopped arriving from another process, the page saying so is that much later.**
-- **Two short outages a day do not page.** The third does, at once. The count is
+- **Console edits made in another process can stop arriving for that long before
+  anything pages.**
+- **Two short outages a day do not page.** The third does, at once. A `pollSeconds`
+  over six hours stretches the day to four polls. The count is
   kept in memory, so a restart of core starts it again.
 
 A read that fails at boot, a payload that does not parse, and an overlay that does

@@ -806,14 +806,16 @@ These report at ERROR at once:
 
 - a payload that was read and does not parse, an `invalid` overlay and a
   `rebuild_failed`. The next poll would read the same bytes;
-- the third run of misses in 24 hours, however short;
+- a miss when two other runs were already waited out in the last 24 hours (or the
+  last four polls, if that is longer);
 - a read that fails **at boot**, and every miss after it until one succeeds. That
   core is serving the checked-in roster without the stored changes: a server
   added in the console is missing, and a removed one is back.
 
 `cause` says why the store was `unreadable`, from the error's type and never its
 text: `timeout`, `http_status` (with `status`), `no_answer` (the connection
-failed), `unparseable` or `other`.
+failed), `unparseable` or `other`, which includes a token endpoint that answered without a
+usable token.
 
 `strad.config_applied` and `strad.config_reloaded` ship the resulting slug list, because "which servers does
 this gateway serve" is the question an incident asks, and `strad.listening` only

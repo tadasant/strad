@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseYamlDocument } from "../src/config/load.ts";
 import {
@@ -22,7 +23,10 @@ import {
   ParameterStoreError,
   UnreadablePayloadError,
 } from "../src/secrets/parameters/index.ts";
-import { ServiceAccountAuthError } from "../src/secrets/parameters/service-account.ts";
+import {
+  ServiceAccountAuthError,
+  UnusableTokenError,
+} from "../src/secrets/parameters/service-account.ts";
 import { EXPORTABLE } from "../src/telemetry/events.ts";
 
 const DOC = parseYamlDocument(`
@@ -51,6 +55,12 @@ type Read = () => Promise<ServerOverlay>;
 const ok: Read = () => Promise.resolve(EMPTY_OVERLAY);
 const miss: Read = () => Promise.reject(timeout());
 
+function configPolling(pollMs: number): StradConfig {
+  const config = StradConfig.parse(DOC);
+  config.gateway.configStore.pollSeconds = pollMs / 1000;
+  return config;
+}
+
 function setup(first: Read, pollMs = MINUTE, unreadAtBoot = false) {
   const store = {
     backend: "x",
@@ -60,7 +70,7 @@ function setup(first: Read, pollMs = MINUTE, unreadAtBoot = false) {
   };
   const runtime = new RuntimeConfig({
     baseDocument: DOC,
-    config: StradConfig.parse(DOC),
+    config: configPolling(pollMs),
     overlay: EMPTY_OVERLAY,
     store,
     rebuild: () => Promise.resolve(),
@@ -179,6 +189,30 @@ describe("a running core that cannot read the roster", () => {
     expect(errors()).toHaveLength(1);
   });
 
+  it("still sees a flap when it polls twice a day", async () => {
+    const { store } = setup(ok, 12 * 60 * MINUTE);
+    // Every scheduled read fails and every retry a minute later succeeds.
+    let n = 0;
+    store.read.mockImplementation(() => (n++ % 2 === 0 ? miss() : ok()));
+    await vi.advanceTimersByTimeAsync(2 * 86_400_000);
+    expect(errors().length).toBeGreaterThan(0);
+    expect(named("strad.config_read_missed")).toHaveLength(2);
+  });
+
+  it("does not page on two misses, however long the second took", async () => {
+    const { store } = setup(miss);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    store.read.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) =>
+          setTimeout(() => reject(timeout()), ROSTER_GRACE_MS),
+        ),
+    );
+    await vi.advanceTimersByTimeAsync(MINUTE + ROSTER_GRACE_MS);
+    expect(named("strad.config_read_missed")).toHaveLength(2);
+    expect(errors()).toEqual([]);
+  });
+
   it("pages at once for a payload that does not parse", async () => {
     // Through the real store class, so what `read()` throws is what is judged.
     const store = new ParameterConfigStore(
@@ -263,6 +297,14 @@ describe("a core that could not read the roster at boot", () => {
   });
 });
 
+it("hands the boot read's failure to the running core", () => {
+  // `main()` cannot be run here, and losing this line would hold the misses
+  // that follow a failed boot read.
+  expect(readFileSync("src/index.ts", "utf8")).toContain(
+    "unreadAtBoot: boot.unread",
+  );
+});
+
 describe("readFailure", () => {
   it("names the cause from the error's type, never its text", () => {
     expect(readFailure(timeout())).toEqual({ cause: "timeout" });
@@ -286,6 +328,9 @@ describe("readFailure", () => {
     // Its 502 is strad's own, not an answer from the store.
     expect(readFailure(new UnreadablePayloadError("x"))).toEqual({
       cause: "unparseable",
+    });
+    expect(readFailure(new UnusableTokenError("x", 502))).toEqual({
+      cause: "other",
     });
     expect(readFailure(new TypeError("x is undefined"))).toEqual({
       cause: "other",

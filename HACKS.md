@@ -10538,8 +10538,8 @@ delete the module and log the failure where it is caught.
 
 **What.** `src/config/roster-reads.ts` holds `strad.config_reload_failed`
 `reason: unreadable` as an Info `strad.config_read_missed` until three reads in a
-row have failed over at least ninety seconds. The third run of misses in 24 hours
-is not held. Neither is a payload that does not parse, or any miss in a run that
+row have failed over at least ninety seconds. Once two runs have been held in 24 hours, or in four polls if that is longer, the next is
+not. Neither is a payload that does not parse, or any miss in a run that
 began at boot. After a failed read the poller waits at most a minute, so a
 `pollSeconds` of a day does not turn three misses into three days.
 

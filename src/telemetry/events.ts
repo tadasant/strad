@@ -835,7 +835,7 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      * store sent one. A running core HOLDS the first misses: they are
      * `config_read_missed`, at Info, and `config_reload_failed` follows at ERROR
      * if the store is still unreadable about two minutes later, or at once for
-     * the third such run in a day. `config_read_recovered` closes either.
+     * the third held run in a day. `config_read_recovered` closes either.
      * `misses`, `since_ms` and `after_ms` are counts strad kept.
      */
     "strad.config_applied": ["revision", "servers", "upserts", "removals"],
