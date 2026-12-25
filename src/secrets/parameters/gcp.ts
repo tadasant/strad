@@ -1152,8 +1152,19 @@ export function createGcpParameterStore(
     namespace: string,
   ): Promise<ParameterMeta[]> {
     const { entries, unreadable } = await roster;
-    const mine = unreadable.find((u) => mayHold(namespace, u.id));
-    if (mine) throw mine.error;
+    const mine = unreadable.filter((u) => mayHold(namespace, u.id));
+    // One a write has replaced: `final`, so a layer above that still holds this
+    // namespace's old values, and was not told of the write, drops them rather
+    // than serving the replaced one through what looks like an outage.
+    const moved = mine.find((u) => renders.get(u.id)?.replaced);
+    if (moved)
+      throw new UnrenderableParameterError(
+        `a parameter under ${namespace} that was just written could not be ` +
+          `read back (${errorSummary(moved.error)})`,
+        isTransient(moved.error),
+        true,
+      );
+    if (mine[0]) throw mine[0].error;
     return slice(entries, namespace);
   }
 

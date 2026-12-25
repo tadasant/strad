@@ -14,6 +14,7 @@ import {
 } from "../src/secrets/parameters/namespace.ts";
 import { parameterId } from "../src/secrets/parameters/wire.ts";
 import { buildSecretProviders } from "../src/secrets/provider/index.ts";
+import { NamespaceView } from "../src/secrets/provider/view.ts";
 
 /**
  * strad#736: a fresh core refreshed four OAuth tokens and wrote each one back,
@@ -171,9 +172,9 @@ describe("a write that names its parameter", () => {
     // A slug nobody wrote keeps working; one that was written fails loudly
     // rather than being answered with the credential the write replaced.
     expect(await g.providers.forServer("anki").get("TOKEN")).toBe("anki-TOKEN");
-    await expect(
-      g.providers.forServer("granola").get("TOKEN"),
-    ).rejects.toMatchObject({ status: 429 });
+    await expect(g.providers.forServer("granola").get("TOKEN")).rejects.toThrow(
+      /just written could not be read back.*429/,
+    );
 
     // Google relents, and the written slug comes back with the new value.
     g.refuse(() => false);
@@ -235,6 +236,22 @@ describe("a replaced credential is never served from memory", () => {
     g.advance(60_000);
     expect(await g.verify(bob.plaintext)).toMatchObject({ reason: "revoked" });
     expect((await g.verify(alice.plaintext)).ok).toBe(true);
+  });
+
+  it("a view nobody told about the write drops the old value too", async () => {
+    // The registry's view over a `params: true` server: only the resolver
+    // hears of the write, and the refusal is of the version listing.
+    const g = await gateway();
+    const ns = staticNamespace(ENV, "gcs");
+    const view = new NamespaceView((n) => g.resolver.resolve(n), {
+      onWarn: () => {},
+      sleep: async () => {},
+    });
+    expect(await view.get(ns)).toMatchObject({ TOKEN: "gcs-TOKEN" });
+    g.refuse(EVERYTHING);
+    await g.writeBack(slugPath("gcs"), "rotated");
+    await expect(view.get(ns)).rejects.toThrow(/just written/);
+    expect(view.peek(ns)).toEqual({});
   });
 
   it("a revocation landing while a read is in flight is not undone by it", async () => {
