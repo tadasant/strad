@@ -3,6 +3,7 @@
  * server, the real ssh2 client, and a real SSH server on loopback
  * (`fake-host.ts`). Nothing between the tool call and the SSH wire is mocked.
  */
+import { spawnSync } from "node:child_process";
 import { createServer, type Server as NetServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
@@ -12,6 +13,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { connect, createMCPServer, fingerprintOf, loadConfig, toolDefinitions, type Connector } from "../src/index.js";
+import { inDirectory } from "../src/client.js";
 import { keyPair, startFakeHost, type FakeHost, type KeyPair } from "./fake-host.js";
 
 const hostEd = keyPair("ed25519");
@@ -312,6 +314,12 @@ describe("ssh_execute", () => {
     expect(j.stderr).toContain("no-such-dir");
     expect(existsSync(join(host.root, "LEAK"))).toBe(false);
     await s.close();
+  });
+
+  // `bash -r` refuses both `cd` and `exec`, so only the `exit` stops it.
+  it("runs nothing in a restricted bash, which cannot enter any cwd", () => {
+    const r = spawnSync("bash", ["-r", "-c", inDirectory(host.root, "echo RAN")], { encoding: "utf8" });
+    expect(r).toMatchObject({ status: 1, stdout: "" });
   });
 
   it("runs every part of the command in cwd, after a backgrounded one too", async () => {

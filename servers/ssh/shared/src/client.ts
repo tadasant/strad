@@ -494,12 +494,13 @@ export function shellQuote(arg: string): string {
  * The guard is a line of its own because `cd X && CMD` covers only CMD's first
  * list: in `a; b`, `a || b` and `a & b` it leaves `b` to run in the login
  * directory, the last of those even when X exists, since `&` backgrounds the
- * `cd` too. `exec false` rather than `exit 1`, because `csh -c` carries on to
- * the next line after an `exit`. Nothing follows `command`, so it may end in a
- * comment, a heredoc or `&`.
+ * `cd` too. `exec false` comes first because `tcsh -c` carries on to the next
+ * line after an `exit`, and `exit 1` is behind it because a restricted bash
+ * refuses `exec`. Nothing follows `command`, so it may end in a comment, a
+ * heredoc or `&`.
  */
 export function inDirectory(cwd: string, command: string): string {
-  return `cd ${shellQuote(cwd)} || exec false\n${command}`;
+  return `cd ${shellQuote(cwd)} || exec false || exit 1\n${command}`;
 }
 
 function sessionOver(
