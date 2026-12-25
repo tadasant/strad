@@ -22,12 +22,13 @@ import {
   tracer,
 } from "../telemetry/index.ts";
 import { ServerUnconfiguredError } from "./unconfigured.ts";
-import { withDeadline } from "../util/deadline.ts";
+import { DeadlineError, withDeadline } from "../util/deadline.ts";
 import {
   listFailureDetail,
   listRetryOutcome,
   LocalHostUnavailableError,
   LocalMachineOfflineError,
+  UpstreamError,
 } from "./adapters/http.ts";
 import {
   denamespace,
@@ -559,6 +560,47 @@ async function troubleshoot(
 }
 
 /**
+ * How long one slug may hold up a listing that would go on without it.
+ *
+ * A listing waits for its slowest slug, and a slug's own bound is its
+ * `timeoutMs`: 120s by default. An MCP client gives a request 60s, so one hung
+ * upstream would cost it every other server's tools. This has to be well under
+ * that, and over the 10s in which the adapter may still start its first retry.
+ * A slug this slow is already `unreachable` on `/healthz`, which gives it 10s.
+ */
+export const LIST_DEADLINE_MS = 30_000;
+
+/**
+ * One slug's listing, held to `LIST_DEADLINE_MS`.
+ *
+ * The expiry is reported as the timeout it is, in the shape the adapter's own
+ * timeouts have, so both read the same in the `_failed` record.
+ *
+ * Not a `local-tunnel`. Its adapter already bounds a listing under 60s, and uses
+ * the time to tell a laptop that is off from one that is slow. Cutting that
+ * short would turn "off", which offers `troubleshoot_host`, into a fault.
+ */
+async function listWithin<T>(
+  adapter: ServerAdapter,
+  what: "tools" | "resources",
+  list: () => Promise<T>,
+): Promise<T> {
+  if (adapter.kind === "local-tunnel") return list();
+  try {
+    return await withDeadline(list, LIST_DEADLINE_MS, `${what}/list`);
+  } catch (err) {
+    if (!(err instanceof DeadlineError)) throw err;
+    throw new UpstreamError(
+      adapter.slug,
+      new McpError(
+        ErrorCode.RequestTimeout,
+        `${what}/list timed out after ${LIST_DEADLINE_MS}ms`,
+      ),
+    );
+  }
+}
+
+/**
  * Merge the selected servers' tools, namespaced, and filtered by capability.
  *
  * The upstream hands back everything it has — a single container now serves the
@@ -581,7 +623,9 @@ async function troubleshoot(
  * fails the request. When it did not — the unfiltered "everything I'm entitled
  * to" listing, which is a fleet-wide question — one sick server still must not
  * take down the other twenty-eight, so it contributes zero tools and a log line.
- * That asymmetry is the whole rule. `ToolSurfaceMonitor` is what makes the
+ * That asymmetry is the whole rule. An upstream that accepts the request and
+ * never answers is as sick as one that refuses it, so the unfiltered listing also
+ * bounds each slug (`listWithin`). `ToolSurfaceMonitor` is what makes the
  * degraded case visible without anyone having to ask (see reachability.ts).
  *
  * ANY named server failing fails the listing, not all of them, and that is the
@@ -643,7 +687,9 @@ export async function listToolsFor(
       const adapter = registry.get(slug);
       if (!adapter) return { ok: true, tools: [] };
       try {
-        const tools = await adapter.listTools();
+        const tools = await (explicit
+          ? adapter.listTools()
+          : listWithin(adapter, "tools", () => adapter.listTools()));
         const policy = policies.get(slug);
 
         // An allow-list entry the upstream doesn't offer is a typo, and a typo
@@ -841,7 +887,9 @@ async function listResourcesFor(
       const adapter = registry.get(slug);
       if (!adapter?.listResources) return [];
       try {
-        return await adapter.listResources();
+        return await listWithin(adapter, "resources", () =>
+          adapter.listResources!(),
+        );
       } catch (err) {
         // A slug waiting on a deferred credential is not a fault, and
         // `mcp.list_resources_failed` ships at ERROR severity. Every client that

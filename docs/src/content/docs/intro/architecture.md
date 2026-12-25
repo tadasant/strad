@@ -535,7 +535,11 @@ A failing upstream is handled differently depending on **who chose that server**
   Any named server failing fails the listing, not all of them.
 - **The request did not** (no `?servers=`, meaning "everything I'm entitled to")
   — the failing server contributes **zero tools** and a log line, rather than
-  taking the other thirty down with it.
+  taking the other thirty down with it. An upstream that accepts the request and
+  never answers counts as failing after 30 seconds, because the client asking is
+  likely to give up at 60. `resources/list` holds every slug to the same 30
+  seconds, named or not, since it always goes on without a server that failed. A
+  `local-tunnel` keeps its own, longer looks, described below.
 
 There is exactly one exception, and it is `local-tunnel`. The rule above exists
 because a silently smaller toolset **hides a fault**; for a server on a machine
