@@ -55,7 +55,11 @@ import {
 } from "./toolPolicy.ts";
 import { errorText } from "../util/error-text.ts";
 import { pinViolation, type ArgumentPins } from "../config/reach.ts";
-import { EVENTS_EXTENSION, registerEventHandlers } from "./events.ts";
+import {
+  EVENTS_EXTENSION,
+  registerEventHandlers,
+  type EventHandlerOptions,
+} from "./events.ts";
 
 /**
  * The MCP `Server` strad builds for ONE already-authorized selection.
@@ -150,7 +154,11 @@ export interface GatewayServerOptions {
    * the extension is advertised when `advertise` is true — which the router
    * decides on `initialize` from the selected upstreams' own handshakes.
    */
-  events?: { advertise: boolean };
+  events?: {
+    advertise: boolean;
+    /** See src/gateway/events-outage.ts. */
+    outage?: EventHandlerOptions["outage"];
+  };
 }
 
 /**
@@ -202,6 +210,7 @@ export function buildGatewayServer(opts: GatewayServerOptions): Server {
       registry,
       principalId,
       log,
+      outage: opts.events.outage,
       describeListFailure: (err) => ({
         ...listRetryOutcome(err),
         ...listFailureDetail(err),

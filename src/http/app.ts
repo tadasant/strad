@@ -481,6 +481,7 @@ export function createApp(opts: AppOptions): Express {
         mode: opts.mode,
         env,
         oauth: mcpOAuth,
+        toolSurfaces: opts.toolSurfaces,
       }),
       jsonFailure("mcp"),
     ),

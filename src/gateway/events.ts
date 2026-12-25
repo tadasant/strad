@@ -1,5 +1,10 @@
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { z } from "zod";
+import {
+  eventsListAnswered,
+  reportEventsListFailure,
+  type EventsOutageOptions,
+} from "./events-outage.ts";
 import { ServerUnconfiguredError } from "./unconfigured.ts";
 import { withDeadline } from "../util/deadline.ts";
 import {
@@ -212,6 +217,8 @@ export interface EventHandlerOptions {
    * because the HTTP adapter that owns those already imports this module.
    */
   describeListFailure?: (err: unknown) => Record<string, unknown>;
+  /** What tells a bundle being replaced from a fault. See `events-outage.ts`. */
+  outage?: Pick<EventsOutageOptions, "componentDown" | "graceMs" | "retryMs">;
 }
 
 /** Registers `events/list` and `events/poll` on a one-shot gateway server. */
@@ -243,6 +250,7 @@ export function registerEventHandlers(
             LIST_EVENTS_DEADLINE_MS,
             "events/list",
           );
+          eventsListAnswered(adapter);
           return events.map((e) => ({ ...e, name: namespaced(slug, e.name) }));
         } catch (err) {
           // An `oauth:` slug nobody has connected is unconfigured, not broken
@@ -252,10 +260,13 @@ export function registerEventHandlers(
           // One upstream that cannot list does not hide the others' events.
           // Its own message is not ours to log; its status, JSON-RPC code and
           // error class are, and they are what tells a page apart (#475).
-          log({
-            evt: "mcp.events_list_failed",
-            slug,
-            ...opts.describeListFailure?.(err),
+          // Whether it is a fault YET is `events-outage.ts`'s question, and the
+          // caller does not wait for the answer.
+          void reportEventsListFailure(slug, adapter, err, {
+            describe: (e) => opts.describeListFailure?.(e) ?? {},
+            log,
+            attemptMs: LIST_EVENTS_DEADLINE_MS,
+            ...opts.outage,
           });
           return [];
         }
