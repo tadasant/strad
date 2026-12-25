@@ -44,7 +44,10 @@
  *     goes down in the middle of a burst has accepted one event of it and
  *     nothing since. So an event refused by nobody, whose endpoint has been
  *     silent since the attempt before its last, gets one more round of
- *     attempts, and is judged on what the endpoint answered during that.
+ *     attempts, and is judged on what the endpoint answered during that. When
+ *     events in their last round fill the queue, one more is let in beside them:
+ *     without it nothing could be accepted, and ten events the receiver always
+ *     fails would suspend a healthy subscription on every refresh.
  *   - A GAP — the watermark fell behind what the buffer evicted — is announced
  *     with a signed `{"type":"gap","cursor":…}` envelope before delivery
  *     carries on from the oldest event still held.
@@ -184,7 +187,7 @@ interface Pending {
   nextAt: number;
   firstAt: number;
   lastFailedAt: number | null;
-  /** This event's one more round is spent (see the header). */
+  /** In its last round (see the header). A reactivation starts every event there. */
   finalRound: boolean;
   sending: boolean;
   /** The body, minus the cursor, which is the watermark at send time. */
@@ -631,7 +634,9 @@ export class WebhookDelivery<A> {
       });
       live.scannedThrough = evicted;
     }
-    const room = MAX_IN_FLIGHT - live.queue.size;
+    let room = MAX_IN_FLIGHT - live.queue.size;
+    // The one let in beside a full queue of last rounds (see the header).
+    if (room <= 0 && [...live.queue.values()].every((p) => p.finalRound)) room = 1;
     if (room <= 0) return;
     const notBefore = live.record.notBefore;
     const due: DeliverableEvent[] = [];
@@ -765,9 +770,10 @@ export class WebhookDelivery<A> {
       return;
     }
     if (live.lastContactAt !== null && live.lastContactAt >= pending.firstAt) {
-      // A 4xx is the receiver refusing this event. Anything else may be a
-      // receiver that went down after it accepted another one.
-      const refused = failure === 'http_4xx' && status !== 429;
+      // A 4xx is the receiver refusing this event. Anything else, a redirect to
+      // a login page included, may be a receiver that went down after it
+      // accepted another one.
+      const refused = status !== null && status >= 400 && status < 500 && status !== 429;
       if (!refused && !pending.finalRound && live.lastContactAt < previousFailure) {
         pending.finalRound = true;
         // This attempt is the round's first.
@@ -777,7 +783,7 @@ export class WebhookDelivery<A> {
         return;
       }
       // The endpoint is up and this event has failed every attempt: give it up.
-      this.warn(`webhook subscription ${record.id} gave up one event after ${MAX_ATTEMPTS} failed attempts (${failure})`);
+      this.warn(`webhook subscription ${record.id} gave up one delivery whose retries ran out (${failure})`);
       live.queue.delete(pending.seq);
       this.advance(live);
       return;

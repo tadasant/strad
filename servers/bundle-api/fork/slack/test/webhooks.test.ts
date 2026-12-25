@@ -36,6 +36,7 @@ import { EventsStore } from '../src/events/store.js';
 import {
   CallbackEndpointError,
   MAX_ATTEMPTS,
+  MAX_IN_FLIGHT,
   RELOAD_MS,
   RETRY_DELAYS_MS,
   SubscriptionNotFound,
@@ -627,6 +628,7 @@ describe('delivery', () => {
   it.each([
     ['5xx', () => ({ status: 503, body: '' })],
     ['429', () => ({ status: 429, body: '' })],
+    ['a login redirect', () => ({ status: 302, body: '' })],
     ['no answer', () => new DeliveryFailure('connection_refused')],
   ])('an outage that starts mid-burst (%s) suspends and loses nothing', async (_how, down) => {
     const w = world();
@@ -682,6 +684,49 @@ describe('delivery', () => {
       if (i === RETRY_DELAYS_MS.length) w.buffer.add(message(3));
       await w.tick();
     }
+    const res = await w.delivery.subscribe(w.input());
+    expect(res.deliveryStatus!.active).toBe(true);
+    expect(decodeCursor(res.cursor)).toBe(w.buffer.head);
+  });
+
+  it('gives an event up after one round when the endpoint has just accepted another', async () => {
+    const w = world();
+    await w.delivery.subscribe(w.input());
+    w.receiver.answer = (r) => (textOf(r) === 'message 1' ? { status: 500, body: '' } : { status: 200, body: '' });
+    w.buffer.add(message(1));
+    await w.tick();
+    for (const [i, d] of RETRY_DELAYS_MS.entries()) {
+      // Accepted between the fourth attempt and the fifth.
+      if (i === RETRY_DELAYS_MS.length - 1) {
+        w.advance(1_000);
+        w.buffer.add(message(2));
+        await w.tick();
+      }
+      w.advance(d);
+      await w.tick();
+    }
+    w.advance(3600_000);
+    await w.tick();
+    expect(w.receiver.deliveries.filter((d) => textOf(d) === 'message 1')).toHaveLength(MAX_ATTEMPTS);
+    expect((await w.delivery.subscribe(w.input())).deliveryStatus!.active).toBe(true);
+  });
+
+  it('a queue full of events the receiver always fails does not block a healthy subscription', async () => {
+    const w = world();
+    await w.delivery.subscribe(w.input());
+    const bad = (r: { json: Record<string, unknown> }) => Number(textOf(r).split(' ')[1]) <= MAX_IN_FLIGHT;
+    w.receiver.answer = (r) => ({ status: bad(r) ? 500 : 200, body: '' });
+    for (let i = 1; i <= MAX_IN_FLIGHT; i++) w.buffer.add(message(i));
+    await w.tick();
+    // Two hours of a healthy event every ten minutes and a refresh every thirty.
+    for (let minute = 1; minute <= 120; minute++) {
+      w.advance(60_000);
+      if (minute % 10 === 0) w.buffer.add(message(MAX_IN_FLIGHT + minute / 10));
+      if (minute % 30 === 0) await w.delivery.subscribe(w.input());
+      await w.tick();
+    }
+    const delivered = new Set(w.receiver.deliveries.filter((r) => !bad(r)).map(textOf));
+    expect(delivered.size).toBe(12);
     const res = await w.delivery.subscribe(w.input());
     expect(res.deliveryStatus!.active).toBe(true);
     expect(decodeCursor(res.cursor)).toBe(w.buffer.head);
