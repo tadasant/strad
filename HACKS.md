@@ -1539,7 +1539,7 @@ the TTL to change a row, and the store can be broken for that long before the
 diagnosis says so. The staleness is therefore printed rather than hidden —
 `StoreDiagnostics.ageMs` is the age of the READING, not of the pass; the
 console's "was read 12s ago"; and `store.diagnosis.ageSeconds` in the readiness
-JSON — and a write THROUGH the console drops the reading, so a rotation is not
+JSON — and a write THROUGH the console re-reads what it wrote, so a rotation is not
 contradicted by the row it was performed from. A pass whose index or render half
 did NOT read is held for five seconds instead of the full TTL, because a shrug
 cached for a minute would extend an outage; a namespace-wide render REFUSAL is
@@ -9954,7 +9954,8 @@ because Parameter Manager answered one `400` for a parameter it rendered before
 and after with no write in between, and strad held that answer for the snapshot
 TTL: a slug was dead until the core process restarted (strad#618). What had
 re-rendered a healthy value at all was another slug's hourly token write-back,
-which drops the process's whole reading of the store.
+which dropped the process's whole reading of the store. A write that names
+another parameter no longer re-renders this one (#69).
 
 **What it costs.**
 

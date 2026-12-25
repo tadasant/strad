@@ -246,19 +246,7 @@ export class StoreSecretProvider implements SecretProvider {
     // own generation bump is what stops a read already in flight from
     // installing what it captured before the write.
     this.resolver.forget?.(write);
-    // A write that names its parameters, none of them here, changed nothing
-    // this provider holds. Keeping it is what lets the token store ride out a
-    // refused read after some OTHER slug's OAuth write-back (strad#736): what
-    // is held is not older than the write in any way that matters to it. One
-    // that names a parameter here drops the whole namespace, as an unnamed one
-    // does — a replaced value must never be the last good one.
-    const named = write?.written ?? [];
-    if (
-      named.length > 0 &&
-      !named.some((path) => path.startsWith(this.namespace))
-    )
-      return;
-    this.view.invalidate(this.namespace);
+    this.view.written(write);
     this.lastMissRefreshAt = -Infinity;
   }
 }

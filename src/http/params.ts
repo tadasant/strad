@@ -962,9 +962,8 @@ export function createParameterWriteBack(
     for (let n = 0; ; n++) {
       const outcome = await attemptOnce(slug, variable, value, ours);
       if (outcome.ok) {
-        // By name: this runs hourly, unattended, and every OTHER slug's value
-        // is re-rendered because of it. Those keep the last good value they
-        // fall back on if that render is refused (strad#618).
+        // By name: this runs hourly, unattended, and it must cost the store
+        // this one parameter and no other slug anything (strad#618, strad#736).
         opts.secretProvider?.invalidate({ written: [outcome.path] });
         forgetDeploymentDiagnosis({
           env: opts.env,

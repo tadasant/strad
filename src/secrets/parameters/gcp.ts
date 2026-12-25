@@ -172,6 +172,18 @@ export const STALE_RENDER_WINDOW_MS = 900_000;
 const UNREADABLE_RETRY_FLOOR_MS = 5_000;
 const UNREADABLE_RETRY_CEILING_MS = 30_000;
 
+/**
+ * How long every read may go unanswered before it is said at ERROR, and how
+ * often it is said again.
+ *
+ * Reads that fail are mostly answered from what is held, which is right and is
+ * also why a store that is down, or a key that has been revoked, can go
+ * unnoticed until something is written or the process restarts. The same bound
+ * a single refused render is covered for.
+ */
+export const STORE_OUTAGE_MS = STALE_RENDER_WINDOW_MS;
+const STORE_OUTAGE_REPEAT_MS = 300_000;
+
 /** How many store requests one enumeration or render keeps in flight. */
 const FANOUT = 10;
 
@@ -456,8 +468,11 @@ export function createGcpParameterStore(
     // The bearer is resolved OUTSIDE the loop. `token()` carries a retry budget
     // of its own, and nesting the two would multiply them into sixteen attempts
     // at one throttled token endpoint.
-    const bearer = await token();
-    return retrying(
+    const bearer = await token().catch((err: unknown) => {
+      readFailed(err);
+      throw err;
+    });
+    const answer = retrying(
       idempotent,
       async () => {
         const res = await fetchImpl(`${base}/v1/${path}`, {
@@ -498,6 +513,43 @@ export function createGcpParameterStore(
       },
       method === "GET",
     );
+    if (method !== "GET" || base !== pmBase) return answer;
+    return answer.then(
+      (value) => {
+        unanswered = undefined;
+        return value;
+      },
+      (err: unknown) => {
+        readFailed(err);
+        throw err;
+      },
+    );
+  }
+
+  /** Since when no Parameter Manager read has succeeded, and when that was last said. */
+  let unanswered: { since: number; saidAt: number } | undefined;
+
+  /**
+   * One read failed for good. A refusal that is about the parameter — a `404`,
+   * a `400` — is an answer, and says nothing about the store.
+   */
+  function readFailed(err: unknown): void {
+    const status = statusOf(err);
+    if (!isTransient(err) && status !== 401 && status !== 403) return;
+    const at = now();
+    unanswered ??= { since: at, saidAt: -Infinity };
+    if (
+      at - unanswered.since < STORE_OUTAGE_MS ||
+      at - unanswered.saidAt < STORE_OUTAGE_REPEAT_MS
+    )
+      return;
+    unanswered.saidAt = at;
+    event({
+      evt: "strad.store_reads_failed",
+      ...(status !== undefined ? { status } : {}),
+      since_ms: at - unanswered.since,
+      error: errorSummary(err),
+    });
   }
 
   const pm = (m: string, p: string, b?: unknown) => call(pmBase, m, p, b);
@@ -553,6 +605,11 @@ export function createGcpParameterStore(
     unread: Map<string, { count: number; retryAt: number }>;
     /** Whether `roster` has settled, so `unread` says what this reading lacks. */
     settled: boolean;
+    /**
+     * While `roster` is a re-read of some parameters: which, and the reading it
+     * is spliced into. See `listFrom`.
+     */
+    splicing?: { base: Promise<Roster>; ids: ReadonlySet<string> };
   }
 
   /**
@@ -983,6 +1040,12 @@ export function createGcpParameterStore(
           rendered: carried(held.rendered, ids),
           unread: new Map(held.unread),
           settled: false,
+          // Over one still being spliced, both sets are in flight, and the
+          // reading under both is the one that is not waiting on anything.
+          splicing: {
+            base: held.splicing?.base ?? held.roster,
+            ids: new Set([...(held.splicing?.ids ?? []), ...ids]),
+          },
         },
         ids,
       );
@@ -1046,6 +1109,7 @@ export function createGcpParameterStore(
           snap.unread.set(id, { count, retryAt: now() + wait });
         }
         snap.settled = true;
+        snap.splicing = undefined;
       },
       () => {
         if (held === snap) held = undefined;
@@ -1148,28 +1212,25 @@ export function createGcpParameterStore(
    * still fails its own namespace, which is where it pages.
    */
   async function listFrom(
-    roster: Promise<Roster>,
+    snap: Snapshot,
     namespace: string,
   ): Promise<ParameterMeta[]> {
+    // A namespace none of the parameters being re-read can belong to reads the
+    // same from the reading before, so it does not wait: one parameter that
+    // hangs to its deadline holds up its own namespace and no other.
+    const { splicing } = snap;
+    const roster =
+      splicing && ![...splicing.ids].some((id) => mayHold(namespace, id))
+        ? splicing.base
+        : snap.roster;
     const { entries, unreadable } = await roster;
-    const mine = unreadable.filter((u) => mayHold(namespace, u.id));
-    // One a write has replaced: `final`, so a layer above that still holds this
-    // namespace's old values, and was not told of the write, drops them rather
-    // than serving the replaced one through what looks like an outage.
-    const moved = mine.find((u) => renders.get(u.id)?.replaced);
-    if (moved)
-      throw new UnrenderableParameterError(
-        `a parameter under ${namespace} that was just written could not be ` +
-          `read back (${errorSummary(moved.error)})`,
-        isTransient(moved.error),
-        true,
-      );
-    if (mine[0]) throw mine[0].error;
+    const mine = unreadable.find((u) => mayHold(namespace, u.id));
+    if (mine) throw mine.error;
     return slice(entries, namespace);
   }
 
   async function list(namespace: string): Promise<ParameterMeta[]> {
-    return listFrom(snapshot().roster, namespace);
+    return listFrom(snapshot(), namespace);
   }
 
   /**
@@ -1691,7 +1752,7 @@ export function createGcpParameterStore(
     namespace: string,
     good: Map<string, RenderedValue>,
   ): Promise<{ resolved: ResolvedNamespace; retryAt: number }> {
-    const metas = await listFrom(snap.roster, namespace);
+    const metas = await listFrom(snap, namespace);
     const values: Record<string, string> = {};
     const unrenderable: ResolvedNamespace["unrenderable"] = [];
 

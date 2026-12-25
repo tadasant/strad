@@ -574,6 +574,14 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
       "store_status",
     ],
     /**
+     * No parameter-store read has succeeded for fifteen minutes (`readFailed`,
+     * same file), at ERROR, and every five minutes while that lasts. Most
+     * readers are being answered from what the process holds, so nothing else
+     * may say so. Two integers strad computed or read off the answer; the
+     * error's summary goes to stderr only.
+     */
+    "strad.store_reads_failed": ["status", "since_ms"],
+    /**
      * A parameter that stopped rendering (`renderTracked`, same file), at Info:
      * once when the failures start, once more when no older value may cover for
      * them. `variable` is the store path's last segment, the same

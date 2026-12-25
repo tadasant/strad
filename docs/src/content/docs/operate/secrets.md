@@ -178,8 +178,10 @@ the process restarted (strad#618). Every failed render gets one rule:
 
 A parameter that keeps answering a throttle, a 5xx or a timeout is the one
 exception to the third step. That is a store that is down, and a server that
-still holds its values runs on them until the store is back or a write drops
-them.
+still holds its values runs on them until the store is back or a write to their
+namespace drops them. That can hide an outage, so once no read of the store has
+succeeded for fifteen minutes, core logs `strad.store_reads_failed` at ERROR, and
+again every five minutes until one does. It pages.
 
 Only the parameters that failed are rendered again. The rest of the namespace
 keeps what it read.
@@ -283,12 +285,15 @@ every single console write, token mint or revoke, custody deposit and OAuth
 write-back: the next read lists that parameter's versions and renders it, and
 every other value is served from the reading already held. So a refused read
 after some other slug's write cannot take away what the system-token store
-holds. It once could (strad#736): a new core writes back several OAuth tokens in its
-first seconds, each one made it enumerate the whole store again, that ran into
-the project's per-minute quota behind a deploy's own reads, and `/mcp` answered 500. The written parameter itself has no such cushion. Its old value is gone,
-and its namespace fails until the store answers. **Re-read the store**,
-`refresh_gateway`, a bulk create and a failed write name nothing, and drop the
-whole reading.
+holds. That matters most on a new core, which writes back several OAuth tokens in
+its first seconds, on the same per-minute quota as the deploy that started it
+(strad#736). The written parameter itself has no such cushion. Its old value is
+gone, and its namespace fails until the store answers.
+
+Three things still cost a whole re-read: a write that names nothing (a bulk
+create, **Re-read the store**, `refresh_gateway`), a write that failed, for the
+client that made it, and a deleted name that was being served, whose first miss
+is [checked once more](#one-parameter-that-will-not-render).
 
 The console's secrets pages read through a different client — the admin
 credential — and it holds a reading of its own, for five minutes. A page load
@@ -1174,7 +1179,8 @@ The rest of the reading is kept, and only the unreadable parameter is asked for
 again: on the very next read after its first failure, then after 5s, 10s, 20s
 and every 30s. In between, its namespace fails on every read, so a parameter that
 stays unreadable keeps paging. It comes back within 30 seconds of the store
-answering. What it does not do is make every request read the whole store.
+answering. Only its own namespace waits for that re-read. What it does not do is
+make every request read the whole store.
 
 Every read that ends with a hole also records
 `strad.store_parameters_unreadable` at Info, with how many parameters, the
@@ -1712,7 +1718,7 @@ without an instance removes it.
 | What changed                                                             | Reaches the instance                                                                                   |
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
 | A slug created or removed at runtime                                     | on the next request for it, or the next sync                                                           |
-| A value seeded or rotated in the console                                 | on the next sync — the console's write drops core's reading at once                                    |
+| A value seeded or rotated in the console                                 | on the next sync — the console's write is re-read at once                                              |
 | A value written outside the console — the `secrets` MCP server, `gcloud` | on the next sync after core's reading ages out (within `ttlSeconds`), or right after `refresh_gateway` |
 
 Both routes are core-only, behind the calling component's own
@@ -2338,7 +2344,7 @@ A value written by something other than this console can therefore take up to
 `ttlSeconds` to change a row — the same bound the running gateway's own `${NAME}`
 reads carry — and a store that breaks can look healthy for that long. A write
 **through the console** is not in that window: `create`, `rotate` and `delete`
-drop the reading and the pass outright, so the row a rotation was performed from
+re-read the parameter and drop the pass outright, so the row a rotation was performed from
 is correct on the next page load. The **Re-read the store** button and the
 `secrets` MCP server's `refresh_gateway` tool do the same with no write.
 

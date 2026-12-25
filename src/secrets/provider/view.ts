@@ -63,7 +63,10 @@
  */
 
 import { errorSummary } from "../../util/error-text.ts";
-import { UnrenderableParameterError } from "../parameters/types.ts";
+import {
+  UnrenderableParameterError,
+  type StoreWrite,
+} from "../parameters/types.ts";
 import {
   isRetryableStatus,
   type RetryBudget,
@@ -273,6 +276,22 @@ export class NamespaceView {
       inflight: entry?.inflight,
       token: entry?.token,
     });
+  }
+
+  /**
+   * `invalidate` for a write to the store, where the keys are namespaces.
+   *
+   * A write that names its parameters drops the namespaces they are in, whole:
+   * a replaced value must never be the last good one. The others keep what they
+   * hold, which the write did not make any older. That is what lets the token
+   * store ride out a refused read after some OTHER slug's OAuth write-back
+   * (strad#736). One that names nothing may have been anywhere.
+   */
+  written(write?: StoreWrite): void {
+    const paths = write?.written ?? [];
+    if (paths.length === 0) return this.invalidate();
+    for (const key of [...this.entries.keys()])
+      if (paths.some((path) => path.startsWith(key))) this.invalidate(key);
   }
 
   /**

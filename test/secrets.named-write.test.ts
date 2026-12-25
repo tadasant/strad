@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   mintToken,
   ParameterTokenStore,
@@ -6,6 +6,7 @@ import {
   verifyToken,
 } from "../src/auth/tokens.ts";
 import { parseConfig } from "../src/config/load.ts";
+import { Registry } from "../src/gateway/registry.ts";
 import { createFakeGcp, type FakeGcp } from "../src/secrets/parameters/fake.ts";
 import { createGcpParameterStore } from "../src/secrets/parameters/gcp.ts";
 import {
@@ -14,7 +15,6 @@ import {
 } from "../src/secrets/parameters/namespace.ts";
 import { parameterId } from "../src/secrets/parameters/wire.ts";
 import { buildSecretProviders } from "../src/secrets/provider/index.ts";
-import { NamespaceView } from "../src/secrets/provider/view.ts";
 
 /**
  * strad#736: a fresh core refreshed four OAuth tokens and wrote each one back,
@@ -76,6 +76,10 @@ async function gateway() {
   let requests: string[] = [];
   /** Which reads Google refuses with a 429. */
   let refuse: (url: string) => boolean = () => false;
+  /** Which reads wait for `release` before they are answered. */
+  let hang: (url: string) => boolean = () => false;
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
   const resolver = createGcpParameterStore({
     projectId: gcp.endpoints.projectId,
     location: gcp.endpoints.location,
@@ -86,10 +90,11 @@ async function gateway() {
     pmApiBase: gcp.endpoints.pmApiBase,
     smApiBase: gcp.endpoints.smApiBase,
     tokenUrl: gcp.endpoints.tokenUrl,
-    fetchImpl: (input, init) => {
+    fetchImpl: async (input, init) => {
       const url = String(input);
       if (url.startsWith(gcp.endpoints.pmApiBase)) {
         requests.push(url.split("?")[0]!.split("/parameters")[1] ?? "");
+        if (hang(url)) await released;
         if (refuse(url))
           return Promise.resolve(
             new Response("{}", {
@@ -134,6 +139,8 @@ async function gateway() {
     writeBack,
     advance: (ms: number) => (t += ms),
     refuse: (when: (url: string) => boolean) => (refuse = when),
+    hang: (when: (url: string) => boolean) => (hang = when),
+    release: () => release(),
     /** The Parameter Manager requests `run` made. */
     async cost(run: () => Promise<unknown>): Promise<string[]> {
       requests = [];
@@ -141,6 +148,42 @@ async function gateway() {
       return requests;
     },
   };
+}
+
+type Gateway = Awaited<ReturnType<typeof gateway>>;
+
+/** A NON-secret parameter, whose old version still renders to its old value. */
+const PLAIN = slugPath("gcs", "CLIENT_ID");
+
+/** A registry with one `params: true` builtin, and what its options resolve to. */
+async function paramsServer(g: Gateway) {
+  const config = parseConfig(`
+version: 1
+auth:
+  staticTokens: { enabled: true }
+gateway:
+  name: strad
+  env: ${ENV}
+  secrets: { provider: gcp-parameter-store, envFallback: false }
+roles: { admin: { servers: ["*"] } }
+servers:
+  - slug: gcs
+    kind: builtin
+    module: "./servers/echo.js"
+    params: true
+    entitlements: [admin]
+`);
+  const registry = await Registry.build({
+    config,
+    secrets: g.providers,
+    mode: "core",
+    env: {},
+    resolver: g.resolver,
+  });
+  const adapter = registry.get("gcs") as unknown as {
+    options: () => Promise<Record<string, unknown>>;
+  };
+  return { registry, options: () => adapter.options() };
 }
 
 const EVERYTHING = () => true;
@@ -172,9 +215,9 @@ describe("a write that names its parameter", () => {
     // A slug nobody wrote keeps working; one that was written fails loudly
     // rather than being answered with the credential the write replaced.
     expect(await g.providers.forServer("anki").get("TOKEN")).toBe("anki-TOKEN");
-    await expect(g.providers.forServer("granola").get("TOKEN")).rejects.toThrow(
-      /just written could not be read back.*429/,
-    );
+    await expect(
+      g.providers.forServer("granola").get("TOKEN"),
+    ).rejects.toMatchObject({ status: 429 });
 
     // Google relents, and the written slug comes back with the new value.
     g.refuse(() => false);
@@ -238,20 +281,63 @@ describe("a replaced credential is never served from memory", () => {
     expect((await g.verify(alice.plaintext)).ok).toBe(true);
   });
 
-  it("a view nobody told about the write drops the old value too", async () => {
-    // The registry's view over a `params: true` server: only the resolver
-    // hears of the write, and the refusal is of the version listing.
+  // The registry's view over a `params: true` server holds values of its own.
+  it.each<[string, (g: Gateway) => Promise<void>]>([
+    ["a named write", (g) => g.writeBack(PLAIN, "rotated")],
+    [
+      "a named write, then a chased miss",
+      async (g) => {
+        await g.writeBack(PLAIN, "rotated");
+        g.resolver.forget!({ written: [] });
+      },
+    ],
+    [
+      "a named write after the TTL",
+      async (g) => {
+        g.advance(CONFIG.gateway.secrets.ttlSeconds * 1000);
+        await g.writeBack(PLAIN, "rotated");
+      },
+    ],
+    [
+      "an unnamed write",
+      async (g) => {
+        await g.gcp.another().rotate(PLAIN, "rotated");
+        g.providers.invalidate();
+      },
+    ],
+  ])("a params: server after %s and a refused store", async (_how, write) => {
     const g = await gateway();
-    const ns = staticNamespace(ENV, "gcs");
-    const view = new NamespaceView((n) => g.resolver.resolve(n), {
-      onWarn: () => {},
-      sleep: async () => {},
-    });
-    expect(await view.get(ns)).toMatchObject({ TOKEN: "gcs-TOKEN" });
+    const { registry, options } = await paramsServer(g);
+    expect(await options()).toMatchObject({ CLIENT_ID: "gcs-CLIENT_ID" });
+    await write(g);
     g.refuse(EVERYTHING);
-    await g.writeBack(slugPath("gcs"), "rotated");
-    await expect(view.get(ns)).rejects.toThrow(/just written/);
-    expect(view.peek(ns)).toEqual({});
+    await expect(options()).rejects.toThrow();
+    g.refuse(() => false);
+    g.advance(60_000);
+    expect(await options()).toMatchObject({ CLIENT_ID: "rotated" });
+    await registry.close();
+  });
+
+  it("a params: server rides out a refused store after somebody else's write", async () => {
+    const g = await gateway();
+    const { registry, options } = await paramsServer(g);
+    await options();
+    await g.writeBack(slugPath("exa"), "new");
+    g.refuse(EVERYTHING);
+    expect(await options()).toMatchObject({ CLIENT_ID: "gcs-CLIENT_ID" });
+    await registry.close();
+  });
+
+  it("a read that began before the write leaves no old value to fall back on", async () => {
+    const g = await gateway();
+    const { registry, options } = await paramsServer(g);
+    const reading = options().catch(() => {});
+    await g.writeBack(PLAIN, "rotated");
+    await reading;
+    g.refuse(EVERYTHING);
+    const after = await options().catch(() => ({ CLIENT_ID: "refused" }));
+    expect(["rotated", "refused"]).toContain(after.CLIENT_ID);
+    await registry.close();
   });
 
   it("a revocation landing while a read is in flight is not undone by it", async () => {
@@ -307,5 +393,70 @@ describe("a parameter that stays unreadable", () => {
     expect(await g.resolver.resolve(staticNamespace(ENV, "gcs"))).toMatchObject(
       { CLIENT_SECRET: "gcs-CLIENT_SECRET" },
     );
+  });
+
+  it("one that hangs holds up its own namespace and no other", async () => {
+    const g = await gateway();
+    await g.warm();
+    g.hang(about(slugPath("granola")));
+    await g.writeBack(slugPath("granola"), "new");
+    let answered = false;
+    const own = g.providers
+      .forServer("granola")
+      .get("TOKEN")
+      .then((v) => {
+        answered = true;
+        return v;
+      });
+    expect((await g.verify(alice.plaintext)).ok).toBe(true);
+    // Another write on top does not make the first one everybody's wait.
+    await g.writeBack(slugPath("exa"), "exa-new");
+    expect((await g.verify(alice.plaintext)).ok).toBe(true);
+    expect(await g.providers.forServer("anki").get("TOKEN")).toBe("anki-TOKEN");
+    expect(answered).toBe(false);
+    g.release();
+    expect(await own).toBe("new");
+    expect(await g.providers.forServer("exa").get("TOKEN")).toBe("exa-new");
+  });
+});
+
+describe("a store that stays unreadable is said at ERROR", () => {
+  const said = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls.filter(([line]) =>
+      String(line).includes('"strad.store_reads_failed"'),
+    ).length;
+
+  it("after fifteen minutes, though the token store is served from memory throughout", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const g = await gateway();
+      await g.warm();
+      await g.writeBack(slugPath("granola"), "new");
+      g.refuse(EVERYTHING);
+      const minute = async () => {
+        await g.providers
+          .forServer("granola")
+          .get("TOKEN")
+          .catch(() => {});
+        expect((await g.verify(alice.plaintext)).ok).toBe(true);
+        g.advance(60_000);
+      };
+      for (let m = 0; m < 15; m++) await minute();
+      expect(said(error)).toBe(0);
+      await minute();
+      expect(said(error)).toBe(1);
+      for (let m = 0; m < 10; m++) await minute();
+      expect(said(error)).toBe(3);
+
+      // One answer ends it, and the clock starts again.
+      g.refuse(() => false);
+      await minute();
+      g.refuse(EVERYTHING);
+      await g.writeBack(slugPath("granola"), "newer");
+      for (let m = 0; m < 14; m++) await minute();
+      expect(said(error)).toBe(3);
+    } finally {
+      error.mockRestore();
+    }
   });
 });

@@ -109,10 +109,16 @@ export interface ServerSecretProviders {
    */
   forServerIsolated(slug: string): SecretProvider;
   /**
-   * Drop the process's reading of the store, so the next `get` anywhere reaches
-   * it. What a write through strad's own console calls.
+   * The store was written: the next `get` of what `write` names, or of anything
+   * when it names nothing, reaches the store. What a write through strad's own
+   * console calls.
    */
   invalidate(write?: StoreWrite): void;
+  /**
+   * Be told of every `invalidate`, for a reader that holds store values of its
+   * own: the registry's `params: true` views. Returns the way to stop.
+   */
+  onInvalidate?(listener: (write?: StoreWrite) => void): () => void;
 }
 
 /**
@@ -130,9 +136,18 @@ const EMPTY_PROVIDER: SecretProvider = {
   invalidate: () => undefined,
 };
 
+/** `onInvalidate` over a set of listeners. */
+function subscribeTo(listeners: Set<(write?: StoreWrite) => void>) {
+  return (listener: (write?: StoreWrite) => void) => {
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+  };
+}
+
 export function sharedSecretProviders(
   provider: SecretProvider,
 ): ServerSecretProviders {
+  const listeners = new Set<(write?: StoreWrite) => void>();
   return {
     shared: provider,
     // Deliberately absent. This lifts ONE provider with nothing behind it, so
@@ -145,7 +160,11 @@ export function sharedSecretProviders(
     // cannot exist under this provider anyway, because
     // `gateway.configStore.enabled` requires the store one.
     forServerIsolated: () => EMPTY_PROVIDER,
-    invalidate: (write?: StoreWrite) => provider.invalidate(write),
+    invalidate: (write?: StoreWrite) => {
+      provider.invalidate(write);
+      for (const listener of listeners) listener(write);
+    },
+    onInvalidate: subscribeTo(listeners),
   };
 }
 
@@ -245,6 +264,7 @@ export function buildSecretProviders(
   const perServer = new Map<string, SecretProvider>();
   const isolated = new Map<string, SecretProvider>();
   const layers = new Map<string, StoreSecretProvider[]>();
+  const listeners = new Set<(write?: StoreWrite) => void>();
 
   /**
    * The slug's OWN namespace layers, memoised — the same set behind both
@@ -303,6 +323,8 @@ export function buildSecretProviders(
       shared.invalidate(write);
       for (const provider of perServer.values()) provider.invalidate(write);
       for (const provider of isolated.values()) provider.invalidate(write);
+      for (const listener of listeners) listener(write);
     },
+    onInvalidate: subscribeTo(listeners),
   };
 }

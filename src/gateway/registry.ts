@@ -119,6 +119,8 @@ export class Registry {
     private readonly adapters: Map<string, ServerAdapter>,
     /** Slugs this process serves, in config order. */
     readonly slugs: string[],
+    /** Stops the parameter views hearing about writes. */
+    private readonly unsubscribe?: () => void,
   ) {}
 
   get(slug: string): ServerAdapter | undefined {
@@ -130,6 +132,7 @@ export class Registry {
   }
 
   async close(): Promise<void> {
+    this.unsubscribe?.();
     await Promise.all([...this.adapters.values()].map((a) => a.close()));
   }
 
@@ -207,6 +210,13 @@ export class Registry {
           label: "server parameters",
         })
       : null;
+    // This view holds values of its own, so it has to hear about a write: a
+    // rotated value must not be what a failing re-read falls back on.
+    const unsubscribe =
+      paramCache &&
+      secrets.onInvalidate?.((write) => {
+        paramCache.written(write);
+      });
 
     // This returns a THUNK, not a value: it is invoked per tool call, so a
     // rotated `${SECRET}` or a re-set parameter is picked up by a running
@@ -621,7 +631,7 @@ export class Registry {
       }
     }
 
-    return new Registry(adapters, slugs);
+    return new Registry(adapters, slugs, unsubscribe ?? undefined);
   }
 }
 
