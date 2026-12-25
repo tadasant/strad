@@ -9,6 +9,7 @@ import {
   NO_TAB,
   type BrowserBackend,
   type RawTab,
+  type SendOptions,
 } from "./backend.js";
 
 /**
@@ -34,7 +35,8 @@ import {
  * moves those frames out of the page for as long as it is attached and puts
  * them back on `detach`. A frame that arrives later makes Chrome drop the
  * attachment, which reaches this side as a `detached` event; the next
- * command re-attaches and moves it aside too.
+ * command re-attaches and moves it aside too. A command that was running when
+ * it dropped is sent again unless its caller marked it `SendOptions.once`.
  *
  * WHY THIS EXISTS. Chrome ignores `--remote-debugging-port` on the default
  * profile (136+) and its `chrome://inspect` toggle asks a person on every
@@ -359,6 +361,25 @@ function tabNumber(id: string): number {
   return n;
 }
 
+/**
+ * How a command failed for want of an attachment, if that is why it failed.
+ *
+ * "unsent": refused before it reached the page ("not attached"), so sending it
+ * again is safe. "unknown": Chrome had already dispatched it when the session
+ * dropped ("Detached while handling command", its answer to everything still
+ * pending), so the page may have run all of it. A password manager's frame
+ * arriving and the owner pressing Cancel on the debugger bar both do that.
+ */
+function lostAttachment(err: unknown): "unsent" | "unknown" | undefined {
+  const message = (err as Error).message;
+  if (/detached while handling/i.test(message)) return "unknown";
+  if (/not attached/i.test(message)) return "unsent";
+  return undefined;
+}
+
+const MAY_HAVE_RUN =
+  "Chrome dropped the debugger while this command was running, so the page may already have run it. It was not sent again. Read the page to see what happened before you repeat it.";
+
 /** One grant's view of the extension: what it attached, released together. */
 export class ExtensionBackend implements BrowserBackend {
   readonly kind = "extension";
@@ -403,11 +424,11 @@ export class ExtensionBackend implements BrowserBackend {
     tabId: string,
     method: string,
     params: Record<string, unknown> = {},
-    timeoutMs?: number,
+    { timeoutMs, once = false }: SendOptions = {},
   ): Promise<T> {
     assertRelayable(method);
     const n = tabNumber(tabId);
-    const attached = async () => {
+    const dispatch = async (): Promise<T> => {
       await this.bridge.attach(this, n);
       // The grant ended while the attach was in flight: the holder just
       // recorded would never be released, and the tab would stay attached
@@ -416,29 +437,27 @@ export class ExtensionBackend implements BrowserBackend {
         this.bridge.release(this);
         throw new Error("the grant ended");
       }
-    };
-    await attached();
-    try {
-      return await this.bridge.call<T>(
-        "send",
-        { tabId: n, method, params },
-        timeoutMs,
-      );
-    } catch (err) {
-      // The extension lost the attachment without saying so (a detach it did
-      // itself, a Chrome-side drop): re-attach once rather than fail every
-      // call for the rest of the grant.
-      // Chrome dropping the session mid-command (a foreign frame arriving)
-      // says "detached while handling command".
-      if (!/not attached|detached while handling/i.test((err as Error).message))
+      try {
+        return await this.bridge.call<T>(
+          "send",
+          { tabId: n, method, params },
+          timeoutMs,
+        );
+      } catch (err) {
+        // The attachment is gone, whichever way it went. The next command
+        // attaches again.
+        const lost = lostAttachment(err);
+        if (lost) this.bridge.forget(n);
+        if (lost === "unknown" && once) throw new Error(MAY_HAVE_RUN);
         throw err;
-      this.bridge.forget(n);
-      await attached();
-      return this.bridge.call<T>(
-        "send",
-        { tabId: n, method, params },
-        timeoutMs,
-      );
+      }
+    };
+    try {
+      return await dispatch();
+    } catch (err) {
+      // Re-attach once rather than fail every call for the rest of the grant.
+      if (!lostAttachment(err)) throw err;
+      return dispatch();
     }
   }
 

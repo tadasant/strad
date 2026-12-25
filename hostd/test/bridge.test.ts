@@ -433,6 +433,112 @@ describe("a click in a background tab", () => {
   });
 });
 
+describe("the debugger dropped while a command was running", () => {
+  /** Run `use` with Chrome dropping the session once, the first time `when` matches. */
+  async function dropping(
+    when: (method: string, params: Record<string, unknown>) => boolean,
+    use: () => ReturnType<typeof call>,
+  ) {
+    const ran: string[] = [];
+    let dropped = false;
+    ext.answer = (_t, method, params) => {
+      ran.push(
+        [method, params.type ?? params.text ?? params.expression]
+          .filter(Boolean)
+          .join(":"),
+      );
+      if (
+        method === "Runtime.evaluate" &&
+        String(params.expression).includes("visibilityState")
+      )
+        return { result: { value: { x: 5, y: 5, tag: "button" } } };
+      return undefined;
+    };
+    ext.dropDuring = (method, params) => {
+      if (dropped || !when(method, params)) return false;
+      return (dropped = true);
+    };
+    try {
+      const res = await use();
+      expect(dropped).toBe(true);
+      return { res, ran };
+    } finally {
+      ext.answer = undefined;
+      ext.dropDuring = undefined;
+    }
+  }
+  const expression = "fetch('/pay', {method: 'POST'}).then(r => r.status)";
+
+  it("does not run a caller's script again, and says it may have run", async () => {
+    const { res, ran } = await dropping(
+      (_m, p) => p.expression === expression,
+      () => call("evaluate_script", { tab_id: "100", expression }),
+    );
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toMatch(/may already have run it.*not sent again/s);
+    expect(ran.filter((r) => r.endsWith(expression))).toHaveLength(1);
+    // The next command attaches again: the tab is not lost to the grant.
+    const next = await call("read_page", { tab_id: "100" });
+    expect(resultJson<{ text: string }>(next).text).toBe("You have mail");
+  });
+
+  it("does not type the text or press Enter a second time", async () => {
+    const type = () =>
+      call("type_text", {
+        tab_id: "100",
+        selector: "#q",
+        text: "100",
+        submit: true,
+      });
+    const typed = await dropping((m) => m === "Input.insertText", type);
+    expect(typed.res.isError).toBe(true);
+    expect(typed.ran.filter((r) => r.startsWith("Input."))).toEqual([
+      "Input.insertText:100",
+    ]);
+    const entered = await dropping((_m, p) => p.type === "keyDown", type);
+    expect(entered.res.isError).toBe(true);
+    expect(resultText(entered.res)).toMatch(/may already have run it/);
+    expect(entered.ran.filter((r) => r.startsWith("Input."))).toEqual([
+      "Input.insertText:100",
+      "Input.dispatchKeyEvent:keyDown",
+    ]);
+    const released = await dropping((_m, p) => p.type === "keyUp", type);
+    expect(released.res.isError).toBe(true);
+    expect(
+      released.ran.filter((r) => r === "Input.dispatchKeyEvent:keyUp"),
+    ).toHaveLength(1);
+  });
+
+  it("sends its own reads and a click's release again, and answers", async () => {
+    const read = await dropping(
+      (_m, p) => String(p.expression).includes("innerText"),
+      () => call("read_page", { tab_id: "100" }),
+    );
+    expect(resultJson<{ text: string }>(read.res).text).toBe("You have mail");
+    const click = await dropping(
+      (_m, p) => p.type === "mouseReleased",
+      () => call("click_element", { tab_id: "100", selector: "#go" }),
+    );
+    expect(click.res.isError).toBeFalsy();
+    expect(
+      click.ran.filter((r) => r.startsWith("Input.dispatchMouseEvent")),
+    ).toEqual([
+      "Input.dispatchMouseEvent:mouseMoved",
+      "Input.dispatchMouseEvent:mousePressed",
+      "Input.dispatchMouseEvent:mouseReleased",
+      "Input.dispatchMouseEvent:mouseReleased",
+    ]);
+  });
+
+  it("still sends a script the extension refused before the page saw it", async () => {
+    ext.attached.delete(100);
+    const before = ext.ops.filter((o) => o === "attach").length;
+    const res = await call("evaluate_script", { tab_id: "100", expression });
+    expect(res.isError).toBeFalsy();
+    expect(ext.ops.filter((o) => o === "attach").length).toBe(before + 1);
+  });
+});
+
 describe("several grants, one extension", () => {
   let second: Awaited<ReturnType<typeof connect>>;
   let secondGrant: string;

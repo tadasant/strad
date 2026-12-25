@@ -8022,6 +8022,8 @@ document, closed shadow roots included, and attaches again. The frames go back
 where they were when the attachment ends: the grant lets go, the kill switch is
 thrown, the socket drops, or Chrome detaches. A frame that arrives later knocks
 the debugger off, and the next command re-attaches and moves that frame too.
+A script, typed text or Enter that was running at that moment is not sent
+again, because the page may have run it; the tool call fails and says so.
 The extension gained the `scripting` permission and `<all_urls>` host access
 (version 0.2.0) for this.
 

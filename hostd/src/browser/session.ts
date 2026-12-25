@@ -1,6 +1,10 @@
 import type { Config } from "../config.js";
 import type { Grant } from "../consent/grants.js";
-import { CdpBackend, type BrowserBackend } from "./backend.js";
+import {
+  CdpBackend,
+  type BrowserBackend,
+  type SendOptions,
+} from "./backend.js";
 import type { ExtensionBridge } from "./bridge.js";
 import { discoverBrowserWsUrl } from "./discover.js";
 
@@ -89,22 +93,34 @@ export class BrowserSession {
     tabId: string,
     method: string,
     params: Record<string, unknown> = {},
-    timeoutMs?: number,
+    options: SendOptions = {},
   ): Promise<T> {
-    return (await this.backend()).send<T>(tabId, method, params, timeoutMs);
+    return (await this.backend()).send<T>(tabId, method, params, options);
   }
 
-  /** Evaluate in the page and return the value, or throw the page's own error. */
-  async evaluate<T = unknown>(tabId: string, expression: string): Promise<T> {
+  /**
+   * Evaluate in the page and return the value, or throw the page's own error.
+   * Pass `once` for a caller's script. strad's own may be sent again.
+   */
+  async evaluate<T = unknown>(
+    tabId: string,
+    expression: string,
+    options: SendOptions = {},
+  ): Promise<T> {
     const res = await this.send<{
       result: { value?: T };
       exceptionDetails?: { text: string; exception?: { description?: string } };
-    }>(tabId, "Runtime.evaluate", {
-      expression,
-      returnByValue: true,
-      awaitPromise: true,
-      userGesture: true,
-    });
+    }>(
+      tabId,
+      "Runtime.evaluate",
+      {
+        expression,
+        returnByValue: true,
+        awaitPromise: true,
+        userGesture: true,
+      },
+      options,
+    );
     if (res.exceptionDetails) {
       throw new Error(
         res.exceptionDetails.exception?.description ??

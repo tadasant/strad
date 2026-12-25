@@ -158,6 +158,10 @@ async function clickOnce(
     if (!at) return { clicked: false, reason: "no-match" };
     if (at.hidden) return { clicked: false, reason: "hidden" };
     const base = { x: at.x, y: at.y, button: "left", clickCount: 1 };
+    // Not `once`: a press or a release sent twice is still one `click`, with a
+    // spare mousedown or mouseup, and a click is what makes a password
+    // manager's frame arrive and drop the debugger. The caller still has to
+    // read what the click produced.
     for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
       await s.send(tabId, "Input.dispatchMouseEvent", { ...base, type });
     return { clicked: true, tag: at.tag };
@@ -506,7 +510,12 @@ Do not type credentials the owner did not give you for this purpose: their brows
           `No element matches ${JSON.stringify(a.selector)}. Nothing was typed.`,
           true,
         );
-      await s.send(a.tab_id, "Input.insertText", { text: a.text });
+      await s.send(
+        a.tab_id,
+        "Input.insertText",
+        { text: a.text },
+        { once: true },
+      );
       if (a.submit) {
         const key = {
           key: "Enter",
@@ -515,14 +524,18 @@ Do not type credentials the owner did not give you for this purpose: their brows
           nativeVirtualKeyCode: 13,
           text: "\r",
         };
-        await s.send(a.tab_id, "Input.dispatchKeyEvent", {
-          type: "keyDown",
-          ...key,
-        });
-        await s.send(a.tab_id, "Input.dispatchKeyEvent", {
-          type: "keyUp",
-          ...key,
-        });
+        await s.send(
+          a.tab_id,
+          "Input.dispatchKeyEvent",
+          { type: "keyDown", ...key },
+          { once: true },
+        );
+        await s.send(
+          a.tab_id,
+          "Input.dispatchKeyEvent",
+          { type: "keyUp", ...key },
+          { once: true },
+        );
         await new Promise((r) => setTimeout(r, 250));
         await s.waitForLoad(a.tab_id, 8000);
       }
@@ -593,7 +606,9 @@ It runs with the page's full privileges in the owner's signed-in session. Keep i
             credentialPageRefusal(redactText(url).text, matched),
             true,
           );
-        const value = redactValue(await s.evaluate(a.tab_id, a.expression));
+        const value = redactValue(
+          await s.evaluate(a.tab_id, a.expression, { once: true }),
+        );
         const out = clip(
           JSON.stringify(
             withRedacted({ value: value.value ?? null }, value.count),
@@ -637,7 +652,7 @@ Chrome does not paint tabs that are in the background of their window, so a scre
           a.tab_id,
           "Page.captureScreenshot",
           { format: "jpeg", quality: 70 },
-          10_000,
+          { timeoutMs: 10_000 },
         ));
       } catch (err) {
         return text(
