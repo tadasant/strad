@@ -1028,7 +1028,9 @@ read fails no longer fails the console's listing: the page shows the rest and
 names the one it could not read. The resolver's strict read still fails on it,
 but only for a namespace the parameter's id says it may be under ([how that is
 decided](/operate/secrets/#one-unreadable-parameter-fails-its-own-namespace-not-the-store)).
-Such a parameter is asked for again on its own, at most every 30 seconds, so its
+A store that still lists but answers every render with a throttle or a 5xx is
+served through from memory, and only `strad.param_render_refused` at Info says so.
+A parameter that cannot be read is asked for again on its own, at most every 30 seconds, so its
 namespace can stay down that long after the store recovers.
 One gap is left. A labelled parameter whose id is NOT its path's fold, and
 that this process has never read, is judged by that id alone. While it cannot be

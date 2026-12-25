@@ -181,7 +181,9 @@ exception to the third step. That is a store that is down, and a server that
 still holds its values runs on them until the store is back or a write to their
 namespace drops them. That can hide an outage, so once no read of the store has
 succeeded for fifteen minutes, core logs `strad.store_reads_failed` at ERROR, and
-again every five minutes until one does. It pages.
+again every five minutes until one does. It pages. It does not see a store that
+lists parameters and only refuses to render them with a throttle or a 5xx: while
+old values cover for that, the only record is `strad.param_render_refused` at Info.
 
 Only the parameters that failed are rendered again. The rest of the namespace
 keeps what it read.
@@ -1180,7 +1182,8 @@ again: on the very next read after its first failure, then after 5s, 10s, 20s
 and every 30s. In between, its namespace fails on every read, so a parameter that
 stays unreadable keeps paging. It comes back within 30 seconds of the store
 answering. Its own namespace waits for that re-read, and so does one with
-a write of its own to read back. No other does. What it does not do is
+a write of its own to read back. No other namespace the
+gateway serves does. What it does not do is
 make every request read the whole store.
 
 Every read that ends with a hole also records
