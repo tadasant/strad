@@ -229,6 +229,8 @@ describe("a roster change during a wait", () => {
     await ask(ok, make());
     hangUp();
     await late;
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    expect(errors()).toEqual([]);
     // And again for a slug that was disabled while the exchange was out.
     outages.serving(configOf("other"));
     await ask(down, make());
