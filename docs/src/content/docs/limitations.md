@@ -6239,8 +6239,10 @@ seconds. A bundle that is really down therefore pages about two minutes later on
 this path. `mcp.events_list_unreachable` marks the start.
 
 - **A bundle that dies and returns inside two minutes does not page here.** The
-  two Info records are the trace.
-- **A restart of core forgets the wait.** The next `events/list` starts it again.
+  two Info records are the trace. A third time in half an hour pages at once.
+- **A restart of core loses the wait.** A new core has no handshake with a dead
+  bundle, so its `events/list` skips the slug quietly and never logs this ERROR. A
+  client's `tools/list` for that slug still does.
 - **Only `events/list` does this.** A `tools/list` caught in the same window still
   pages ([#147](#147-a-listing-during-a-bundle-restart-can-page)).
 

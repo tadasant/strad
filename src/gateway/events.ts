@@ -1,10 +1,6 @@
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { z } from "zod";
-import {
-  eventsListAnswered,
-  reportEventsListFailure,
-  type EventsOutageOptions,
-} from "./events-outage.ts";
+import type { EventsOutageReport, EventsOutages } from "./events-outage.ts";
 import { ServerUnconfiguredError } from "./unconfigured.ts";
 import { withDeadline } from "../util/deadline.ts";
 import {
@@ -218,7 +214,10 @@ export interface EventHandlerOptions {
    */
   describeListFailure?: (err: unknown) => Record<string, unknown>;
   /** What tells a bundle being replaced from a fault. See `events-outage.ts`. */
-  outage?: Pick<EventsOutageOptions, "componentDown" | "graceMs" | "retryMs">;
+  outage?: {
+    outages: EventsOutages;
+    componentDown: EventsOutageReport["componentDown"];
+  };
 }
 
 /** Registers `events/list` and `events/poll` on a one-shot gateway server. */
@@ -250,7 +249,7 @@ export function registerEventHandlers(
             LIST_EVENTS_DEADLINE_MS,
             "events/list",
           );
-          eventsListAnswered(adapter);
+          opts.outage?.outages.answered(slug);
           return events.map((e) => ({ ...e, name: namespaced(slug, e.name) }));
         } catch (err) {
           // An `oauth:` slug nobody has connected is unconfigured, not broken
@@ -262,12 +261,17 @@ export function registerEventHandlers(
           // error class are, and they are what tells a page apart (#475).
           // Whether it is a fault YET is `events-outage.ts`'s question, and the
           // caller does not wait for the answer.
-          void reportEventsListFailure(slug, adapter, err, {
-            describe: (e) => opts.describeListFailure?.(e) ?? {},
-            log,
-            attemptMs: LIST_EVENTS_DEADLINE_MS,
-            ...opts.outage,
-          });
+          const describe = (e: unknown) => opts.describeListFailure?.(e) ?? {};
+          if (opts.outage) {
+            void opts.outage.outages.failed(slug, adapter.kind, err, {
+              describe,
+              log,
+              componentDown: opts.outage.componentDown,
+              attemptMs: LIST_EVENTS_DEADLINE_MS,
+            });
+          } else {
+            log({ evt: "mcp.events_list_failed", slug, ...describe(err) });
+          }
           return [];
         }
       }),

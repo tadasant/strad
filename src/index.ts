@@ -8,6 +8,7 @@ import {
 } from "./config/runtime.ts";
 import { configStoreFrom } from "./config/store.ts";
 import type { StradConfig } from "./config/schema.ts";
+import { EventsOutages } from "./gateway/events-outage.ts";
 import { mountTargets } from "./gateway/mount-health.ts";
 import { ToolSurfaceMonitor } from "./gateway/reachability.ts";
 import { Registry, type Mode } from "./gateway/registry.ts";
@@ -293,6 +294,9 @@ async function main(): Promise<void> {
         })
       : undefined;
 
+  // Outside the rebuild: a bundle that is down stays down through one.
+  const eventsOutages = new EventsOutages();
+
   /**
    * Everything downstream of the config, built from one.
    *
@@ -345,6 +349,7 @@ async function main(): Promise<void> {
       // with a store client of their own.
       resolver,
       toolSurfaces: () => toolSurfaces.snapshot(),
+      eventsOutages,
       // Late-bound on purpose: the console's roster editor needs the runtime,
       // the runtime needs a gateway to rebuild, and the gateway is what this
       // function returns. A thunk breaks the cycle, and every route that reads

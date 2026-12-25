@@ -1,5 +1,6 @@
 import { withDeadline } from "../util/deadline.ts";
 import type { ServerAdapter } from "./adapters/types.ts";
+import type { Registry } from "./registry.ts";
 import { ServerUnconfiguredError } from "./unconfigured.ts";
 
 /**
@@ -30,10 +31,18 @@ import { ServerUnconfiguredError } from "./unconfigured.ts";
 export const EVENTS_OUTAGE_GRACE_MS = 120_000;
 export const EVENTS_OUTAGE_RETRY_MS = 10_000;
 
+/**
+ * How many waits one slug gets in `FLAP_WINDOW_MS`. Two deploys can land
+ * minutes apart; a component going away a third time is not being deployed, and
+ * a crash loop that is always back within the grace must not stay quiet.
+ */
+const FLAP_ALLOWANCE = 2;
+const FLAP_WINDOW_MS = 1_800_000;
+
 /** JSON-RPC codes the SDK raises itself: the connection closed, no answer came. */
 const NO_ANSWER_CODES = new Set([-32000, -32001]);
 
-export interface EventsOutageOptions {
+export interface EventsOutageReport {
   /** The exportable shape of the failure (`listFailureDetail` and the retry's). */
   describe: (err: unknown) => Record<string, unknown>;
   log: (event: Record<string, unknown>) => void;
@@ -41,95 +50,120 @@ export interface EventsOutageOptions {
   componentDown?: (slug: string) => Promise<boolean>;
   /** One attempt's deadline, the one the request path uses. */
   attemptMs: number;
-  graceMs?: number;
-  retryMs?: number;
-}
-
-/** The outage each adapter is in, across requests. Gone with the adapter. */
-const outages = new WeakMap<ServerAdapter, { paged: boolean }>();
-
-/** An `events/list` answered: an outage that has already paged is over. */
-export function eventsListAnswered(adapter: ServerAdapter): void {
-  if (outages.get(adapter)?.paged) outages.delete(adapter);
 }
 
 /**
- * Report one failed `events/list`: now, or once it has outlasted a rollout.
+ * The waits in progress, by SLUG, for the life of the process.
  *
- * Resolves when the verdict is in, which may be minutes later. A request does
- * not wait for it.
+ * By slug and not by adapter because a roster change replaces every adapter,
+ * and a new one has no handshake with a dead bundle: `events/list` skips it
+ * quietly, so nobody would start the wait over. `use` hands over the registry
+ * that is current; a slug it no longer mounts has nothing left to report.
  */
-export async function reportEventsListFailure(
-  slug: string,
-  adapter: ServerAdapter,
-  err: unknown,
-  opts: EventsOutageOptions,
-): Promise<void> {
-  const fail = (e: unknown) =>
-    opts.log({ evt: "mcp.events_list_failed", slug, ...opts.describe(e) });
+export class EventsOutages {
+  private registry: Pick<Registry, "get"> | undefined;
+  private readonly state = new Map<string, "waiting" | "paged">();
+  /** When each slug's recent waits began. */
+  private readonly starts = new Map<string, number[]>();
 
-  const running = outages.get(adapter);
-  // Being watched already: that watch reports it, once.
-  if (running && !running.paged) return;
-  if (
-    running ||
-    !opts.componentDown ||
-    adapter.kind !== "supplementary-image" ||
-    answered(opts.describe(err))
-  )
-    return fail(err);
+  constructor(
+    private readonly timing: { graceMs?: number; retryMs?: number } = {},
+  ) {}
 
-  const outage = { paged: false };
-  outages.set(adapter, outage);
-  const startedAt = Date.now();
-  const down = await opts.componentDown(slug).catch(() => false);
-  if (!down) {
-    outages.delete(adapter);
-    return fail(err);
+  use(registry: Pick<Registry, "get">): void {
+    this.registry = registry;
   }
-  opts.log({
-    evt: "mcp.events_list_unreachable",
-    slug,
-    ...opts.describe(err),
-  });
 
-  const graceMs = opts.graceMs ?? EVENTS_OUTAGE_GRACE_MS;
-  let last = err;
-  while (Date.now() - startedAt < graceMs) {
-    await pause(opts.retryMs ?? EVENTS_OUTAGE_RETRY_MS);
-    try {
-      await withDeadline(
-        () => adapter.listEvents!(),
-        opts.attemptMs,
-        "events/list",
-      );
-    } catch (e) {
-      last = e;
-      const detail = opts.describe(e);
-      // A roster change or a shutdown closed this adapter. Its replacement is
-      // asked by the next request, and starts a watch of its own.
-      if (detail.retry === "closed") {
-        outages.delete(adapter);
+  /** An `events/list` answered: an outage that has already paged is over. */
+  answered(slug: string): void {
+    if (this.state.get(slug) === "paged") this.state.delete(slug);
+  }
+
+  /**
+   * Report one failed `events/list`: now, or once it has outlasted a rollout.
+   *
+   * Resolves when the verdict is in, which may be minutes later. A request does
+   * not wait for it.
+   */
+  async failed(
+    slug: string,
+    kind: ServerAdapter["kind"],
+    err: unknown,
+    report: EventsOutageReport,
+  ): Promise<void> {
+    const { describe, log } = report;
+    const fail = (e: unknown) =>
+      log({ evt: "mcp.events_list_failed", slug, ...describe(e) });
+
+    // An answer is a fault whatever else is going on, a wait included.
+    if (
+      !report.componentDown ||
+      kind !== "supplementary-image" ||
+      answered(describe(err)) ||
+      this.state.get(slug) === "paged"
+    )
+      return fail(err);
+    // Being waited out already, and reported once by that.
+    if (this.state.has(slug)) return;
+
+    const startedAt = Date.now();
+    this.state.set(slug, "waiting");
+    const down = await report.componentDown(slug).catch(() => false);
+    if (!down || !this.allowed(slug, startedAt)) {
+      this.state.delete(slug);
+      return fail(err);
+    }
+    log({ evt: "mcp.events_list_unreachable", slug, ...describe(err) });
+
+    let last = err;
+    while (
+      Date.now() - startedAt <
+      (this.timing.graceMs ?? EVENTS_OUTAGE_GRACE_MS)
+    ) {
+      await pause(this.timing.retryMs ?? EVENTS_OUTAGE_RETRY_MS);
+      const adapter = this.registry?.get(slug);
+      if (!adapter?.listEvents) {
+        this.state.delete(slug);
         return;
       }
-      if (!(e instanceof ServerUnconfiguredError)) {
-        if (!answered(detail)) continue;
-        // It is up again, and refusing: a fault like any other.
-        outages.delete(adapter);
-        return fail(e);
+      try {
+        await withDeadline(
+          () => adapter.listEvents!(),
+          report.attemptMs,
+          "events/list",
+        );
+      } catch (e) {
+        last = e;
+        if (!(e instanceof ServerUnconfiguredError)) {
+          if (!answered(describe(e))) continue;
+          // It is up again, and refusing: a fault like any other.
+          this.state.delete(slug);
+          return fail(e);
+        }
       }
+      this.state.delete(slug);
+      log({
+        evt: "mcp.events_list_recovered",
+        slug,
+        after_ms: Date.now() - startedAt,
+      });
+      return;
     }
-    outages.delete(adapter);
-    opts.log({
-      evt: "mcp.events_list_recovered",
-      slug,
-      after_ms: Date.now() - startedAt,
-    });
-    return;
+    // Every later failure is reported at once until a listing answers.
+    this.state.set(slug, "paged");
+    fail(last);
   }
-  // Every later failure is reported at once until a listing answers.
-  outage.paged = true;
-  fail(last);
+
+  /** Count this wait, and say whether the slug has one left. */
+  private allowed(slug: string, at: number): boolean {
+    const recent = (this.starts.get(slug) ?? []).filter(
+      (start) => at - start < FLAP_WINDOW_MS,
+    );
+    if (recent.length < FLAP_ALLOWANCE) recent.push(at);
+    else return false;
+    this.starts.set(slug, recent);
+    return true;
+  }
 }
 
 /** Did the server ANSWER, whatever it said? */

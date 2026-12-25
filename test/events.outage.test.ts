@@ -15,8 +15,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config/load.ts";
 import type { ServerAdapter } from "../src/gateway/adapters/types.ts";
 import {
-  reportEventsListFailure,
-  type EventsOutageOptions,
+  EventsOutages,
+  type EventsOutageReport,
 } from "../src/gateway/events-outage.ts";
 import { EVENTS_EXTENSION } from "../src/gateway/events.ts";
 import { buildGatewayServer } from "../src/gateway/mcpServer.ts";
@@ -130,12 +130,23 @@ async function gateway(url: string, graceMs: number) {
   const env = { STRAD_BUNDLE_URL_BUNDLE: url, STRAD_INTERNAL_TOKEN: "t" };
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "log").mockImplementation(() => {});
-  const registry = await Registry.build({
-    config: CONFIG,
-    secrets: sharedSecretProviders(new EnvSecretProvider({})),
-    mode: "core",
-    env,
-  });
+  const build = () =>
+    Registry.build({
+      config: CONFIG,
+      secrets: sharedSecretProviders(new EnvSecretProvider({})),
+      mode: "core",
+      env,
+    });
+  const outages = new EventsOutages({ graceMs, retryMs: 50 });
+  let registry = await build();
+  outages.use(registry);
+  /** What a roster change does: a new registry takes over, the old one closes. */
+  const reload = async () => {
+    const old = registry;
+    registry = await build();
+    outages.use(registry);
+    await old.close();
+  };
   cleanup.push(async () => {
     await registry.close();
     disableEventExport();
@@ -156,12 +167,11 @@ async function gateway(url: string, graceMs: number) {
       events: {
         advertise: true,
         outage: {
+          outages,
           componentDown: componentDownProbe({
             targets: mountTargets(CONFIG),
             env,
           }),
-          graceMs,
-          retryMs: 50,
         },
       },
     });
@@ -184,7 +194,7 @@ async function gateway(url: string, graceMs: number) {
       .getFinishedLogRecords()
       .filter((r) => String(r.body).startsWith(prefix))
       .map((r) => [r.body, r.severityNumber]);
-  return { list, records };
+  return { list, records, reload };
 }
 
 const UNREACHABLE = ["mcp.events_list_unreachable", SeverityNumber.INFO];
@@ -220,6 +230,19 @@ describe("events/list on a bundle that goes away", () => {
     });
   }, 20_000);
 
+  it("still pages when the roster changes during the wait", async () => {
+    const up = await bundle();
+    const g = await gateway(up.url, 1_500);
+    await g.list();
+    await up.down();
+    await g.list();
+    await vi.waitFor(() => expect(g.records()).toEqual([UNREACHABLE]));
+    await g.reload();
+    await vi.waitFor(() => expect(g.records()).toEqual([UNREACHABLE, FAILED]), {
+      timeout: 10_000,
+    });
+  }, 20_000);
+
   it("pages at once when the bundle is up and the listing fails", async () => {
     const up = await bundle();
     const g = await gateway(up.url, 30_000);
@@ -230,30 +253,31 @@ describe("events/list on a bundle that goes away", () => {
   });
 });
 
-describe("reportEventsListFailure", () => {
+describe("EventsOutages", () => {
   const silent = () => new DeadlineError("events/list did not answer");
 
   function setup(
     listEvents: () => Promise<never[]>,
-    over: Partial<EventsOutageOptions> = {},
+    over: Partial<EventsOutageReport> = {},
     kind: ServerAdapter["kind"] = "supplementary-image",
+    graceMs = 60,
   ) {
     const seen: string[] = [];
+    const outages = new EventsOutages({ graceMs, retryMs: 10 });
     const adapter = { kind, listEvents } as unknown as ServerAdapter;
+    outages.use({ get: () => adapter });
     const report = (err: unknown) =>
-      reportEventsListFailure("s", adapter, err, {
+      outages.failed("s", kind, err, {
         describe: (e) => ({ ...(e as { detail?: object }).detail }),
         log: (e) => seen.push(String(e.evt).replace("mcp.events_list_", "")),
         componentDown: async () => true,
         attemptMs: 50,
-        graceMs: 60,
-        retryMs: 10,
         ...over,
       });
-    return { seen, report };
+    return { seen, report, outages };
   }
-  const fails = (detail: object) => () =>
-    Promise.reject(Object.assign(new Error("x"), { detail }));
+  const refusal = (detail: object) => Object.assign(new Error("x"), { detail });
+  const fails = (detail: object) => () => Promise.reject(refusal(detail));
 
   it("a listing that hangs on a component that is up is a fault at once", async () => {
     const t = setup(fails({}), { componentDown: async () => false });
@@ -274,7 +298,7 @@ describe("reportEventsListFailure", () => {
     "an answer (%o) is a fault at once",
     async (detail) => {
       const t = setup(fails({}));
-      await t.report(Object.assign(new Error("x"), { detail }));
+      await t.report(refusal(detail));
       expect(t.seen).toEqual(["failed"]);
     },
   );
@@ -294,31 +318,59 @@ describe("reportEventsListFailure", () => {
   });
 
   it("a component that comes back refusing is a fault, without the wait", async () => {
-    const t = setup(fails({ status: 404 }), { graceMs: 60_000 });
+    const t = setup(fails({ status: 404 }), {}, undefined, 60_000);
     await t.report(silent());
     expect(t.seen).toEqual(["unreachable", "failed"]);
   });
 
-  it("a closed adapter ends the watch", async () => {
-    const t = setup(fails({ retry: "closed" }), { graceMs: 60_000 });
-    await t.report(silent());
+  it("a slug that is no longer mounted has nothing left to report", async () => {
+    const t = setup(fails({}));
+    const waiting = t.report(silent());
+    t.outages.use({ get: () => undefined });
+    await waiting;
     expect(t.seen).toEqual(["unreachable"]);
+  });
+
+  it("an answer during a wait is a fault at once, whatever the wait finds", async () => {
+    const t = setup(async () => []);
+    const waiting = t.report(silent());
+    await t.report(refusal({ status: 500 }));
+    await waiting;
+    expect(t.seen.sort()).toEqual(["failed", "recovered", "unreachable"]);
+  });
+
+  it("a third outage in half an hour is a fault at once: a crash loop is not a deploy", async () => {
+    const t = setup(async () => []);
+    for (let i = 0; i < 4; i++) await t.report(silent());
+    expect(t.seen).toEqual([
+      ...["unreachable", "recovered", "unreachable", "recovered"],
+      ...["failed", "failed"],
+    ]);
   });
 });
 
 describe("componentDownProbe", () => {
   const targets = mountTargets(CONFIG);
-  const surfaces = (state: string) => () =>
-    ({ surfaces: [{ slug: "feed", state }] }) as unknown as ToolSurfaceSnapshot;
+  const surfaces = (state: string, mountUnread: string[]) => () =>
+    ({
+      surfaces: [{ slug: "feed", state }],
+      mountUnread,
+    }) as unknown as ToolSurfaceSnapshot;
 
   it("believes the monitor's last look, or its own", async () => {
     const up = await bundle();
     const env = { STRAD_BUNDLE_URL_BUNDLE: up.url };
-    const ask = (state: string, slug = "feed") =>
-      componentDownProbe({ targets, env, surfaces: surfaces(state) })(slug);
+    const ask = (state: string, slug = "feed", unread = ["feed"]) =>
+      componentDownProbe({
+        targets,
+        env,
+        surfaces: surfaces(state, unread),
+      })(slug);
     expect(await ask("ok")).toBe(false);
     // The bundle is back by the time anyone asks; the monitor saw it gone.
     expect(await ask("unreachable")).toBe(true);
+    // One mount that cannot list, on a bundle whose report was read.
+    expect(await ask("unreachable", "feed", [])).toBe(false);
     expect(await ask("ok", "not-a-bundle-slug")).toBe(false);
     await up.down();
     expect(await ask("ok")).toBe(true);

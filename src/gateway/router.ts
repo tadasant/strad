@@ -38,6 +38,7 @@ import {
   elicitationChannelFrom,
 } from "./elicitation.ts";
 import { buildGatewayServer } from "./mcpServer.ts";
+import { EventsOutages } from "./events-outage.ts";
 import { selectionSupportsEvents } from "./events.ts";
 import { componentDownProbe, mountTargets } from "./mount-health.ts";
 import type { ToolSurfaceSnapshot } from "./reachability.ts";
@@ -98,6 +99,8 @@ export interface McpHandlerOptions {
   oauth?: McpOAuth | null;
   /** The last tool-surface observation, when this process has a monitor. */
   toolSurfaces?: () => ToolSurfaceSnapshot | null;
+  /** The process's, so a wait outlives a roster change. */
+  eventsOutages?: EventsOutages;
 }
 
 export function createMcpHandler(opts: McpHandlerOptions) {
@@ -109,6 +112,8 @@ export function createMcpHandler(opts: McpHandlerOptions) {
 
   // Compiled once: the policy is a property of the config, not of the request.
   const policies = compileToolPolicies(opts.config);
+  const outages = opts.eventsOutages ?? new EventsOutages();
+  outages.use(opts.registry);
   const componentDown = componentDownProbe({
     targets: mountTargets(opts.config),
     env,
@@ -459,7 +464,10 @@ export function createMcpHandler(opts: McpHandlerOptions) {
       log,
       clientCapabilities,
       elicitation,
-      events: { advertise: advertiseEvents, outage: { componentDown } },
+      events: {
+        advertise: advertiseEvents,
+        outage: { outages, componentDown },
+      },
       // Did the CALLER name these servers, or is this "everything I'm entitled
       // to"? It decides whether a broken upstream is an error or a smaller
       // toolset. See listToolsFor.

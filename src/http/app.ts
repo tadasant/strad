@@ -54,6 +54,7 @@ import {
   tokenSession,
 } from "../ui/console-auth.ts";
 import type { StradConfig } from "../config/schema.ts";
+import type { EventsOutages } from "../gateway/events-outage.ts";
 import { createMcpHandler } from "../gateway/router.ts";
 import { createReachHandler, REACH_ROUTE } from "./reach.ts";
 import type { Mode, Registry } from "../gateway/registry.ts";
@@ -215,6 +216,8 @@ export interface AppOptions {
    * mounts no monitor. See gateway/reachability.ts.
    */
   toolSurfaces?: () => ToolSurfaceSnapshot | null;
+  /** See `McpHandlerOptions.eventsOutages`. */
+  eventsOutages?: EventsOutages;
   /**
    * The runtime config holder, for the console's connector editor.
    *
@@ -482,6 +485,7 @@ export function createApp(opts: AppOptions): Express {
         env,
         oauth: mcpOAuth,
         toolSurfaces: opts.toolSurfaces,
+        eventsOutages: opts.eventsOutages,
       }),
       jsonFailure("mcp"),
     ),

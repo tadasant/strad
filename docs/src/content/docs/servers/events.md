@@ -49,7 +49,8 @@ Three things, all on the ordinary `/mcp` endpoint:
   being replaced in a deploy looks like that for some tens of seconds. Core logs
   `mcp.events_list_unreachable` at Info and asks again every ten seconds, whether
   or not a client does. It logs `mcp.events_list_recovered` when the slug answers,
-  or the ERROR if it has not in two minutes. The caller gets the other slugs'
+  or the ERROR if it refuses or has not answered in two minutes. A third such outage in
+  half an hour is the ERROR at once. The caller gets the other slugs'
   events at once either way.
 - **`events/list`** `{cursor?}` returns `{events: [...]}`, the union over the
   selected slugs. Each name is prefixed `<slug>__`, like a tool:

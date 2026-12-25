@@ -302,7 +302,8 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      * An `events/list` that nothing answered, on a bundle that is answering
      * nothing else either (src/gateway/events-outage.ts), at Info: it is asked
      * again until it answers, and `mcp.events_list_failed` follows at ERROR if
-     * it has not in two minutes. The fields are that record's. `after_ms` is a
+     * it has not in two minutes. Not throttled: a slug gets two of these
+     * in half an hour, and a third outage is the ERROR at once. The fields are that record's. `after_ms` is a
      * duration strad measured.
      */
     "mcp.events_list_unreachable": [
@@ -1144,8 +1145,6 @@ const THROTTLED = new Set([
   "mcp.tool_denied",
   // Every events/list a client sends, for as long as one upstream cannot list.
   "mcp.events_list_failed",
-  // At most one per outage, but a client's listing is what starts it.
-  "mcp.events_list_unreachable",
   // Driven by a hosted server's own calls, one per refused call.
   "mcp.pin_refused",
   // Client-driven through the request path, though the minter's backoff

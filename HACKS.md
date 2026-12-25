@@ -10503,9 +10503,9 @@ Unset the switch and every write refuses.
 
 **What.** `src/gateway/events-outage.ts` holds `mcp.events_list_failed` when three
 things are true: nothing answered, the slug is a `supplementary-image`, and its
-bundle's `/healthz` does not answer either (or the monitor's last look found the
-slug unreachable). It then asks again every ten seconds. An answer ends it with an
-Info record. Two minutes without one emits the same record at the same ERROR
+bundle's `/healthz` does not answer either (or the monitor's last look found
+neither the bundle's report nor the slug's tools). It then asks again every ten seconds. A listing
+ends it with an Info record, a refusal with the ERROR. Two minutes without one emits the same record at the same ERROR
 severity, whether or not a client asked again.
 
 **Why.** App Platform replaces a bundle component with a gap in which nothing
@@ -10513,10 +10513,13 @@ answers. Two on record took 20 seconds (2026-12-25, strad#736) and 28 (#147) fro
 the failure to the recovery. An `events/list` inside the gap paged for a deploy that was going
 well. Nothing in the first seconds tells that from a dead bundle.
 
-**What it costs.** A bundle that is down pages up to about two minutes and ten
-seconds later on this path, and one that dies and returns inside that does not page
-from it. The wait is in core's memory: a core that restarts, or a roster change
-that rebuilds the adapters, drops it, and the next `events/list` starts another. A
+**What it costs.** A bundle that is down pages up to about two and a half minutes
+later on this path, and one that dies and returns inside that does not page
+from it, twice in half an hour; the third time is the ERROR at once. The wait
+survives a roster change and not a restart of core. The new core has no handshake
+with a dead bundle, so `events/list` skips the slug quietly, as it does for any
+bundle that was down when core started, and the ERROR is lost. A
+`tools/list` for the slug still logs its own. A
 listing that hangs on a bundle that just came back, before the monitor has looked,
 is reported at once. `tools/list` is not covered and still pages (#147).
 
