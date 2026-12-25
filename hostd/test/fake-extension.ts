@@ -45,6 +45,8 @@ export class FakeExtension {
     method: string,
     params: Record<string, unknown>,
   ) => unknown;
+  /** After the page has run this command, drop the session the way Chrome does. */
+  dropDuring?: (method: string, params: Record<string, unknown>) => boolean;
 
   constructor(
     private readonly opts: {
@@ -192,8 +194,14 @@ export class FakeExtension {
         const method = msg.method as string;
         const params = (msg.params ?? {}) as Record<string, unknown>;
         const custom = this.answer?.(tabId, method, params);
-        if (custom !== undefined) return this.reply(msg.id, custom);
-        return this.reply(msg.id, this.cdp(tab, method, params));
+        const result =
+          custom === undefined ? this.cdp(tab, method, params) : custom;
+        if (this.dropDuring?.(method, params)) {
+          this.attached.delete(tabId);
+          this.emit({ event: "detached", tabId, reason: "target_closed" });
+          return this.fail(msg.id, "Detached while handling command.");
+        }
+        return this.reply(msg.id, result);
       }
       default:
         return this.fail(msg.id, `unknown op "${msg.op}"`);

@@ -472,6 +472,11 @@ is what keeps the debugger out of the password manager. The frames go back on
 `detach`, `detachAll`, and `chrome.debugger.onDetach`, so they are out only
 while the extension is attached. A frame that arrives later drops the session;
 the daemon re-attaches on its next command, which moves the newcomer aside too.
+A command that was running when the session dropped may already have run, and
+Chrome does not say. The daemon sends it again only when a repeat is harmless:
+its own reads, and a click's press or release, which sent twice are still one
+click. A caller's `evaluate_script`, typed text and Enter are never sent again;
+the tool fails and says to read the page first.
 `chrome.scripting` on its own could not replace the debugger. It cannot
 evaluate a string on a page whose CSP forbids `eval`, GitHub's included, and a
 scripted `click()` carries no user activation, so a page's own clipboard write

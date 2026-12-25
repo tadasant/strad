@@ -7,6 +7,16 @@ export interface RawTab {
   url: string;
 }
 
+export interface SendOptions {
+  timeoutMs?: number;
+  /**
+   * The command does something a second time if it is sent a second time: a
+   * caller's script, typed text, Enter. A backend that cannot tell whether
+   * the page ran it must fail rather than send it again.
+   */
+  once?: boolean;
+}
+
 /**
  * The two ways into the owner's Chrome, reduced to what the tools need: list,
  * open, focus and close tabs, and send a DevTools command to one. A
@@ -30,7 +40,7 @@ export interface BrowserBackend {
     tabId: string,
     method: string,
     params?: Record<string, unknown>,
-    timeoutMs?: number,
+    options?: SendOptions,
   ): Promise<T>;
   /** Let go of everything this backend attached. The tabs stay. */
   close(): void;
@@ -133,7 +143,7 @@ export class CdpBackend implements BrowserBackend {
     tabId: string,
     method: string,
     params: Record<string, unknown> = {},
-    timeoutMs?: number,
+    { timeoutMs }: SendOptions = {},
   ): Promise<T> {
     assertRelayable(method);
     const sessionId = await this.attach(tabId);

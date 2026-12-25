@@ -251,7 +251,12 @@ export function custodyCapability(
         void (async () => {
           for (const tab of vault.taintedBy(grant.id)) {
             const blanked = await session
-              .send(tab, "Page.navigate", { url: "about:blank" }, 5000)
+              .send(
+                tab,
+                "Page.navigate",
+                { url: "about:blank" },
+                { timeoutMs: 5000 },
+              )
               .then(() => true)
               .catch(() => false);
             // A tab that could not be blanked keeps its taint while it still
