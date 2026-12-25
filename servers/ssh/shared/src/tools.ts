@@ -614,7 +614,9 @@ function executeTool(ctx: ToolContext): ToolDefinition {
         },
         cwd: {
           type: "string",
-          description: 'Directory to run it in. Example: "/srv/app". Default: the login directory.',
+          description:
+            'Directory to run it in. Example: "/srv/app". Default: the login directory. ' +
+            "If it cannot be entered, nothing runs: exitCode 1 and the shell's reason in stderr.",
         },
         timeout: {
           type: "integer",

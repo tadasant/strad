@@ -5,7 +5,7 @@
  */
 import { createServer, type Server as NetServer } from "node:net";
 import type { AddressInfo } from "node:net";
-import { readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -293,6 +293,40 @@ describe("ssh_execute", () => {
     const s = await mcp(envFor(host));
     const r = await s.call("ssh_execute", { command: "basename \"$PWD\"", cwd: `${host.root}/it's here` });
     expect(r.json().stdout).toBe("it's here\n");
+    await s.close();
+  });
+
+  // `cd X && CMD` guards only CMD's first list, so each of these ran its second
+  // half in the login directory.
+  it.each([
+    ["a semicolon", "echo a; touch LEAK"],
+    ["an ||", "false || touch LEAK"],
+    ["an &", "true & touch LEAK; wait"],
+    ["a newline", "echo a\ntouch LEAK"],
+    ["one command", "touch LEAK"],
+  ])("runs nothing when cwd does not exist: %s", async (_name, command) => {
+    const s = await mcp(envFor(host));
+    const r = await s.call("ssh_execute", { command, cwd: `${host.root}/no-such-dir` });
+    const j = r.json();
+    expect(j).toMatchObject({ exitCode: 1, stdout: "", timedOut: false });
+    expect(j.stderr).toContain("no-such-dir");
+    expect(existsSync(join(host.root, "LEAK"))).toBe(false);
+    await s.close();
+  });
+
+  it("runs every part of the command in cwd, after a backgrounded one too", async () => {
+    mkdirSync(join(host.root, "app"));
+    const s = await mcp(envFor(host));
+    const r = await s.call("ssh_execute", {
+      command: 'sleep 0 & basename "$PWD"; wait; basename "$PWD" # done',
+      cwd: `${host.root}/app`,
+    });
+    expect(r.json()).toMatchObject({ exitCode: 0, stdout: "app\napp\n" });
+    const heredoc = await s.call("ssh_execute", {
+      command: 'cat <<EOF\n$(basename "$PWD")\nEOF',
+      cwd: `${host.root}/app`,
+    });
+    expect(heredoc.json()).toMatchObject({ exitCode: 0, stdout: "app\n" });
     await s.close();
   });
 

@@ -155,7 +155,7 @@ refused, not half-understood.
 | `ssh_list_directory`  | readonly, write, admin | List a directory over SFTP, sorted, at most 1000 entries.                                        |
 | `ssh_download`        | readonly, write, admin | Return a file's content: utf8 for text, base64 otherwise, up to 2 MiB a call, paged by `offset`. |
 | `ssh_upload`          | write, admin           | Write a file from `content` (utf8 or base64), up to 2 MiB, with an optional `mode`.              |
-| `ssh_execute`         | admin                  | Run a command. Returns exit code, signal, stdout, stderr. Inactivity timeout, 15-minute ceiling. |
+| `ssh_execute`         | admin                  | Run a command, in `cwd` if given; a `cwd` that cannot be entered runs nothing. Returns exit code, signal, stdout, stderr. Inactivity timeout, 15-minute ceiling. |
 
 The groups are the upstream's. In strad they are not the enforcement: the bundle
 runs every mount at full capability and the slug's [`tools:`
