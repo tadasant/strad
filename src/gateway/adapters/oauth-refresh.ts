@@ -5,6 +5,7 @@ import {
   resolveRefsAsync,
   type SecretProvider,
 } from "../../secrets/provider/index.ts";
+import { RefreshOutages } from "../refresh-outage.ts";
 import {
   event,
   type ErrorKind,
@@ -153,10 +154,30 @@ export type RefreshFailure =
   | "refused"
   /** No answer, a 5xx, a 429: a moment, not a verdict. */
   | "unavailable"
-  /** A 2xx that did not carry a usable bearer token. */
+  /**
+   * A 2xx that did not carry a usable bearer token. One whose body was cut off
+   * included: the endpoint has probably spent the refresh token by then, so this
+   * is asked again after the long backoff, not the short one.
+   */
   | "malformed"
   /** The config resolved to something strad will not send a token to. */
   | "misconfigured";
+
+/** strad's own deadline ran out, or the connection failed. */
+export type NoAnswer = "timeout" | "connection";
+
+interface FailureDetail {
+  status?: number;
+  oauthError?: string;
+  noAnswer?: NoAnswer;
+}
+
+/** By name: `AbortSignal.timeout` rejects with a `DOMException`. */
+function noAnswer(err: unknown): NoAnswer {
+  return err instanceof Error && err.name === "TimeoutError"
+    ? "timeout"
+    : "connection";
+}
 
 /**
  * A failed refresh, in strad's own words.
@@ -167,14 +188,20 @@ export type RefreshFailure =
  */
 export class TokenRefreshError extends Error implements SelfClassifyingError {
   readonly telemetryKind: ErrorKind;
+  /** The HTTP status the endpoint answered with, when it answered. */
+  readonly status?: number;
+  /** Why there was no answer, when there was none. */
+  readonly noAnswer?: NoAnswer;
 
   constructor(
     readonly slug: string,
     readonly variable: string,
     readonly failure: RefreshFailure,
-    detail: { status?: number; oauthError?: string } = {},
+    detail: FailureDetail = {},
   ) {
     super(describe(slug, variable, failure, detail));
+    this.status = detail.status;
+    this.noAnswer = detail.noAnswer;
     this.name = "TokenRefreshError";
     this.telemetryKind =
       failure === "unavailable" ? "upstream_unavailable" : "upstream_error";
@@ -185,7 +212,7 @@ function describe(
   slug: string,
   variable: string,
   failure: RefreshFailure,
-  detail: { status?: number; oauthError?: string },
+  detail: FailureDetail,
 ): string {
   const lead = `server "${slug}" could not mint an upstream access token: `;
   const answer =
@@ -281,6 +308,8 @@ export interface MinterOptions {
      */
     stale: () => boolean,
   ) => Promise<void>;
+  /** Decides when a failed exchange is a fault. The process's, on core. */
+  outages?: RefreshOutages;
   now?: () => number;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -288,6 +317,7 @@ export interface MinterOptions {
 
 export class AccessTokenMinter {
   private readonly now: () => number;
+  private readonly outages: RefreshOutages;
   /** Digest of the client half of the lineage. */
   private clientKey: string | null = null;
   /** Digest of the refresh token the store handed over, as last seen. */
@@ -305,6 +335,7 @@ export class AccessTokenMinter {
 
   constructor(private readonly opts: MinterOptions) {
     this.now = opts.now ?? (() => Date.now());
+    this.outages = opts.outages ?? new RefreshOutages();
   }
 
   /** The access token to send right now, minting one if it has to. */
@@ -411,6 +442,7 @@ export class AccessTokenMinter {
     const generation = this.generation;
     const grant = this.grant!;
     const startedAt = this.now();
+    const asked = this.outages.asking(this.opts.slug);
     const attempt = (async (): Promise<string> => {
       let exchanged: Exchanged;
       try {
@@ -434,17 +466,14 @@ export class AccessTokenMinter {
               : REFUSED_BACKOFF_MS),
         };
         console.warn(`[strad] ${error.message}`);
-        event({
-          evt: "strad.upstream_token_refresh_failed",
-          slug: this.opts.slug,
-          reason: error.failure,
-        });
+        this.outages.failed(error, asked);
         throw error;
       }
       if (generation !== this.generation) throw new SupersededExchange();
 
       this.minted = mintedFrom(exchanged, startedAt);
       this.failure = null;
+      this.outages.succeeded(this.opts.slug);
       const rotated =
         exchanged.refreshToken !== undefined &&
         exchanged.refreshToken !== grant.refreshToken;
@@ -552,10 +581,8 @@ async function exchange(
   grant: RefreshGrant,
   opts: MinterOptions,
 ): Promise<Exchanged> {
-  const fail = (
-    failure: RefreshFailure,
-    detail?: { status?: number; oauthError?: string },
-  ) => new TokenRefreshError(opts.slug, opts.variable, failure, detail);
+  const fail = (failure: RefreshFailure, detail?: FailureDetail) =>
+    new TokenRefreshError(opts.slug, opts.variable, failure, detail);
 
   if (!tokenUrlAllowed(grant.tokenUrl)) throw fail("misconfigured");
 
@@ -590,12 +617,12 @@ async function exchange(
       redirect: "error",
       signal: AbortSignal.timeout(opts.timeoutMs ?? TOKEN_REQUEST_TIMEOUT_MS),
     });
-  } catch {
-    throw fail("unavailable");
+  } catch (err) {
+    throw fail("unavailable", { noAnswer: noAnswer(err) });
   }
 
   const status = response.status;
-  const parsed = await response.json().catch(() => null);
+  const parsed: unknown = await response.json().catch(() => null);
   const record =
     parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)

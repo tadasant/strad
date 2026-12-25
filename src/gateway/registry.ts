@@ -22,6 +22,7 @@ import {
   resolveRefreshGrant,
   withBearer,
 } from "./adapters/oauth-refresh.ts";
+import type { RefreshOutages } from "./refresh-outage.ts";
 import type { ServerAdapter } from "./adapters/types.ts";
 import {
   awaitingConsent,
@@ -104,6 +105,11 @@ export interface RegistryOptions {
     ours: (current: string) => boolean,
     stale?: () => boolean,
   ) => Promise<void>;
+  /**
+   * When a failed `oauthRefresh:` exchange is a fault. One for the process, so
+   * an outage outlives the rebuild a roster change makes. See refresh-outage.ts.
+   */
+  refreshOutages?: RefreshOutages;
   /**
    * The process's mutable server roster, for the builtin that edits it.
    *
@@ -281,6 +287,7 @@ export class Registry {
               ? new AccessTokenMinter({
                   slug: server.slug,
                   variable: refreshVariable,
+                  outages: opts.refreshOutages,
                   persist: writeBack
                     ? (value, ours, stale) =>
                         writeBack(

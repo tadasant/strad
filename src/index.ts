@@ -9,6 +9,7 @@ import {
 import { configStoreFrom } from "./config/store.ts";
 import type { StradConfig } from "./config/schema.ts";
 import { EventsOutages } from "./gateway/events-outage.ts";
+import { RefreshOutages } from "./gateway/refresh-outage.ts";
 import { mountTargets } from "./gateway/mount-health.ts";
 import { ToolSurfaceMonitor } from "./gateway/reachability.ts";
 import { Registry, type Mode } from "./gateway/registry.ts";
@@ -296,6 +297,8 @@ async function main(): Promise<void> {
 
   // Outside the rebuild: a bundle that is down stays down through one.
   const eventsOutages = new EventsOutages();
+  // And a token endpoint that is down stays down through one too.
+  const refreshOutages = new RefreshOutages();
 
   /**
    * Everything downstream of the config, built from one.
@@ -314,6 +317,7 @@ async function main(): Promise<void> {
       env,
       resolver,
       writeBack,
+      refreshOutages,
       // For the `connectors` builtin, when a deployment mounts it. Late-bound
       // for the same reason the console's is: the holder owns the rebuild that
       // produces this registry.
@@ -363,6 +367,7 @@ async function main(): Promise<void> {
   const runtimeRef: { current: RuntimeConfig | null } = { current: null };
 
   const gateway = await ReloadableGateway.start(buildGateway, config);
+  refreshOutages.serving(config);
 
   const runtime = new RuntimeConfig({
     baseDocument,
@@ -373,7 +378,10 @@ async function main(): Promise<void> {
     overlay: boot.overlay,
     unreadAtBoot: boot.unread,
     store: configStore,
-    rebuild: (next) => gateway.reload(next),
+    rebuild: async (next) => {
+      await gateway.reload(next);
+      refreshOutages.serving(next);
+    },
     env,
   });
   runtimeRef.current = runtime;

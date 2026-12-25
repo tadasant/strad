@@ -649,10 +649,22 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      * token, or failed to. `slug` is the config's; `rotated` is whether the
      * token endpoint issued a new refresh token with it; `reason` is one of the
      * four `RefreshFailure` words strad wrote (gateway/adapters/oauth-refresh.ts).
+     * `cause` is `timeout` or `connection` when no answer came, and
+     * `status` the HTTP status when one did. The first `unavailable` is
+     * `_unavailable`, at Info, and `_failed` follows at ERROR if no exchange has
+     * succeeded two minutes later (gateway/refresh-outage.ts); `since_ms` is how
+     * long that has been.
      * Never a token, and never the endpoint's own error text.
      */
     "strad.upstream_token_refreshed": ["slug", "rotated"],
-    "strad.upstream_token_refresh_failed": ["slug", "reason"],
+    "strad.upstream_token_refresh_failed": [
+      "slug",
+      "reason",
+      "cause",
+      "status",
+      "since_ms",
+    ],
+    "strad.upstream_token_refresh_unavailable": ["slug", "cause", "status"],
     /**
      * A component asked core to drop its reading of the parameter store — the
      * `secrets` MCP server's `refresh_gateway` tool, or its write tools after a

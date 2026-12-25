@@ -10554,3 +10554,23 @@ and the count is in memory, so a restart forgets it. The numbers rest on one str
 miss in thirty days.
 
 **Undo.** Delete the module and log the failure where it is caught.
+
+## 208. A token endpoint that does not answer has two minutes before it is a fault
+
+**What.** `src/gateway/refresh-outage.ts` holds `strad.upstream_token_refresh_failed`
+`reason: unavailable` as an Info `strad.upstream_token_refresh_unavailable`. If no
+exchange has succeeded two minutes later, a timer emits the ERROR, whether or not
+anything asked again. Every other reason is an ERROR at once, and so is the third
+outage of one slug in 24 hours.
+
+**Why.** One exchange got no answer on a core that had been up fourteen seconds, and
+the next succeeded twelve seconds later (strad#739). The timer reports and never
+retries, because sending a rotating refresh token twice can cost the whole grant.
+
+**What it costs.** An endpoint that is down pages two minutes later from this path.
+Two outages a day per slug that heal inside that leave Info records only. The state
+is in memory, so a core that stops during a wait loses it, and the next core's first
+exchange starts another. A client's `tools/list` in the window can still page as
+`mcp.list_tools_failed`. The numbers rest on one failure in thirty days.
+
+**Undo.** Delete the module and log the failure in the minter's catch.
