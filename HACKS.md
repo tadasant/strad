@@ -8858,10 +8858,11 @@ never looked at it, and missed events because of it.
    A search for a past event has to pass `time_min`. A `time_max` that is not
    in the future gets no default, because Google refuses an empty range.
 
-**Undo.** Pass `calendar_ids: ["primary"]` for the old behaviour on one call.
-Reverting the delta takes `src/utils/calendar-fanout.ts` and the two tools back
-to upstream, and `images/bundle-google/test/calendar-all-calendars.test.ts`
-fails until the test goes too.
+**Undo.** Pass `calendar_ids: ["primary"]` and an early `time_min` for
+upstream's behaviour on one call. Reverting the delta takes
+`src/utils/calendar-fanout.ts` and the two tools back to upstream, and
+`calendar-all-calendars.test.ts` and `calendar-list-time-min.test.ts` in
+`images/bundle-google/test/` fail until they go too.
 
 ## 167. strad-hostd's consent dialog is macOS-only, and a dialog that fails its keyboard check is a denial
 
