@@ -7543,7 +7543,10 @@ tadasant/zimmer#1484. Polling stays as Zimmer's catch-up path.
   over an hour and 100 attempts; a low-traffic feed never reaches 100. Here an
   event that exhausts five attempts with no answer from the endpoint suspends
   the subscription and gives nothing up, and a refresh resumes delivery from
-  the watermark. A receiver that is down longer than the buffer's retention
+  the watermark. An endpoint that answered one event of a burst and then went
+  silent gets a second round of attempts before that verdict. The hole left is
+  an outage that answers `4xx` (not `429`): that reads as a refusal, and the
+  events in flight when it began, ten at most, are given up. A receiver that is down longer than the buffer's retention
   (7 days) gets a `gap` envelope and loses those events from webhook delivery.
 - **Delivery runs in the lease holder only**, every second, and re-reads the
   registry every 15 seconds. A subscription made on another container in a

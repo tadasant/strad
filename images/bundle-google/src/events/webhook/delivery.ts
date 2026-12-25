@@ -34,13 +34,17 @@
  *     each refresh's `cursor` carry, and it is persisted, so a restarted
  *     container resumes where the last one stopped.
  *   - SUSTAINED FAILURE SUSPENDS, IT DOES NOT DISCARD. An event whose retries
- *     run out is given up only if the endpoint has answered since that event's
- *     first attempt — the endpoint is up and refuses this one event. If it has
- *     not answered at all, the subscription is SUSPENDED (`active: false`)
- *     instead: nothing is given up, the watermark holds, and the next refresh
- *     reactivates it and delivery resumes from the watermark. A receiver that
- *     was down catches up from the buffer, for as long as the buffer keeps the
- *     events (7 days by default).
+ *     run out is given up only if the endpoint is up and refuses this one
+ *     event. If it has not answered at all since the event's first attempt, the
+ *     subscription is SUSPENDED (`active: false`) instead: nothing is given up,
+ *     the watermark holds, and the next refresh reactivates it and delivery
+ *     resumes from the watermark. A receiver that was down catches up from the
+ *     buffer, for as long as the buffer keeps the events (7 days by default).
+ *   - AN ANSWER THAT CAME EARLY AND THEN STOPPED is neither. A receiver that
+ *     goes down in the middle of a burst has accepted one event of it and
+ *     nothing since. So an event refused by nobody, whose endpoint has been
+ *     silent since the attempt before its last, gets one more round of
+ *     attempts, and is judged on what the endpoint answered during that.
  *   - A GAP — the watermark fell behind what the buffer evicted — is announced
  *     with a signed `{"type":"gap","cursor":…}` envelope before delivery
  *     carries on from the oldest event still held.
@@ -179,6 +183,9 @@ interface Pending {
   attempts: number;
   nextAt: number;
   firstAt: number;
+  lastFailedAt: number | null;
+  /** This event's one more round is spent (see the header). */
+  finalRound: boolean;
   sending: boolean;
   /** The body, minus the cursor, which is the watermark at send time. */
   envelope:
@@ -601,6 +608,7 @@ export class WebhookDelivery<A> {
     for (const p of live.queue.values()) {
       p.attempts = 0;
       p.firstAt = now;
+      p.finalRound = true;
       p.nextAt = now;
     }
     live.dirty = true;
@@ -616,6 +624,8 @@ export class WebhookDelivery<A> {
         attempts: 0,
         nextAt: now,
         firstAt: now,
+        lastFailedAt: null,
+        finalRound: false,
         sending: false,
         envelope: { kind: 'gap' },
       });
@@ -642,6 +652,8 @@ export class WebhookDelivery<A> {
         attempts: 0,
         nextAt: now,
         firstAt: now,
+        lastFailedAt: null,
+        finalRound: false,
         sending: false,
         envelope: { kind: 'event', event: e },
       });
@@ -745,13 +757,27 @@ export class WebhookDelivery<A> {
     }
     record.lastError = failure;
     record.failedSince ??= now;
+    const previousFailure = pending.lastFailedAt ?? pending.firstAt;
+    pending.lastFailedAt = now;
     pending.attempts++;
     if (pending.attempts < MAX_ATTEMPTS) {
       pending.nextAt = now + RETRY_DELAYS_MS[pending.attempts - 1]!;
       return;
     }
     if (live.lastContactAt !== null && live.lastContactAt >= pending.firstAt) {
-      // The endpoint is up and has refused this event five times: give it up.
+      // A 4xx is the receiver refusing this event. Anything else may be a
+      // receiver that went down after it accepted another one.
+      const refused = failure === 'http_4xx' && status !== 429;
+      if (!refused && !pending.finalRound && live.lastContactAt < previousFailure) {
+        pending.finalRound = true;
+        // This attempt is the round's first.
+        pending.attempts = 1;
+        pending.firstAt = now;
+        pending.nextAt = now + RETRY_DELAYS_MS[0];
+        return;
+      }
+      // The endpoint is up and this event has failed every attempt: give it up.
+      this.warn(`webhook subscription ${record.id} gave up one event after ${MAX_ATTEMPTS} failed attempts (${failure})`);
       live.queue.delete(pending.seq);
       this.advance(live);
       return;

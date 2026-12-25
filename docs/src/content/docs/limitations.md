@@ -4632,7 +4632,10 @@ real receiver.
   refresh, and its subscription delivers until its grant runs out, at most 24
   hours.
 - **A receiver that is down is suspended, not abandoned**, after five failed
-  attempts over about 15 minutes. Its next refresh resumes delivery from where
+  attempts over about 15 minutes, or about half an hour if it went down in the
+  middle of a burst. An outage that answers with a `4xx` other than `429` still
+  loses the events in flight when it began, ten at most: it reads as the receiver
+  refusing them. Its next refresh resumes delivery from where
   it stopped, as long as the buffer still holds the events (7 days by default).
   Past that it gets a `gap` envelope.
 - **A restart can deliver an event twice**, under a new `webhook-id` and the same

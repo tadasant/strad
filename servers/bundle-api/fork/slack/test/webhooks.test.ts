@@ -36,6 +36,7 @@ import { EventsStore } from '../src/events/store.js';
 import {
   CallbackEndpointError,
   MAX_ATTEMPTS,
+  RELOAD_MS,
   RETRY_DELAYS_MS,
   SubscriptionNotFound,
   WebhookDelivery,
@@ -131,6 +132,8 @@ function message(n: number, channel = 'C1'): { eventId: string; timestamp: strin
     },
   };
 }
+
+const textOf = (r: { json: Record<string, unknown> }) => (r.json.data as MessagePostedData).text;
 
 function world(
   opts: { blobs?: MemoryBlobStore; access?: Parameters<typeof accessHeadersFor>[0]; retentionMs?: number } = {}
@@ -618,6 +621,96 @@ describe('delivery', () => {
     const after = await w.delivery.subscribe(w.input());
     expect(after.deliveryStatus).toMatchObject({ active: true, lastError: null });
     expect(decodeCursor(after.cursor)).toBe(w.buffer.head);
+  });
+
+  // One event of a burst is accepted, and then the receiver goes down.
+  it.each([
+    ['5xx', () => ({ status: 503, body: '' })],
+    ['429', () => ({ status: 429, body: '' })],
+    ['no answer', () => new DeliveryFailure('connection_refused')],
+  ])('an outage that starts mid-burst (%s) suspends and loses nothing', async (_how, down) => {
+    const w = world();
+    await w.delivery.subscribe(w.input());
+    w.receiver.answer = (r) => (textOf(r) === 'message 1' ? { status: 200, body: '' } : down());
+    for (let i = 1; i <= 4; i++) w.buffer.add(message(i));
+    await w.tick();
+    // Two rounds of attempts, and nothing answered in the second.
+    for (const d of [...RETRY_DELAYS_MS, ...RETRY_DELAYS_MS]) {
+      w.advance(d);
+      await w.tick();
+    }
+    w.advance(60_000);
+    await w.tick();
+    w.receiver.answer = () => ({ status: 200, body: '' });
+    const refresh = await w.delivery.subscribe(w.input());
+    expect(refresh.deliveryStatus!.active).toBe(false);
+    w.receiver.received = [];
+    w.advance(RELOAD_MS); // the refresh reaches the lease holder with the registry
+    await w.tick();
+    await w.tick();
+    expect(w.receiver.deliveries.map(textOf).sort()).toEqual(['message 2', 'message 3', 'message 4']);
+    expect(decodeCursor((await w.delivery.subscribe(w.input())).cursor)).toBe(w.buffer.head);
+  });
+
+  it('a receiver back within the second round gets the rest with no refresh', async () => {
+    const w = world();
+    await w.delivery.subscribe(w.input());
+    w.receiver.answer = (r) => (textOf(r) === 'message 1' ? { status: 200, body: '' } : { status: 503, body: '' });
+    for (let i = 1; i <= 3; i++) w.buffer.add(message(i));
+    await w.tick();
+    for (const d of RETRY_DELAYS_MS) {
+      w.advance(d);
+      await w.tick();
+    }
+    w.receiver.answer = () => ({ status: 200, body: '' });
+    w.receiver.received = [];
+    w.advance(RETRY_DELAYS_MS[0]);
+    await w.tick();
+    expect(w.receiver.deliveries.map(textOf).sort()).toEqual(['message 2', 'message 3']);
+  });
+
+  it('gives up an event that always answers 5xx once the endpoint has accepted another', async () => {
+    const w = world();
+    await w.delivery.subscribe(w.input());
+    w.receiver.answer = (r) => (textOf(r) === 'message 1' ? { status: 500, body: '' } : { status: 200, body: '' });
+    w.buffer.add(message(1));
+    w.buffer.add(message(2));
+    await w.tick();
+    for (const [i, d] of [...RETRY_DELAYS_MS, ...RETRY_DELAYS_MS].entries()) {
+      w.advance(d);
+      // The endpoint is healthy: it accepts something in the second round.
+      if (i === RETRY_DELAYS_MS.length) w.buffer.add(message(3));
+      await w.tick();
+    }
+    const res = await w.delivery.subscribe(w.input());
+    expect(res.deliveryStatus!.active).toBe(true);
+    expect(decodeCursor(res.cursor)).toBe(w.buffer.head);
+  });
+
+  it('an event that alone suspends a subscription is given up after a refresh, once another is accepted', async () => {
+    const w = world();
+    await w.delivery.subscribe(w.input());
+    w.receiver.answer = (r) => (textOf(r) === 'message 1' ? { status: 500, body: '' } : { status: 200, body: '' });
+    w.buffer.add(message(1));
+    await w.tick();
+    for (const d of RETRY_DELAYS_MS) {
+      w.advance(d);
+      await w.tick();
+    }
+    w.advance(60_000);
+    await w.tick();
+    expect((await w.delivery.subscribe(w.input())).deliveryStatus!.active).toBe(false);
+    w.buffer.add(message(2));
+    w.advance(RELOAD_MS);
+    await w.tick();
+    await w.tick();
+    for (const d of RETRY_DELAYS_MS) {
+      w.advance(d);
+      await w.tick();
+    }
+    const res = await w.delivery.subscribe(w.input());
+    expect(res.deliveryStatus!.active).toBe(true);
+    expect(decodeCursor(res.cursor)).toBe(w.buffer.head);
   });
 
   it('a restarted process resumes from the persisted watermark', async () => {

@@ -291,7 +291,10 @@ x-mcp-subscription-id: sub_<32 hex>
 - **Sustained failure suspends, it does not discard.** An event whose five
   attempts all fail is given up only if the endpoint has answered since that
   event's first attempt with a `2xx`, `410` or `413`: the endpoint is up and
-  refuses this one. If
+  refuses this one. If it answered early and has been silent since, it may have
+  gone down in the middle of a burst, so an event that failed with anything but a
+  `4xx` (`429` counts as a failure, not a refusal) gets one more round of
+  attempts, starting 30 seconds later, and is judged on that round. If
   it has not answered at all, the subscription is suspended
   (`deliveryStatus.active: false`). Nothing is given up and the watermark holds.
   The next refresh reactivates it, and delivery resumes from the watermark, out
