@@ -828,11 +828,28 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      * `reason` on the failure is a closed vocabulary computed here —
      * `unreadable`, `invalid`, `rebuild_failed` — never an exception's text: a
      * parameter-store client's error can quote a rendered value, and a schema
-     * issue can quote a header. Both stay on stderr.
+     * issue can quote a header.
+     *
+     * `cause` says which kind of `unreadable` it was, from the closed set in
+     * src/config/roster-reads.ts, and `status` is the HTTP status when the
+     * store sent one. A running core HOLDS the first misses: they are
+     * `config_read_missed`, at Info, and `config_reload_failed` follows at ERROR
+     * if the store is still unreadable about two minutes later, or at once for
+     * the third such run in a day. `config_read_recovered` closes either.
+     * `misses`, `since_ms` and `after_ms` are counts strad kept.
      */
     "strad.config_applied": ["revision", "servers", "upserts", "removals"],
     "strad.config_reloaded": ["revision", "servers"],
-    "strad.config_reload_failed": ["reason", "revision"],
+    "strad.config_reload_failed": [
+      "reason",
+      "revision",
+      "cause",
+      "status",
+      "misses",
+      "since_ms",
+    ],
+    "strad.config_read_missed": ["cause", "status", "misses", "since_ms"],
+    "strad.config_read_recovered": ["misses", "after_ms"],
     /** Clean SIGTERM or an OOM kill — the difference is one line, or its absence. */
     "strad.shutdown": ["signal"],
     /**

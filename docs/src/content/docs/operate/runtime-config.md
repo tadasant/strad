@@ -778,20 +778,44 @@ not what the store holds.
 
 ## Telemetry
 
-Three events, on the [allowlisted event
+Five events, on the [allowlisted event
 channel](/operate/telemetry/):
 
-| Event                        | Fields                                       | When                                       |
-| ---------------------------- | -------------------------------------------- | ------------------------------------------ |
-| `strad.config_applied`       | `revision`, `servers`, `upserts`, `removals` | a console Save landed                      |
-| `strad.config_reloaded`      | `revision`, `servers`                        | this process picked up another one's write |
-| `strad.config_reload_failed` | `reason`, `revision`                         | an overlay was not adopted                 |
+| Event                         | Fields                                                                             | When                                           |
+| ----------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `strad.config_applied`        | `revision`, `servers`, `upserts`, `removals`                                       | a console Save landed                          |
+| `strad.config_reloaded`       | `revision`, `servers`                                                              | this process picked up another one's write     |
+| `strad.config_reload_failed`  | `reason`, `revision`, and for `unreadable` `cause`, `status`, `misses`, `since_ms` | an overlay was not adopted, at ERROR           |
+| `strad.config_read_missed`    | `cause`, `status`, `misses`, `since_ms`                                            | a read failed and is being waited out, at Info |
+| `strad.config_read_recovered` | `misses`, `after_ms`                                                               | the first read to succeed after any of those   |
 
 `reason` is a closed vocabulary: `unreadable` (the store would not answer, or the
 payload would not parse), `invalid` (the merged document does not validate), and
 `rebuild_failed` (it validated and the gateway could not be built on it).
 
-Both success events ship the resulting slug list, because "which servers does
+### One missed read is not a fault
+
+A core that misses one poll keeps serving the roster it holds and asks again, so
+the first misses are `strad.config_read_missed`. `strad.config_reload_failed`
+follows once three reads in a row have failed over at least ninety seconds, which
+is about two minutes at the default `pollSeconds`, and repeats on every further
+miss. After a failed read the next one is never more than a minute away, however
+long `pollSeconds` is.
+
+These report at ERROR at once:
+
+- a payload that was read and does not parse, an `invalid` overlay and a
+  `rebuild_failed`. The next poll would read the same bytes;
+- the third run of misses in 24 hours, however short;
+- a read that fails **at boot**, and every miss after it until one succeeds. That
+  core is serving the checked-in roster without the stored changes: a server
+  added in the console is missing, and a removed one is back.
+
+`cause` says why the store was `unreadable`, from the error's type and never its
+text: `timeout`, `http_status` (with `status`), `no_answer` (the connection
+failed), `unparseable` or `other`.
+
+`strad.config_applied` and `strad.config_reloaded` ship the resulting slug list, because "which servers does
 this gateway serve" is the question an incident asks, and `strad.listening` only
 answers it at boot. **Who** made the change is deliberately absent: it is a
 console identity, and the stored overlay already carries it for the console to

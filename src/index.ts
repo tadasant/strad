@@ -371,6 +371,7 @@ async function main(): Promise<void> {
     baseConfig,
     config,
     overlay: boot.overlay,
+    unreadAtBoot: boot.unread,
     store: configStore,
     rebuild: (next) => gateway.reload(next),
     env,
