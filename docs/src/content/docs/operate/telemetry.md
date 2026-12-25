@@ -497,7 +497,7 @@ Every exportable event a client can drive without completing a Google sign-in fo
 `mcp.list_resources_failed`, `mcp.list_retry`, `mcp.local_machine_offline`,
 `mcp.server_unconfigured`, `mcp.policy_unmatched_tools`, `mcp.unavailable`,
 `mcp.tool_denied`, `mcp.events_list_failed`, `strad.route_failed`, `console.token_exchange_failed`, `strad.console_reveal_refused` and the five authentication failures — is throttled to one exported record per bucket per minute,
-for the same queue-starvation reason. `strad.console_secret_action` is the exception: each record costs a signed-in session a completed store call, and a throttle would swallow all but the first line of a bulk add. The bucket is the slug, except for
+for the same queue-starvation reason. `mcp.events_list_unreachable` and its `_recovered` are not throttled, because a slug gets at most two pairs in half an hour. `strad.console_secret_action` is the other exception: each record costs a signed-in session a completed store call, and a throttle would swallow all but the first line of a bulk add. The bucket is the slug, except for
 `strad.route_failed`, which carries none and buckets on the route instead, so a
 flood on one route cannot hide another route's first record, and
 `console.token_exchange_failed`, which buckets on the token's `jti` and the

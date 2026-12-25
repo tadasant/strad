@@ -12,7 +12,7 @@ import { ServerUnconfiguredError } from "./unconfigured.ts";
  * as one on a dead bundle does, and `mcp.events_list_failed` ships at ERROR
  * and pages (strad#736). The first seconds cannot tell the two apart. Time can.
  *
- * So the record is HELD, never dropped, and only on evidence: the failure is
+ * So the record is HELD, for as long as this process lives, and only on evidence: the failure is
  * one where nothing answered, the slug lives in a component strad deploys, and
  * that component is not answering anything else either. Then the listing is
  * asked again until it answers, or `graceMs` is spent and the same record goes
