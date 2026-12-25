@@ -131,6 +131,9 @@ export const EMPTY_OVERLAY: ServerOverlay = Object.freeze({
 /** Where a roster entry came from, for the console to say so. */
 export type EntrySource = "file" | "store";
 
+/** The stored payload was read, and it is not an overlay. Reading it again will not help. */
+export class MalformedOverlay extends Error {}
+
 /**
  * Parse a stored overlay payload. Throws with a legible message; the caller
  * decides whether that is fatal (a write) or a dropped layer (a boot).
@@ -140,14 +143,16 @@ export function parseOverlay(payload: string): ServerOverlay {
   try {
     doc = JSON.parse(payload);
   } catch {
-    throw new Error("the stored server overlay is not JSON");
+    throw new MalformedOverlay("the stored server overlay is not JSON");
   }
   const result = ServerOverlay.safeParse(doc);
   if (!result.success) {
     const problems = result.error.issues
       .map((i) => `  - ${i.path.join(".") || "(root)"}: ${i.message}`)
       .join("\n");
-    throw new Error(`the stored server overlay is malformed:\n${problems}`);
+    throw new MalformedOverlay(
+      `the stored server overlay is malformed:\n${problems}`,
+    );
   }
   return result.data;
 }

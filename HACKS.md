@@ -10533,3 +10533,24 @@ is reported at once. `tools/list` is not covered and still pages (#147).
 
 **Undo.** A bundle that drains before it stops listening closes the gap. Then
 delete the module and log the failure where it is caught.
+
+## 207. A running core waits about two minutes before an unreadable roster is a fault
+
+**What.** `src/config/roster-reads.ts` holds `strad.config_reload_failed`
+`reason: unreadable` as an Info `strad.config_read_missed` until three reads in a
+row have failed over at least ninety seconds. Once two runs have been held in 24 hours, or in four polls if that is longer, the next is
+not. Neither is a payload that does not parse, or any miss in a run that
+began at boot. After a failed read the poller waits at most a minute, so a
+`pollSeconds` of a day does not turn three misses into three days.
+
+**Why.** Core paged for one read that failed while its event loop was stalled, and
+the next poll succeeded (strad#739). Core serves the roster it holds through a
+miss. At boot it holds none and serves the checked-in roster instead, which can be
+the wrong one, so that failure is said at once.
+
+**What it costs.** A store that stops answering pages about two minutes later from
+this path. Two outages a day that each heal inside that leave Info records only,
+and the count is in memory, so a restart forgets it. The numbers rest on one stray
+miss in thirty days.
+
+**Undo.** Delete the module and log the failure where it is caught.

@@ -70,6 +70,13 @@ export class ServiceAccountAuthError extends Error {
 }
 
 /**
+ * The token endpoint answered `2xx` without a usable token. Its `502` is
+ * strad's own word for that, not a status anybody sent. The name is inherited
+ * on purpose, as `UnreadablePayloadError`'s is.
+ */
+export class UnusableTokenError extends ServiceAccountAuthError {}
+
+/**
  * Mint a short-lived OAuth2 access token from a service-account key.
  *
  * Build a JWT asserting the service account, sign it with the account's RSA
@@ -145,7 +152,7 @@ export async function mintAccessToken(
         // transient set and would be retried four times against an endpoint
         // that is not answering.
         if (isAbort(err)) throw err;
-        throw new ServiceAccountAuthError(
+        throw new UnusableTokenError(
           "token exchange returned a body that is not readable JSON",
           502,
         );
@@ -164,7 +171,7 @@ export async function mintAccessToken(
       ),
   );
   if (!json.access_token) {
-    throw new ServiceAccountAuthError(
+    throw new UnusableTokenError(
       "token exchange returned no access_token",
       502,
     );

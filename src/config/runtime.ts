@@ -17,6 +17,7 @@ import { assertSecretsByReference, changedUpserts } from "./secret-position.ts";
 import { bundleUrlEnvName } from "../gateway/registry.ts";
 import type { StradConfig } from "./schema.ts";
 import type { ConfigStore } from "./store.ts";
+import { ROSTER_RETRY_MS, RosterReads, readFailure } from "./roster-reads.ts";
 import { event } from "../telemetry/index.ts";
 
 /**
@@ -74,6 +75,8 @@ export interface RuntimeConfigOptions {
    * Omitted, it is parsed on first use.
    */
   baseConfig?: StradConfig;
+  /** `readOverlayAtBoot` could not read the store, and said so. */
+  unreadAtBoot?: boolean;
 }
 
 export class ConfigRejected extends Error {
@@ -96,6 +99,7 @@ export class RuntimeConfig {
   private readonly rebuild: (config: StradConfig) => Promise<void>;
   /** Serialises apply/poll, so two console tabs cannot interleave a rebuild. */
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly reads: RosterReads;
 
   readonly store: ConfigStore | null;
   private readonly env: NodeJS.ProcessEnv;
@@ -108,6 +112,10 @@ export class RuntimeConfig {
     this.store = opts.store;
     this.rebuild = opts.rebuild;
     this.env = opts.env ?? process.env;
+    this.reads = new RosterReads(
+      opts.config.gateway.configStore.pollSeconds * 1000,
+      opts.unreadAtBoot,
+    );
   }
 
   /**
@@ -188,6 +196,11 @@ export class RuntimeConfig {
   /** Whether a change made here would survive a restart. */
   get writable(): boolean {
     return this.store?.writable === true;
+  }
+
+  /** Whether the last read of the store failed. */
+  get unread(): boolean {
+    return this.reads.unread;
   }
 
   config(): StradConfig {
@@ -377,13 +390,14 @@ export class RuntimeConfig {
       let next: ServerOverlay;
       try {
         next = await this.store.read();
-      } catch {
+      } catch (err) {
         // A store that will not answer, or a payload that will not parse. The
-        // process keeps serving what it has; the message stays on stderr,
-        // because a store client's exception can quote a rendered value.
-        event({ evt: "strad.config_reload_failed", reason: "unreadable" });
+        // process keeps serving what it has. Whether that is a fault YET is
+        // `roster-reads.ts`'s question.
+        this.reads.failed(err);
         return false;
       }
+      this.reads.answered();
 
       if (next.revision === this.currentOverlay.revision) return false;
 
@@ -452,20 +466,31 @@ export class RuntimeConfig {
  * is always there to fall back to.
  *
  * The poll picks up a store that recovers, so this is a delay rather than a
- * dead end.
+ * dead end. A failed read is still reported at once, where a running core's
+ * first miss is held (`roster-reads.ts`): until the poll recovers, this process
+ * serves a roster that is WRONG rather than one that may be a minute old.
+ * `unread` carries that to `RuntimeConfig`, which goes on reporting it.
  */
 export async function readOverlayAtBoot(
   store: ConfigStore | null,
   baseDocument: unknown,
-): Promise<{ overlay: ServerOverlay; config: StradConfig | null }> {
+): Promise<{
+  overlay: ServerOverlay;
+  config: StradConfig | null;
+  unread?: boolean;
+}> {
   if (!store) return { overlay: EMPTY_OVERLAY, config: null };
 
   let overlay: ServerOverlay;
   try {
     overlay = await store.read();
-  } catch {
-    event({ evt: "strad.config_reload_failed", reason: "unreadable" });
-    return { overlay: EMPTY_OVERLAY, config: null };
+  } catch (err) {
+    event({
+      evt: "strad.config_reload_failed",
+      reason: "unreadable",
+      ...readFailure(err),
+    });
+    return { overlay: EMPTY_OVERLAY, config: null, unread: true };
   }
 
   // Both lists, not just upserts: an overlay that only REMOVES is still an
@@ -495,6 +520,10 @@ export async function readOverlayAtBoot(
 /**
  * The interval that carries another process's write into this one.
  *
+ * After a failed read the next one is at most `ROSTER_RETRY_MS` away, because
+ * `pollSeconds` may be a day and a store that stays unreadable has to be told
+ * from one that blinked in minutes.
+ *
  * Unref'd, because a poll pending at shutdown must not hold the process open —
  * App Platform sends SIGTERM and does not wait long.
  */
@@ -508,15 +537,26 @@ export class ConfigPoller {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => {
-      void this.runtime.poll();
-    }, this.intervalMs);
-    this.timer.unref();
+    const timer = setTimeout(
+      () => {
+        void this.runtime.poll().finally(() => {
+          // Stopped, or stopped and started again, while the poll ran.
+          if (this.timer !== timer) return;
+          this.timer = null;
+          this.start();
+        });
+      },
+      this.runtime.unread
+        ? Math.min(this.intervalMs, ROSTER_RETRY_MS)
+        : this.intervalMs,
+    );
+    timer.unref();
+    this.timer = timer;
   }
 
   stop(): void {
     if (!this.timer) return;
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
     this.timer = null;
   }
 }
