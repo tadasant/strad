@@ -116,7 +116,7 @@ Not instant. The numbers, and where they come from:
 
 | Change                                                                                                                                                                      | Visible within                                    | Why                                                                                                                                                                                                                                                            |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A change written through strad's own console or the `secrets` MCP server's write tools; the console's **Re-read the store** button; the MCP server's `refresh_gateway` tool | immediately                                       | The writer drops the process's reading of the store, so the next read reaches it. These are the routes to rotate by. Other components converge within the TTL.                                                                                                 |
+| A change written through strad's own console or the `secrets` MCP server's write tools; the console's **Re-read the store** button; the MCP server's `refresh_gateway` tool | immediately                                       | The writer tells the process, and the next read reaches the store: for the one parameter a write named, or for everything when it named none. These are the routes to rotate by. Other components converge within the TTL.                                     |
 | **Rotating** a secret read on the request path, from outside strad                                                                                                          | `ttlSeconds` (default 1 day)                      | The process's reading of the store is replaced on the first read after it ages past the TTL. Only request-path `${NAME}` references — a boot key or a baked one is [a restart or a deploy](#what-rotates-live-what-needs-a-restart-and-what-needs-a-redeploy). |
 | **Adding** a name that was absent, from outside strad                                                                                                                       | `negativeTtlSeconds` (default 1 hour)             | A miss drops the reading and reads again, rate limited so an unknown `${REF}` on a hot path — or a slug deployed ahead of its credential — cannot re-read the store once per request.                                                                          |
 | **Seeding** a name a slug declared [`mayBeUnseeded`](#maybeunseeded--deploying-a-server-ahead-of-its-credential)                                                            | `negativeTtlSeconds`, then one reachability probe | The same mechanism as any newly-added name. The slug goes from `unconfigured` to serving with no redeploy.                                                                                                                                                     |
@@ -135,7 +135,7 @@ Three behaviours matter more than the numbers:
 - **A failed read serves the last known good values** and logs a warning
   naming the provider and the error — never a secret, never a value. A store
   outage must not take `/mcp` down. A read with NOTHING held — a cold start, or
-  the read straight after a write's `invalidate()`, which drops what was held so
+  the read straight after a write to that namespace, which drops what was held so
   the write is seen — is tried up to three times, sleeping 100–400ms between.
   Only a read that failed fast is retried: no retry starts more than 2s after
   the first attempt, so a read that hung to its deadline (or that the store
@@ -184,8 +184,8 @@ them.
 Only the parameters that failed are rendered again. The rest of the namespace
 keeps what it read.
 
-**A name that was there gets a second look.** A write drops the process's
-reading, so the first read after it is a cold one. If that read comes back
+**A name that was there gets a second look.** If the first read after a write
+comes back
 without a name this provider has already served, the name is read once more
 before the server's listing fails. That happens once per disappearance, not once
 per request: a name that was really deleted misses from then on without
@@ -275,8 +275,20 @@ tool, which reaches core over the parameter write-back wire and is held to one
 re-read per 30 seconds so an agent in a loop cannot recreate the old bill. A call
 inside those 30 seconds is not dropped: core owes it one re-read when the floor
 passes, so two writes ten seconds apart both land within the half-minute. The
-write-back route drops the reading too, so a credential a container rotated on
+write-back route announces its write too, so a credential a container rotated on
 use is current on core the moment it is persisted.
+
+A write that names its parameter costs that parameter, not the store. That is
+every single console write, token mint or revoke, custody deposit and OAuth
+write-back: the next read lists that parameter's versions and renders it, and
+every other value is served from the reading already held. So a refused read
+after some other slug's write cannot take away what the system-token store
+holds. It once could (strad#736): a new core writes back several OAuth tokens in its
+first seconds, each one made it enumerate the whole store again, that ran into
+the project's per-minute quota behind a deploy's own reads, and `/mcp` answered 500. The written parameter itself has no such cushion. Its old value is gone,
+and its namespace fails until the store answers. **Re-read the store**,
+`refresh_gateway`, a bulk create and a failed write name nothing, and drop the
+whole reading.
 
 The console's secrets pages read through a different client — the admin
 credential — and it holds a reading of its own, for five minutes. A page load
@@ -1127,11 +1139,9 @@ buys](#one-reading-of-the-store-per-process) is above. Namespaces resolved
 concurrently share the enumeration already in flight rather than starting their
 own, and a refused enumeration is never held.
 
-The gateway and the console leave it **off**, which is the default. They write, and
-a store that answers from a cache reports a parameter someone just created as
-absent — the console writes and re-lists in the same breath. Every write through a
-store drops its roster regardless, so the reuse cannot outlive a change made through
-it.
+A store that is never told a TTL holds nothing, which is the default. Every write
+through a store re-reads what it touched regardless, so the reuse cannot outlive a
+change made through it.
 
 ### One unreadable parameter fails its own namespace, not the store
 
@@ -1160,7 +1170,13 @@ sibling. The fold writes `/` and `-` alike, so `foo-rw/static/V` and
 fails `foo`. A sibling without the dash, such as `foobar`, does not. That is the
 safe direction to be wrong in.
 
-Every enumeration that ends with a hole also records
+The rest of the reading is kept, and only the unreadable parameter is asked for
+again: on the very next read after its first failure, then after 5s, 10s, 20s
+and every 30s. In between, its namespace fails on every read, so a parameter that
+stays unreadable keeps paging. It comes back within 30 seconds of the store
+answering. What it does not do is make every request read the whole store.
+
+Every read that ends with a hole also records
 `strad.store_parameters_unreadable` at Info, with how many parameters, the
 first one's `id`, its `status` and its `store_status`. That covers both failures
 that leave no `strad.store_read_retry` behind: a `429` or `5xx` that used up its

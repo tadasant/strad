@@ -34,8 +34,7 @@
  *
  * With nothing held, a failed read is tried again before it is believed. There
  * are exactly two ways to hold nothing: a cold start, and the moment after an
- * `invalidate` — which every secret write makes, including the OAuth refresh
- * write-back a fresh pod runs seconds after boot. Without the retry, one
+ * `invalidate` — which every write to this namespace makes. Without the retry, one
  * transient failure there is the whole answer: the gateway's token store reads
  * through this class, so a single bad read right after a write would fail
  * `/mcp` with a 500 (tadasant/strad#523). The retry is bounded on every side:

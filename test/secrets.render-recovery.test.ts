@@ -37,7 +37,9 @@ import {
  * whole snapshot TTL — a day — and disabled a slug until the process restarted,
  * though the parameter had rendered before and rendered again after with no
  * write in between. What made it re-render at all was another slug's hourly
- * token write-back, which drops the process's reading of the store.
+ * token write-back, which then dropped the process's whole reading of the store.
+ * A write that names another parameter no longer does (strad#736), so these
+ * cases drop the reading themselves (`reread`) to get the re-render they need.
  *
  * The rule under test is the one every failed render gets: retry, then the last
  * good value, then a loud error. The store is the in-memory GCP double with a
@@ -168,6 +170,11 @@ async function harness(config = CONFIG()) {
       gate = new Promise((resolve) => (release = resolve));
       return release;
     },
+    /**
+     * A cold re-read that follows no write, as a chased miss makes: the reading
+     * goes, and what each parameter last rendered to stays.
+     */
+    reread: () => store.forget!({ written: [] }),
     /** The hourly write-back of ANOTHER slug's token, as core announces it. */
     otherWrite: async () => {
       await gcp.another().rotate(OTHER_PATH, "other-rotated");
@@ -206,13 +213,18 @@ describe("a stray 400 recovers", () => {
     expect(h.renders()).toBe(2);
   });
 
-  it("the incident: another slug's write-back re-renders a healthy slug into a 400", async () => {
+  it("the incident: a healthy slug is re-rendered into a 400", async () => {
     const h = await harness();
     expect(await h.get()).toBe("good-token");
 
+    // Another slug's write-back does not re-render this one at all.
+    await h.otherWrite();
+    expect(await h.get()).toBe("good-token");
+    expect(h.renders()).toBe(1);
+
     // Longer than the read's own retries, so the refusal does escape them.
     h.refuse(3);
-    await h.otherWrite();
+    h.reread();
     expect(await h.get()).toBe("good-token");
     expect(h.renders()).toBe(1 + 3);
 
@@ -223,7 +235,7 @@ describe("a stray 400 recovers", () => {
     h.advance(12 * 60 * MINUTE);
     expect(await h.get()).toBe("good-token");
     expect(h.renders()).toBe(5);
-    // And the write that caused the re-read landed.
+    // And the other slug's write landed.
     expect(await h.providers.forServer(OTHER).get(VAR)).toBe("other-rotated");
   });
 
@@ -256,7 +268,7 @@ describe("a stray 400 recovers", () => {
     await h.get();
     for (const body of [{}, { renderedPayload: "bm90IGFuIGVudmVsb3Bl" }]) {
       h.refuse(1, { status: 200, body });
-      await h.otherWrite();
+      h.reread();
       expect(await h.get()).toBe("good-token");
       const before = h.renders();
       h.advance(15 * SECOND);
@@ -269,7 +281,7 @@ describe("a stray 400 recovers", () => {
     const h = await harness();
     await h.get();
     h.refuse(4, { status: 503 });
-    await h.otherWrite();
+    h.reread();
     expect(await h.get()).toBe("good-token");
   });
 });
@@ -279,7 +291,7 @@ describe("a persistent 400 still errors", () => {
     const h = await harness();
     await h.get();
     h.refuse(Infinity);
-    await h.otherWrite();
+    h.reread();
 
     for (let s = 0; s < STALE_RENDER_WINDOW_MS / SECOND; s += 5) {
       expect(await h.get()).toBe("good-token");
@@ -291,7 +303,7 @@ describe("a persistent 400 still errors", () => {
       h.advance(MINUTE);
       await expect(h.get()).rejects.toThrow(/could not be rendered/);
     }
-    await h.otherWrite();
+    h.reread();
     await expect(h.get()).rejects.toThrow(/could not be rendered/);
 
     // Until the store answers again, when it heals with no restart.
@@ -333,7 +345,7 @@ describe("a persistent 400 still errors", () => {
     const h = await harness();
     await h.get();
     h.refuse(3);
-    await h.otherWrite();
+    h.reread();
     expect(await h.get()).toBe("good-token");
     // Nobody asks for hours; the next render is refused too.
     h.advance(6 * 60 * MINUTE);
@@ -413,7 +425,7 @@ describe("a persistent 400 still errors", () => {
     const covered = await recordsFrom(async () => {
       expect(await list()).toHaveLength(1);
       h.refuse(Infinity);
-      await h.otherWrite();
+      h.reread();
       expect(await list()).toHaveLength(1);
     });
     expect(errors(covered)).toEqual([]);
@@ -466,8 +478,8 @@ describe("a replaced credential does not come back", () => {
     const h = await harness();
     await h.get();
     await h.gcp.another().destroy(PATH);
-    // Announced as somebody else's write: the enumeration alone ends it.
-    h.providers.invalidate({ written: [OTHER_PATH] });
+    // Nobody announced it: the enumeration alone ends it.
+    h.reread();
     expect(await h.get()).toBeNull();
   });
 
@@ -476,7 +488,7 @@ describe("a replaced credential does not come back", () => {
     await h.get();
     await h.gcp.another().setNote(PATH, "moved to v2");
     h.refuse(Infinity);
-    await h.otherWrite();
+    h.reread();
     await expect(h.get()).rejects.toThrow(/could not be rendered/);
   });
 
@@ -506,8 +518,10 @@ describe("a replaced credential does not come back", () => {
     const h = await harness();
     await h.get();
     h.refuse(Infinity, { status: 403, code: "PERMISSION_DENIED" });
-    await h.otherWrite();
-    await expect(h.get()).rejects.toThrow(/403/);
+    h.reread();
+    // At the resolver. A provider that still holds the namespace masks an
+    // unannounced 403 for the window, which is the case above.
+    await expect(h.store.resolve(NS)).rejects.toThrow(/403/);
   });
 });
 

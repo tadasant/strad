@@ -244,8 +244,8 @@ export interface ParameterResolver {
    */
   renderPath?(path: string): Promise<string>;
   /**
-   * Drop whatever reading of the store this resolver holds, so the next read
-   * reaches it.
+   * Doubt whatever reading of the store this resolver holds, so the next read
+   * reaches the store: for the parameters `write` names, or for all of them.
    *
    * Optional because a resolver that holds nothing has nothing to drop. Where
    * it exists it is the runtime provider's `invalidate()` and its miss-driven
@@ -256,7 +256,8 @@ export interface ParameterResolver {
    * parameter's last good value to ride out a refusal must not keep one a write
    * has replaced, and the store cannot tell it: rotating a secret leaves the
    * parameter's own version unchanged. So with no argument ANY parameter may
-   * have moved, and every last good value goes with the reading.
+   * have moved, and every last good value goes with the reading. A write that
+   * names parameters may cost only their re-read.
    */
   forget?(write?: StoreWrite): void;
   /**

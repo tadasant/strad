@@ -99,7 +99,7 @@ npm run token:mint -- --label "my agent" --roles admin --env staging
   timed out. It is still **fail-closed**: an unreadable store is not an empty
   store and is certainly not an open one, and nothing is admitted from either.
   One failed read is not `unavailable` on its own: a read with nothing held
-  (a cold start, or the first read after a secret write) is retried first if
+  (a cold start, or the first read after a write to the gateway namespace) is retried first if
   it failed fast — at most two retries and 600ms of added sleep — so only a
   store that stays unreadable answers `500`.
 - An unknown `pubid` still hashes and compares against a dummy all-zero hash, so

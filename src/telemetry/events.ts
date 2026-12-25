@@ -1133,11 +1133,11 @@ const THROTTLED = new Set([
   // Client-driven through the request path, though the minter's backoff
   // already holds it to one attempt per window per slug.
   "strad.upstream_token_refresh_failed",
-  // A failed enumeration is never remembered, so while the store answers 400 a
-  // client drives up to two of these per parameter with every request.
+  // An enumeration that fails outright is never remembered, so while the store
+  // answers 400 a client drives up to two of these with every request.
   "strad.store_read_retry",
-  // A failed enumeration is evicted, so while one parameter stays unreadable
-  // every read re-enumerates and says so again.
+  // Said again each time the parameters a reading lacks are asked for: the
+  // backoff bounds that, except after a re-read that drops the reading.
   "strad.store_parameters_unreadable",
   // A signed-in console session can press Connect as often as it likes, and
   // every press on a deployment that cannot carry it through is an ERROR

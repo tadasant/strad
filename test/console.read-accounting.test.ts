@@ -264,16 +264,19 @@ describe("one unreadable parameter", () => {
       (await store.listDetailed!("/strad/prod/other/")).unreadable,
     ).toEqual([]);
 
-    // Not held: the next read tries again, and only the version that never
-    // came back costs a `GetParameterVersion`.
+    // Refused twice, it is left alone for five seconds; then the next read asks
+    // for the one it lacks and not for the rest.
     throttled = false;
     take();
+    expect((await store.listDetailed!(NS)).unreadable).toHaveLength(1);
+    expect(take().listVersions).toBe(0);
+    t.advance(5_000);
     const healed = await store.listDetailed!(NS);
     expect(healed.parameters).toHaveLength(P);
     expect(healed.unreadable).toEqual([]);
     expect(take()).toEqual({
-      listParameters: 1,
-      listVersions: P,
+      listParameters: 0,
+      listVersions: 1,
       getVersion: 1,
       other: 0,
     });

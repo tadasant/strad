@@ -46,8 +46,8 @@ import type { SecretProvider } from "./types.ts";
  * - **A change that tells the gateway** is instant: a write through strad's
  *   own console, a write through the `secrets` MCP server (its write tools call
  *   `refresh_gateway`), and the console's "Re-read the store" button all end in
- *   `invalidate()`, which drops the snapshot. This is the path a change is
- *   expected to take.
+ *   `invalidate()`, which re-reads the parameter the write named, or the whole
+ *   store when it named none. This is the path a change is expected to take.
  * - **Rotation** of an existing secret that nobody announced is visible within
  *   `ttlSeconds` — a day by default: the resolver's snapshot is re-read on the
  *   first `get` after it goes stale. That is the fallback, not the mechanism.
@@ -61,7 +61,7 @@ import type { SecretProvider } from "./types.ts";
  * - **A name that WAS there** and is missing from the reading just taken gets
  *   one more read before it is reported absent, whatever the snapshot's age —
  *   as does any name when the read was superseded by a write before it could
- *   answer. A write drops the snapshot, and the cold read after it is the one
+ *   answer. The cold read straight after a write is the one
  *   most likely to come back short; reporting that as `SecretNotFoundError` pages
  *   for a credential nobody touched (#654). A name this provider has never
  *   served is not retried, so an unseeded `${REF}` stays loud.
@@ -78,8 +78,8 @@ import type { SecretProvider } from "./types.ts";
  * `UnrenderableParameterError`. One parameter the store refuses is covered for a
  * bounded time, not for as long as a whole store that is down.
  *
- * With nothing held — a cold start, or the read straight after `invalidate()`
- * — a failed read is retried within a small budget first (see
+ * With nothing held — a cold start, or the read straight after a write to this
+ * namespace — a failed read is retried within a small budget first (see
  * `src/secrets/provider/view.ts`), so one bad response right after a write is
  * not an outage. Once that budget is spent the error DOES propagate. There is
  * nothing to serve, and pretending the secret is absent would report a config
@@ -165,9 +165,8 @@ export class StoreSecretProvider implements SecretProvider {
     //     Only a burst of writes racing two reads in a row gets here, and it
     //     costs any name one more slice of the snapshot, never an enumeration.
     //   - the name was served by this provider before, and the reading just
-    //     taken does not have it. That is the shape right after a write drops
-    //     the store's snapshot: a cold re-enumeration that comes back without
-    //     one parameter. Drop the snapshot and take a second look. This holds
+    //     taken does not have it. That is the shape right after a write: a
+    //     cold read that comes back without one parameter. Drop the snapshot and take a second look. This holds
     //     on the per-server layer too, whose `negativeTtlMs: Infinity` means it
     //     never chases a name it has NOT served: a served one that vanishes is
     //     not the normal per-server miss.
@@ -242,12 +241,23 @@ export class StoreSecretProvider implements SecretProvider {
   }
 
   invalidate(write?: StoreWrite): void {
-    // Whole-namespace, and whole-snapshot: the caller just wrote to the store,
-    // and the write may have touched more than it names. Dropping the
-    // resolver's snapshot is what makes the next `get` reach the store; the
-    // view's own generation bump is what stops a read already in flight from
+    // The resolver re-reads what the write named, or everything when it named
+    // nothing; that is what makes the next `get` reach the store. The view's
+    // own generation bump is what stops a read already in flight from
     // installing what it captured before the write.
     this.resolver.forget?.(write);
+    // A write that names its parameters, none of them here, changed nothing
+    // this provider holds. Keeping it is what lets the token store ride out a
+    // refused read after some OTHER slug's OAuth write-back (strad#736): what
+    // is held is not older than the write in any way that matters to it. One
+    // that names a parameter here drops the whole namespace, as an unnamed one
+    // does — a replaced value must never be the last good one.
+    const named = write?.written ?? [];
+    if (
+      named.length > 0 &&
+      !named.some((path) => path.startsWith(this.namespace))
+    )
+      return;
     this.view.invalidate(this.namespace);
     this.lastMissRefreshAt = -Infinity;
   }

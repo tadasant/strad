@@ -160,6 +160,18 @@ const RENDER_RETRY_CEILING_MS = 300_000;
  */
 export const STALE_RENDER_WINDOW_MS = 900_000;
 
+/**
+ * How long a parameter whose version could not be read waits before it is asked
+ * for again: not at all after the first failure, so one bad answer costs the
+ * next read a request and nothing else; then five seconds, doubling, to thirty.
+ *
+ * The ceiling is how long its own namespace can stay down after the store has
+ * recovered, so it is short. What it bounds is the other direction: a
+ * per-minute quota is not helped by a client that asks again on every request.
+ */
+const UNREADABLE_RETRY_FLOOR_MS = 5_000;
+const UNREADABLE_RETRY_CEILING_MS = 30_000;
+
 /** How many store requests one enumeration or render keeps in flight. */
 const FANOUT = 10;
 
@@ -248,7 +260,8 @@ export function createGcpParameterStore(
   let cached: MintedToken | undefined;
   let held: Snapshot | undefined;
   /**
-   * Parameters a write through this client has touched since `held` was taken.
+   * Parameters a write has touched since `held` was taken — one through this
+   * client, or one through another that was announced by name (`forget`).
    * The next read re-reads exactly these and splices them into the held roster,
    * instead of enumerating the whole project again. See `snapshot()`.
    */
@@ -533,6 +546,13 @@ export function createGcpParameterStore(
     at: number;
     roster: Promise<Roster>;
     rendered: Map<string, RenderMemo>;
+    /**
+     * The parameters `roster` could not read, by id, with the run of failures
+     * and when each is asked for again. Filled in when `roster` settles.
+     */
+    unread: Map<string, { count: number; retryAt: number }>;
+    /** Whether `roster` has settled, so `unread` says what this reading lacks. */
+    settled: boolean;
   }
 
   /**
@@ -918,12 +938,13 @@ export function createGcpParameterStore(
    *     the parameter it touched, and the next read re-reads that one parameter
    *     and keeps the rest — the console's admin client writes and re-lists in
    *     one breath, and a whole enumeration per click is what made every
-   *     console action slow. The render memo is dropped with it, since a value
-   *     may have moved. A write that FAILED drops the reading outright: it may
-   *     have half-landed, on more than the one parameter;
+   *     console action slow. Its rendered value goes with it (`carried`). A
+   *     write that FAILED drops the reading outright: it may have half-landed,
+   *     on more than the one parameter;
    *   - `forget()`, which the runtime provider calls on `invalidate()` — the
    *     path a console write takes to reach the resolver, which is a different
-   *     client instance holding a different credential — and on a MISS, so a
+   *     client instance holding a different credential. A write it names is the
+   *     case above; one it does not drops the reading. So does a MISS, so a
    *     name seeded outside strad is found within `negativeTtlSeconds`;
    *   - the TTL, on the next read after it elapses.
    *
@@ -931,39 +952,100 @@ export function createGcpParameterStore(
    *
    * The PROMISE is held, not its result, so namespaces resolved concurrently
    * share one enumeration instead of racing to start several. A rejected
-   * enumeration is evicted — a refused read must not be the answer for the
-   * whole TTL — and so is one that could not read every parameter, so the next
-   * reader tries the missing ones again rather than inheriting the gap.
+   * enumeration is evicted: a refused read must not be the answer for the
+   * whole TTL.
+   *
+   * One that could not read EVERY parameter is kept, and only the parameters it
+   * lacks are asked for again, on a backoff (`UNREADABLE_RETRY_*`). Until one
+   * reads, `listFrom` throws its error for the namespace it belongs to on every
+   * read — nothing is papered over — and every other namespace is answered from
+   * what was read. Dropping the whole reading instead made one unreadable
+   * parameter cost an enumeration per request, against the quota that was
+   * usually why it could not be read (strad#736).
+   *
    * With the TTL off, every call is a fresh snapshot, and the memo it carries
    * lives exactly as long as the call.
    */
   function snapshot(): Snapshot {
     if (snapshotTtlMs > 0 && held && now() - held.at < snapshotTtlMs) {
-      if (dirty.size === 0) return held;
-      const ids = [...dirty];
+      const ids = new Set(dirty);
+      if (held.settled)
+        for (const [id, { retryAt }] of held.unread)
+          if (now() >= retryAt) ids.add(id);
+      if (ids.size === 0) return held;
       dirty.clear();
       // `at` is kept: everything but the re-read parameters is still a claim
       // about the store as of the original enumeration.
-      return hold({
-        at: held.at,
-        roster: patched(held.roster, ids),
-        rendered: new Map(),
-      });
+      return hold(
+        {
+          at: held.at,
+          roster: patched(held.roster, [...ids]),
+          rendered: carried(held.rendered, ids),
+          unread: new Map(held.unread),
+          settled: false,
+        },
+        ids,
+      );
     }
     dirty.clear();
     const fresh: Snapshot = {
       at: now(),
       roster: enumerate(),
       rendered: new Map(),
+      unread: new Map(),
+      settled: false,
     };
     return snapshotTtlMs > 0 ? hold(fresh) : fresh;
   }
 
-  function hold(snap: Snapshot): Snapshot {
+  /**
+   * The render memos a spliced reading starts with: every value already
+   * rendered, except those of the parameters being re-read.
+   *
+   * Each memo is due at once, so its namespace is sliced from the new roster —
+   * a created parameter appears, a deleted one goes — and only what `good` does
+   * not hold is rendered. `good` is COPIED: a render still in flight on the old
+   * reading may yet add the value a write has just replaced to the old map.
+   */
+  function carried(
+    rendered: Map<string, RenderMemo>,
+    reread: ReadonlySet<string>,
+  ): Map<string, RenderMemo> {
+    const out = new Map<string, RenderMemo>();
+    for (const [namespace, memo] of rendered) {
+      const good = new Map(
+        [...memo.good].filter(([path]) => !reread.has(parameterId(path))),
+      );
+      out.set(namespace, { ...memo, good, retryAt: -Infinity });
+    }
+    return out;
+  }
+
+  /** Hold `snap`. `reread` is what a spliced reading asked for; absent, all. */
+  function hold(snap: Snapshot, reread?: ReadonlySet<string>): Snapshot {
     held = snap;
     snap.roster.then(
       (r) => {
-        if (r.unreadable.length > 0 && held === snap) held = undefined;
+        const before = snap.unread;
+        snap.unread = new Map();
+        for (const { id } of r.unreadable) {
+          const last = before.get(id);
+          // Not asked for this time: its backoff stands.
+          if (last && reread && !reread.has(id)) {
+            snap.unread.set(id, last);
+            continue;
+          }
+          const count = (last?.count ?? 0) + 1;
+          const wait =
+            count === 1
+              ? 0
+              : Math.min(
+                  UNREADABLE_RETRY_CEILING_MS,
+                  UNREADABLE_RETRY_FLOOR_MS * 2 ** Math.min(count - 2, 10),
+                );
+          snap.unread.set(id, { count, retryAt: now() + wait });
+        }
+        snap.settled = true;
       },
       () => {
         if (held === snap) held = undefined;
@@ -973,23 +1055,32 @@ export function createGcpParameterStore(
   }
 
   /**
-   * Drop the snapshot, so the next read reaches the store.
+   * A write this client did not make, or a reason to doubt what it holds.
    *
-   * A write through this client that fails calls it. The runtime provider
-   * calls it on `invalidate()` and when a `${NAME}` it was asked for is absent
-   * — the two signals, besides the TTL, on which a running gateway re-reads the
-   * store. The console's "Re-read the store" reaches it through
-   * `forgetConsoleStores` (`src/ui/store-client.ts`).
+   * A write that NAMES its parameters gets what a write through this client
+   * gets: those are re-read and the rest of the reading stands. The runtime
+   * provider passes one on for every console write, deposit and OAuth
+   * write-back, and a fresh core makes several of those in its first seconds —
+   * enumerating the store for each spent the quota its own token store then
+   * needed (strad#736).
    *
-   * What each parameter last rendered to goes too, unless the caller says which
-   * ones a write touched: then only those do, so one slug's write-back does not
-   * cost every other slug the value it would fall back on.
+   * Anything else drops the snapshot, so the next read reaches the store: no
+   * argument (the write could have been anywhere — a failed one through this
+   * client, `refresh_gateway`, the console's "Re-read the store", which reaches
+   * it through `forgetConsoleStores` in `src/ui/store-client.ts`), and an empty
+   * list (a `${NAME}` that is absent, where the reading itself is in doubt).
+   *
+   * What a parameter last rendered to goes with the write that may have moved
+   * it: the named ones, or with no argument all of them.
    */
   function forget(write?: StoreWrite): void {
+    if (write && write.written.length > 0) {
+      for (const path of write.written) touched(parameterId(path));
+      return;
+    }
     held = undefined;
     dirty.clear();
-    const ids = write ? write.written.map(parameterId) : [...renders.keys()];
-    for (const id of ids) replaced(id);
+    if (!write) for (const id of [...renders.keys()]) replaced(id);
   }
 
   /** The value `id` last rendered to may no longer be its value. See `renders`. */
@@ -999,7 +1090,7 @@ export function createGcpParameterStore(
     renders.set(id, { key: "", replaced: true });
   }
 
-  /** A write through this client landed on `id`. See `snapshot()`. */
+  /** A write landed on `id`. See `snapshot()`. */
   function touched(id: string): void {
     replaced(id);
     if (held) dirty.add(id);
