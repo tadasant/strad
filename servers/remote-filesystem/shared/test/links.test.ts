@@ -311,6 +311,58 @@ test("a file:// source cannot reach process state or container internals", async
   }
 });
 
+test("a file:// source is judged by the file it reaches, and ordinary files still upload", async () => {
+  const { toolDefinitions } = await import("../src/index.js");
+  const { mkdtemp, mkdir, writeFile, symlink, rm } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const stored: Buffer[] = [];
+  const store = {
+    bucket: () => "b",
+    viewerDomain: () => "example.com",
+    defaultLinkDays: () => 14,
+    put: async (data: Buffer) => {
+      stored.push(data);
+      throw new Error("stored");
+    },
+  };
+  const upload = toolDefinitions(() => store as never).find((t) => t.name === "upload_file")!;
+  const text = async (source: string) => (await upload.handler({ source })).content[0]!.text;
+
+  const dir = await mkdtemp("/tmp/rf-source-");
+  try {
+    await mkdir(join(dir, "real"));
+    await writeFile(join(dir, "real", "a b.txt"), "hello");
+    await writeFile(join(dir, "real", "empty.txt"), "");
+    await symlink(join(dir, "real"), join(dir, "folder"));
+    await symlink("/etc", join(dir, "config"));
+    await symlink("/etc/passwd", join(dir, "notes.txt"));
+    await symlink(join(dir, "notes.txt"), join(dir, "chained.txt"));
+
+    for (const source of [
+      "file:////etc/passwd",
+      `file://${dir}/config/passwd`,
+      `file://${dir}/notes.txt`,
+      `file://${dir}/chained.txt`,
+    ]) {
+      assert.match(await text(source), /Refusing to read/, source);
+    }
+    assert.equal(stored.length, 0, "nothing refused reached the store");
+
+    // A name with a space, the same file through a folder symlink, and an empty
+    // file.
+    await text(`file://${dir}/real/a%20b.txt`);
+    await text(`file://${dir}/folder/a%20b.txt`);
+    await text(`file://${dir}/real/empty.txt`);
+    assert.deepEqual(stored.map(String), ["hello", "hello", ""]);
+
+    assert.match(await text(`file://${dir}/real`), /Could not read .*not a regular file/);
+    assert.match(await text(`file://${dir}/missing.txt`), /Could not read .*ENOENT/);
+    assert.match(await text("file:///etcetera/x.txt"), /Could not read .*ENOENT/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("UNIFORM_ACCESS is off by default, on only for exactly \"true\"", () => {
   const base = { RF_GCS_BUCKET: "b" };
   assert.equal(loadConfig("RF", base).uniformAccess, false);

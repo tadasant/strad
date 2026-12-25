@@ -19,6 +19,32 @@ export interface SlackFileStream {
   contentLength?: number;
 }
 
+/** Where Slack serves uploaded files from, and the only place a download sends the token. */
+const SLACK_FILE_ORIGIN = 'https://files.slack.com';
+
+/**
+ * Throw unless `fileUrl` is on Slack's own file host, over https.
+ *
+ * A file's `url_private` is not always Slack's: for a file an app or a linked
+ * drive shared by reference, it is that service's address, and Slack's docs say
+ * not to send credentials there.
+ */
+export function assertSlackFileUrl(fileUrl: string): void {
+  let url: URL;
+  try {
+    url = new URL(fileUrl);
+  } catch {
+    throw new Error('Slack gave no usable URL for this file.');
+  }
+  if (url.origin !== SLACK_FILE_ORIGIN) {
+    throw new Error(
+      `This file is not stored in Slack: it is on ${url.origin}. Only files on ` +
+        `${SLACK_FILE_ORIGIN} can be downloaded here. Nothing was requested from the other host; ` +
+        `open the file through the service that holds it.`
+    );
+  }
+}
+
 /** Redirect hops allowed before we give up. Slack needs at most one. */
 const MAX_HOPS = 3;
 
@@ -38,6 +64,8 @@ export async function openFile(
   // redirect is wrong too: a same-origin hop keeps the header and used to work,
   // so blanket refusal would break the file classes that take one.
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
+    // On every hop, so no request carries the token anywhere else.
+    assertSlackFileUrl(url);
     response = await fetch(url, { method: 'GET', headers, redirect: 'manual' });
 
     if (response.status < 300 || response.status >= 400) break;

@@ -3,6 +3,11 @@
  * two parameter descriptions that must read identically wherever they appear.
  */
 
+import { constants } from "node:fs";
+import { open, realpath, type FileHandle } from "node:fs/promises";
+import { resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import type { ArtifactStore, Artifact, Link } from "../store.js";
 import { DEFAULT_LINK_DAYS, MAX_LINK_DAYS } from "../config.js";
 
@@ -209,6 +214,70 @@ export function fail(err: unknown): ToolResult {
 }
 
 /**
+ * Directories `upload_file` never reads from: process state, the container's own
+ * code and system configuration. An artifact never lives there.
+ */
+const REFUSED_ROOTS = ["/proc", "/sys", "/dev", "/app", "/root", "/etc"];
+
+function isUnder(path: string, root: string): boolean {
+  return path === root || path.startsWith(root + sep);
+}
+
+/**
+ * Throw if `path` is in a refused directory. `path` is absolute and normalised.
+ * A refused directory may itself be a symlink, so each is compared by the name
+ * it is listed under and by where it really is.
+ */
+async function assertUploadable(path: string): Promise<void> {
+  for (const root of REFUSED_ROOTS) {
+    const real = await realpath(root).catch(() => root);
+    if (isUnder(path, root) || isUnder(path, real)) {
+      throw new RefusedPath(
+        `Refusing to read ${path}: this server will not upload process state, ` +
+          `container internals or system configuration. Artifacts come from a ` +
+          `working directory (e.g. /tmp), not from ${REFUSED_ROOTS.join(", ")}.`,
+      );
+    }
+  }
+}
+
+class RefusedPath extends Error {}
+
+/**
+ * Where an open file really is, asked of the handle rather than of the name it
+ * was opened by, which may lead elsewhere by now. Linux is what the bundle runs;
+ * on a developer's Mac there is only the name to ask.
+ */
+function openedPath(handle: FileHandle, name: string): Promise<string> {
+  return realpath(process.platform === "linux" ? `/proc/self/fd/${handle.fd}` : name);
+}
+
+/**
+ * Read a local file, deciding on the file itself rather than on how its path was
+ * spelled. The path is checked as given, again once every symlink in it is
+ * resolved, and once more as the open handle reports it. The bytes come from
+ * that handle.
+ */
+async function readLocalFile(given: string): Promise<Buffer> {
+  await assertUploadable(resolve(given));
+  const real = await realpath(given);
+  await assertUploadable(real);
+
+  // O_NONBLOCK keeps a pipe from hanging the open; only a regular file is read.
+  const handle = await open(
+    real,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error("it is not a regular file");
+    await assertUploadable(await openedPath(handle, real));
+    return await handle.readFile();
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
  * Read a tool's `source` parameter into bytes.
  *
  * Two forms, because agents produce both: a `file://` URI when the artifact is
@@ -217,28 +286,11 @@ export function fail(err: unknown): ToolResult {
  */
 export async function readSource(source: string): Promise<Buffer> {
   if (source.startsWith("file://")) {
-    const { readFile } = await import("node:fs/promises");
-    const { fileURLToPath } = await import("node:url");
     const path = fileURLToPath(source);
-
-    // This server shares a container with twenty others, so its process
-    // environment holds their credentials — a Slack token, GCS private keys, the
-    // secrets resolver key. `upload_file` takes an arbitrary local path and
-    // returns a public link to whatever it read, which makes
-    // "file:///proc/self/environ" a one-call credential exfiltration. Refuse the
-    // directories that hold process state and the container's own code; an
-    // artifact never lives there.
-    if (/^\/(proc|sys|dev|app|root|etc)(\/|$)/.test(path)) {
-      throw new Error(
-        `Refusing to read ${path}: this server will not upload process state, ` +
-          `container internals or system configuration. Artifacts come from a ` +
-          `working directory (e.g. /tmp), not from /proc, /sys, /dev, /app, /root or /etc.`,
-      );
-    }
-
     try {
-      return await readFile(path);
+      return await readLocalFile(path);
     } catch (err) {
+      if (err instanceof RefusedPath) throw err;
       const message = err instanceof Error ? err.message : String(err);
       throw new Error(
         `Could not read ${source}: ${message}. Check the file exists in THIS ` +

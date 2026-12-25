@@ -421,7 +421,8 @@ calls for data the caller usually does not want.
 container's filesystem — a container that also holds twenty other servers'
 credentials in its environment. Paths under `/proc`, `/sys`, `/dev`, `/app`,
 `/root` and `/etc` are refused, so `file:///proc/self/environ` is not a one-call
-way to publish every secret in the bundle. An artifact lives in a working
+way to publish every secret in the bundle. The check is on the file a path
+reaches, with symlinks resolved, not only on how it is written. An artifact lives in a working
 directory, not in process state.
 
 `get_upload_url` avoids that filesystem read entirely. The agent uploads from

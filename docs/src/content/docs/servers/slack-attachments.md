@@ -86,6 +86,11 @@ handing over the workspace credential. The only unauthenticated form,
 our bot token cannot call, which makes the file public to anyone with the link
 until somebody calls `files.revokePublicURL`. Wrong on both counts.
 
+A download sends the bot token to `https://files.slack.com` and nowhere else. A file that
+Slack only links to, such as a Google Drive document or one an app added by
+reference, is not downloaded: the tool names the host and says to open the file
+there, and strad requests nothing from it.
+
 ## What the signature covers
 
 The token is an HMAC over the file id, an expiry and a random nonce. Three
