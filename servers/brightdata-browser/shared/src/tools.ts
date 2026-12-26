@@ -16,8 +16,8 @@
 import type { Frame, Locator, Page } from "playwright-core";
 
 import { ConfigError, type ZoneLogin } from "./config.js";
-import { CARD_LIKE_TEXT, hideCardNumbers, Hider, isNumber, MASKED_FIELDS, type FieldText } from "./masking.js";
-import { rememberTyped, SessionError, within, type Session, type Sessions } from "./sessions.js";
+import { coverNumbers, hiddenRanges, hideInSnapshot, hideNumbers, known as knownNumbers, MASKED_FIELDS, type Known } from "./masking.js";
+import { SessionError, within, type Session, type Sessions } from "./sessions.js";
 
 /** The caller's input was wrong. Its message is shown as-is. */
 export class InputError extends Error {
@@ -56,15 +56,17 @@ export interface ToolDefinition {
  * Each is a share of `CALL_MS`, so a slow page is an answer ("still loading") and
  * not a call that ran out of time.
  */
-const NAVIGATION_TIMEOUT_MS = 40_000;
+const NAVIGATION_TIMEOUT_MS = 35_000;
 const ACTION_TIMEOUT_MS = 15_000;
-const SNAPSHOT_TIMEOUT_MS = 8_000;
+const SNAPSHOT_TIMEOUT_MS = 6_000;
 const ANSWER_MS = 4_000;
 const SETTLE_MS = 3_000;
 const QUIET_MS = 600;
 const ACTION_PAGE_CHARS = 12_000;
 const READ_PAGE_CHARS = 20_000;
 const MAX_PAGE_CHARS = 60_000;
+/** The most of a page that is looked at. What is past it is not returned at all. */
+const MAX_SNAPSHOT = 1_000_000;
 const MAX_TEXT = 5_000;
 const MAX_KEYED_TEXT = 200;
 
@@ -171,7 +173,7 @@ const hintFor = (message: string): string | undefined =>
 export function explain(error: unknown, doing: string): Error {
   if (known(error)) return error as Error;
   const message = messageOf(error);
-  return new ActionError(hintFor(message) ?? `${doing} failed: ${hideCardNumbers(firstLine(message)).slice(0, 300)}`);
+  return new ActionError(hintFor(message) ?? `${doing} failed: ${hideNumbers(firstLine(message)).slice(0, 300)}`);
 }
 
 /** The same for a failed connection, the one place an HTTP status is the login's. */
@@ -241,14 +243,8 @@ async function settle(page: Page): Promise<void> {
 }
 
 /** Null when the page does not answer: the action before it still happened, and that is what the result has to say. */
-async function snapshotOf(page: Page): Promise<{ text: string; fields: FieldText } | null> {
-  const take = async () => {
-    // Read on both sides, so a value that changes between is known either way.
-    const before = await fieldText(page);
-    const text = await page.ariaSnapshot({ mode: "ai", timeout: SNAPSHOT_TIMEOUT_MS });
-    const after = await fieldText(page);
-    return { text, fields: { values: [...before.values, ...after.values], always: [...before.always, ...after.always] } };
-  };
+async function snapshotOf(page: Page): Promise<string | null> {
+  const take = () => page.ariaSnapshot({ mode: "ai", timeout: SNAPSHOT_TIMEOUT_MS });
   try {
     return await take();
   } catch {
@@ -256,39 +252,6 @@ async function snapshotOf(page: Page): Promise<{ text: string; fields: FieldText
     await settle(page);
     return take().catch(() => null);
   }
-}
-
-/** What every field on the page holds, frames and open shadow roots included. */
-async function fieldText(page: Page): Promise<FieldText> {
-  const read = (frame: Frame): Promise<FieldText> =>
-    frame.locator(MASKED_FIELDS).evaluateAll((elements) => {
-      const found: { values: string[]; always: string[] } = { values: [], always: [] };
-      for (const el of elements.slice(0, 1_000) as unknown as {
-        value?: unknown;
-        innerText?: string;
-        type?: string;
-        getAttribute: (name: string) => string | null;
-      }[]) {
-        const text = typeof el.value === "string" ? el.value : (el.innerText ?? "");
-        if (text.trim() === "") continue;
-        const role = el.getAttribute("role");
-        const plain = typeof el.value === "string" ? role === null : false;
-        const shownAsField = plain || ["textbox", "searchbox", "spinbutton", "combobox"].includes(role ?? "");
-        const secret = el.type === "password" || (el.getAttribute("autocomplete") ?? "").includes("cc-");
-        (shownAsField && !secret ? found.values : found.always).push(text);
-      }
-      return found;
-    });
-  const all = await within(
-    ANSWER_MS,
-    // A frame that went away while it was read is not on the page.
-    Promise.all(page.frames().map((frame) => read(frame).catch((error: unknown) => {
-      if (frame.isDetached()) return { values: [], always: [] };
-      throw error;
-    }))),
-    "The page is not answering.",
-  );
-  return { values: all.flatMap((f) => f.values), always: all.flatMap((f) => f.always) };
 }
 
 interface PageResult {
@@ -302,21 +265,24 @@ async function pageResult(session: Session, options: PageResult = {}): Promise<C
   const { offset = 0, maxChars = ACTION_PAGE_CHARS, facts = {} } = options;
   const page = session.page;
   const taken = await snapshotOf(page);
-  const hider = new Hider(session.typed, taken?.fields);
-  const text = taken ? hider.snapshot(taken.text) : "";
+  const typed = session.typed.known();
+  // Cut between lines, so that no number is cut in two and passes for another.
+  const cut = taken !== null && taken.length > MAX_SNAPSHOT;
+  const text = hideInSnapshot(cut ? taken.slice(0, taken.lastIndexOf("\n", MAX_SNAPSHOT) + 1) : (taken ?? ""), typed);
   const shown = text.slice(offset, offset + maxChars);
   const end = offset + shown.length;
   const title = await within(ANSWER_MS, page.title(), "").catch(() => "");
   const head = {
     session_id: session.id,
     ...facts,
-    url: hider.text(page.url()).slice(0, 500),
-    title: hider.text(title).slice(0, 200),
-    ...notesOf(session, hider),
-    ...(taken ? { page_chars: text.length } : { still_loading: true }),
+    url: addressOf(page, typed),
+    title: hideNumbers(title.slice(0, 2_000), typed).slice(0, 200),
+    ...notesOf(session, typed),
+    ...(taken !== null ? { page_chars: text.length } : { still_loading: true }),
+    ...(cut ? { too_long: "The page is longer than this server reads. The rest is left out." } : {}),
     ...(end < text.length ? { next_offset: end } : {}),
   };
-  const nothing = taken ? "(nothing here)" : "(the page did not answer in time; call read_page in a moment)";
+  const nothing = taken !== null ? "(nothing here)" : "(the page did not answer in time; call read_page in a moment)";
   return [
     {
       type: "text",
@@ -327,8 +293,11 @@ async function pageResult(session: Session, options: PageResult = {}): Promise<C
   ];
 }
 
-function notesOf(session: Session, hider: Hider = new Hider(session.typed)): { notes?: string[] } {
-  const notes = session.notes.splice(0).map((text) => hider.text(text).slice(0, 400));
+/** An address can be megabytes long, and its end is no use to anybody. */
+const addressOf = (page: Page, typed: Known): string => hideNumbers(page.url().slice(0, 4_000), typed).slice(0, 500);
+
+function notesOf(session: Session, typed: Known = session.typed.known()): { notes?: string[] } {
+  const notes = session.notes.splice(0).map((text) => hideNumbers(text, typed).slice(0, 400));
   if (session.droppedNotes > 0) notes.push(`And ${session.droppedNotes} more like these.`);
   session.droppedNotes = 0;
   return notes.length > 0 ? { notes } : {};
@@ -369,7 +338,7 @@ const REF = {
 const PAGE_FORMAT =
   "The page comes back as an outline, one element per line, with a ref for each: " +
   '`- button "Add to cart" [ref=e12]`. What a text field holds is shown only as "(filled, value hidden)". ' +
-  "Card numbers, and numbers you typed or a field holds, read [hidden] wherever they appear.";
+  "Card numbers, and numbers you typed, read [hidden] wherever they appear.";
 
 const schema = (properties: Record<string, unknown>, required: string[]): Record<string, unknown> => ({
   type: "object",
@@ -520,7 +489,7 @@ const typeText: ToolDefinition = {
 
     return ctx.sessions.use(str(args, "session_id"), async (session) => {
       const target = await element(session, args);
-      if (isNumber(text)) rememberTyped(session, text);
+      session.typed.add(text);
       let holds: boolean | null;
       try {
         await target.fill(keyed ? "" : text, { timeout: ACTION_TIMEOUT_MS });
@@ -606,41 +575,59 @@ const takeScreenshot: ToolDefinition = {
   name: "take_screenshot",
   description:
     "Take a picture of what the session's screen shows, for what the page text cannot say: a layout, a seat map, a chart. " +
-    "read_page is cheaper and has the refs. Text fields, numbers you typed, and any number long enough to be a payment " +
-    "card's are painted over in grey. The picture comes back in the result and is stored nowhere.",
+    "read_page is cheaper and has the refs. Text fields, numbers you typed and card numbers are painted over " +
+    "in grey. The picture comes back in the result and is stored nowhere.",
   inputSchema: schema({ session_id: SESSION_ID }, ["session_id"]),
   annotations: { title: "Take a screenshot", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   handler: async (args, ctx) =>
     ctx.sessions.use(str(args, "session_id"), async (session) => {
       const page = session.page;
-      const fields = await fieldText(page).catch(() => {
-        throw new ActionError("The page is not answering, so there is no picture of it. Try again in a moment.");
-      });
-      const hider = new Hider(session.typed, fields);
-      const cover = (frame: Frame): Locator[] => [
-        frame.locator(MASKED_FIELDS),
-        frame.getByText(CARD_LIKE_TEXT),
-        ...hider.numbers.map((number) => frame.getByText(number)),
-      ];
+      const typed = session.typed.known();
+      const unread = await coverPage(page, [...typed.numbers]);
       const image = await page
         .screenshot({
           type: "jpeg",
           quality: 70,
           scale: "css",
           animations: "disabled",
-          mask: page.frames().flatMap(cover),
+          mask: page.frames().flatMap((frame) =>
+            unread.has(frame) ? (frame.parentFrame()?.locator("iframe, frame") ?? []) : frame.locator(MASKED_FIELDS),
+          ),
           maskColor: "#808080",
-          timeout: ACTION_TIMEOUT_MS * 2,
+          timeout: ACTION_TIMEOUT_MS,
         })
         .catch((error: unknown) => {
           throw explain(error, "The screenshot");
-        });
+        })
+        .finally(() => uncoverPage(page));
       return [
-        ...json({ session_id: session.id, url: hider.text(page.url()).slice(0, 500), ...notesOf(session, hider) }),
+        ...json({ session_id: session.id, url: addressOf(page, typed), ...notesOf(session, typed) }),
         { type: "image", data: image.toString("base64"), mimeType: "image/jpeg" },
       ];
     }),
 };
+
+/**
+ * Covers the numbers in every frame, and returns the frames that did not answer.
+ * One silent frame, an advert or a map not loaded yet, must not cost the whole
+ * picture, so those are covered whole.
+ */
+async function coverPage(page: Page, numbers: string[]): Promise<Set<Frame>> {
+  const unread = new Set<Frame>();
+  // As source, because the functions call each other and only one can be sent.
+  const script = `(${coverNumbers.toString()})(${JSON.stringify(numbers)}, ${knownNumbers.toString()}, ${hiddenRanges.toString()})`;
+  await Promise.all(page.frames().map((frame) => within(ANSWER_MS, frame.evaluate(script), "").catch(() => unread.add(frame))));
+  if (unread.has(page.mainFrame())) {
+    await uncoverPage(page);
+    throw new ActionError("The page is not answering, so there is no picture of it. Try again in a moment.");
+  }
+  return unread;
+}
+
+async function uncoverPage(page: Page): Promise<void> {
+  const script = 'for (const cover of document.querySelectorAll("[data-strad-cover]")) cover.remove()';
+  await Promise.all(page.frames().map((frame) => within(1_000, frame.evaluate(script), "").catch(() => {})));
+}
 
 const closeSession: ToolDefinition = {
   name: "close_session",

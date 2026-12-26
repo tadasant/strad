@@ -6304,9 +6304,9 @@ the bundle process's memory.
 - **A deploy or a crash of the bundle ends every session.** A cart is lost with it.
 - **Holding the `session_id` is holding the browser.** It is not tied to a principal.
 - **One caller can use all five sessions** until they have been idle five minutes.
-- **A number the page splits between elements, or draws as an image, is shown.** Any
-  other repeat of a typed number or a card number is hidden, and so is an innocent
-  number that matches one.
+- **Hiding typed numbers and card numbers is a best effort.** One the page splits
+  between elements or lines, or draws as an image, CSS content or in a closed shadow
+  root, is shown. An innocent number that matches one is hidden.
 - **BrightData's usage policy is not enforced by strad.** It forbids, among other
   things, buying tickets automatically.
 

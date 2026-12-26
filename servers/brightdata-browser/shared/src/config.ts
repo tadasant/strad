@@ -84,7 +84,7 @@ export function loadConfig(env: Env = process.env): Config {
   return { kind: "api-key", apiKey: value(env, ENV.apiKey)!, zone };
 }
 
-const LOOKUP_TIMEOUT_MS = 15_000;
+const LOOKUP_TIMEOUT_MS = 10_000;
 
 /** The zone's login: as configured, or asked for with the API key. */
 export async function zoneLogin(config: Config, fetchImpl: typeof fetch = fetch): Promise<ZoneLogin> {

@@ -22,19 +22,19 @@ import { randomBytes } from "node:crypto";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 
 import { BROWSER_ENDPOINT, type ZoneLogin } from "./config.js";
+import { TypedNumbers } from "./masking.js";
 
 export const IDLE_MS = 5 * 60_000;
 export const MAX_AGE_MS = 55 * 60_000;
 export const MAX_SESSIONS = 5;
 /** The longest one call may hold a session. Under core's two minutes, with a connect in front. */
-export const CALL_MS = 80_000;
+export const CALL_MS = 75_000;
 const CONNECT_TIMEOUT_MS = 20_000;
-const SETUP_TIMEOUT_MS = 8_000;
-const CAPTCHA_TIMEOUT_MS = 3_000;
+const SETUP_TIMEOUT_MS = 5_000;
+const CAPTCHA_TIMEOUT_MS = 2_000;
 const CLOSE_TIMEOUT_MS = 4_000;
 const REMEMBERED_ENDINGS = 100;
 const MAX_NOTES = 10;
-const MAX_TYPED = 50;
 
 /** The caller can act on this one. Its message is shown as-is. */
 export class SessionError extends Error {
@@ -55,7 +55,7 @@ export interface Session {
   /** How many more there were than `notes` keeps. */
   droppedNotes: number;
   /** Numbers typed in this session, so the page can be stopped from repeating them. In memory only. */
-  typed: Set<string>;
+  readonly typed: TypedNumbers;
   queue: Promise<unknown>;
   busy: number;
   idle?: NodeJS.Timeout;
@@ -91,10 +91,6 @@ export function note(session: Session, text: string): void {
   // A page can raise dialogs in a loop.
   if (session.notes.length < MAX_NOTES) session.notes.push(text);
   else session.droppedNotes++;
-}
-
-export function rememberTyped(session: Session, text: string): void {
-  if (session.typed.size < MAX_TYPED) session.typed.add(text);
 }
 
 const OVERDUE = "The page did not answer in time.";
@@ -163,7 +159,7 @@ export class Sessions {
         page,
         notes: [],
         droppedNotes: 0,
-        typed: new Set(),
+        typed: new TypedNumbers(),
         queue: Promise.resolve(),
         busy: 0,
       };
@@ -277,7 +273,7 @@ export class Sessions {
         return;
       }
       // Dismissed, so "Place this order?" is never answered yes by nobody.
-      note(session, `The page showed a ${dialog.type()} dialog, and it was dismissed: ${JSON.stringify(dialog.message().slice(0, 2_000))}`);
+      note(session, `The page showed a ${dialog.type()} dialog, and it was dismissed: ${dialog.message().slice(0, 2_000)}`);
       void dialog.dismiss().catch(() => {});
     });
     page.on("close", () => {

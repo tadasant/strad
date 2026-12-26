@@ -1,7 +1,7 @@
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import { loadConfig, zoneLogin, type Env, type ZoneLogin } from "./config.js";
-import { hideCardNumbers } from "./masking.js";
+import { hideNumbers } from "./masking.js";
 import { Sessions, type SessionsOptions } from "./sessions.js";
 import { explain, TOOLS, type Content } from "./tools.js";
 
@@ -56,7 +56,7 @@ export function createMCPServer(options: CreateMCPServerOptions) {
     try {
       return { content: await tool.handler(args, { sessions, login, ...(signal ? { signal } : {}) }) };
     } catch (error) {
-      return { content: [{ type: "text", text: hideCardNumbers(scrub(explain(error, name).message, secrets)) }], isError: true };
+      return { content: [{ type: "text", text: hideNumbers(scrub(explain(error, name).message, secrets)) }], isError: true };
     }
   };
 

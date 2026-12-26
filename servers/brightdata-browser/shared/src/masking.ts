@@ -7,16 +7,18 @@
  *
  *  - the value on a text field's own line is left out of the snapshot, whoever
  *    put it there ({@link hideFieldValues});
- *  - a NUMBER that was typed, or that a field holds, is hidden wherever the page
- *    repeats it: a label's name, the next page, the address ({@link Hider}). So
- *    is everything in a field the snapshot does not show as one. Words are not,
- *    or a search would hide its own results;
- *  - anything that reads as a payment card number is hidden too, typed here or not
- *    ({@link hideCardNumbers});
- *  - a screenshot has the same things painted over (`tools.ts`).
+ *  - a NUMBER typed in this session is hidden wherever the page repeats it: a
+ *    label's name, the next page, the address ({@link TypedNumbers}). Words are
+ *    not, or a search would hide its own results;
+ *  - a payment card number is hidden too, typed here or not;
+ *  - a screenshot has the same numbers, and every text field, painted over.
  *
- * What this does not cover is a number the page splits between elements, or draws
- * as a picture.
+ * ONE SCAN DOES ALL OF IT ({@link hiddenRanges}), in this process for text and in
+ * the page for a picture. It is linear in the text, because a page chooses the
+ * text and this process serves every other mount too.
+ *
+ * What this does not cover is a number the page splits between elements or lines,
+ * or draws some other way than as text: an image, CSS content, a closed shadow root.
  */
 
 const HIDDEN = "(filled, value hidden)";
@@ -73,132 +75,246 @@ export function hideFieldValues(snapshot: string): string {
   return out.join("\n");
 }
 
-function luhn(digits: string): boolean {
-  let sum = 0;
-  for (let i = 0; i < digits.length; i++) {
-    let d = Number(digits[digits.length - 1 - i]);
-    if (i % 2 === 1) {
-      d *= 2;
-      if (d > 9) d -= 9;
-    }
-    sum += d;
-  }
-  return sum % 10 === 0;
+/** The numbers to look for, arranged so that most positions are dismissed at a glance. */
+export interface Known {
+  numbers: Set<string>;
+  lengths: number[];
+  /** The first three digits of each. */
+  heads: Set<string>;
 }
 
-/** What a site may put between a card's digits. Never a line break. */
-const GAP = "(?:[ \\t.,_+\\-\\u00a0\\u2000-\\u200f\\u202f]|%20){0,3}";
-const DIGIT_RUN = new RegExp(`\\d(?:${GAP}\\d){12,}`, "g");
+export function known(numbers: Iterable<string>): Known {
+  const all = new Set(numbers);
+  return { numbers: all, lengths: [...new Set([...all].map((n) => n.length))], heads: new Set([...all].map((n) => n.slice(0, 3))) };
+}
 
-/** The first digits and lengths card networks issue. */
-const CARD_KINDS: [RegExp, number[]][] = [
-  [/^4/, [19, 16, 13]],
-  [/^(?:5[1-5]|2(?:2[2-9]|[3-6]\d|7[01]|720))/, [16]],
-  [/^3[47]/, [15]],
-  [/^3(?:0[0-5]|[689])/, [14, 16]],
-  [/^35/, [16]],
-  [/^6(?:011|4[4-9]|5)/, [16, 19]],
-  [/^62/, [16, 17, 18, 19]],
-];
+/** Where a number starts and ends in the text, and whether it is a card's. */
+export type Range = [start: number, end: number, card: boolean];
 
 /**
- * Hides every card number: digits with a network's prefix and length, and the
- * right checksum. Looked for at every position in a run of digits, because a site
- * prints the expiry date or a security code right after the number.
+ * Every place in `text` that says a known number or a card number, however it is
+ * spaced and punctuated, in ASCII, full-width, Arabic or Devanagari digits, plain
+ * or percent-encoded.
+ *
+ * SELF-CONTAINED, because its source is also run inside the page: it may use
+ * nothing from this module.
+ *
+ * A card is digits with a network's prefix, length and checksum. Every position is
+ * tried and every hit is kept, because a site prints an expiry date or a security
+ * code on either side of the number.
  */
-export function hideCardNumbers(text: string): string {
-  return text.replace(DIGIT_RUN, (run) => {
-    const at: number[] = [];
-    for (let i = 0; i < run.length; i++) {
-      if (run.startsWith("%20", i)) i += 2;
-      else if (run[i]! >= "0" && run[i]! <= "9") at.push(i);
+export function hiddenRanges(text: string, wanted: Known): Range[] {
+  const ranges: Range[] = [];
+  const zeros = [0x30, 0x660, 0x6f0, 0x966, 0xff10];
+  const lengthsOf = (d: string, i: number): number[] => {
+    const two = Number(d.slice(i, i + 2));
+    const three = Number(d.slice(i, i + 3));
+    const four = Number(d.slice(i, i + 4));
+    if (d[i] === "4") return [13, 16, 19];
+    if ((two >= 51 && two <= 55) || (four >= 2221 && four <= 2720)) return [16];
+    if (two === 34 || two === 37) return [15];
+    if ((three >= 300 && three <= 305) || two === 36 || two === 38 || two === 39) return [14, 16];
+    if (two === 35) return [16];
+    if (four === 6011 || (three >= 644 && three <= 649) || two === 65) return [16, 19];
+    if (two === 62) return [16, 17, 18, 19];
+    return [];
+  };
+  const checks = (d: string, from: number, length: number): boolean => {
+    let sum = 0;
+    for (let k = 0; k < length; k++) {
+      let v = d.charCodeAt(from + length - 1 - k) - 48;
+      if (k % 2 === 1 && (v *= 2) > 9) v -= 9;
+      sum += v;
     }
-    const digits = at.map((i) => run[i]).join("");
-    let out = "";
-    let from = 0;
-    for (let i = 0; i < at.length; ) {
-      const rest = digits.slice(i);
-      const lengths = CARD_KINDS.filter(([prefix]) => prefix.test(rest)).flatMap(([, l]) => l);
-      const length = lengths.find((l) => rest.length >= l && luhn(rest.slice(0, l)));
-      if (length === undefined) {
-        i++;
-        continue;
-      }
-      out += `${run.slice(from, at[i])}[card number hidden]`;
-      from = at[i + length - 1]! + 1;
-      i += length;
-    }
-    return out + run.slice(from);
-  });
-}
+    return sum % 10 === 0;
+  };
 
-const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
-
-/** Three characters or more, and at least half of them digits: a code, a date, a phone or card number. */
-export function isNumber(value: string): boolean {
-  const solid = value.replace(/\s/g, "");
-  const digits = solid.replace(/\D/g, "").length;
-  return digits >= 3 && digits * 2 >= solid.length;
-}
-
-/** Finds a value however a site spaces and punctuates it, or puts it in an address. */
-function patternFor(value: string): RegExp | null {
-  const digits = value.replace(/\D/g, "");
-  const number = isNumber(value);
-  const parts = number && digits.length >= 5 ? [...digits] : (value.match(/[\p{L}\p{N}]+/gu) ?? []);
-  if (parts.length === 0) return null;
-  const loose = parts.join("[^\\p{L}\\p{N}\\n]{0,4}");
-  const encoded = escapeRegExp(encodeURIComponent(value.replace(/\p{Cs}/gu, "")));
-  const either = `(?:${loose}|${encoded})`;
-  return new RegExp(number ? `(?<![\\p{L}\\p{N}])${either}(?![\\p{L}\\p{N}])` : either, "gu");
-}
-
-/** What the fields on the page hold, sorted by how widely it has to be hidden. */
-export interface FieldText {
-  /** Hidden only if it is a number: the field's own line is hidden anyway. */
-  values: string[];
-  /** Hidden whatever it is: the snapshot does not show these fields as fields. */
-  always: string[];
-}
-
-/** The parts of a snapshot line that are the snapshot's own words and never the page's. */
-const OWN_WORDS =
-  /^\s*- '?[/\w]+|\[(?:ref=(?:f\d+)?e\d+|level=\d|checked(?:=mixed)?|pressed(?:=mixed)?|selected|active|disabled|expanded|cursor=pointer)\]/g;
-
-export class Hider {
-  /** The numbers, which a picture of the page has to have covered as well. */
-  readonly numbers: RegExp[];
-  private readonly all: RegExp[];
-
-  constructor(typed: Iterable<string>, fields: FieldText = { values: [], always: [] }) {
-    const compile = (values: string[]) => values.map(patternFor).filter((p) => p !== null);
-    this.numbers = compile([...new Set([...typed, ...fields.values].filter(isNumber))]);
-    // In pieces, so that a page wrapping a long text differently is still matched.
-    const pieces = fields.always.flatMap((text) => text.split("\n").flatMap((line) => line.match(/(?:\S+\s*){1,12}/g) ?? []));
-    this.all = [...this.numbers, ...compile([...new Set(pieces.map((p) => p.trim()).filter((p) => p.length >= 3))].slice(0, 300))];
-  }
-
-  /** For an address, a title or a message. */
-  text(text: string): string {
-    return this.all.reduce((t, pattern) => t.replace(pattern, "[hidden]"), hideCardNumbers(text));
-  }
-
-  /** For a snapshot, whose refs and roles have to come through whole. */
-  snapshot(snapshot: string): string {
-    return hideFieldValues(snapshot)
-      .split("\n")
-      .map((line) => {
-        let out = "";
-        let from = 0;
-        for (const own of line.matchAll(OWN_WORDS)) {
-          out += this.text(line.slice(from, own.index)) + own[0];
-          from = own.index + own[0].length;
+  const scan = (decode: boolean): void => {
+    let digits = "";
+    let chunk = "";
+    const starts: number[] = [];
+    const ends: number[] = [];
+    // How much stands between a digit and the one before it. 9 is "not one number".
+    const gaps: number[] = [];
+    let gap = 9;
+    for (let i = 0; i < text.length; ) {
+      let size = 1;
+      let code = text.charCodeAt(i);
+      if (decode && code === 37) {
+        // `%20`, and `%2520` when an address is carried inside another.
+        let at = i + 1;
+        while (text.startsWith("25", at) && /^[0-9a-f]{2}$/i.test(text.slice(at + 2, at + 4))) at += 2;
+        const hex = text.slice(at, at + 2);
+        if (/^[0-9a-f]{2}$/i.test(hex)) {
+          code = parseInt(hex, 16);
+          size = at + 2 - i;
+          // Part of a longer character, a no-break space say.
+          if (code > 127) code = 32;
         }
-        return out + this.text(line.slice(from));
-      })
-      .join("\n");
+      }
+      let digit = -1;
+      for (const zero of zeros) if (code >= zero && code <= zero + 9) digit = code - zero;
+      if (digit >= 0) {
+        chunk += digit;
+        if (chunk.length > 4096) {
+          digits += chunk;
+          chunk = "";
+        }
+        starts.push(i);
+        ends.push(i + size);
+        gaps.push(gap);
+        gap = 0;
+      } else if (code === 10 || code === 13 || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)) {
+        gap = 9;
+      } else if (gap < 9) {
+        gap++;
+      }
+      i += size;
+    }
+    digits += chunk;
+
+    // How far one number can run from each digit: up to where the gap is too wide.
+    const reach = new Array<number>(digits.length);
+    for (let i = digits.length - 1; i >= 0; i--) reach[i] = i + 1 < digits.length && gaps[i + 1]! <= 4 ? reach[i + 1]! : i + 1;
+
+    // Cards are printed solid, in groups of three or more, or a digit at a time. A
+    // row of prices is none of those. The last group can be short.
+    const grouped = (from: number, end: number): boolean => {
+      let size = 1;
+      let least = Infinity;
+      let most = 0;
+      for (let i = from + 1; i < end; i++) {
+        if (gaps[i] === 0) {
+          size++;
+          continue;
+        }
+        least = Math.min(least, size);
+        most = Math.max(most, size);
+        size = 1;
+      }
+      return least >= 3 || Math.max(most, size) === 1;
+    };
+
+    for (let i = 0; i < digits.length; i++) {
+      const alone = gaps[i]! > 0;
+      for (const length of lengthsOf(digits, i)) {
+        const end = i + length;
+        if (end > reach[i]!) continue;
+        // A shorter card number inside a longer solid number is a coincidence.
+        if (length < 15 && (!alone || (end < digits.length && gaps[end] === 0))) continue;
+        if (grouped(i, end) && checks(digits, i, length)) ranges.push([starts[i]!, ends[end - 1]!, true]);
+      }
+      if (!alone || !wanted.heads.has(digits.slice(i, i + 3))) continue;
+      for (const length of wanted.lengths) {
+        const end = i + length;
+        if (end > reach[i]! || (end < digits.length && gaps[end] === 0)) continue;
+        if (wanted.numbers.has(digits.slice(i, end))) ranges.push([starts[i]!, ends[end - 1]!, false]);
+      }
+    }
+  };
+  scan(false);
+  if (text.includes("%")) scan(true);
+
+  ranges.sort((a, b) => a[0] - b[0]);
+  const merged: Range[] = [];
+  for (const [start, end, card] of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && start < last[1]) {
+      last[1] = Math.max(last[1], end);
+      last[2] ||= card;
+    } else {
+      merged.push([start, end, card]);
+    }
+  }
+  return merged;
+}
+
+const NOTHING = known([]);
+
+/** `text` with a word in place of every number {@link hiddenRanges} finds. */
+export function hideNumbers(text: string, wanted: Known = NOTHING): string {
+  let out = "";
+  let from = 0;
+  for (const [start, end, card] of hiddenRanges(text, wanted)) {
+    out += text.slice(from, start) + (card ? "[card number hidden]" : "[hidden]");
+    from = end;
+  }
+  return out + text.slice(from);
+}
+
+/** `- role "name" [attribute]…`, then whatever the page put after it. */
+const LINE = /^(\s*- '?[/\w]+)( "(?:[^"\\]|\\.)*")?((?: \[[^\]]*\])*)(.*)$/s;
+const REF = / \[ref=(?:f\d+)?e\d+\]/;
+
+/** The same for a snapshot, whose refs have to come through whole. */
+export function hideInSnapshot(snapshot: string, wanted: Known = NOTHING): string {
+  return hideFieldValues(snapshot)
+    .split("\n")
+    .map((line) => {
+      const parts = LINE.exec(line);
+      if (!parts) return hideNumbers(line, wanted);
+      const [, role, name = "", attributes = "", rest = ""] = parts;
+      const ref = REF.exec(attributes)?.[0] ?? "";
+      const [before = "", after = ""] = ref ? attributes.split(ref, 2) : [attributes];
+      return role + hideNumbers(name, wanted) + hideNumbers(before, wanted) + ref + hideNumbers(after, wanted) + hideNumbers(rest, wanted);
+    })
+    .join("\n");
+}
+
+// ---- what was typed -----------------------------------------------------------
+
+const MAX_REMEMBERED = 500;
+const MAX_DIGITS = 40;
+
+/**
+ * The numbers typed in one session, so the page can be stopped from repeating
+ * them. In memory only, and gone with the session.
+ */
+export class TypedNumbers {
+  private readonly numbers = new Set<string>();
+  /** One- and two-digit entries in a row: a code typed a box at a time. */
+  private run: string[] = [];
+
+  add(text: string): void {
+    const groups = digitGroups(text);
+    if (groups.length === 0) return;
+    const all = groups.join("");
+    const solid = text.replace(/\s/g, "").length;
+    // Mostly digits is one number, a phone's or a date's, however it is punctuated.
+    if (all.length * 2 >= solid) this.remember(all);
+    // Text can also hold several: a card, its expiry and its code in one field.
+    for (const group of groups) if (groups.length === 1 || !/^(?:19|20)\d\d$/.test(group)) this.remember(group);
+
+    if (all.length <= 2 && all.length === solid) {
+      this.run = [...this.run, all].slice(-8);
+      for (let n = 2; n <= this.run.length; n++) this.remember(this.run.slice(-n).join(""));
+    } else {
+      this.run = [];
+    }
+  }
+
+  known(): Known {
+    return known(this.numbers);
+  }
+
+  private remember(number: string): void {
+    if (number.length < 3 || number.length > MAX_DIGITS) return;
+    // Last again if it was there, and the oldest goes: a code is typed at the end.
+    this.numbers.delete(number);
+    this.numbers.add(number);
+    if (this.numbers.size > MAX_REMEMBERED) this.numbers.delete(this.numbers.values().next().value!);
   }
 }
+
+function digitGroups(text: string): string[] {
+  const ascii = text.normalize("NFKC").replace(/[\u0660-\u0669\u06f0-\u06f9\u0966-\u096f]/g, (c) => {
+    const code = c.charCodeAt(0);
+    return String(code - (code >= 0x966 ? 0x966 : code >= 0x6f0 ? 0x6f0 : 0x660));
+  });
+  return (ascii.match(/\d+/g) ?? []).slice(0, 200);
+}
+
+// ---- pictures -------------------------------------------------------------------
 
 /** Every field a person can type into. Buttons, boxes and sliders stay visible. */
 export const MASKED_FIELDS =
@@ -207,5 +323,51 @@ export const MASKED_FIELDS =
   "textarea, [contenteditable]:not([contenteditable=false]), " +
   "[role=textbox], [role=searchbox], [role=spinbutton], [role=combobox]:not(select)";
 
-/** Text on the page that is long enough to be a card number, checksum or not. */
-export const CARD_LIKE_TEXT = /\d(?:[\s.,_\-\u00a0\u2000-\u200f\u202f]{0,3}\d){12,}/;
+/**
+ * Lays a grey box over every number in this document that {@link hiddenRanges}
+ * finds, by the text's own rectangles and not its element's, which the text can
+ * overflow. SELF-CONTAINED, for the same reason. The boxes are in the top layer, so
+ * a dialog does not cover them.
+ */
+export function coverNumbers(numbers: string[], build: typeof known, find: typeof hiddenRanges): void {
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  const { document, innerWidth, innerHeight } = globalThis as any;
+  const wanted = build(numbers);
+  const boxes: any[] = [];
+  const range = document.createRange();
+  const walk = (root: any): void => {
+    const walker = document.createTreeWalker(root, 5 /* elements and text */);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeType === 3) {
+        for (const [start, end] of find(node.data, wanted)) {
+          range.setStart(node, start);
+          range.setEnd(node, end);
+          boxes.push(...range.getClientRects());
+        }
+        continue;
+      }
+      if (node.shadowRoot) walk(node.shadowRoot);
+      // Text a control draws itself.
+      const drawn =
+        node.localName === "select" ? node.selectedOptions[0]?.text : node.localName === "input" && /^(?:button|submit|reset)$/.test(node.type) ? node.value : node.localName === "img" ? node.alt : "";
+      if (drawn && find(drawn, wanted).length > 0) boxes.push(node.getBoundingClientRect());
+    }
+  };
+  walk(document);
+  for (const old of document.querySelectorAll("[data-strad-cover]")) old.remove();
+  const seen = boxes.filter((b) => b.width > 0 && b.height > 0 && b.right > 0 && b.bottom > 0 && b.left < innerWidth && b.top < innerHeight).slice(0, 5_000);
+  if (seen.length === 0) return;
+  const layer = document.createElement("div");
+  layer.setAttribute("data-strad-cover", "");
+  layer.setAttribute("popover", "manual");
+  layer.setAttribute("aria-hidden", "true");
+  layer.style.cssText = "all:initial;position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;background:transparent;overflow:hidden;z-index:2147483647";
+  for (const b of seen) {
+    const box = document.createElement("div");
+    box.style.cssText = `all:initial;position:absolute;background:#808080;left:${b.left - 2}px;top:${b.top - 2}px;width:${b.width + 4}px;height:${b.height + 4}px`;
+    layer.append(box);
+  }
+  document.documentElement.append(layer);
+  layer.showPopover?.();
+  /* eslint-enable @typescript-eslint/no-explicit-any */
+}

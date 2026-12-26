@@ -128,7 +128,7 @@ export function fakeApi(options: { zone?: string; status?: number } = {}) {
 export async function fakeShop() {
   const received: Record<string, string>[] = [];
   let port = 0;
-  const html = (body: string) => `<!doctype html><title>Test shop</title><body>${body}</body>`;
+  const html = (body: string) => `<!doctype html><meta charset=utf-8><title>Test shop</title><body>${body}</body>`;
   const pages: Record<string, () => string> = {
     "/": () =>
       html(`<h1>Shop</h1>
@@ -143,28 +143,34 @@ export async function fakeShop() {
           <label>Country <select name="country"><option>Australia</option><option>New Zealand</option></select></label>
           <label>Card mirror <input id="mirror" name="mirror" oninput="document.getElementById('echo').textContent = this.value.replace(/(.{4})/g, '$1 ')"></label>
           <label>Notes <textarea name="notes"></textarea></label>
-          <div style="font-size:40px" id="echo"></div>
+          <div style="font:40px monospace" id="echo"></div>
           <button>Pay</button>
         </form>
         <iframe title="Payment" src="http://localhost:${port}/frame" width="600" height="120"></iframe>`),
     "/frame": () => html(`<label>Card number <input name="card" inputmode="numeric" style="font-size:40px"></label>`),
+    // Everything a typed value comes back in: names, other elements, the title.
     "/names": () =>
       html(`<form action="/names">
-        <label><input type="checkbox"> Use code <input value="737"></label>
-        <button type="button">Pay <input value="12/28"></button>
-        <table><tr><td><input value="0412 555 019"></td><td>737 again, and $73</td></tr></table>
-        <h2>Head <input value="98765"></h2>
-        <div contenteditable>rich secret words</div>
-        <input role="listitem" value="listed secret">
-        <label>Password <input type="password" value="hunter two"></label>
+        <label><input type="checkbox"> Use code <input name="cvv" oninput="for (const el of document.querySelectorAll('.echo')) el.textContent = el.dataset.say.replace('@', this.value); document.title = 'Code ' + this.value"></label>
+        <table><tr><td><input aria-label="Cell"></td><td class="echo" data-say="CVV@"></td></tr></table>
+        <h2 class="echo" data-say="Head @x"></h2><p class="echo" data-say="$73, 7370 and id_@"></p>
+        ${'<p class="echo" data-say="line @"></p>'.repeat(8)}
         <label>Search <input type="search" value="shoes"></label><p>9 results for shoes</p>
-        <label>Code <input name="cvv"></label><p id="total">Total 1200</p>
+        <div contenteditable aria-label="Rich"></div><input role="listitem" value="listed">
         <button>Send</button></form>
-        <div id="shadow"></div><script>document.getElementById("shadow").attachShadow({ mode: "open" }).innerHTML = '<label>Pin 4455 <input value="4455"></label>'</script>`),
+        <a href="/help?back=%2Fpay%3Fcvv%3D737&x=%20737">Return</a>
+        <div id="shadow"></div><script>document.getElementById("shadow").attachShadow({ mode: "open" }).innerHTML = '<b>In shadow 737</b>'</script>`),
+    "/boxes": () => html(`${'<input size="1">'.repeat(3)}<button onclick="document.getElementById('o').textContent = 'Your code is ' + [...document.querySelectorAll('input')].map((i) => i.value).join('')">Show</button><p id="o"></p>`),
+    "/lazy": () => html(`<h1>Above</h1><div style="height:9000px"></div><iframe loading="lazy" src="http://localhost:${port}/frame"></iframe>`),
+    "/drawn": () =>
+      html(`<div style="font:30px monospace"><p>Pay 4111 1111 1111 1111 737</p><div style="width:20px;white-space:nowrap">4111 • 1111 • 1111 • 1111</div>
+        <div style="display:contents">4111/1111/1111/1111</div><select style="font:20px monospace"><option>Visa 4111111111111111</option></select>
+        <dialog id="d">In a dialog 4111-1111-1111-1111</dialog></div><script>d.showModal()</script>`),
+    "/drawn-other": () => pages["/drawn"]!().replaceAll(/4111|1111/g, "4242"),
     "/review": () => html(`<p>Visa 4111 1111 1111 1111 12/28</p><p>Card 4111 1111 1111 1111 123</p><p>1 4111.1111.1111.1111</p>`),
     "/stay": () => html(`<h1>Stay</h1><input value="x"><a href="/help">Leave</a><script>onbeforeunload = (e) => { e.preventDefault(); e.returnValue = "x"; }</script>`),
     "/hang": () => html(`<button onclick="setTimeout(() => { while (true) {} }, 50)">Hang</button><button>Next</button>`),
-    "/alerts": () => html(`<button onclick="for (let i = 0; i < 40; i++) alert('x'.repeat(290) + '4111 1111 1111 1111')">Alerts</button>`),
+    "/alerts": () => html(`<button onclick="for (let i = 0; i < 40; i++) alert('Security code:\\n' + 'x'.repeat(270) + ' 4111 1111 1111 1111')">Alerts</button>`),
     "/long": () => html(Array.from({ length: 900 }, (_, i) => `<p>Paragraph number ${i}</p>`).join("")),
   };
   const server = http.createServer((req, res) => {

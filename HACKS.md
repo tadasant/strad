@@ -10594,9 +10594,10 @@ instance.
 - **Holding the id is holding the browser.** Core does not say who is calling, so
   the mount cannot tie a session to a principal.
 - **One caller can use all five sessions.** They free up after five idle minutes.
-- **A number the page splits between elements, or draws as an image, is shown.** Any
-  other repeat of a typed number, a field's number or a card number is hidden, and
-  so is an innocent number that happens to match one.
+- **Hiding numbers is a best effort.** A typed number or a card number is hidden
+  where the page repeats it as text. One the page splits between elements or lines,
+  or draws as an image, CSS content or in a closed shadow root, is shown. An innocent
+  number that matches one is hidden.
 
 **Why.** strad forwards a tool's name and arguments and nothing else, and a CDP
 connection cannot be stored. BrightData ends an idle browser in five minutes, so a

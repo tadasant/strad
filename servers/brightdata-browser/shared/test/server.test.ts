@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { createMCPServer, hideCardNumbers, hideFieldValues, TOOLS, type CreateMCPServerOptions } from "../build/index.js";
+import { createMCPServer, hideFieldValues, hideInSnapshot, hideNumbers, TOOLS, TypedNumbers, type CreateMCPServerOptions } from "../build/index.js";
 import { API_KEY, fakeApi, fakeBrightData, fakeShop, PASSWORD, USERNAME } from "./fake-brightdata.js";
 
 /** A test number that passes the checksum, and the same as a site would space it. */
@@ -249,31 +249,119 @@ describe("what was typed stays unsaid", () => {
 
   it("hides card numbers however they are spaced, and leaves other numbers", () => {
     for (const card of [CARD, SPACED, "4111-1111-1111-1111", "4111+1111+1111+1111", "4111%201111%201111%201111", "378282246310005"]) {
-      expect(hideCardNumbers(`x ${card} y`)).toBe("x [card number hidden] y");
+      expect(hideNumbers(`x ${card} y`)).toBe("x [card number hidden] y");
     }
     // The number is found among other digits, which stay.
-    expect(hideCardNumbers(`Visa ${SPACED} 12/28`)).toBe("Visa [card number hidden] 12/28");
-    expect(hideCardNumbers(`${SPACED} 123`)).toBe("[card number hidden] 123");
-    expect(hideCardNumbers(`1 ${SPACED}`)).toBe("1 [card number hidden]");
-    expect(hideCardNumbers("4111.1111.1111.1111, 4111  1111\u20091111 1111")).toBe("[card number hidden], [card number hidden]");
+    expect(hideNumbers(`Visa ${SPACED} 12/28`)).toBe("Visa [card number hidden] 12/28");
+    expect(hideNumbers(`${SPACED} 123`)).toBe("[card number hidden] 123");
+    expect(hideNumbers(`1 ${SPACED}`)).toBe("1 [card number hidden]");
+    expect(hideNumbers("4111.1111.1111.1111, 4111  1111\u20091111 1111")).toBe("[card number hidden], [card number hidden]");
+    // A code before it must not throw the reading off, and any mark can separate it.
+    for (let code = 0; code < 1000; code++) expect(hideNumbers(`${String(code).padStart(3, "0")} ${SPACED}`)).not.toMatch(/1111/);
+    for (const sep of ["/", ":", "·", "•", " • ", "|", "*", "–", "\u2011", "    ", "%2D", "%2B", "%C2%A0", "%2520"]) {
+      expect(hideNumbers(["4111", "1111", "1111", "1111"].join(sep)), sep).toBe("[card number hidden]");
+    }
+    expect(hideNumbers([...CARD].join(" "))).toBe("[card number hidden]");
+    expect(hideNumbers("٤١١١ ١١١١ ١١١١ ١١١١, ４１１１１１１１１１１１１１１１")).toBe("[card number hidden], [card number hidden]");
+    expect(hideNumbers("45.00 52.10 61.00 45.00 52.10 61.05")).toBe("45.00 52.10 61.00 45.00 52.10 61.05");
     for (const other of ["4111111111111112", "+64 7 888 1505", "2026-12-26 12:00:00", "1766712345678"]) {
-      expect(hideCardNumbers(other)).toBe(other);
+      expect(hideNumbers(other)).toBe(other);
     }
   });
 });
 
 describe("a page that says it somewhere else", () => {
-  it("hides a field's number in every name and line that carries it, and leaves words and refs alone", async () => {
+  it("hides a typed number in names, text, title and addresses, and leaves words and refs alone", async () => {
     const m = mount();
-    const { text } = await m.call("open_session", { url: `${shop.url}/names` });
+    const opened = await m.call("open_session", { url: `${shop.url}/names` });
+    const session_id = opened.head.session_id as string;
+    expect(opened.text).toContain("In shadow 737");
+    await m.call("type_text", { session_id, ref: refOf(opened.text, /- textbox \[ref/), text: "737" });
+    const { text, head } = await m.call("read_page", { session_id });
+    expect(text).not.toMatch(/(?<!\d)737(?!\d)/);
     expect(text).toMatch(/checkbox "Use code \[hidden\]" \[ref=e\d+\]/);
-    expect(text).toMatch(/button "Pay \[hidden\]" \[ref=e\d+\]/);
-    expect(text).toMatch(/heading "Head \[hidden\]"/);
-    for (const secret of ["737", "12/28", "0412", "98765", "4455", "rich secret", "listed secret", "hunter two"]) expect(text, secret).not.toContain(secret);
-    // A search must not hide its own results, nor 737 hide 73.
+    expect(text).toContain("CVV[hidden]");
+    expect(text).toContain("$73, 7370 and id_[hidden]");
+    expect(text).toContain("back=%2Fpay%3Fcvv%3D[hidden]&x=%20[hidden]");
+    expect(head.title).toBe("Code [hidden]");
+    // A search must not hide its own results.
     expect(text).toContain("9 results for shoes");
-    expect(text).toContain("$73");
+
+    // A field the page does not present as one shows its words and not its numbers.
+    await m.call("type_text", { session_id, ref: refOf(text, /"Rich"/), text: "card 4111111111111111 12/28 CVV 995" });
+    const rich = await m.call("read_page", { session_id });
+    expect(rich.text).not.toMatch(/4111|995/);
   });
+
+  it("hides a code typed a digit at a time", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/boxes` });
+    const session_id = opened.head.session_id as string;
+    const refs = [...opened.text.matchAll(/textbox \[ref=(e\d+)\]/g)].map((f) => f[1]!);
+    for (const [i, text] of ["7", "3", "7"].entries()) await m.call("type_text", { session_id, ref: refs[i]!, text });
+    const shown = await m.call("click", { session_id, ref: refOf(opened.text, /button "Show"/) });
+    expect(shown.text).toContain("Your code is [hidden]");
+  });
+
+  it("remembers the last numbers typed, and the parts of a mixed text", () => {
+    const typed = new TypedNumbers();
+    typed.add("29/12/2026");
+    for (let i = 0; i < 600; i++) typed.add(String(10_000 + i));
+    typed.add("4111 1111 1111 1111 12/28 CVV 737");
+    expect(hideNumbers("code 737, 12 / 28", typed.known())).toBe("code [hidden], 12 / 28");
+    typed.add("12/28");
+    expect(hideNumbers("12 / 28 or 1228", typed.known())).toBe("[hidden] or [hidden]");
+    typed.add("9".repeat(5_000));
+    expect(hideNumbers("In 2026", typed.known())).toBe("In 2026");
+  });
+
+  it("passes no page text off as a ref", () => {
+    const typed = new TypedNumbers();
+    typed.add("737");
+    const out = hideInSnapshot('- button "Pay [ref=e737]" [ref=e737] [cursor=pointer]: "[ref=e737]"\n- text: "[ref=e737]"', typed.known());
+    expect(out).toBe('- button "Pay [ref=e[hidden]]" [ref=e737] [cursor=pointer]: "[ref=e[hidden]]"\n- text: "[ref=e[hidden]]"');
+  });
+
+  it("stays quick on a page made to be slow", () => {
+    const typed = new TypedNumbers();
+    for (let i = 0; i < 500; i++) typed.add("1".repeat(3 + (i % 38)) + i);
+    for (const unit of ["4", "4 ", "1 ", "111 ", "%25", "%20", "4111-", '"\\', "[ref=", "- textbox "]) {
+      const started = performance.now();
+      hideInSnapshot(`- text: ${unit.repeat(1_000_000 / unit.length)}`, typed.known());
+      expect(performance.now() - started, unit).toBeLessThan(4_000);
+    }
+  });
+
+  it("covers numbers in a picture where they are drawn, whatever draws them", async () => {
+    const m = mount();
+    const shoot = async (path: string) => {
+      const { head } = await m.call("open_session", { url: `${shop.url}${path}` });
+      return (await m.call("take_screenshot", { session_id: head.session_id })).image;
+    };
+    expect(await shoot("/drawn")).toBe(await shoot("/drawn-other"));
+  });
+
+  it("covers a typed code on every line that repeats it, and takes the cover off again", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/names` });
+    const session_id = opened.head.session_id as string;
+    const ref = refOf(opened.text, /- textbox \[ref/);
+    const shoot = async (text: string) => {
+      await m.call("type_text", { session_id, ref, text });
+      return (await m.call("take_screenshot", { session_id })).image;
+    };
+    // The shadow root says 737 whichever is typed, so type it once first.
+    await shoot("737");
+    expect(await shoot("377")).toBe(await shoot("773"));
+    expect(await shoot("abc")).not.toBe(await shoot("xyz"));
+  });
+
+  it("reads and pictures a page with a frame that has not loaded", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/lazy` });
+    expect(opened.text).toContain("Above");
+    expect((await m.call("take_screenshot", { session_id: opened.head.session_id })).image).toBeTruthy();
+  }, 60_000);
 
   it("hides a card next to its expiry and code, and covers it in the picture", async () => {
     const m = mount();
@@ -286,10 +374,9 @@ describe("a page that says it somewhere else", () => {
     const m = mount();
     const opened = await m.call("open_session", { url: `${shop.url}/names` });
     const session_id = opened.head.session_id as string;
-    await m.call("type_text", { session_id, ref: refOf(opened.text, /textbox "Code"/), text: "1200" });
+    await m.call("type_text", { session_id, ref: refOf(opened.text, /- textbox \[ref/), text: "1200" });
     const sent = await m.call("click", { session_id, ref: refOf(opened.text, /button "Send"/) });
     expect(sent.head.url).toBe(`${shop.url}/names?cvv=[hidden]`);
-    expect(sent.text).toContain("Total [hidden]");
   });
 
   it("covers a typed code the page draws outside a field", async () => {

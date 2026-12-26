@@ -432,8 +432,9 @@ slop behind when you fix a stale fact.
   tools. The connection is held in the bundle process and found by an unguessable
   `session_id`, so the component stays at one instance (`STATEFUL_SESSION_PATHS`)
   and a deploy ends every session. What is typed can be a card number: nothing
-  logs it, no result or error quotes it, and field values and card numbers are
-  hidden in page text and covered in screenshots. BrightData's policy forbids
+  logs it, no result or error quotes it, and field values, typed numbers and card
+  numbers are hidden in page text and covered in screenshots, by one linear scan
+  (`hiddenRanges` in `masking.ts`). BrightData's policy forbids
   buying tickets automatically, among others. Met only a stand-in —
   `HACKS.md` #209.
 - `servers/good-eggs/` — the Good Eggs grocery server, behind the `good-eggs`
