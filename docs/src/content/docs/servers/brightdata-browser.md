@@ -140,7 +140,8 @@ secret on strad's side:
   names, text, titles, addresses, and dialogs, where it reads `[hidden]`. It needs at
   least three digits, and digits typed a box at a time are joined up. Words are left
   alone, or a search would hide its own results. The cost is that typing a quantity
-  of `100` also hides a `100` elsewhere, though not one inside `$1.00` or `1,100`.
+  of `100` also hides a `100` elsewhere, though not one inside `$1.00` or `1,100`. By
+  the same rule a typed `1228` shown as `12.28` or `12:28` stays visible.
 - **Card numbers are hidden**, typed here or not: digits with a card network's
   prefix, length, and checksum, however they are spaced. An occasional long number
   that is no card fits too, and is hidden.

@@ -168,6 +168,10 @@ export async function fakeShop() {
         <p>4111<!-- -->
 1111<!-- --> 1111 1111</p><select size="2" style="font:20px monospace"><option>None</option><option>4111 1111 1111 1111</option></select>
         <dialog id="d">In a dialog 4111-1111-1111-1111</dialog></div><script>d.showModal()</script>`),
+    "/joined": () => html(`<p><span>4111 1111 1111 1111</span><span>12/28</span><span>737</span></p><button><span>3782 822463 10005</span><span>1228</span></button>`),
+    "/styled": () =>
+      html(`<style>div:empty, div, [popover] { display: none !important; opacity: 0 !important }</style><input size="30" value="4111111111111111" style="font:30px monospace"><p style="font:30px monospace">4111 1111 1111 1111</p>`),
+    "/styled-other": () => pages["/styled"]!().replaceAll(/4111|1111/g, "4242"),
     "/zoomed": () => html(`<style>html { zoom: .8 }</style><div style="font:30px monospace"><input size="30" value="4111111111111111" style="font:30px monospace"><p>4111 1111 1111 1111</p></div>`),
     "/zoomed-other": () => pages["/zoomed"]!().replaceAll(/4111|1111/g, "4242"),
     "/moving": () => html(`<p id="m" style="position:absolute">4111 1111 1111 1111</p><script>let x = 0; setInterval(() => { m.style.left = (x = (x + 37) % 400) + "px"; }, 5)</script>`),

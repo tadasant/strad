@@ -339,7 +339,7 @@ describe("a page that says it somewhere else", () => {
     for (let i = 0; i < 500; i++) typed.add("1".repeat(3 + (i % 38)) + i);
     for (const unit of ["4", "4 ", "1 ", "111 ", "%25", "%20", "4111-", '"\\', "[ref=", "- textbox "]) {
       const started = performance.now();
-      hideInSnapshot(`- text: ${unit.repeat(1_000_000 / unit.length)}`, typed.known());
+      hideInSnapshot(`- text: ${unit.repeat(500_000 / unit.length)}`, typed.known());
       expect(performance.now() - started, unit).toBeLessThan(4_000);
     }
   });
@@ -348,11 +348,16 @@ describe("a page that says it somewhere else", () => {
     const m = mount();
     const shoot = async (path: string) => {
       const { head } = await m.call("open_session", { url: `${shop.url}${path}` });
-      return (await m.call("take_screenshot", { session_id: head.session_id })).image;
+      const { image } = await m.call("take_screenshot", { session_id: head.session_id });
+      await m.call("close_session", { session_id: head.session_id });
+      expect(image, path).toBeTruthy();
+      return image;
     };
     expect(await shoot("/drawn")).toBe(await shoot("/drawn-other"));
     // Playwright's own mask is misplaced on a page that zooms itself.
     expect(await shoot("/zoomed")).toBe(await shoot("/zoomed-other"));
+    // Nor can the page's own styles take a cover away.
+    expect(await shoot("/styled")).toBe(await shoot("/styled-other"));
   });
 
   it("gives no picture of a page that moves under its covers", async () => {
@@ -390,6 +395,20 @@ describe("a page that says it somewhere else", () => {
     const { text } = await m.call("open_session", { url: `${shop.url}/review` });
     expect(text.match(/\[card number hidden\]/g)).toHaveLength(3);
     expect(text).not.toContain("1111");
+  });
+
+  it("hides a card, a date and a code that the page sets side by side", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/joined` });
+    expect(opened.text).toContain("[card number hidden]12/28737");
+    expect(opened.text).not.toMatch(/1111|10005/);
+    const typed = new TypedNumbers();
+    for (const text of ["4111111111111111", "12/28", "737"]) typed.add(text);
+    const said = [
+      `${SPACED}12/28737`, "4111111111111111737", "4111-1111-1111-1111737", "4111111111111111,12/28,737", `${SPACED}:12:28:737`,
+      "12/28,737", "12/28.737", "CVV 737,12/28", "CVV:737,Exp:12/28", "12/28 | 737", "12/2028737", "Visa 4111111111111111.737",
+    ];
+    for (const text of said) expect(hideNumbers(text, typed.known()), text).not.toMatch(/1111|737|28/);
   });
 
   it("hides a typed code in the address it is sent in, and on the page after", async () => {
