@@ -33,7 +33,7 @@
     "@types/express": "^4.17.21",
     "@types/node": "^22.10.6",
     "typescript": "^5.7.3",
-    "vitest": "^4.1.9"
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "glob": "^14.0.6"
