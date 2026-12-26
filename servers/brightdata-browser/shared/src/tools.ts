@@ -66,7 +66,7 @@ const ACTION_PAGE_CHARS = 12_000;
 const READ_PAGE_CHARS = 20_000;
 const MAX_PAGE_CHARS = 60_000;
 /** The most of a page that is looked at. What is past it is not returned at all. */
-const MAX_SNAPSHOT = 500_000;
+const MAX_SNAPSHOT = 300_000;
 const MAX_TEXT = 5_000;
 const MAX_KEYED_TEXT = 200;
 

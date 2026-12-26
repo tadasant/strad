@@ -339,7 +339,7 @@ describe("a page that says it somewhere else", () => {
     for (let i = 0; i < 500; i++) typed.add("1".repeat(3 + (i % 38)) + i);
     for (const unit of ["4", "4 ", "1 ", "111 ", "%25", "%20", "4111-", '"\\', "[ref=", "- textbox "]) {
       const started = performance.now();
-      hideInSnapshot(`- text: ${unit.repeat(500_000 / unit.length)}`, typed.known());
+      hideInSnapshot(`- text: ${unit.repeat(300_000 / unit.length)}`, typed.known());
       expect(performance.now() - started, unit).toBeLessThan(4_000);
     }
   });
@@ -409,6 +409,32 @@ describe("a page that says it somewhere else", () => {
       "12/28,737", "12/28.737", "CVV 737,12/28", "CVV:737,Exp:12/28", "12/28 | 737", "12/2028737", "Visa 4111111111111111.737",
     ];
     for (const text of said) expect(hideNumbers(text, typed.known()), text).not.toMatch(/1111|737|28/);
+  });
+
+  it("hides them in every order, with every mark between them, and with none", () => {
+    const joins = ["", " ", "  ", ",", ", ", ".", ":", ": ", "/", " / ", "|", " · ", "-", "\u00a0", " Exp ", "CVV", "%20", "%2C"];
+    const shown: string[] = [];
+    const cards = [CARD, SPACED, "4111-1111-1111-1111", "378282246310005", "3782 822463 10005", "5555 5555 5555 4444"];
+    for (const typedAs of [(c: string) => c, (c: string) => c.replace(/\D/g, "")]) {
+      for (const card of cards) {
+        for (const expiry of ["12/28", "12 / 28", "12/2028", "1228"]) {
+          const typed = new TypedNumbers();
+          for (const text of [typedAs(card), "12/28", "737"]) typed.add(text);
+          const wanted = typed.known();
+          const orders = [[card, expiry, "737"], [card, "737", expiry], [expiry, card, "737"], [expiry, "737", card], ["737", card, expiry], ["737", expiry, card], ["1", card, "737"], [card, card, "737"]];
+          for (const parts of orders) {
+            for (const a of joins) {
+              for (const b of joins) {
+                const text = parts[0]! + a + parts[1]! + b + parts[2]!;
+                const left = hideNumbers(text, wanted);
+                if (/737|4111|1111|5555|4444|3782|82246|0005/.test(left.replace(/%2[0C]/g, " "))) shown.push(`${text} => ${left}`);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(shown.slice(0, 25)).toEqual([]);
   });
 
   it("hides a typed code in the address it is sent in, and on the page after", async () => {

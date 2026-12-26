@@ -200,8 +200,8 @@ export function hiddenRanges(text: string, wanted: Known): Range[] {
     const runEnd = new Array<number>(digits.length);
     for (let i = digits.length - 1; i >= 0; i--) runEnd[i] = i + 1 < digits.length && gaps[i + 1] === 0 ? runEnd[i + 1]! : i + 1;
 
-    // Spaced as cards are printed: 4-4-4-4, or 4-6-5. Whatever follows is not part of
-    // it, even with nothing between: two elements side by side are read as one text.
+    // Spaced as cards are printed: 4-4-4-4, or 4-6-5. What stands on either side is not
+    // part of it, even with nothing between: elements side by side are read as one text.
     const printed = (from: number, length: number): boolean => {
       for (let k = 1; k < length; k++) {
         const space = length === 15 ? k === 4 || k === 10 : k % 4 === 0;
@@ -216,28 +216,34 @@ export function hiddenRanges(text: string, wanted: Known): Range[] {
       let right = ends[end - 1]!;
       while (left > 0 && starts[from]! - left < 16 && /[\d.,:]/.test(text[left - 1]!)) left--;
       while (right < text.length && right - ends[end - 1]! < 16 && /[\d.,:]/.test(text[right]!)) right++;
+      const token = text.slice(left, right);
+      // Next to a slash or a dash it is part of a date, `12 / 28,737` say.
+      while (text[left - 1] === " ") left--;
+      while (text[right] === " ") right++;
       if (/[/-]/.test(text[left - 1] ?? "") || /[/-]/.test(text[right] ?? "")) return false;
-      return /^[.,:]*(?:\d{1,3}(?:,\d{3})+(?:\.\d\d)?|\d{1,7}\.\d\d|\d{1,2}:\d\d(?::\d\d)?)[.,:]*$/.test(text.slice(left, right));
+      return /^[.,:]*(?:\d{1,3}(?:,\d{3})+(?:\.\d\d)?|\d{1,7}\.\d\d|\d{1,2}:\d\d(?::\d\d)?)[.,:]*$/.test(token);
     };
 
     // Known numbers from here to where a number ends. Several can be run together, a
     // date and a code say, and then each has to be known.
     const followed = new Map<number, boolean>();
     const follow = (from: number, depth: number): boolean => {
-      const before = followed.get(from);
+      const key = from * 4 + depth;
+      const before = followed.get(key);
       if (before !== undefined) return before;
       if (!wanted.heads.has(digits.slice(from, from + 3))) return false;
-      let found = false;
+      let longest = 0;
       for (const length of wanted.lengths) {
         const end = from + length;
         if (end > reach[from]!) break;
         if (!wanted.numbers.has(digits.slice(from, end))) continue;
         const ended = end === digits.length || gaps[end]! > 0;
         if (ended ? length <= 4 && inPrice(from, end) : depth === 0 || !follow(end, depth - 1)) continue;
-        ranges.push([starts[from]!, ends[end - 1]!, false]);
-        found = true;
+        longest = end;
       }
-      followed.set(from, found);
+      const found = longest > 0;
+      if (found) ranges.push([starts[from]!, ends[longest - 1]!, false]);
+      followed.set(key, found);
       return found;
     };
 
@@ -252,9 +258,19 @@ export function hiddenRanges(text: string, wanted: Known): Range[] {
         // is run together with something at its other end. Short ones always are.
         const whole = alone && runEnd[end - 1] === end;
         const solid = end <= runEnd[i]! && length >= 15 && (alone || end === runEnd[i]);
-        if (!whole && !solid && !(alone && printed(i, length))) continue;
+        if (!whole && !solid && !printed(i, length)) continue;
         ranges.push([starts[i]!, ends[end - 1]!, true]);
         afterCard.add(end);
+      }
+      // A long number that was typed is no coincidence anywhere.
+      if (!alone && wanted.heads.has(digits.slice(i, i + 3))) {
+        for (const length of wanted.lengths) {
+          const end = i + length;
+          if (end > reach[i]!) break;
+          if (length < 13 || !wanted.numbers.has(digits.slice(i, end))) continue;
+          ranges.push([starts[i]!, ends[end - 1]!, false]);
+          afterCard.add(end);
+        }
       }
       if (alone || afterCard.has(i)) follow(i, 3);
     }
