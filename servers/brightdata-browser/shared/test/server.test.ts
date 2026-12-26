@@ -263,6 +263,13 @@ describe("what was typed stays unsaid", () => {
     }
     expect(hideNumbers([...CARD].join(" "))).toBe("[card number hidden]");
     expect(hideNumbers("٤١١١ ١١١١ ١١١١ ١١١١, ４１１１１１１１１１１１１１１１")).toBe("[card number hidden], [card number hidden]");
+    // Rows of other numbers are not cards, whatever sixteen of their digits add up to.
+    for (let n = 400; n < 440; n++) {
+      const seats = Array.from({ length: 8 }, (_, i) => n + i).join(" ");
+      expect(hideNumbers(seats)).toBe(seats);
+      const phones = `4155550${n}, 4155551${n}, 4155552${n}`;
+      expect(hideNumbers(phones)).toBe(phones);
+    }
     expect(hideNumbers("45.00 52.10 61.00 45.00 52.10 61.05")).toBe("45.00 52.10 61.00 45.00 52.10 61.05");
     for (const other of ["4111111111111112", "+64 7 888 1505", "2026-12-26 12:00:00", "1766712345678"]) {
       expect(hideNumbers(other)).toBe(other);
@@ -310,7 +317,12 @@ describe("a page that says it somewhere else", () => {
     typed.add("4111 1111 1111 1111 12/28 CVV 737");
     expect(hideNumbers("code 737, 12 / 28", typed.known())).toBe("code [hidden], 12 / 28");
     typed.add("12/28");
-    expect(hideNumbers("12 / 28 or 1228", typed.known())).toBe("[hidden] or [hidden]");
+    expect(hideNumbers("12 / 28 or 1228 or 12/2028", typed.known())).toBe("[hidden] or [hidden] or [hidden]");
+    // Prices and times are not the codes whose digits they share.
+    typed.add("100");
+    const ordinary = "$1.00, 12:28 pm, 1,228 reviews, $737.00 and $1,737";
+    expect(hideNumbers(ordinary, typed.known())).toBe(ordinary);
+    expect(hideNumbers("1111 1111,737", typed.known())).toContain(",[hidden]");
     typed.add("9".repeat(5_000));
     expect(hideNumbers("In 2026", typed.known())).toBe("In 2026");
   });
@@ -339,6 +351,16 @@ describe("a page that says it somewhere else", () => {
       return (await m.call("take_screenshot", { session_id: head.session_id })).image;
     };
     expect(await shoot("/drawn")).toBe(await shoot("/drawn-other"));
+    // Playwright's own mask is misplaced on a page that zooms itself.
+    expect(await shoot("/zoomed")).toBe(await shoot("/zoomed-other"));
+  });
+
+  it("gives no picture of a page that moves under its covers", async () => {
+    const m = mount();
+    const { head } = await m.call("open_session", { url: `${shop.url}/moving` });
+    const shot = await m.call("take_screenshot", { session_id: head.session_id });
+    expect(shot.image).toBeUndefined();
+    expect(shot.text).toMatch(/keeps moving/);
   });
 
   it("covers a typed code on every line that repeats it, and takes the cover off again", async () => {

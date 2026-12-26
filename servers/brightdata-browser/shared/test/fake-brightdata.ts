@@ -165,7 +165,12 @@ export async function fakeShop() {
     "/drawn": () =>
       html(`<div style="font:30px monospace"><p>Pay 4111 1111 1111 1111 737</p><div style="width:20px;white-space:nowrap">4111 • 1111 • 1111 • 1111</div>
         <div style="display:contents">4111/1111/1111/1111</div><select style="font:20px monospace"><option>Visa 4111111111111111</option></select>
+        <p>4111<!-- -->
+1111<!-- --> 1111 1111</p><select size="2" style="font:20px monospace"><option>None</option><option>4111 1111 1111 1111</option></select>
         <dialog id="d">In a dialog 4111-1111-1111-1111</dialog></div><script>d.showModal()</script>`),
+    "/zoomed": () => html(`<style>html { zoom: .8 }</style><div style="font:30px monospace"><input size="30" value="4111111111111111" style="font:30px monospace"><p>4111 1111 1111 1111</p></div>`),
+    "/zoomed-other": () => pages["/zoomed"]!().replaceAll(/4111|1111/g, "4242"),
+    "/moving": () => html(`<p id="m" style="position:absolute">4111 1111 1111 1111</p><script>let x = 0; setInterval(() => { m.style.left = (x = (x + 37) % 400) + "px"; }, 5)</script>`),
     "/drawn-other": () => pages["/drawn"]!().replaceAll(/4111|1111/g, "4242"),
     "/review": () => html(`<p>Visa 4111 1111 1111 1111 12/28</p><p>Card 4111 1111 1111 1111 123</p><p>1 4111.1111.1111.1111</p>`),
     "/stay": () => html(`<h1>Stay</h1><input value="x"><a href="/help">Leave</a><script>onbeforeunload = (e) => { e.preventDefault(); e.returnValue = "x"; }</script>`),

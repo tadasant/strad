@@ -136,7 +136,10 @@ export function hiddenRanges(text: string, wanted: Known): Range[] {
     const ends: number[] = [];
     // How much stands between a digit and the one before it. 9 is "not one number".
     const gaps: number[] = [];
+    // Whether that is a point, a comma or a colon, as in a price or a time.
+    const points: boolean[] = [];
     let gap = 9;
+    let point = false;
     for (let i = 0; i < text.length; ) {
       let size = 1;
       let code = text.charCodeAt(i);
@@ -163,11 +166,14 @@ export function hiddenRanges(text: string, wanted: Known): Range[] {
         starts.push(i);
         ends.push(i + size);
         gaps.push(gap);
+        points.push(point);
         gap = 0;
+        point = false;
       } else if (code === 10 || code === 13 || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)) {
         gap = 9;
       } else if (gap < 9) {
         gap++;
+        point ||= code === 44 || code === 46 || code === 58;
       }
       i += size;
     }
@@ -195,19 +201,38 @@ export function hiddenRanges(text: string, wanted: Known): Range[] {
       return least >= 3 || Math.max(most, size) === 1;
     };
 
+    // The end of the solid run each digit is in, and where the run began.
+    const runEnd = new Array<number>(digits.length);
+    const runStart = new Array<number>(digits.length);
+    for (let i = digits.length - 1; i >= 0; i--) runEnd[i] = i + 1 < digits.length && gaps[i + 1] === 0 ? runEnd[i + 1]! : i + 1;
+    for (let i = 0; i < digits.length; i++) runStart[i] = gaps[i] === 0 ? runStart[i - 1]! : i;
+
+    // 737 in $1,737 or $737.00, and 100 in 1.00, are a price's digits and not a code.
+    const inPrice = (from: number, end: number): boolean => {
+      for (let i = from + 1; i < end; i++) if (points[i]) return true;
+      if (points[from] && gaps[from] === 1 && from - runStart[from - 1]! <= 3) return true;
+      if (end >= digits.length || !points[end] || gaps[end] !== 1) return false;
+      const next = runEnd[end]! - end;
+      return next === 2 || next === 3;
+    };
+
     for (let i = 0; i < digits.length; i++) {
       const alone = gaps[i]! > 0;
       for (const length of lengthsOf(digits, i)) {
         const end = i + length;
         if (end > reach[i]!) continue;
-        // A shorter card number inside a longer solid number is a coincidence.
-        if (length < 15 && (!alone || (end < digits.length && gaps[end] === 0))) continue;
+        // One that begins or ends inside another number is a coincidence, unless it
+        // is run together with something at its other end. Short ones always are.
+        const whole = alone && runEnd[end - 1] === end;
+        const solid = end <= runEnd[i]!;
+        if (!whole && !(solid && length >= 15 && (alone || end === runEnd[i]))) continue;
         if (grouped(i, end) && checks(digits, i, length)) ranges.push([starts[i]!, ends[end - 1]!, true]);
       }
       if (!alone || !wanted.heads.has(digits.slice(i, i + 3))) continue;
       for (const length of wanted.lengths) {
         const end = i + length;
         if (end > reach[i]! || (end < digits.length && gaps[end] === 0)) continue;
+        if (length <= 4 && inPrice(i, end)) continue;
         if (wanted.numbers.has(digits.slice(i, end))) ranges.push([starts[i]!, ends[end - 1]!, false]);
       }
     }
@@ -285,6 +310,13 @@ export class TypedNumbers {
     // Text can also hold several: a card, its expiry and its code in one field.
     for (const group of groups) if (groups.length === 1 || !/^(?:19|20)\d\d$/.test(group)) this.remember(group);
 
+    // An expiry date is printed with either year.
+    const expiry = /^\s*(\d\d)\s*[/-]?\s*(?:20)?(\d\d)\s*$/.exec(text);
+    if (expiry && Number(expiry[1]) >= 1 && Number(expiry[1]) <= 12) {
+      this.remember(`${expiry[1]}${expiry[2]}`);
+      this.remember(`${expiry[1]}20${expiry[2]}`);
+    }
+
     if (all.length <= 2 && all.length === solid) {
       this.run = [...this.run, all].slice(-8);
       for (let n = 2; n <= this.run.length; n++) this.remember(this.run.slice(-n).join(""));
@@ -324,44 +356,84 @@ export const MASKED_FIELDS =
   "[role=textbox], [role=searchbox], [role=spinbutton], [role=combobox]:not(select)";
 
 /**
- * Lays a grey box over every number in this document that {@link hiddenRanges}
- * finds, by the text's own rectangles and not its element's, which the text can
- * overflow. SELF-CONTAINED, for the same reason. The boxes are in the top layer, so
- * a dialog does not cover them.
+ * Lays a grey box over every text field in this document, and every number that
+ * {@link hiddenRanges} finds, by the text's own rectangles and not its element's,
+ * which the text can overflow. SELF-CONTAINED, for the same reason.
+ *
+ * Returns what it covered, as a string. Called again with `draw` false after the
+ * picture is taken, it says whether the covers were still in the right place.
  */
-export function coverNumbers(numbers: string[], build: typeof known, find: typeof hiddenRanges): void {
+export function coverNumbers(draw: boolean, fields: string, numbers: string[], build: typeof known, find: typeof hiddenRanges): string {
   /* eslint-disable @typescript-eslint/no-explicit-any */
-  const { document, innerWidth, innerHeight } = globalThis as any;
+  const { document, innerWidth, innerHeight, performance } = globalThis as any;
   const wanted = build(numbers);
   const boxes: any[] = [];
   const range = document.createRange();
-  const walk = (root: any): void => {
-    const walker = document.createTreeWalker(root, 5 /* elements and text */);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.nodeType === 3) {
-        for (const [start, end] of find(node.data, wanted)) {
-          range.setStart(node, start);
-          range.setEnd(node, end);
-          boxes.push(...range.getClientRects());
-        }
-        continue;
+  // Text nodes side by side read as one: a framework writes `12`, `/` and `28`.
+  const search = (nodes: any[]): void => {
+    if (nodes.length === 0) return;
+    const text = nodes.map((n) => n.data).join("");
+    const place = (offset: number, end: boolean): [any, number] => {
+      let left = offset;
+      for (const node of nodes) {
+        if (left < node.data.length || (end && left === node.data.length)) return [node, left];
+        left -= node.data.length;
       }
-      if (node.shadowRoot) walk(node.shadowRoot);
-      // Text a control draws itself.
-      const drawn =
-        node.localName === "select" ? node.selectedOptions[0]?.text : node.localName === "input" && /^(?:button|submit|reset)$/.test(node.type) ? node.value : node.localName === "img" ? node.alt : "";
-      if (drawn && find(drawn, wanted).length > 0) boxes.push(node.getBoundingClientRect());
+      const last = nodes[nodes.length - 1];
+      return [last, last.data.length];
+    };
+    // A line break in the source is drawn as a space.
+    for (const [start, end] of find(text.replace(/[\n\r]/g, " "), wanted)) {
+      range.setStart(...place(start, false));
+      range.setEnd(...place(end, true));
+      boxes.push(...range.getClientRects());
     }
   };
+  const walk = (root: any): void => {
+    const walker = document.createTreeWalker(root, 5 /* elements and text */);
+    let beside: any[] = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeType === 3) {
+        if (beside.length > 0 && beside[0].parentNode !== node.parentNode) {
+          search(beside);
+          beside = [];
+        }
+        beside.push(node);
+        continue;
+      }
+      search(beside);
+      beside = [];
+      if (node.shadowRoot) walk(node.shadowRoot);
+      if (node.matches(fields)) boxes.push(node.getBoundingClientRect());
+      // Text a control draws itself.
+      const drawn: string[] =
+        node.localName === "select"
+          ? [...(node.size > 1 || node.multiple ? node.options : node.selectedOptions)].map((o: any) => o.text)
+          : node.localName === "input" && /^(?:button|submit|reset)$/.test(node.type)
+            ? [node.value]
+            : node.localName === "img"
+              ? [node.alt]
+              : [];
+      if (drawn.some((text) => find(text, wanted).length > 0)) boxes.push(node.getBoundingClientRect());
+    }
+    search(beside);
+  };
   walk(document);
-  for (const old of document.querySelectorAll("[data-strad-cover]")) old.remove();
   const seen = boxes.filter((b) => b.width > 0 && b.height > 0 && b.right > 0 && b.bottom > 0 && b.left < innerWidth && b.top < innerHeight).slice(0, 5_000);
-  if (seen.length === 0) return;
+  const old = document.querySelectorAll("[data-strad-cover]");
+  // The document's own start time tells it from the next one at the same address.
+  const covered = [performance.timeOrigin, ...seen.flatMap((b) => [b.left, b.top, b.width, b.height].map(Math.round))].join();
+  if (!draw) return seen.length > 0 && old.length === 0 ? "uncovered" : covered;
+  for (const layer of old) layer.remove();
+  if (seen.length === 0) return covered;
   const layer = document.createElement("div");
   layer.setAttribute("data-strad-cover", "");
+  // In the top layer, so that a dialog on the page is not above it.
   layer.setAttribute("popover", "manual");
   layer.setAttribute("aria-hidden", "true");
-  layer.style.cssText = "all:initial;position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;background:transparent;overflow:hidden;z-index:2147483647";
+  // The boxes are measured on the screen, so the page's own zoom must not apply.
+  const zoom = 1 / (document.documentElement.currentCSSZoom || 1);
+  layer.style.cssText = `all:initial;position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;background:transparent;overflow:hidden;z-index:2147483647;zoom:${zoom}`;
   for (const b of seen) {
     const box = document.createElement("div");
     box.style.cssText = `all:initial;position:absolute;background:#808080;left:${b.left - 2}px;top:${b.top - 2}px;width:${b.width + 4}px;height:${b.height + 4}px`;
@@ -369,5 +441,6 @@ export function coverNumbers(numbers: string[], build: typeof known, find: typeo
   }
   document.documentElement.append(layer);
   layer.showPopover?.();
+  return covered;
   /* eslint-enable @typescript-eslint/no-explicit-any */
 }

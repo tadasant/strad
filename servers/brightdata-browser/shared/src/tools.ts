@@ -66,7 +66,7 @@ const ACTION_PAGE_CHARS = 12_000;
 const READ_PAGE_CHARS = 20_000;
 const MAX_PAGE_CHARS = 60_000;
 /** The most of a page that is looked at. What is past it is not returned at all. */
-const MAX_SNAPSHOT = 1_000_000;
+const MAX_SNAPSHOT = 500_000;
 const MAX_TEXT = 5_000;
 const MAX_KEYED_TEXT = 200;
 
@@ -583,23 +583,31 @@ const takeScreenshot: ToolDefinition = {
     ctx.sessions.use(str(args, "session_id"), async (session) => {
       const page = session.page;
       const typed = session.typed.known();
-      const unread = await coverPage(page, [...typed.numbers]);
-      const image = await page
-        .screenshot({
-          type: "jpeg",
-          quality: 70,
-          scale: "css",
-          animations: "disabled",
-          mask: page.frames().flatMap((frame) =>
-            unread.has(frame) ? (frame.parentFrame()?.locator("iframe, frame") ?? []) : frame.locator(MASKED_FIELDS),
-          ),
-          maskColor: "#808080",
-          timeout: ACTION_TIMEOUT_MS,
-        })
-        .catch((error: unknown) => {
-          throw explain(error, "The screenshot");
-        })
-        .finally(() => uncoverPage(page));
+      const numbers = [...typed.numbers];
+      let image: Buffer | undefined;
+      try {
+        // A page that moves under the covers is tried once more, and then refused.
+        for (let tries = 0; tries < 2 && !image; tries++) {
+          const covered = await coverPage(page, numbers, true);
+          const taken = await page.screenshot({
+            type: "jpeg",
+            quality: 70,
+            scale: "css",
+            mask: page.frames().flatMap((frame) => (covered.has(frame) ? [] : (frame.parentFrame()?.locator("iframe, frame") ?? []))),
+            maskColor: "#808080",
+            timeout: ACTION_TIMEOUT_MS,
+          });
+          const still = await coverPage(page, numbers, false);
+          if ([...covered].every(([frame, where]) => still.get(frame) === where) && still.size <= covered.size) image = taken;
+        }
+      } catch (error) {
+        throw explain(error, "The screenshot");
+      } finally {
+        await uncoverPage(page);
+      }
+      if (!image) {
+        throw new ActionError("The page keeps moving, so what has to be covered in a picture could not be. Use read_page, or try again when it is still.");
+      }
       return [
         ...json({ session_id: session.id, url: addressOf(page, typed), ...notesOf(session, typed) }),
         { type: "image", data: image.toString("base64"), mimeType: "image/jpeg" },
@@ -608,20 +616,24 @@ const takeScreenshot: ToolDefinition = {
 };
 
 /**
- * Covers the numbers in every frame, and returns the frames that did not answer.
- * One silent frame, an advert or a map not loaded yet, must not cost the whole
- * picture, so those are covered whole.
+ * Covers fields and numbers in every frame, or with `draw` false only measures
+ * them. A frame that does not answer is left out: an advert or a map not loaded yet
+ * must not cost the whole picture, so the caller covers those whole.
  */
-async function coverPage(page: Page, numbers: string[]): Promise<Set<Frame>> {
-  const unread = new Set<Frame>();
+async function coverPage(page: Page, numbers: string[], draw: boolean): Promise<Map<Frame, string>> {
+  const covered = new Map<Frame, string>();
   // As source, because the functions call each other and only one can be sent.
-  const script = `(${coverNumbers.toString()})(${JSON.stringify(numbers)}, ${knownNumbers.toString()}, ${hiddenRanges.toString()})`;
-  await Promise.all(page.frames().map((frame) => within(ANSWER_MS, frame.evaluate(script), "").catch(() => unread.add(frame))));
-  if (unread.has(page.mainFrame())) {
-    await uncoverPage(page);
-    throw new ActionError("The page is not answering, so there is no picture of it. Try again in a moment.");
-  }
-  return unread;
+  const script =
+    `(${coverNumbers.toString()})(${draw}, ${JSON.stringify(MASKED_FIELDS)}, ${JSON.stringify(numbers)}, ` +
+    `${knownNumbers.toString()}, ${hiddenRanges.toString()})`;
+  await Promise.all(
+    page.frames().map(async (frame) => {
+      const where = await within(ANSWER_MS, frame.evaluate<string>(script), "").catch(() => null);
+      if (where !== null) covered.set(frame, where);
+    }),
+  );
+  if (!covered.has(page.mainFrame())) throw new ActionError("The page is not answering, so there is no picture of it. Try again in a moment.");
+  return covered;
 }
 
 async function uncoverPage(page: Page): Promise<void> {
