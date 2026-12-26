@@ -217,15 +217,16 @@ export function hiddenRanges(text: string, wanted: Known): Range[] {
       while (left > 0 && starts[from]! - left < 16 && /[\d.,:]/.test(text[left - 1]!)) left--;
       while (right < text.length && right - ends[end - 1]! < 16 && /[\d.,:]/.test(text[right]!)) right++;
       const token = text.slice(left, right);
-      // Next to a slash or a dash it is part of a date, `12 / 28,737` say.
-      while (text[left - 1] === " ") left--;
-      while (text[right] === " ") right++;
-      if (/[/-]/.test(text[left - 1] ?? "") || /[/-]/.test(text[right] ?? "")) return false;
+      // With a slash or a dash and another number beside it, it is part of a date: `12 / 28,737`.
+      if (/\d ?[/-] ?$/.test(text.slice(Math.max(0, left - 4), left)) || /^ ?[/-] ?\d/.test(text.slice(right, right + 4))) return false;
       return /^[.,:]*(?:\d{1,3}(?:,\d{3})+(?:\.\d\d)?|\d{1,7}\.\d\d|\d{1,2}:\d\d(?::\d\d)?)[.,:]*$/.test(token);
     };
 
     // Known numbers from here to where a number ends. Several can be run together, a
     // date and a code say, and then each has to be known.
+    // Lookups left. A page that repeats what was typed, over and over, could otherwise
+    // hold this process for many seconds. Past the end, all digits are hidden.
+    let work = 3_000_000;
     const followed = new Map<number, boolean>();
     const follow = (from: number, depth: number): boolean => {
       const key = from * 4 + depth;
@@ -235,7 +236,7 @@ export function hiddenRanges(text: string, wanted: Known): Range[] {
       let longest = 0;
       for (const length of wanted.lengths) {
         const end = from + length;
-        if (end > reach[from]!) break;
+        if (end > reach[from]! || --work < 0) break;
         if (!wanted.numbers.has(digits.slice(from, end))) continue;
         const ended = end === digits.length || gaps[end]! > 0;
         if (ended ? length <= 4 && inPrice(from, end) : depth === 0 || !follow(end, depth - 1)) continue;
@@ -263,16 +264,20 @@ export function hiddenRanges(text: string, wanted: Known): Range[] {
         afterCard.add(end);
       }
       // A long number that was typed is no coincidence anywhere.
-      if (!alone && wanted.heads.has(digits.slice(i, i + 3))) {
+      if (wanted.heads.has(digits.slice(i, i + 3))) {
         for (const length of wanted.lengths) {
           const end = i + length;
-          if (end > reach[i]!) break;
+          if (end > reach[i]! || --work < 0) break;
           if (length < 13 || !wanted.numbers.has(digits.slice(i, end))) continue;
           ranges.push([starts[i]!, ends[end - 1]!, false]);
           afterCard.add(end);
         }
       }
       if (alone || afterCard.has(i)) follow(i, 3);
+      if (work < 0) {
+        ranges.push([starts[i]!, ends[ends.length - 1]!, false]);
+        break;
+      }
     }
   };
   scan(false);

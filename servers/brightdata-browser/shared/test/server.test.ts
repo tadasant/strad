@@ -322,6 +322,8 @@ describe("a page that says it somewhere else", () => {
     typed.add("100");
     const ordinary = "$1.00, 12:28 pm, 1,228 reviews, $737.00 and $1,737";
     expect(hideNumbers(ordinary, typed.known())).toBe(ordinary);
+    expect(hideNumbers("$1,737 / month", typed.known())).toBe("$1,737 / month");
+    expect(hideNumbers("12 / 28,737", typed.known())).toBe("[hidden],[hidden]");
     expect(hideNumbers("1111 1111,737", typed.known())).toContain(",[hidden]");
     typed.add("9".repeat(5_000));
     expect(hideNumbers("In 2026", typed.known())).toBe("In 2026");
@@ -341,6 +343,15 @@ describe("a page that says it somewhere else", () => {
       const started = performance.now();
       hideInSnapshot(`- text: ${unit.repeat(300_000 / unit.length)}`, typed.known());
       expect(performance.now() - started, unit).toBeLessThan(4_000);
+    }
+    // The worst case: long numbers of one pattern, on a page that repeats it.
+    const same = new TypedNumbers();
+    for (let i = 3; i <= 40; i++) for (const n of ["1", "123", "12", "4111"]) same.add(n.repeat(40).slice(0, i));
+    for (const unit of ["1", "111,", "123", "1 2 3 ", "4111 ", "12"]) {
+      const started = performance.now();
+      const out = hideInSnapshot(`- text: ${unit.repeat(300_000 / unit.length)}`, same.known());
+      expect(performance.now() - started, unit).toBeLessThan(6_000);
+      expect(out, unit).not.toMatch(/\d{3}/);
     }
   });
 
