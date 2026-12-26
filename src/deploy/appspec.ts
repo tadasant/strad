@@ -63,6 +63,15 @@ export const SINGLE_SOCKET_PATHS: readonly string[] = [
   "/messenger",
 ];
 
+/**
+ * Bundle mounts that keep sessions in the process's memory, under an id the
+ * caller sends back. A second replica would get half of a session's calls and
+ * know nothing of it. See servers/brightdata-browser/README.md.
+ */
+export const STATEFUL_SESSION_PATHS: readonly string[] = [
+  "/brightdata-browser",
+];
+
 export interface RenderOptions {
   config: StradConfig;
   /** App name, e.g. "strad-staging". */
@@ -301,7 +310,7 @@ const STRAD_BUNDLE_REPOSITORY = "strad-bundle";
  * about two minutes in. The 5-second timeout is generous on purpose: a loop that
  * is merely busy for a moment must not cost 66 slugs a restart.
  *
- * `initial_delay_seconds` covers boot: forty-eight mounts load before `listen()`.
+ * `initial_delay_seconds` covers boot: forty-nine mounts load before `listen()`.
  * `port` is explicit because the component has `internal_ports` and no
  * `http_port`, which is what the check would otherwise default to.
  */
@@ -2068,6 +2077,25 @@ export function renderAppSpec(opts: RenderOptions): AppSpec {
         `bundle "${name}" has instance_count ${instanceCount} and hosts ` +
           `${singleSocketHere.join(", ")}, ` +
           `which holds ONE upstream session that two replicas would fight over. ` +
+          `Set instanceCount: 1 for this bundle.`,
+      );
+    }
+
+    // The same refusal for a mount whose sessions live in one process's memory.
+    const statefulHere = config.servers.flatMap((s) =>
+      s.enabled &&
+      s.kind === "supplementary-image" &&
+      s.bundle === name &&
+      STATEFUL_SESSION_PATHS.includes(s.path)
+        ? [`${s.slug} (${s.path})`]
+        : [],
+    );
+    if (statefulHere.length > 0 && instanceCount > 1) {
+      throw new Error(
+        `bundle "${name}" has instance_count ${instanceCount} and hosts ` +
+          `${statefulHere.join(", ")}, ` +
+          `whose open sessions are held in one replica's memory, so calls sent ` +
+          `to the other would find no session. ` +
           `Set instanceCount: 1 for this bundle.`,
       );
     }

@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 #
-# bundle — THE strad supplementary image. Forty-eight MCP servers, one container.
+# bundle — THE strad supplementary image. Forty-nine MCP servers, one container.
 #
 # BUILD CONTEXT IS THE REPO ROOT (not servers/bundle/), because this image is
-# assembled from thirty-six existing projects that live in different places:
+# assembled from thirty-seven existing projects that live in different places:
 #
 #   servers/bundle-api      slack, serpapi-hotels, tailscale, monarch-money,
 #                           gcs, google-flights
@@ -60,6 +60,8 @@
 #                                                  reached through core; strad's own)
 #   servers/pulse-subregistry  pulse-subregistry
 #   servers/strad-fetch     strad-fetch            (web fetching; strad's own fork)
+#   servers/brightdata-browser  brightdata-browser (a remote browser at BrightData,
+#                                                  driven step by step; strad's own)
 #   servers/grafana         grafana                (proxies the pinned mcp-grafana
 #                                                  Go binary, baked below)
 #   servers/victorialogs    victorialogs           (proxies the pinned
@@ -67,7 +69,7 @@
 #
 # Each is built in its OWN stage with its OWN lockfile and its OWN node_modules,
 # exactly as its standalone image builds it, and copied into /app/trees/<name>.
-# Nothing is merged. That is on purpose: merging thirty-six dependency trees is how you
+# Nothing is merged. That is on purpose: merging thirty-seven dependency trees is how you
 # discover in production that two of them wanted different Playwright versions.
 # The host (servers/bundle/host) imports across them by path — Node resolves each
 # package's own imports from its own tree — and owns the one thing that MUST be
@@ -472,6 +474,18 @@ RUN npm ci --no-audit --no-fund
 COPY servers/strad-fetch/shared ./shared
 RUN npm run build && npm prune --omit=dev
 
+# ---- brightdata-browser ------------------------------------------------------
+# strad's own remote browser server. playwright-core is only a CDP client here:
+# the browser runs at BrightData, and this tree never touches the shared
+# Chromium.
+FROM ${PW} AS build-brightdata-browser
+WORKDIR /src
+COPY servers/brightdata-browser/package.json servers/brightdata-browser/package-lock.json ./
+COPY servers/brightdata-browser/shared/package.json ./shared/
+RUN npm ci --no-audit --no-fund
+COPY servers/brightdata-browser/shared ./shared
+RUN npm run build && npm prune --omit=dev
+
 # ---- grafana -----------------------------------------------------------------
 # The proxy half of the Grafana mount: it supervises the pinned mcp-grafana
 # binary (fetched in the stage below) over stdio and forwards one MCP surface to
@@ -637,7 +651,7 @@ RUN npm run build && npm prune --omit=dev
 FROM ${PW}
 
 LABEL org.opencontainers.image.source="https://github.com/tadasant/strad"
-LABEL org.opencontainers.image.description="strad's single supplementary image — 48 MCP servers (API, Google, X.com, Telegram, WhatsApp, Messenger, iCloud Photos and Notes, web fetching, Grafana, VictoriaLogs, banking, Airtable, FlightAware, DigitalOcean, Hetzner Cloud, GlitchTip, Discord, Linear, GitHub, Yunmai scale, Postgres, Hatchbox, vendor billing, image diff/tracing, nutrition facts, a macro diary, 1Password, secrets, browser) over streamable-HTTP, one shared Chromium, credential-free."
+LABEL org.opencontainers.image.description="strad's single supplementary image — 49 MCP servers (API, Google, X.com, Telegram, WhatsApp, Messenger, iCloud Photos and Notes, web fetching, Grafana, VictoriaLogs, banking, Airtable, FlightAware, DigitalOcean, Hetzner Cloud, GlitchTip, Discord, Linear, GitHub, Yunmai scale, a BrightData browser, Postgres, Hatchbox, vendor billing, image diff/tracing, nutrition facts, a macro diary, 1Password, secrets, browser) over streamable-HTTP, one shared Chromium, credential-free."
 LABEL org.opencontainers.image.licenses="MIT"
 
 # --- 1Password CLI (op), pinned ----------------------------------------------
@@ -669,7 +683,7 @@ RUN set -eux; \
 ENV NODE_ENV=production
 WORKDIR /app
 
-# The thirty-six trees, each with the node_modules it was built against.
+# The thirty-seven trees, each with the node_modules it was built against.
 #
 # `--link` on every COPY below. Without it a layer is keyed on the one under it,
 # so editing one server rebuilds, re-exports and re-uploads the layer of every
@@ -714,6 +728,7 @@ COPY --link --from=build-nutrition-facts /src /app/trees/nutrition-facts
 COPY --link --from=build-diet-tracker /src /app/trees/diet-tracker
 COPY --link --from=build-pulse-subregistry /src /app/trees/pulse-subregistry
 COPY --link --from=build-strad-fetch /src /app/trees/strad-fetch
+COPY --link --from=build-brightdata-browser /src /app/trees/brightdata-browser
 COPY --link --from=build-grafana /src /app/trees/grafana
 COPY --link --from=build-victorialogs /src /app/trees/victorialogs
 

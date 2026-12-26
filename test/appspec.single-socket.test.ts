@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config/load.ts";
-import { renderAppSpec, SINGLE_SOCKET_PATHS } from "../src/deploy/appspec.ts";
+import {
+  renderAppSpec,
+  SINGLE_SOCKET_PATHS,
+  STATEFUL_SESSION_PATHS,
+} from "../src/deploy/appspec.ts";
 
 /**
  * A WhatsApp linked device is ONE socket: two replicas of the component that
@@ -74,5 +78,43 @@ describe("single-socket mounts", () => {
 `,
       ),
     ).not.toThrow();
+  });
+});
+
+describe("mounts that keep sessions in memory", () => {
+  const browser = (instances: number, enabled = true) => `
+version: 1
+gateway: { name: strad, env: staging }
+auth: { staticTokens: { enabled: true } }
+roles: { admin: { servers: ["*"] } }
+bundles:
+  - name: bundle
+    instanceCount: ${instances}
+servers:
+  - slug: brightdata-browser
+    kind: supplementary-image
+    image: ghcr.io/tadasant/strad-bundle:latest
+    bundle: bundle
+    path: /brightdata-browser
+    enabled: ${enabled}
+    entitlements: [admin]
+  - slug: other
+    kind: supplementary-image
+    image: ghcr.io/tadasant/strad-bundle:latest
+    bundle: bundle
+    path: /slack
+    entitlements: [admin]
+`;
+
+  it("names /brightdata-browser", () => {
+    expect(STATEFUL_SESSION_PATHS).toContain("/brightdata-browser");
+  });
+
+  it("renders at one instance and is refused at two", () => {
+    expect(() => render(browser(1))).not.toThrow();
+    expect(() => render(browser(2))).toThrow(
+      /instance_count 2.*brightdata-browser \(\/brightdata-browser\)/s,
+    );
+    expect(() => render(browser(2, false))).not.toThrow();
   });
 });

@@ -1,0 +1,369 @@
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { createMCPServer, hideCardNumbers, hideFieldValues, TOOLS, type CreateMCPServerOptions } from "../build/index.js";
+import { API_KEY, fakeApi, fakeBrightData, fakeShop, PASSWORD, USERNAME } from "./fake-brightdata.js";
+
+/** A test number that passes the checksum, and the same as a site would space it. */
+const CARD = "4111111111111111";
+const SPACED = "4111 1111 1111 1111";
+const ZONE_LOGIN = { BRIGHTDATA_BROWSER_USERNAME: USERNAME, BRIGHTDATA_BROWSER_PASSWORD: PASSWORD };
+
+let bright: Awaited<ReturnType<typeof fakeBrightData>>;
+let shop: Awaited<ReturnType<typeof fakeShop>>;
+const mounts: ReturnType<typeof createMCPServer>[] = [];
+
+beforeAll(async () => {
+  bright = await fakeBrightData();
+  shop = await fakeShop();
+});
+afterEach(async () => {
+  await Promise.all(mounts.splice(0).map((m) => m.close()));
+});
+afterAll(async () => {
+  shop.close();
+  await bright.close();
+});
+
+interface Result {
+  text: string;
+  isError: boolean;
+  head: Record<string, unknown>;
+  image?: string;
+}
+
+/** The mount as strad's host runs it: one server object, a new MCP connection per call. */
+function mount(options: Partial<CreateMCPServerOptions> & { env?: () => Record<string, string | undefined> } = {}) {
+  const created = createMCPServer({ version: "test", endpoint: bright.endpoint, env: () => ZONE_LOGIN, ...options });
+  mounts.push(created);
+  const withClient = async <T>(work: (client: Client) => Promise<T>): Promise<T> => {
+    const server = new Server({ name: "t", version: "0" }, { capabilities: { tools: {} } });
+    await created.registerHandlers(server);
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "c", version: "0" });
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      return await work(client);
+    } finally {
+      await client.close();
+    }
+  };
+  return {
+    created,
+    list: () => withClient((c) => c.listTools()),
+    call: (name: string, args: Record<string, unknown> = {}): Promise<Result> =>
+      withClient(async (c) => {
+        const result = await c.callTool({ name, arguments: args });
+        const content = result.content as { type: string; text?: string; data?: string }[];
+        const text = content.map((block) => block.text ?? "").join("\n");
+        let head: Record<string, unknown> = {};
+        try {
+          head = JSON.parse(text.split("\n\nThe page, from the site.")[0]!) as Record<string, unknown>;
+        } catch {
+          // An error, in words.
+        }
+        return { text, isError: result.isError === true, head, image: content.find((block) => block.type === "image")?.data };
+      }),
+  };
+}
+
+const refOf = (text: string, line: RegExp): string => {
+  const found = text.split("\n").find((l) => line.test(l));
+  const ref = /\[ref=((?:f\d+)?e\d+)\]/.exec(found ?? "")?.[1];
+  if (!ref) throw new Error(`no ref on a line matching ${line} in:\n${text}`);
+  return ref;
+};
+
+describe("a session across calls", () => {
+  it("opens, clicks, types, reads and closes, each call on its own MCP connection", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/` });
+    expect(opened.isError).toBe(false);
+    expect(opened.head).toMatchObject({ http_status: 200, title: "Test shop" });
+    const session_id = opened.head.session_id as string;
+    expect(session_id).toMatch(/^bs_[\w-]{32}$/);
+
+    const cart = await m.call("click", { session_id, ref: refOf(opened.text, /Go to cart/) });
+    expect(cart.head.url).toBe(`${shop.url}/cart`);
+
+    const typed = await m.call("type_text", { session_id, ref: refOf(cart.text, /textbox "Full name"/), text: "Ada Lovelace" });
+    expect(typed.head).toMatchObject({ typed_characters: 12, field_holds_text: true });
+
+    const chosen = await m.call("select_option", { session_id, ref: refOf(cart.text, /combobox "Country"/), option: "New Zealand" });
+    expect(chosen.text).toMatch(/option "New Zealand" \[selected\]/);
+
+    const paid = await m.call("click", { session_id, ref: refOf(chosen.text, /button "Pay"/) });
+    expect(paid.text).toContain("Thank you");
+    expect(shop.received.at(-1)).toMatchObject({ name: "Ada Lovelace", country: "New Zealand" });
+
+    expect((await m.call("close_session", { session_id })).head).toEqual({ closed: true });
+    expect((await m.call("close_session", { session_id })).head).toEqual({ closed: false });
+    expect((await m.call("read_page", { session_id })).text).toMatch(/closed with close_session/);
+    await vi.waitFor(() => expect(bright.browsers()).toBe(0), 5_000);
+  });
+
+  it("follows a new tab, and comes back when it closes", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/` });
+    const session_id = opened.head.session_id as string;
+    const help = await m.call("click", { session_id, ref: refOf(opened.text, /link "Help"/) });
+    expect(help.text).toContain("Help page");
+    expect(help.head.notes).toEqual([expect.stringContaining("new tab")]);
+    const back = await m.call("click", { session_id, ref: refOf(help.text, /Close help/) });
+    expect(back.head.url).toBe(`${shop.url}/`);
+  });
+
+  it("dismisses a dialog and says what it asked", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/` });
+    const after = await m.call("click", { session_id: opened.head.session_id, ref: refOf(opened.text, /Order now/) });
+    expect(after.head.title).toBe("not ordered");
+    expect(after.head.notes).toEqual([expect.stringContaining("Place this order?")]);
+  });
+
+  it("returns what a click brought in a moment later", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/` });
+    const after = await m.call("click", { session_id: opened.head.session_id, ref: refOf(opened.text, /button "Add"/) });
+    expect(after.text).toContain("Added");
+  });
+
+  it("pages through a long page", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/long` });
+    expect(opened.text).not.toContain("Paragraph number 899");
+    let text = opened.text;
+    let next = opened.head.next_offset as number | undefined;
+    while (next !== undefined) {
+      const more = await m.call("read_page", { session_id: opened.head.session_id, offset: next });
+      text += more.text;
+      next = more.head.next_offset as number | undefined;
+    }
+    expect(text).toContain("Paragraph number 899");
+  });
+
+  it("explains a ref that is not there, and refuses one that is not a ref", async () => {
+    const m = mount();
+    const { head } = await m.call("open_session", { url: `${shop.url}/` });
+    expect((await m.call("click", { session_id: head.session_id, ref: "e9999" })).text).toMatch(/Call read_page/);
+    expect((await m.call("click", { session_id: head.session_id, ref: "text=Order" })).text).toMatch(/ref must be/);
+  });
+});
+
+describe("what was typed stays unsaid", () => {
+  it("types a card into a cross-origin frame and never shows it, in text or in a picture", async () => {
+    const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn"), vi.spyOn(process.stdout, "write"), vi.spyOn(process.stderr, "write")];
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/cart` });
+    const session_id = opened.head.session_id as string;
+    const ref = refOf(opened.text, /textbox "Card number"/);
+    expect(ref).toMatch(/^f\d+e/);
+
+    const results = [
+      await m.call("type_text", { session_id, ref, text: CARD, one_key_at_a_time: true }),
+      await m.call("type_text", { session_id, ref: refOf(opened.text, /textbox "Notes"/), text: SPACED }),
+      await m.call("read_page", { session_id }),
+    ];
+    expect(results[0]!.head).toMatchObject({ field_holds_text: true, typed_characters: 16 });
+    const read = results[2]!.text;
+    expect(read).toMatch(/textbox "Card number".*\(filled, value hidden\)/);
+    expect(read).toMatch(/textbox "Full name".*\(filled, value hidden\)/);
+    expect(read).not.toContain("Prefilled Person");
+
+    // The same field with another number in it makes the same picture, frame and all.
+    const one = await m.call("take_screenshot", { session_id });
+    await m.call("type_text", { session_id, ref: refOf(opened.text, /textbox "Notes"/), text: "5555 5555 5555 4444" });
+    const two = await m.call("take_screenshot", { session_id });
+    expect(two.image).toBe(one.image);
+    await m.call("type_text", { session_id, ref, text: CARD, one_key_at_a_time: true });
+    const three = await m.call("take_screenshot", { session_id });
+    await m.call("type_text", { session_id, ref, text: "5555555555554444", one_key_at_a_time: true });
+    const four = await m.call("take_screenshot", { session_id });
+    expect(four.image).toBe(three.image);
+
+    // This field makes the page repeat the number in plain text, and then in the address.
+    const mirror = await m.call("type_text", { session_id, ref: refOf(opened.text, /textbox "Card mirror"/), text: CARD });
+    const echoed = await m.call("read_page", { session_id });
+    expect(echoed.text).toContain("[card number hidden]");
+    const paid = await m.call("click", { session_id, ref: refOf(echoed.text, /button "Pay"/) });
+    expect(shop.received.at(-1)!.mirror).toBe(CARD);
+    expect(paid.head.url).toContain("[card number hidden]");
+
+    const refused = await m.call("type_text", { session_id, ref: "e9999", text: CARD });
+    expect(refused.isError).toBe(true);
+    const wrongKind = await m.call("type_text", { session_id, ref: refOf(paid.text, /heading "Thank you"/), text: CARD });
+    expect(wrongKind.isError).toBe(true);
+
+    for (const { text } of [...results, mirror, echoed, paid, refused, wrongKind]) {
+      expect(text.replace(/[\s-]/g, "")).not.toContain(CARD);
+    }
+    for (const log of logs) {
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/4111/);
+      log.mockRestore();
+    }
+  });
+
+  it("covers a card number the page draws outside a field", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/cart` });
+    const session_id = opened.head.session_id as string;
+    const ref = refOf(opened.text, /textbox "Card mirror"/);
+    const shoot = async (text: string) => {
+      await m.call("type_text", { session_id, ref, text });
+      return (await m.call("take_screenshot", { session_id })).image;
+    };
+    // Two numbers of one width, so only their digits could tell the pictures apart.
+    expect(await shoot("4111111111111111")).toBe(await shoot("4111111111111112"));
+    // The same page does show what is not a card: the cover is not the whole picture.
+    expect(await shoot("1111")).not.toBe(await shoot("2222"));
+  });
+
+  it("hides field values in every form a snapshot writes them", () => {
+    const hidden = hideFieldValues(
+      [
+        '- textbox "Name" [ref=e1]: secret-a',
+        '- textbox "Card" [active] [ref=e2]:',
+        "  - /placeholder: 1234 5678",
+        "  - text: secret-b",
+        "- 'textbox \"Code: three digits\" [ref=e3]': secret-c",
+        '- searchbox [ref=e4]: "secret-d: x"',
+        '- textbox "Say \\"hi\\"" [ref=e5]: secret-e',
+        '- combobox "City" [ref=e6]: secret-f',
+        '- combobox "Country" [ref=e7]:',
+        '  - option "Peru" [selected]',
+        "- textbox ?unexpected? secret-g",
+        '- spinbutton "Qty" [ref=e8]: "9"',
+        '- textbox "Empty" [ref=e9]',
+        '- button "Pay" [ref=e10]',
+      ].join("\n"),
+    );
+    expect(hidden).not.toContain("secret");
+    expect(hidden).toContain("/placeholder: 1234 5678");
+    expect(hidden).toContain('option "Peru" [selected]');
+    expect(hidden).toContain('- textbox "Empty" [ref=e9]\n- button "Pay" [ref=e10]');
+    expect(hidden).toContain("Code: three digits");
+    expect(hidden).toContain('"Qty" [ref=e8]: (filled, value hidden)');
+  });
+
+  it("hides card numbers however they are spaced, and leaves other numbers", () => {
+    for (const card of [CARD, SPACED, "4111-1111-1111-1111", "4111+1111+1111+1111", "4111%201111%201111%201111", "378282246310005"]) {
+      expect(hideCardNumbers(`x ${card} y`)).toBe("x [card number hidden] y");
+    }
+    for (const other of ["4111111111111112", "+64 7 888 1505", "2026-12-26 12:00:00", "1766712345678"]) {
+      expect(hideCardNumbers(other)).toBe(other);
+    }
+  });
+});
+
+describe("whose session, and for how long", () => {
+  it("opens nothing to a caller without the id, and says nothing about the others", async () => {
+    const m = mount();
+    const a = await m.call("open_session", { url: `${shop.url}/cart` });
+    const b = await m.call("open_session", { url: `${shop.url}/long` });
+    expect(a.head.session_id).not.toBe(b.head.session_id);
+    const guess = `${(a.head.session_id as string).slice(0, -1)}_`;
+    for (const name of TOOLS.map((t) => t.name).filter((n) => n !== "open_session" && n !== "close_session")) {
+      const r = await m.call(name, { session_id: guess, url: shop.url, ref: "e1", text: "x", option: "x", key: "Tab" });
+      expect(r.text, name).toMatch(/^No such browser session/);
+      expect(r.text).not.toContain((a.head.session_id as string).slice(0, 12));
+    }
+    expect((await m.call("close_session", { session_id: guess })).head).toEqual({ closed: false });
+    expect((await m.call("read_page", { session_id: a.head.session_id })).text).toContain("Checkout");
+    expect((await m.call("read_page", { session_id: b.head.session_id })).text).toContain("Paragraph number 1");
+  });
+
+  it("closes a session nobody uses, but not one in use, and says why", async () => {
+    const m = mount({ idleMs: 1_500 });
+    const { head } = await m.call("open_session", { url: `${shop.url}/` });
+    for (let i = 0; i < 4; i++) {
+      await new Promise((r) => setTimeout(r, 700));
+      expect((await m.call("read_page", { session_id: head.session_id })).isError).toBe(false);
+    }
+    await vi.waitFor(() => expect(m.created.sessionCount()).toBe(0), 6_000);
+    await vi.waitFor(() => expect(bright.browsers()).toBe(0), 5_000);
+    expect((await m.call("read_page", { session_id: head.session_id })).text).toMatch(/nobody used it/);
+  });
+
+  it("closes a session at its age limit, however busy", async () => {
+    const m = mount({ maxAgeMs: 1_500 });
+    const { head } = await m.call("open_session", { url: `${shop.url}/` });
+    await vi.waitFor(async () => expect((await m.call("read_page", { session_id: head.session_id })).text).toMatch(/reached the/), {
+      timeout: 6_000,
+      interval: 200,
+    });
+  });
+
+  it("refuses one session too many without asking BrightData, and counts one still opening", async () => {
+    const m = mount({ maxSessions: 1 });
+    const connections = bright.usernames.length;
+    const both = await Promise.all([m.call("open_session", { url: `${shop.url}/` }), m.call("open_session", { url: `${shop.url}/` })]);
+    expect(both.map((r) => r.isError).sort()).toEqual([false, true]);
+    expect(both.find((r) => r.isError)!.text).toMatch(/All 1 browser sessions are in use/);
+    expect(bright.usernames.length).toBe(connections + 1);
+  });
+
+  it("says so when BrightData ends the browser", async () => {
+    const m = mount();
+    const { head } = await m.call("open_session", { url: `${shop.url}/` });
+    bright.kill();
+    await vi.waitFor(() => expect(m.created.sessionCount()).toBe(0), 5_000);
+    expect((await m.call("read_page", { session_id: head.session_id })).text).toMatch(/BrightData ended it/);
+  });
+
+  it("closes every browser when strad shuts down", async () => {
+    const m = mount();
+    await m.call("open_session", { url: `${shop.url}/` });
+    await m.call("open_session", { url: `${shop.url}/` });
+    expect(bright.browsers()).toBe(2);
+    await m.created.close();
+    await vi.waitFor(() => expect(bright.browsers()).toBe(0), 5_000);
+    expect((await m.call("open_session", { url: `${shop.url}/` })).text).toMatch(/restarting/);
+  });
+
+  it("leaves no session behind when the first page does not load", async () => {
+    const m = mount();
+    const r = await m.call("open_session", { url: "http://127.0.0.1:1/" });
+    expect(r.isError).toBe(true);
+    expect(m.created.sessionCount()).toBe(0);
+  });
+});
+
+describe("the login", () => {
+  it("lists its tools with nothing configured, and names what is missing on a call", async () => {
+    const m = mount({ env: () => ({}) });
+    expect((await m.list()).tools.map((t) => t.name)).toEqual([
+      "open_session", "navigate", "read_page", "click", "type_text", "select_option", "press_key", "take_screenshot", "close_session",
+    ]);
+    expect((await m.call("open_session", { url: shop.url })).text).toMatch(/BRIGHTDATA_API_KEY is not set/);
+    const half = mount({ env: () => ({ BRIGHTDATA_BROWSER_USERNAME: USERNAME, BRIGHTDATA_API_KEY: API_KEY }) });
+    expect((await half.call("open_session", { url: shop.url })).text).toMatch(/BRIGHTDATA_BROWSER_PASSWORD is not set/);
+  });
+
+  it("gets the zone's login with the account key, and passes the country on", async () => {
+    const api = fakeApi();
+    const m = mount({ env: () => ({ BRIGHTDATA_API_KEY: API_KEY }), fetch: api.fetch });
+    expect((await m.call("open_session", { url: `${shop.url}/`, country: "NZ" })).isError).toBe(false);
+    expect(api.calls.sort()).toEqual(["/status", "/zone/passwords?zone=mcp_browser"]);
+    expect(bright.usernames.at(-1)).toBe(`${USERNAME}-country-nz`);
+  });
+
+  it("tells a refused key from a missing zone, and quotes no credential", async () => {
+    const env = () => ({ BRIGHTDATA_API_KEY: API_KEY });
+    const refused = await mount({ env, fetch: fakeApi({ status: 403 }).fetch }).call("open_session", { url: shop.url });
+    expect(refused.text).toMatch(/refused BRIGHTDATA_API_KEY \(HTTP 403\)/);
+    const noZone = await mount({ env, fetch: fakeApi({ zone: "other" }).fetch }).call("open_session", { url: shop.url });
+    expect(noZone.text).toMatch(/no zone named "mcp_browser"/);
+    const wrong = await mount({ env: () => ({ ...ZONE_LOGIN, BRIGHTDATA_BROWSER_PASSWORD: "stale-password-1" }) }).call("open_session", { url: shop.url });
+    expect(wrong.text).toMatch(/refused the browser zone's login/);
+    for (const r of [refused, noZone, wrong]) expect(r.text).not.toMatch(new RegExp(`${API_KEY}|${PASSWORD}|stale-password-1`));
+  });
+
+  it("opens web pages only", async () => {
+    const m = mount();
+    for (const url of ["file:///etc/passwd", "chrome://version", "javascript:alert(1)", "example.com"]) {
+      expect((await m.call("open_session", { url })).text).toMatch(/^url must/);
+    }
+  });
+});

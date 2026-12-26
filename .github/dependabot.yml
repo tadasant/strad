@@ -32,6 +32,7 @@ updates:
       - "/servers/airtable"
       - "/servers/aws-device-farm"
       - "/servers/bill-spend"
+      - "/servers/brightdata-browser"
       - "/servers/bundle-api"
       - "/servers/bundle/host"
       - "/servers/diet-tracker"

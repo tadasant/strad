@@ -293,6 +293,7 @@ not a confession.
 | `servers/victorialogs/**` — the pinned version, the env allowlist, the unconfigured placeholder, `count_logs`                        | `servers/victorialogs.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                                |
 | `servers/good-eggs/**` — the basket read, a cart tool, what a result may claim                                                       | `limitations.md`, and `servers/good-eggs/FORK.md`                                                                                                                                                |
 | `servers/strad-fetch/**` — a strategy, the cache bounds, an env name, the tool                                                       | `servers/strad-fetch.md`, `limitations.md`, and `servers/strad-fetch/FORK.md`                                                                                                                    |
+| `servers/brightdata-browser/**` — a tool, a session limit, the login, what is masked                                                 | `servers/brightdata-browser.md`, `limitations.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                                          |
 | `scripts/check-config.ts`, `src/config/strict.ts` — the config CI gate                                                               | `operate/deploy-model.md`, `servers/interface.md`                                                                                                                                                |
 | `src/config/overlay.ts` — what a runtime roster write may create, edit or move                                                       | `operate/runtime-config.md`                                                                                                                                                                      |
 | `src/config/overlay.ts` — what a write may REACH, measured from its author                                                           | `operate/runtime-config.md`, `limitations.md`, `operate/runtime-config-plan.md`, `intro/architecture.md`                                                                                         |
@@ -339,8 +340,8 @@ numbers describe "how many servers," and they count different things:
 | The number | What it counts                                                                                     |
 | ---------- | -------------------------------------------------------------------------------------------------- |
 | **3**      | App Platform components: `core`, `bundle`, `bundle-zimmer-secrets`                                 |
-| **36**     | dependency trees the bundle Dockerfile builds into `/app/trees`                                    |
-| **48**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
+| **37**     | dependency trees the bundle Dockerfile builds into `/app/trees`                                    |
+| **49**     | MCP servers mounted inside the bundle image (`buildMounts()`)                                      |
 | **47**     | `supplementary-image` entries in `infra/strad.staging.yaml` (capability variants included)         |
 | **50**     | total server slugs in staging (47 + `echo` builtin + `deepwiki` remote-http + `anki` local-tunnel) |
 
@@ -411,8 +412,8 @@ slop behind when you fix a stale fact.
   "did I typo a key" is answered here, by `scripts/check-config.ts`.
 - `src/deploy/appspec.ts` — turns the config into a DigitalOcean App Platform spec.
   The server list decides the container topology.
-- `servers/bundle/` — one image, 48 mounted MCP servers, one shared Chromium,
-  assembled from THIRTY-SIX independently-built dependency trees.
+- `servers/bundle/` — one image, 49 mounted MCP servers, one shared Chromium,
+  assembled from THIRTY-SEVEN independently-built dependency trees.
 - `servers/remote-filesystem/` — strad's own artifact store, behind the
   `remote-filesystem-tmp-public` slug. `is_sensitive` picks the KIND of link;
   GCS's 7-day V4 ceiling is why the 14-day default is signed with V2.
@@ -426,6 +427,15 @@ slop behind when you fix a stale fact.
   refuses datacenter IPs, so in prod that is BrightData or nothing
   (`HACKS.md` #185). `servers/strad-fetch/FORK.md` has the deltas and the
   incident behind each.
+- `servers/brightdata-browser/` — strad's own interactive browser: a remote
+  browser at BrightData that stays open across calls, driven over CDP with nine
+  tools. The connection is held in the bundle process and found by an unguessable
+  `session_id`, so the component stays at one instance (`STATEFUL_SESSION_PATHS`)
+  and a deploy ends every session. What is typed can be a card number: nothing
+  logs it, no result or error quotes it, and field values and card numbers are
+  hidden in page text and covered in screenshots. BrightData's policy forbids
+  buying tickets automatically, among others. Met only a stand-in —
+  `HACKS.md` #209.
 - `servers/good-eggs/` — the Good Eggs grocery server, behind the `good-eggs`
   slug. A fork, not a vendor copy: the package its defects were reported against
   declares no repository, so there was no upstream to fix. Its cart reads come

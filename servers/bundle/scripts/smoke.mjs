@@ -15,7 +15,7 @@
  * credential-dependent. CI has no credential, the probe fails closed, and the
  * count is the read-only 4 below.
  *
- * What it is really checking is that forty-eight servers, thirty-six dependency trees and
+ * What it is really checking is that forty-nine servers, thirty-seven dependency trees and
  * one Chromium came up in ONE process without stepping on each other. Pass
  * `--tools` to print the names too.
  *
@@ -98,6 +98,9 @@ const EXPECT = {
   // grows an `extract` parameter when LLM credentials are present, and strad
   // removed that feature so the surface cannot vary with the environment.
   "strad-fetch": 2,
+  // brightdata-browser: open, navigate, read, click, type, select, press, shoot,
+  // close — strad's own. A tenth tool is a new thing an agent can do to a site.
+  "brightdata-browser": 9,
   // get_me, list_chats, get_chat, get_chat_history, search_messages, and the one
   // write tool, send_message — which `telegram-ro` is the allow-list without.
   telegram: 6,
@@ -371,7 +374,7 @@ if (unchecked.length || absent.length) {
 
 // Two trees registering the SAME slug is the collision a twelve-tree single process
 // invites, and it collapses to one route — the set above cannot see it, because a
-// Set of 48 mounts' slugs is 47 entries wide and matches EXPECT exactly.
+// Set of 49 mounts' slugs is 48 entries wide and matches EXPECT exactly.
 if (health.servers.length !== mounted.size) {
   failed += 1;
   console.log(

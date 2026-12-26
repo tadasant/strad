@@ -1,0 +1,14 @@
+{
+  "name": "brightdata-browser",
+  "version": "0.1.0",
+  "private": true,
+  "description": "strad's own BrightData browser server — a remote browser session that persists across tool calls: open, read, click, type, screenshot, close. A tree in the strad bundle image.",
+  "type": "module",
+  "workspaces": [
+    "shared"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace shared",
+    "test": "npm run test --workspace shared"
+  }
+}

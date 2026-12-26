@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * bundle — THE strad supplementary image. All 48 MCP servers (48
+ * bundle — THE strad supplementary image. All 49 MCP servers (49
  * mounts, see `buildMounts`), one container, one process, one Chromium, and one
  * mcp-grafana and one mcp-victorialogs child per mount that uses them. The
  * gateway's config names more SLUGS than that — 47 supplementary-image entries
@@ -11,7 +11,7 @@
  * is named by none BY DESIGN: every SSH host is its own store-served instance
  * at `/_instance/ssh/{slug}`, and the conventional mount is the degraded one.
  *
- * FORTY-EIGHT IS THE FLOOR, not a constant. Seventeen trees (telegram,
+ * FORTY-NINE IS THE FLOOR, not a constant. Seventeen trees (telegram,
  * remote-filesystem, google-sheets, google-search-console, google-drive, google-calendar, gmail,
  * google-docs, grafana, victorialogs, glitchtip, discord, linear, github, postgres, hatchbox,
  * onepassword) mount ONE INSTANCE PER SLUG the environment carries
@@ -24,7 +24,7 @@
  * a URL and token IS one GlitchTip, a server allowlist IS one Discord reader, a client id and secret IS one Linear app, a GitHub App's key and a repository list IS one GitHub reader, a database URI IS one Postgres database, an app id IS one Hatchbox app (one slug per tier), and a 1Password service-account token
  * IS one 1Password account at one vault scope, so each extra account is another
  * mount here. The conventional path is always mounted, so a config that asks for
- * none of this sees exactly the forty-eight it saw before.
+ * none of this sees exactly the forty-nine it saw before.
  *
  * STORE-SERVED INSTANCES are the other way in, and the one that needs no deploy.
  * A strad server on `path: /_instance/{tree}/{slug}` puts nothing on this
@@ -68,8 +68,8 @@
  * Capability variants (gmail-ro, gmail-rw) are two strad slugs pointing at the
  * SAME path here. This host neither knows nor cares that they exist.
  *
- * BLAST RADIUS, honestly. Forty-eight servers share a process. A crash is
- * a 48-server outage, not a 1-server outage. Everything below that CAN be made
+ * BLAST RADIUS, honestly. Forty-nine servers share a process. A crash is
+ * a 49-server outage, not a 1-server outage. Everything below that CAN be made
  * survivable is: a browser server whose login fails is marked degraded rather
  * than killing the container (the standalone images exit — correct for them,
  * catastrophic here); a dead Chromium is relaunched on next use; an unhandled
@@ -343,6 +343,7 @@ async function buildMounts(): Promise<Mount[]> {
   mounts.push(await loadPulseSubregistry());
 
   mounts.push(await loadStradFetch());
+  mounts.push(await loadBrightDataBrowser());
 
   // grafana: the conventional mount, plus one per slug the environment carries a
   // whole Grafana credential for. The default is always served — degraded until
@@ -1001,6 +1002,44 @@ async function loadStradFetch(): Promise<Mount> {
     // this slug relies on.
     liveEnv: true,
     register: (s) => created.registerHandlers(s),
+  };
+}
+
+/**
+ * brightdata-browser — strad's own remote browser: a session at BrightData that
+ * an agent opens, clicks and types in over several calls, and closes.
+ *
+ * BUILT ONCE, like aws-device-farm and for the same reason: the open sessions
+ * are this object's, and a mount rebuilt per request would lose the page between
+ * two clicks. They are also why the path is in `STATEFUL_SESSION_PATHS`
+ * (src/deploy/appspec.ts), which refuses a second instance of the component.
+ *
+ * The environment is viewed afresh on each open, so `paramsRefresh:` delivers a
+ * rotated login with no restart. `close` ends every browser on SIGTERM.
+ */
+async function loadBrightDataBrowser(): Promise<Mount> {
+  const mod = (await loadFromTree("brightdata-browser", "shared/build/index.js")) as {
+    createMCPServer: (opts: { version: string; env: () => Record<string, string | undefined> }) => {
+      registerHandlers: (server: unknown) => Promise<void>;
+      close: () => Promise<void>;
+    };
+    missingCredentials: (env: Record<string, string | undefined>) => string[];
+  };
+
+  const env = () => slugEnvView(process.env, "brightdata-browser");
+  const created = mod.createMCPServer({ version: VERSION, env });
+
+  return {
+    slug: "brightdata-browser",
+    tree: "brightdata-browser",
+    serverName: "strad-brightdata-browser",
+    capabilities: { tools: {} },
+    get degraded() {
+      return missingCredentialsDegraded(mod.missingCredentials(env()));
+    },
+    liveEnv: true,
+    register: (s) => created.registerHandlers(s),
+    close: () => created.close(),
   };
 }
 
@@ -1855,7 +1894,7 @@ async function loadXTwitter(): Promise<Mount> {
     // The client caches its OAuth provider for the host process, so the factory
     // is built once here and memoised inside registerHandlers. Building it
     // LAZILY matters: `createXClientFromEnv` throws when no X credential is
-    // configured at all, and a throw at boot would take all forty-eight mounts down
+    // configured at all, and a throw at boot would take all forty-nine mounts down
     // over one unconfigured server.
     register: (s) =>
       created.registerHandlers(s, () =>
@@ -3320,7 +3359,7 @@ async function main(): Promise<void> {
   //
   // NOT AWAITED, and that is deliberate. A pass is one sequential read per
   // listed variable, each with its own timeout, so awaiting it would put a slow
-  // or unreachable core directly in front of `listen()` below — forty-eight
+  // or unreachable core directly in front of `listen()` below — forty-nine
   // mounts held off serving because one credential could not be re-read. The
   // container starting with the value the deploy baked is exactly the behaviour
   // every deployment has today, so falling back to it costs nothing; blocking
@@ -3333,7 +3372,7 @@ async function main(): Promise<void> {
   // STORE-SERVED INSTANCES — the mounts no deploy named. See the header.
   //
   // The first sync is NOT awaited, for the reason the refresh pass above is
-  // not: a slow core must not stand in front of `listen()` for forty-eight
+  // not: a slow core must not stand in front of `listen()` for forty-nine
   // mounts that need nothing from it. A request that arrives before the sync
   // lands takes the miss path in the route below, which syncs then.
   const instances = createInstanceReconciler<Mount>({
@@ -3599,8 +3638,8 @@ async function main(): Promise<void> {
     });
   });
 
-  // One stray rejection from one of forty-eight servers must not kill the other
-  // forty-seven. The standalone images exit here (correct, when the process IS the
+  // One stray rejection from one of forty-nine servers must not kill the other
+  // forty-eight. The standalone images exit here (correct, when the process IS the
   // server); this one logs.
   process.on("unhandledRejection", (reason) => {
     logError("unhandledRejection", reason);
