@@ -64,7 +64,7 @@ for both headlines.
 
 Runs on PRs and pushes to `main`. Eleven jobs, all `runs-on: ubuntu-latest` and
 each with a `timeout-minutes` — one of which, `servers`, is a thirty-seven-leg
-matrix over the server trees. A push to a PR therefore starts forty-seven jobs at
+matrix over the server trees. A push to a PR therefore starts forty-eight jobs at
 once, and GitHub caps how many hosted jobs an account runs concurrently, so a few
 legs can sit queued behind the others for a short while. That is a wait, not a
 failure:

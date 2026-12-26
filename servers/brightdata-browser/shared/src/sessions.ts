@@ -26,9 +26,15 @@ import { BROWSER_ENDPOINT, type ZoneLogin } from "./config.js";
 export const IDLE_MS = 5 * 60_000;
 export const MAX_AGE_MS = 55 * 60_000;
 export const MAX_SESSIONS = 5;
-const CONNECT_TIMEOUT_MS = 30_000;
+/** The longest one call may hold a session. Under core's two minutes, with a connect in front. */
+export const CALL_MS = 80_000;
+const CONNECT_TIMEOUT_MS = 20_000;
+const SETUP_TIMEOUT_MS = 8_000;
+const CAPTCHA_TIMEOUT_MS = 3_000;
 const CLOSE_TIMEOUT_MS = 4_000;
 const REMEMBERED_ENDINGS = 100;
+const MAX_NOTES = 10;
+const MAX_TYPED = 50;
 
 /** The caller can act on this one. Its message is shown as-is. */
 export class SessionError extends Error {
@@ -46,6 +52,10 @@ export interface Session {
   page: Page;
   /** What happened that the agent did not ask for, told on the next result. */
   notes: string[];
+  /** How many more there were than `notes` keeps. */
+  droppedNotes: number;
+  /** Numbers typed in this session, so the page can be stopped from repeating them. In memory only. */
+  typed: Set<string>;
   queue: Promise<unknown>;
   busy: number;
   idle?: NodeJS.Timeout;
@@ -58,7 +68,36 @@ export interface SessionsOptions {
   idleMs?: number;
   maxAgeMs?: number;
   maxSessions?: number;
+  callMs?: number;
 }
+
+/** `work`, or a rejection once `ms` have passed. The work itself is not stopped. */
+export async function within<T>(ms: number, work: Promise<T>, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  work.catch(() => {});
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new SessionError(message)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function note(session: Session, text: string): void {
+  // A page can raise dialogs in a loop.
+  if (session.notes.length < MAX_NOTES) session.notes.push(text);
+  else session.droppedNotes++;
+}
+
+export function rememberTyped(session: Session, text: string): void {
+  if (session.typed.size < MAX_TYPED) session.typed.add(text);
+}
+
+const OVERDUE = "The page did not answer in time.";
 
 const minutes = (ms: number): number => Math.round(ms / 60_000);
 
@@ -66,17 +105,21 @@ export class Sessions {
   private readonly live = new Map<string, Session>();
   private readonly endings = new Map<string, string>();
   private opening = 0;
+  /** Connected, and not yet a session: `closeAll` has to end these too. */
+  private readonly starting = new Set<Browser>();
   private closed = false;
   private readonly endpoint: string;
   private readonly idleMs: number;
   private readonly maxAgeMs: number;
   private readonly maxSessions: number;
+  private readonly callMs: number;
 
   constructor(options: SessionsOptions = {}) {
     this.endpoint = options.endpoint ?? BROWSER_ENDPOINT;
     this.idleMs = options.idleMs ?? IDLE_MS;
     this.maxAgeMs = options.maxAgeMs ?? MAX_AGE_MS;
     this.maxSessions = options.maxSessions ?? MAX_SESSIONS;
+    this.callMs = options.callMs ?? CALL_MS;
   }
 
   get size(): number {
@@ -102,8 +145,16 @@ export class Sessions {
         headers: { Authorization: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}` },
         timeout: CONNECT_TIMEOUT_MS,
       });
-      const context = browser.contexts()[0] ?? (await browser.newContext());
-      const page = context.pages()[0] ?? (await context.newPage());
+      const connected = browser;
+      this.starting.add(connected);
+      const { context, page } = await within(
+        SETUP_TIMEOUT_MS,
+        (async () => {
+          const context = connected.contexts()[0] ?? (await connected.newContext());
+          return { context, page: context.pages()[0] ?? (await context.newPage()) };
+        })(),
+        "BrightData connected a browser that did not answer. Try again.",
+      );
 
       const session: Session = {
         id: `bs_${randomBytes(24).toString("base64url")}`,
@@ -111,17 +162,20 @@ export class Sessions {
         context,
         page,
         notes: [],
+        droppedNotes: 0,
+        typed: new Set(),
         queue: Promise.resolve(),
         busy: 0,
       };
-      await solveWithoutSubmitting(session);
+      await solveWithoutSubmitting(context, page);
       if (this.closed) throw new SessionError("strad is restarting. Try again in a minute.");
 
       this.watch(session, page);
       context.on("page", (opened) => {
         this.watch(session, opened);
+        void solveWithoutSubmitting(context, opened);
         session.page = opened;
-        session.notes.push("The site opened a new tab, and this session is on it now.");
+        note(session, "The site opened a new tab, and this session is on it now.");
       });
       browser.on("disconnected", () => {
         void this.end(session.id, "BrightData ended it, which it does after 5 minutes idle, 60 minutes in all, or a fault");
@@ -138,6 +192,7 @@ export class Sessions {
       if (browser) await closeBrowser(browser);
       throw error;
     } finally {
+      if (browser) this.starting.delete(browser);
       this.opening--;
     }
   }
@@ -150,7 +205,13 @@ export class Sessions {
     session.busy++;
     const turn = session.queue.then(async () => {
       if (!this.live.has(id)) throw this.gone(id);
-      return work(session);
+      try {
+        return await within(this.callMs, work(session), OVERDUE);
+      } catch (error) {
+        // A page that hangs would hold the session, and its slot, until its age limit.
+        if (error instanceof SessionError && error.message === OVERDUE) await this.end(id, "the page stopped answering");
+        throw error;
+      }
     });
     session.queue = turn.catch(() => {});
     try {
@@ -172,7 +233,10 @@ export class Sessions {
 
   async closeAll(): Promise<void> {
     this.closed = true;
-    await Promise.all([...this.live.keys()].map((id) => this.end(id, "strad restarted")));
+    await Promise.all([
+      ...[...this.live.keys()].map((id) => this.end(id, "strad restarted")),
+      ...[...this.starting].map(closeBrowser),
+    ]);
   }
 
   private gone(id: string): SessionError {
@@ -207,10 +271,13 @@ export class Sessions {
 
   private watch(session: Session, page: Page): void {
     page.on("dialog", (dialog) => {
+      // "Leave this page?", asked because the agent is leaving it.
+      if (dialog.type() === "beforeunload") {
+        void dialog.accept().catch(() => {});
+        return;
+      }
       // Dismissed, so "Place this order?" is never answered yes by nobody.
-      session.notes.push(
-        `The page showed a ${dialog.type()} dialog, and it was dismissed: ${JSON.stringify(dialog.message().slice(0, 300))}`,
-      );
+      note(session, `The page showed a ${dialog.type()} dialog, and it was dismissed: ${JSON.stringify(dialog.message().slice(0, 2_000))}`);
       void dialog.dismiss().catch(() => {});
     });
     page.on("close", () => {
@@ -218,7 +285,7 @@ export class Sessions {
       const next = session.context.pages().filter((p) => !p.isClosed()).at(-1);
       if (!next) return;
       session.page = next;
-      session.notes.push("That tab closed, and this session is back on the one before it.");
+      note(session, "That tab closed, and this session is back on the one before it.");
     });
   }
 }
@@ -229,9 +296,10 @@ export class Sessions {
  * Best-effort: the method is BrightData's own, and a browser without it (the one
  * the tests drive) says so and carries on.
  */
-async function solveWithoutSubmitting(session: Session): Promise<void> {
-  try {
-    const cdp = await session.context.newCDPSession(session.page);
+async function solveWithoutSubmitting(context: BrowserContext, page: Page): Promise<void> {
+  const ask = async () => {
+    // Left attached: the setting may last only as long as the connection that made it.
+    const cdp = await context.newCDPSession(page);
     const send = cdp.send.bind(cdp) as unknown as (method: string, params: unknown) => Promise<unknown>;
     await send("Captcha.setAutoSolve", {
       autoSolve: true,
@@ -240,10 +308,9 @@ async function solveWithoutSubmitting(session: Session): Promise<void> {
         { type: "hcaptcha", submit_form: false },
       ],
     });
-    await cdp.detach();
-  } catch {
-    // The tool descriptions and the docs tell the agent it may still happen.
-  }
+  };
+  // The docs tell the reader it may still happen.
+  await within(CAPTCHA_TIMEOUT_MS, ask(), "").catch(() => {});
 }
 
 async function closeBrowser(browser: Browser): Promise<void> {

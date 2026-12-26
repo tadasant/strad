@@ -109,12 +109,15 @@ open browser connection is held in the bundle process's memory, and the
 | ------------------------ | ----------------- | ---------- |
 | Without a call           | 5 minutes         | 5 minutes  |
 | A session's whole life   | 55 minutes        | 60 minutes |
+| One call                 | 80 seconds        | not stated |
 | Sites per session        | not enforced      | one        |
 | Sessions open at once    | 5, for the slug   | not stated |
 
 BrightData's limits are from its
 [error codes page](https://docs.brightdata.com/products/scraping-browser/error-codes).
-They also end a browser that strad did not live to close.
+They also end a browser that strad did not live to close. A page that hangs past
+the one-call limit ends its session. If the caller stops waiting for
+`open_session`, the browser is closed.
 
 BrightData [bills by data](https://brightdata.com/pricing/scraping-browser), with
 no charge for time. A zone can carry a usage limit, under its Advanced settings.
@@ -131,17 +134,23 @@ secret on strad's side:
   them. Sessions are never saved.
 - **It is not repeated back.** `type_text` returns a character count and whether
   the field now holds the text. Its errors never quote it.
-- **Field values are hidden from the page outline**, whoever filled them in.
-- **Card numbers are hidden** in page text, titles, addresses, and errors: 13 to 19
-  digits with a card's first digit and checksum. About one long number in ten that
-  is not a card also passes, and is hidden too.
-- **Screenshots cover** every text field and any run of 13 to 19 digits, and are
-  returned in the result without being stored.
+- **A field's value is hidden on its own line** of the page outline, whoever
+  filled it in.
+- **Numbers are hidden wherever the page repeats them**: a number typed in this
+  session, or held by a field on the page, reads `[hidden]` in names, text, titles,
+  and addresses. A number here has at least three digits and is mostly digits, such
+  as a security code, a date, or a phone number. Words are left alone, or a search
+  would hide its own results. The cost is that typing a quantity of `100` also hides
+  a price of `100`.
+- **Card numbers are hidden**, typed here or not: digits with a card network's
+  prefix, length, and checksum, however they are spaced. An occasional long number
+  that is no card fits too, and is hidden.
+- **Screenshots cover** the text fields, those same numbers, and any run of 13 or
+  more digits. They are returned in the result and stored nowhere.
 
 Three places are outside this. The agent's own transcript holds the arguments it
-sent. BrightData runs the browser and sees what is typed in it. And a page that
-repeats a short value outside a field, such as a security code drawn on a picture
-of the card, shows it.
+sent. BrightData runs the browser and sees what is typed in it. And a number the
+page splits between elements, or draws as an image, is not recognised.
 
 There is no live view for a person to take over the browser. BrightData offers an
 inspection link, and this server does not hand it out: the link is a key to the

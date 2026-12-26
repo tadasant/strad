@@ -25,6 +25,14 @@ export const API_KEY = "account-key-19c2";
 const listen = (server: http.Server): Promise<number> =>
   new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port)));
 
+/** The text of a client's WebSocket frame. Good for one short frame per chunk, which is how Playwright sends. */
+function unmasked(chunk: Buffer): string {
+  const size = chunk[1]! & 127;
+  const start = size === 126 ? 4 : size === 127 ? 10 : 2;
+  const key = chunk.subarray(start, start + 4);
+  return Buffer.from(chunk.subarray(start + 4).map((byte, i) => byte ^ key[i % 4]!)).toString();
+}
+
 /** One Chromium, and the DevTools address it prints when it is up. */
 async function launch(root: string): Promise<{ child: ChildProcess; url: URL }> {
   const dir = mkdtempSync(join(root, "profile-"));
@@ -50,6 +58,7 @@ export async function fakeBrightData() {
   const root = mkdtempSync(join(tmpdir(), "fake-brightdata-"));
   const children = new Set<ChildProcess>();
   const usernames: string[] = [];
+  const state = { ignoreCaptcha: false };
   const server = http.createServer((_req, res) => res.writeHead(404).end());
   server.on("upgrade", (req, client: net.Socket) => {
     void (async () => {
@@ -70,7 +79,11 @@ export async function fakeBrightData() {
           .filter(([name]) => name !== "authorization" && name !== "host")
           .map(([name, value]) => `${name}: ${String(value)}`);
         upstream.write([`GET ${url.pathname} HTTP/1.1`, `Host: ${url.host}`, ...headers, "", ""].join("\r\n"));
-        client.pipe(upstream).pipe(client);
+        // As a BrightData that never answers its own CAPTCHA command.
+        client.on("data", (chunk: Buffer) => {
+          if (!(state.ignoreCaptcha && unmasked(chunk).includes("Captcha.setAutoSolve"))) upstream.write(chunk);
+        });
+        upstream.pipe(client);
       });
       // Gone client, gone browser: what BrightData does.
       client.on("close", () => child.kill("SIGKILL"));
@@ -82,6 +95,7 @@ export async function fakeBrightData() {
   return {
     endpoint: `ws://127.0.0.1:${port}`,
     usernames,
+    state,
     browsers: () => children.size,
     /** Every browser dies at once, as when BrightData ends a session. */
     kill: () => children.forEach((child) => child.kill("SIGKILL")),
@@ -134,6 +148,23 @@ export async function fakeShop() {
         </form>
         <iframe title="Payment" src="http://localhost:${port}/frame" width="600" height="120"></iframe>`),
     "/frame": () => html(`<label>Card number <input name="card" inputmode="numeric" style="font-size:40px"></label>`),
+    "/names": () =>
+      html(`<form action="/names">
+        <label><input type="checkbox"> Use code <input value="737"></label>
+        <button type="button">Pay <input value="12/28"></button>
+        <table><tr><td><input value="0412 555 019"></td><td>737 again, and $73</td></tr></table>
+        <h2>Head <input value="98765"></h2>
+        <div contenteditable>rich secret words</div>
+        <input role="listitem" value="listed secret">
+        <label>Password <input type="password" value="hunter two"></label>
+        <label>Search <input type="search" value="shoes"></label><p>9 results for shoes</p>
+        <label>Code <input name="cvv"></label><p id="total">Total 1200</p>
+        <button>Send</button></form>
+        <div id="shadow"></div><script>document.getElementById("shadow").attachShadow({ mode: "open" }).innerHTML = '<label>Pin 4455 <input value="4455"></label>'</script>`),
+    "/review": () => html(`<p>Visa 4111 1111 1111 1111 12/28</p><p>Card 4111 1111 1111 1111 123</p><p>1 4111.1111.1111.1111</p>`),
+    "/stay": () => html(`<h1>Stay</h1><input value="x"><a href="/help">Leave</a><script>onbeforeunload = (e) => { e.preventDefault(); e.returnValue = "x"; }</script>`),
+    "/hang": () => html(`<button onclick="setTimeout(() => { while (true) {} }, 50)">Hang</button><button>Next</button>`),
+    "/alerts": () => html(`<button onclick="for (let i = 0; i < 40; i++) alert('x'.repeat(290) + '4111 1111 1111 1111')">Alerts</button>`),
     "/long": () => html(Array.from({ length: 900 }, (_, i) => `<p>Paragraph number ${i}</p>`).join("")),
   };
   const server = http.createServer((req, res) => {

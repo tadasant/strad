@@ -53,9 +53,9 @@ function mount(options: Partial<CreateMCPServerOptions> & { env?: () => Record<s
   return {
     created,
     list: () => withClient((c) => c.listTools()),
-    call: (name: string, args: Record<string, unknown> = {}): Promise<Result> =>
+    call: (name: string, args: Record<string, unknown> = {}, timeout = 110_000): Promise<Result> =>
       withClient(async (c) => {
-        const result = await c.callTool({ name, arguments: args });
+        const result = await c.callTool({ name, arguments: args }, undefined, { timeout });
         const content = result.content as { type: string; text?: string; data?: string }[];
         const text = content.map((block) => block.text ?? "").join("\n");
         let head: Record<string, unknown> = {};
@@ -216,8 +216,8 @@ describe("what was typed stays unsaid", () => {
     };
     // Two numbers of one width, so only their digits could tell the pictures apart.
     expect(await shoot("4111111111111111")).toBe(await shoot("4111111111111112"));
-    // The same page does show what is not a card: the cover is not the whole picture.
-    expect(await shoot("1111")).not.toBe(await shoot("2222"));
+    // The same page does show a word: the cover is not the whole picture.
+    expect(await shoot("abcd")).not.toBe(await shoot("wxyz"));
   });
 
   it("hides field values in every form a snapshot writes them", () => {
@@ -251,9 +251,111 @@ describe("what was typed stays unsaid", () => {
     for (const card of [CARD, SPACED, "4111-1111-1111-1111", "4111+1111+1111+1111", "4111%201111%201111%201111", "378282246310005"]) {
       expect(hideCardNumbers(`x ${card} y`)).toBe("x [card number hidden] y");
     }
+    // The number is found among other digits, which stay.
+    expect(hideCardNumbers(`Visa ${SPACED} 12/28`)).toBe("Visa [card number hidden] 12/28");
+    expect(hideCardNumbers(`${SPACED} 123`)).toBe("[card number hidden] 123");
+    expect(hideCardNumbers(`1 ${SPACED}`)).toBe("1 [card number hidden]");
+    expect(hideCardNumbers("4111.1111.1111.1111, 4111  1111\u20091111 1111")).toBe("[card number hidden], [card number hidden]");
     for (const other of ["4111111111111112", "+64 7 888 1505", "2026-12-26 12:00:00", "1766712345678"]) {
       expect(hideCardNumbers(other)).toBe(other);
     }
+  });
+});
+
+describe("a page that says it somewhere else", () => {
+  it("hides a field's number in every name and line that carries it, and leaves words and refs alone", async () => {
+    const m = mount();
+    const { text } = await m.call("open_session", { url: `${shop.url}/names` });
+    expect(text).toMatch(/checkbox "Use code \[hidden\]" \[ref=e\d+\]/);
+    expect(text).toMatch(/button "Pay \[hidden\]" \[ref=e\d+\]/);
+    expect(text).toMatch(/heading "Head \[hidden\]"/);
+    for (const secret of ["737", "12/28", "0412", "98765", "4455", "rich secret", "listed secret", "hunter two"]) expect(text, secret).not.toContain(secret);
+    // A search must not hide its own results, nor 737 hide 73.
+    expect(text).toContain("9 results for shoes");
+    expect(text).toContain("$73");
+  });
+
+  it("hides a card next to its expiry and code, and covers it in the picture", async () => {
+    const m = mount();
+    const { text } = await m.call("open_session", { url: `${shop.url}/review` });
+    expect(text.match(/\[card number hidden\]/g)).toHaveLength(3);
+    expect(text).not.toContain("1111");
+  });
+
+  it("hides a typed code in the address it is sent in, and on the page after", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/names` });
+    const session_id = opened.head.session_id as string;
+    await m.call("type_text", { session_id, ref: refOf(opened.text, /textbox "Code"/), text: "1200" });
+    const sent = await m.call("click", { session_id, ref: refOf(opened.text, /button "Send"/) });
+    expect(sent.head.url).toBe(`${shop.url}/names?cvv=[hidden]`);
+    expect(sent.text).toContain("Total [hidden]");
+  });
+
+  it("covers a typed code the page draws outside a field", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/cart` });
+    const session_id = opened.head.session_id as string;
+    const ref = refOf(opened.text, /textbox "Card mirror"/);
+    const shoot = async (text: string) => {
+      await m.call("type_text", { session_id, ref, text });
+      return (await m.call("take_screenshot", { session_id })).image;
+    };
+    expect(await shoot("737")).toBe(await shoot("373"));
+  });
+});
+
+describe("a page that misbehaves", () => {
+  it("leaves a page that asks to stay", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/stay` });
+    const session_id = opened.head.session_id as string;
+    // Chromium asks only once a person has touched the page.
+    await m.call("type_text", { session_id, ref: refOf(opened.text, /textbox/), text: "typed", one_key_at_a_time: true });
+    expect((await m.call("click", { session_id, ref: refOf(opened.text, /Leave/) })).text).toContain("Help page");
+  });
+
+  it("keeps a few of many dialogs, with a card cut short still hidden", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/alerts` });
+    const after = await m.call("click", { session_id: opened.head.session_id, ref: refOf(opened.text, /button "Alerts"/) });
+    const notes = after.head.notes as string[];
+    expect(notes).toHaveLength(11);
+    expect(notes[10]).toBe("And 30 more like these.");
+    expect(after.text).not.toContain("4111");
+  });
+
+  it("ends a session whose page hangs, and says so", async () => {
+    const m = mount({ callMs: 8_000 });
+    const opened = await m.call("open_session", { url: `${shop.url}/hang` });
+    const session_id = opened.head.session_id as string;
+    const ref = refOf(opened.text, /button "Next"/);
+    await m.call("click", { session_id, ref: refOf(opened.text, /button "Hang"/) });
+    const next = await m.call("click", { session_id, ref });
+    expect(next.isError).toBe(true);
+    expect((await m.call("press_key", { session_id, key: "Tab" })).text).toMatch(/stopped answering/);
+    expect(m.created.sessionCount()).toBe(0);
+  }, 40_000);
+
+  it("answers still_loading for a page that never comes", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/slow` });
+    expect(opened.isError).toBe(false);
+    expect(opened.head).toMatchObject({ still_loading: true });
+  }, 90_000);
+
+  it("blames the login for a refused login only", async () => {
+    const m = mount();
+    const r = await m.call("open_session", { url: "http://127.0.0.1:1/401" });
+    expect(r.text).not.toMatch(/login/);
+    expect(r.text).toMatch(/ERR_/);
+  });
+
+  it("goes on after a load that failed", async () => {
+    const m = mount();
+    const { head } = await m.call("open_session", { url: `${shop.url}/` });
+    await m.call("navigate", { session_id: head.session_id, url: "http://127.0.0.1:1/" });
+    expect((await m.call("navigate", { session_id: head.session_id, url: `${shop.url}/help` })).text).toContain("Help page");
   });
 });
 
@@ -320,6 +422,22 @@ describe("whose session, and for how long", () => {
     await m.created.close();
     await vi.waitFor(() => expect(bright.browsers()).toBe(0), 5_000);
     expect((await m.call("open_session", { url: `${shop.url}/` })).text).toMatch(/restarting/);
+  });
+
+  it("closes a session whose caller left before it had the id", async () => {
+    const m = mount();
+    await expect(m.call("open_session", { url: `${shop.url}/slow` }, 2_500)).rejects.toThrow(/timed out/);
+    await vi.waitFor(() => expect(m.created.sessionCount()).toBe(0), 5_000);
+    await vi.waitFor(() => expect(bright.browsers()).toBe(0), 5_000);
+  });
+
+  it("opens when BrightData never answers the CAPTCHA setting", async () => {
+    bright.state.ignoreCaptcha = true;
+    try {
+      expect((await mount().call("open_session", { url: `${shop.url}/` })).isError).toBe(false);
+    } finally {
+      bright.state.ignoreCaptcha = false;
+    }
   });
 
   it("leaves no session behind when the first page does not load", async () => {

@@ -25,7 +25,7 @@ export interface CreateMCPServerOptions extends SessionsOptions {
 }
 
 interface ServerLike {
-  setRequestHandler: (schema: unknown, handler: (request: never) => unknown) => void;
+  setRequestHandler: (schema: unknown, handler: (request: never, extra: never) => unknown) => void;
 }
 
 /** Removes every occurrence of each secret, longest first. */
@@ -40,7 +40,7 @@ export function createMCPServer(options: CreateMCPServerOptions) {
   const env = options.env ?? (() => process.env);
   const sessions = new Sessions(options);
 
-  const call = async (name: string, args: Record<string, unknown>): Promise<{ content: Content[]; isError?: boolean }> => {
+  const call = async (name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{ content: Content[]; isError?: boolean }> => {
     const tool = TOOLS.find((t) => t.name === name);
     if (!tool) {
       return { content: [{ type: "text", text: `Unknown tool: ${name}. This server offers: ${TOOLS.map((t) => t.name).join(", ")}.` }], isError: true };
@@ -54,7 +54,7 @@ export function createMCPServer(options: CreateMCPServerOptions) {
       return found;
     };
     try {
-      return { content: await tool.handler(args, { sessions, login }) };
+      return { content: await tool.handler(args, { sessions, login, ...(signal ? { signal } : {}) }) };
     } catch (error) {
       return { content: [{ type: "text", text: hideCardNumbers(scrub(explain(error, name).message, secrets)) }], isError: true };
     }
@@ -70,8 +70,8 @@ export function createMCPServer(options: CreateMCPServerOptions) {
       s.setRequestHandler(ListToolsRequestSchema, async () => ({
         tools: TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations })),
       }));
-      s.setRequestHandler(CallToolRequestSchema, async (request: { params: { name: string; arguments?: Record<string, unknown> } }) =>
-        call(request.params.name, request.params.arguments ?? {}),
+      s.setRequestHandler(CallToolRequestSchema, async (request: { params: { name: string; arguments?: Record<string, unknown> } }, extra: { signal?: AbortSignal }) =>
+        call(request.params.name, request.params.arguments ?? {}, extra.signal),
       );
     },
   };
