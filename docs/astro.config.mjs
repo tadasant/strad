@@ -147,6 +147,7 @@ export default defineConfig({
               slug: "servers/google-search-console",
             },
             { label: "strad fetch", slug: "servers/strad-fetch" },
+            { label: "BrightData browser", slug: "servers/brightdata-browser" },
             { label: "Image diff and SVG tracer", slug: "servers/image-tools" },
             { label: "Nutrition facts", slug: "servers/nutrition-facts" },
             { label: "Diet tracker", slug: "servers/diet-tracker" },

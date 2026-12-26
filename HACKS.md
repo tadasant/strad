@@ -392,7 +392,7 @@ one (hack #4).
 **✅ RESOLVED.** Core presents the internal token to every `supplementary-image`
 component, and the `strad-bundle` host refuses a mount request without it.
 
-**What.** The `strad-bundle` container — forty-eight mounts, and every upstream
+**What.** The `strad-bundle` container — forty-nine mounts, and every upstream
 credential behind them — serves every mount unauthenticated. Its only protection
 is the network boundary: an internal-only App Platform component
 (`internal_ports: [8080]`, no public route), reachable by core over the private
@@ -790,10 +790,10 @@ still what makes prod's read-only variants read-only.
 policies) → confirm → _then_ delete the per-server images, their workflows and the
 toggle plumbing.
 
-## 24. Forty-eight servers share one process, and one Chromium
+## 24. Forty-nine servers share one process, and one Chromium
 
-The collapsed bundle is one container running forty-eight MCP servers and one
-headless Chromium. An OOM there is a forty-eight-server outage; it used to be a
+The collapsed bundle is one container running forty-nine MCP servers and one
+headless Chromium. An OOM there is a forty-nine-server outage; it used to be a
 one-server outage.
 
 Mitigated where it could be:
@@ -3846,7 +3846,7 @@ behaviour, which is the pre-change one.
 a listed parameter current in a supplementary container's `process.env` without a
 redeploy. What it cannot do is make the MCP server inside that container LOOK at
 the new value. That is a property of the upstream, and this image runs
-forty-eight of them, most written by other people.
+forty-nine of them, most written by other people.
 
 The split is real and it is not subtle:
 
@@ -9300,7 +9300,7 @@ interface if the sheet turns out too slow.
   (`src/config/reach.ts`): every server on one component shares one
   `process.env`, and so one `STRAD_INTERNAL_TOKEN`. Until now the only
   flow-through sources ran on `bundle-internal`, which hosts strad's own code
-  alone. On `bundle`, any of the forty-eight mounts — most of them vendored
+  alone. On `bundle`, any of the forty-nine mounts — most of them vendored
   upstream code — could call `/_strad/reach/diet-tracker/mcp` and read or append
   to the one pinned spreadsheet. The grant is narrow (four Sheets tools, one
   spreadsheet), and the data is a food diary, but it is standing authority that
@@ -10574,3 +10574,34 @@ exchange starts another. A client's `tools/list` in the window can still page as
 `mcp.list_tools_failed`. The numbers rest on one failure in thirty days.
 
 **Undo.** Delete the module and log the failure in the minter's catch.
+
+## 209. The BrightData browser has met a stand-in only, and its sessions live in one process
+
+**What.** `servers/brightdata-browser` holds each open browser as a live connection
+in the bundle process, found again by the `session_id` the caller sends back.
+`STATEFUL_SESSION_PATHS` in `src/deploy/appspec.ts` keeps that component at one
+instance.
+
+- **No session at BrightData has been opened with it.** Its suite drives a real
+  Chromium behind a stand-in for the endpoint. Unproven until the first real call:
+  the login lookup with an API key, whether Playwright's page outline works through
+  BrightData's CDP proxy, whether a card field can be typed into, and whether a
+  payment page on another domain trips BrightData's one-site limit.
+- **The CAPTCHA solver may submit a form.** By default BrightData submits the form a
+  solved CAPTCHA sits in. The server asks it not to, with the options its docs name
+  for reCAPTCHA and hCaptcha, and ignores a refusal.
+- **A deploy ends every session**, and so does a crash of any mount in the bundle.
+- **Holding the id is holding the browser.** Core does not say who is calling, so
+  the mount cannot tie a session to a principal.
+- **One caller can use all five sessions.** They free up after five idle minutes.
+- **Hiding numbers is a best effort.** A typed number or a card number is hidden
+  where the page repeats it as text. One the page splits between elements or lines,
+  or draws as an image, CSS content or in a closed shadow root, is shown. An innocent
+  number that matches one is hidden.
+
+**Why.** strad forwards a tool's name and arguments and nothing else, and a CDP
+connection cannot be stored. BrightData ends an idle browser in five minutes, so a
+session kept across a deploy would need a second system to hold the connection.
+
+**Undo.** When core forwards a principal with a tool call, bind the session to it.
+If the bundle ever needs two instances, give this slug a component of its own.

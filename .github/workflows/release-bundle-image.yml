@@ -1,6 +1,6 @@
 name: Release bundle image
 
-# Build THE strad bundle image — all forty-eight MCP servers in one container — and
+# Build THE strad bundle image — all forty-nine MCP servers in one container — and
 # push it to ghcr.
 #
 # The build itself is `release-supplementary-image.yml`, which every
@@ -23,12 +23,12 @@ name: Release bundle image
 # (`--wait-for-image`). See "which image a deploy ships" in
 # docs/operate/operations.md.
 #
-# BUILD CONTEXT IS THE REPO ROOT. This image is assembled from thirty-six projects
+# BUILD CONTEXT IS THE REPO ROOT. This image is assembled from thirty-seven projects
 # that live in different directories (servers/bundle-api, images/bundle-google,
 # servers/onepassword, servers/remote-filesystem, servers/pulse-subregistry,
 # servers/strad-fetch, servers/grafana, servers/victorialogs,
 # servers/{good-eggs,fetchpet,pointsyeah,x-twitter,telegram,whatsapp,messenger,bill-spend,aws-device-farm,liveoak,icloud-photos,ssh},
-# servers/{airtable,flightaware,digitalocean,hetzner,glitchtip,discord,linear,github,yunmai,vendor-billing,postgres,hatchbox,image-tools,nutrition-facts,diet-tracker}),
+# servers/{airtable,flightaware,digitalocean,hetzner,glitchtip,discord,linear,github,yunmai,brightdata-browser,vendor-billing,postgres,hatchbox,image-tools,nutrition-facts,diet-tracker}),
 # each built in its own stage with its own lockfile. So `paths:` below has to watch all of them: a
 # change to any one of those servers changes this image.
 #
@@ -64,6 +64,7 @@ on:
       - "servers/x-twitter/**"
       - "servers/pulse-subregistry/**"
       - "servers/strad-fetch/**"
+      - "servers/brightdata-browser/**"
       - "servers/grafana/**"
       - "servers/victorialogs/**"
       - "servers/telegram/**"
@@ -115,7 +116,7 @@ jobs:
       contents: read
       packages: write
     with:
-      # The repo root, because the Dockerfile COPYs from thirty-six trees.
+      # The repo root, because the Dockerfile COPYs from thirty-seven trees.
       context: .
       file: servers/bundle/Dockerfile
       image: ghcr.io/tadasant/strad-bundle

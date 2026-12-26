@@ -363,6 +363,10 @@ learn:
   WhatsApp answers by kicking one off while both write its Signal state. The
   paths this applies to are `SINGLE_SOCKET_PATHS` in `src/deploy/appspec.ts`.
   See [WhatsApp](/servers/whatsapp/#exactly-one-instance).
+- **Nor may a component that serves `/brightdata-browser`.** An open browser
+  session is held in one process's memory, so a second replica would get calls
+  for sessions it does not have. These paths are `STATEFUL_SESSION_PATHS`, in the
+  same file. See [BrightData browser](/servers/brightdata-browser/#where-a-session-lives).
 - **Deploy from a registry image, not a GitHub source.** App Platform's GitHub
   integration needs an interactive OAuth handshake and can't be driven headlessly
   from CI.

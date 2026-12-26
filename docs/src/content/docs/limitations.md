@@ -651,12 +651,12 @@ nothing warns beforehand. Publishing the OAuth app removes the expiry.
 
 ## The deployment
 
-### 24. Forty-eight servers share one process and one CPU
+### 24. Forty-nine servers share one process and one CPU
 
-The `bundle` component runs one Node process that mounts forty-eight MCP servers,
+The `bundle` component runs one Node process that mounts forty-nine MCP servers,
 launches one shared Chromium and supervises an `mcp-grafana` and an
 `mcp-victorialogs` child process per mount that uses one, on
-`apps-s-1vcpu-2gb`. A crash in the host takes all forty-eight down together, and
+`apps-s-1vcpu-2gb`. A crash in the host takes all forty-nine down together, and
 Chromium contends with every other server for the single vCPU.
 
 Measured working set is ~760MB with two browser servers logging in at once, against
@@ -1068,7 +1068,7 @@ rather than red — though each call still fails after eight refusals.
 keeps a listed parameter current in a supplementary container's environment
 without a redeploy. It cannot make the MCP server inside that container **look**
 at the new value — that is a property of the upstream, and the bundle image runs
-forty-eight of them, most written by other people.
+forty-nine of them, most written by other people.
 
 `strad-fetch` builds its scraping clients inside a factory the host invokes per
 request, so a rotated key is used by the next tool call; that is the case the
@@ -2324,7 +2324,7 @@ ever rebuilt with a rootless or hand-installed docker, where buildx lives in
 
 **Serialising the workflows was the alternative.** A `concurrency:` group would
 have ended it too, at the cost of every push taking the sum of its builds rather
-than the longest — the bundle alone is thirty-six dependency trees. Isolation costs a
+than the longest — the bundle alone is thirty-seven dependency trees. Isolation costs a
 `mkdir`.
 
 ### 49. The Telegram MTProto library is archived upstream
@@ -2722,7 +2722,7 @@ leak. Nothing in the cache is a credential; it is public pages someone fetched.
 
 **What the fork DID bound is the memory.** Upstream's store grows for the life of
 the process, which is fine for a subprocess the OS reclaims and an out-of-memory
-kill in a container that hosts forty-eight mounts. The cache is LRU-bounded on both
+kill in a container that hosts forty-nine mounts. The cache is LRU-bounded on both
 entry count and bytes, and the filesystem backend is gone (App Platform gives the
 container no persistent volume, so it was memory with extra steps).
 
@@ -5598,7 +5598,7 @@ its own. It is the first flow-through source on the public bundle image.
 
 - **The grant belongs to the component.** Core can only tell which component is
   calling, and every mount on `bundle` shares one token. Any of the bundle's
-  forty-eight servers, most of them third-party code, could read or append to the
+  forty-nine servers, most of them third-party code, could read or append to the
   one pinned spreadsheet. A bundle of its own for `diet-tracker` closes that, at
   the cost of a component.
 - **Staging is not durable.** Staging runs the memory store, because it has no
@@ -6287,3 +6287,27 @@ ERROR. A refusal is still an ERROR at once.
   `mcp.list_tools_failed`, unless the token core holds still works.
 
 See `HACKS.md` #208.
+
+---
+
+### 209. The BrightData browser has met a stand-in only, and its sessions live in one process
+
+[The BrightData browser](/servers/brightdata-browser/) keeps each open browser in
+the bundle process's memory.
+
+- **No session at BrightData has been opened with it.** Its suite drives a real
+  Chromium behind a stand-in. The first real call will settle whether the API key
+  can fetch the zone's login, whether the page outline works through BrightData's
+  proxy, and whether card fields and payment pages on another domain are allowed.
+- **A CAPTCHA BrightData solves may submit the form it sits in.** The server asks it
+  not to, and cannot tell whether it was heard.
+- **A deploy or a crash of the bundle ends every session.** A cart is lost with it.
+- **Holding the `session_id` is holding the browser.** It is not tied to a principal.
+- **One caller can use all five sessions** until they have been idle five minutes.
+- **Hiding typed numbers and card numbers is a best effort.** One the page splits
+  between elements or lines, or draws as an image, CSS content or in a closed shadow
+  root, is shown. An innocent number that matches one is hidden.
+- **BrightData's usage policy is not enforced by strad.** It forbids, among other
+  things, buying tickets automatically.
+
+See `HACKS.md` #209.

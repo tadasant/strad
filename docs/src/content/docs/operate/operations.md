@@ -63,8 +63,8 @@ for both headlines.
 ## `ci.yml` — the gate on every PR
 
 Runs on PRs and pushes to `main`. Eleven jobs, all `runs-on: ubuntu-latest` and
-each with a `timeout-minutes` — one of which, `servers`, is a thirty-six-leg
-matrix over the server trees. A push to a PR therefore starts forty jobs at
+each with a `timeout-minutes` — one of which, `servers`, is a thirty-seven-leg
+matrix over the server trees. A push to a PR therefore starts forty-eight jobs at
 once, and GitHub caps how many hosted jobs an account runs concurrently, so a few
 legs can sit queued behind the others for a short while. That is a wait, not a
 failure:
@@ -282,6 +282,13 @@ failure:
     the refresh is refused, one sign-in shared by concurrent calls, the
     password never in a result, and a reading typed into the app never passing
     as the scale's.
+  - **`brightdata-browser`** — tests, and the one leg that launches a browser.
+    strad's own remote browser server, against a real Chromium behind a stand-in
+    for BrightData's endpoint: a session kept across MCP connections, a card
+    number typed into a cross-origin frame and then found in no result, picture
+    or log line, a caller without the session's id reaching nothing, and no
+    browser outliving its session, its limits or the process. BrightData's own
+    limits and refusals are not in it.
   - **`vendor-billing`** — tests. strad's own billing reads, against fake
     vendors: no tool taking free-form input, each tool reporting
     `not configured` on its own, every credential scrubbed from results and
@@ -325,7 +332,7 @@ failure:
   - **`bundle/host`** — tests, and no separate build leg, because `npm test` is
     `npm run build && vitest run` — `tsc` over `src/`, so a type error there
     still fails the PR. The host is the process every bundle container runs: it
-    mounts every tree in the image, 48 mounts, which staging's 47
+    mounts every tree in the image, 49 mounts, which staging's 47
     supplementary-image slugs resolve to. Its suite runs over its TypeScript
     sources with no `/app/trees` to mount: the per-slug environment
     discovery, the two `degraded` verdicts, the presence route's wiring and the
@@ -930,7 +937,7 @@ below for the move that publishes one.
 The walk-back rule is the one thing that differs from the core, and it is
 inverted. `release-image.yml` builds every commit except docs-only ones;
 `release-bundle-image.yml` has a `paths:` filter — one entry per thing that
-changes the image: the thirty-six trees the Dockerfile bakes, the bundle host, the
+changes the image: the thirty-seven trees the Dockerfile bakes, the bundle host, the
 workflow itself, and the shared release body it delegates to — so **most**
 commits cut no bundle image
 and stepping past them is the normal case, not an exception. `--kind bundle` reads
@@ -1497,7 +1504,7 @@ to the value that is wrong for it: `refuse-off-main: true` because
 `strad-bundle:latest` is what live staging tracks, `cache-scope: bundle` because
 this build is large enough to evict every one-tree image out of the shared gha
 scope, and `file: servers/bundle/Dockerfile` because its `context:` is the repo
-root — thirty-six trees, so the root is the only context that can `COPY` them all.
+root — thirty-seven trees, so the root is the only context that can `COPY` them all.
 Dropped, each of the three fails silently rather than loudly, which is why
 `test/workflow-release-callers.test.ts` asserts all three on that caller by
 name.
@@ -1711,7 +1718,7 @@ declares fifty server slugs, and fourteen of them are on:
 - forty-three `supplementary-image` entries on the one `bundle` component running
   `ghcr.io/tadasant/strad-bundle`. They land on twenty-nine paths, because a
   read-only and a read-write variant of one upstream are two entries sharing one
-  `path`: twenty-eight of the bundle image's forty-eight baked mounts, plus
+  `path`: twenty-eight of the bundle image's forty-nine baked mounts, plus
   `/grafana-registry`, a per-slug instance the host stands up for that slug's own
   Grafana credential. Twenty-one are off because they
   [need a test account](#servers-that-wait-for-a-test-account). Eleven more — `telegram-ro`, `telegram-rw`,

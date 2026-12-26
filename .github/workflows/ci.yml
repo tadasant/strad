@@ -232,6 +232,14 @@ jobs:
   #               matter are the sign-in, the token refresh and re-sign-in, and
   #               a reading the scale did not produce never passing as one.
   #
+  #   brightdata-browser
+  #               test. strad's own remote browser server, against a real Chromium
+  #               behind a stand-in for BrightData's endpoint, and a shop whose
+  #               card form is in a cross-origin frame. The suites that matter are
+  #               that a typed card number is in no result, picture or log line,
+  #               that a caller without a session's id reaches nothing, and that
+  #               no browser outlives its session, its limits or the process.
+  #
   #   vendor-billing
   #               test. strad's own billing reads: OpenRouter credits and key
   #               usage, OpenAI organization costs, a GCP billing export's month
@@ -407,7 +415,7 @@ jobs:
   #               repo would say so.
   #
   #   bundle/host test. THE host: the process every bundle container runs. It
-  #               mounts every tree in the image — 48 mounts, which staging's 47
+  #               mounts every tree in the image — 49 mounts, which staging's 47
   #               supplementary-image slugs resolve to, since a capability
   #               variant is another slug on the same mount. Its `tree:` carries
   #               a slash because it is a tree one level deeper than the rest —
@@ -448,7 +456,7 @@ jobs:
         include:
           # skip-browser sets PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD on the install. The
           # three trees that depend on Playwright get their Chromium from the
-          # image's base layer, and nothing in CI launches one.
+          # image's base layer, and nothing in their suites launches one.
           - tree: good-eggs
             build: true
             test: true
@@ -581,6 +589,13 @@ jobs:
             build: false
             test: true
             skip-browser: false
+          # The one leg that launches a browser: its suite puts a real Chromium
+          # behind a stand-in for BrightData's endpoint.
+          - tree: brightdata-browser
+            build: false
+            test: true
+            skip-browser: true
+            chromium: true
           - tree: grafana
             build: false
             test: true
@@ -611,6 +626,10 @@ jobs:
           # Empty rather than "0" when the leg does not want it: Playwright reads
           # this as a plain truthy check, and "0" is truthy.
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: ${{ matrix.skip-browser && '1' || '' }}
+      - name: Install Chromium
+        if: matrix.chromium
+        working-directory: servers/${{ matrix.tree }}
+        run: npx playwright-core install --with-deps --no-shell chromium
       - name: Build
         if: matrix.build
         working-directory: servers/${{ matrix.tree }}
@@ -695,7 +714,7 @@ jobs:
           node "$STRAD_HOSTD_HOME/app/build/cli.js" keys | awk '{ if (length($2) < 32) exit 1 }'
           ./install/uninstall.sh --purge
 
-  # THE bundle: forty-eight MCP servers, thirty-six dependency trees, one Chromium and the
+  # THE bundle: forty-nine MCP servers, thirty-seven dependency trees, one Chromium and the
   # `op` CLI in one container. It is now the only supplementary component strad
   # deploys, so a PR that cannot build it — or that builds one where a server
   # silently lost half its tools — is a failing PR.

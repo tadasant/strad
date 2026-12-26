@@ -1,6 +1,6 @@
 # bundle — THE strad supplementary image
 
-Forty-eight MCP servers. One container. One Chromium. One `op` binary. One
+Forty-nine MCP servers. One container. One Chromium. One `op` binary. One
 `mcp-grafana` binary and one `mcp-victorialogs` binary.
 
 ```
@@ -8,13 +8,13 @@ Forty-eight MCP servers. One container. One Chromium. One `op` binary. One
 /x-twitter /telegram /whatsapp /messenger /bill-spend /aws-device-farm /liveoak /icloud-photos /icloud-notes /ssh /image-diff
 /svg-tracer /nutrition-facts /diet-tracker /airtable /flightaware /digitalocean /hetzner /glitchtip /discord /linear /github /yunmai /vendor-billing /postgres /hatchbox
 /pulse-subregistry
-/strad-fetch /grafana /victorialogs
+/strad-fetch /brightdata-browser /grafana /victorialogs
 /google-flights /gmail /google-calendar /google-docs /google-sheets /google-drive /google-search-console
 /onepassword /secrets
 /good-eggs /fetchpet /pointsyeah
 ```
 
-Forty-eight is the floor, not a constant: seventeen of those mounts (`/telegram`,
+Forty-nine is the floor, not a constant: seventeen of those mounts (`/telegram`,
 `/remote-filesystem-tmp-public`, `/google-sheets`, `/google-search-console`, `/google-drive`, `/gmail`,
 `/google-docs`, `/google-calendar`, `/grafana`, `/victorialogs`, `/glitchtip`, `/discord`, `/linear`, `/github`,
 `/postgres`, `/hatchbox`, `/onepassword`) are re-mounted once more per slug the container holds a separate
@@ -76,10 +76,10 @@ binaries sit in the image unused. `/healthz` reports the sidecar under
 `tailnet` and never folds it into `ok`. See
 [`docs/operate/tailnet`](../../docs/src/content/docs/operate/tailnet.md).
 
-## How thirty-six projects become one image
+## How thirty-seven projects become one image
 
 `Dockerfile`'s build context is the **repo root**, because the servers live in
-thirty-six different places:
+thirty-seven different places:
 
 | tree | source | servers |
 | --- | --- | --- |
@@ -91,6 +91,7 @@ thirty-six different places:
 | `x-twitter` | `servers/x-twitter` | x-twitter |
 | `pulse-subregistry` | `servers/pulse-subregistry` | pulse-subregistry |
 | `strad-fetch` | `servers/strad-fetch` | strad-fetch (web fetching, strad's own fork) |
+| `brightdata-browser` | `servers/brightdata-browser` | brightdata-browser (a remote browser at BrightData that stays open across calls: open, click, type, screenshot; strad's own) |
 | `grafana` | `servers/grafana` | grafana (proxies the pinned `mcp-grafana` Go binary, baked in) |
 | `victorialogs` | `servers/victorialogs` | victorialogs (proxies the pinned `mcp-victorialogs` Go binary, baked in; read-only; plus strad's `count_logs`) |
 | `telegram` | `servers/telegram` | telegram (MTProto, a user session) |
@@ -122,7 +123,7 @@ thirty-six different places:
 
 Each is built **in its own stage, with its own lockfile and its own
 `node_modules`**, exactly as its standalone image builds it, and lands at
-`/app/trees/<name>`. Nothing is merged. Merging thirty-six dependency trees is how
+`/app/trees/<name>`. Nothing is merged. Merging thirty-seven dependency trees is how
 you find out in production that two of them wanted different Playwright versions.
 
 `host/` imports across the trees **by path** (`src/trees.ts`). Node resolves each
@@ -227,7 +228,7 @@ could perform one. See [`servers/secrets/README.md`](../secrets/README.md).
 
 ## Blast radius, honestly
 
-Forty-eight servers share a process. A crash is a forty-eight-server outage. Everything
+Forty-nine servers share a process. A crash is a forty-nine-server outage. Everything
 that *can* be made survivable is:
 
 - a browser server whose **login fails** is marked `degraded` in `/healthz`; the
