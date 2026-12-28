@@ -41,7 +41,10 @@ move together and Dependabot bumps them separately. A Playwright advisory is
 an alert, not a PR. A new tree under `servers/**` needs its directory added
 there, or Dependabot never reads its lockfile.
 `test/dependabot.coverage.test.ts` fails until every tracked manifest is listed
-or excluded with a reason. The Swift packages and the Python scripts are not
+or excluded with a reason. It also fails on an `overrides` entry that pins a
+package the same `package.json` depends on directly: npm refuses to bump one
+(`EOVERRIDE`), so the update job fails. Write the override as `"$<package>"`,
+which follows the direct dependency. The Swift packages and the Python scripts are not
 listed because they depend on nothing outside the platform. The binaries the
 bundle image downloads are not manifests, so
 [nothing proposes an update for them](/limitations/#197-nothing-watches-the-binaries-the-build-downloads).
