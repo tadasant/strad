@@ -107,6 +107,45 @@ describe(".github/dependabot.yml", () => {
     expect(listed("gomod")).toEqual(modules);
   });
 
+  it("has no override that would block an update of a direct dependency", () => {
+    // npm refuses, with EOVERRIDE, a literal override of a package the same
+    // manifest depends on directly, unless the two are spelled the same.
+    // Dependabot installs an exact version, so they never are, and the
+    // weekly run ends red. `"$name"` follows the direct dependency instead.
+    const blocking = tracked
+      .filter((f) => basename(f) === "package.json")
+      .flatMap((f) => {
+        const manifest = JSON.parse(read(f)) as Record<
+          string,
+          Record<string, string | { "."?: string }> | undefined
+        >;
+        const direct = new Set(
+          [
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+          ].flatMap((field) => Object.keys(manifest[field] ?? {})),
+        );
+        return Object.entries(manifest.overrides ?? {}).flatMap(
+          ([key, rule]) => {
+            // An object's "." is the rule for the package itself. Without one
+            // npm takes the key's range (`name@^1`), and a bare key has none:
+            // it only reaches the packages below.
+            const name = key.replace(/(?<=.)@.*$/, "");
+            const spec =
+              typeof rule === "string"
+                ? rule
+                : (rule["."] ?? key.slice(name.length + 1));
+            return direct.has(name) && spec && spec !== "$" + name
+              ? [`${f}: ${key} -> ${spec}`]
+              : [];
+          },
+        );
+      });
+    expect(blocking).toEqual([]);
+  });
+
   it("reads the workflows and the local actions", () => {
     expect(listed("github-actions")).toEqual(["/", "/.github/actions/*"]);
     // The glob is one level deep, so an action nested further is not read.
