@@ -26,17 +26,19 @@ export const MESSAGE_ID_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
  */
 export const ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9_-]+={0,2}$/;
 
+const CHARACTERS = 'only letters, digits, "-" and "_"';
+
 function assertId(
   kind: string,
   pattern: RegExp,
   value: string,
-  parameter: string,
+  rule: string,
   source: string
 ): void {
   if (pattern.test(value)) return;
   throw new Error(
     `Not a Gmail ${kind} ID: ${JSON.stringify(value.slice(0, 64))}. ` +
-      `${parameter} takes only letters, digits, "-" and "_". ${source}`
+      `${rule}. ${source}`
   );
 }
 
@@ -50,19 +52,24 @@ export function assertMessageId(messageId: string, parameter = 'email_id'): void
     'message',
     MESSAGE_ID_PATTERN,
     messageId,
-    parameter,
+    `${parameter} takes ${CHARACTERS}, at most 256 of them`,
     'Get one from list_email_conversations or search_email_conversations.'
   );
 }
 
-export function draftPath(draftId: string): string {
+/** The same for a draft ID, in a path or, for a send, in the body. */
+export function assertDraftId(draftId: string, parameter = 'draft_id'): void {
   assertId(
     'draft',
     DRAFT_ID_PATTERN,
     draftId,
-    'draft_id',
+    `${parameter} takes ${CHARACTERS}, at most 256 of them`,
     'Get one from list_draft_emails or upsert_draft_email.'
   );
+}
+
+export function draftPath(draftId: string): string {
+  assertDraftId(draftId);
   return `/drafts/${draftId}`;
 }
 
@@ -77,7 +84,7 @@ export function attachmentPath(messageId: string, attachmentId: string): string 
     'attachment',
     ATTACHMENT_ID_PATTERN,
     attachmentId,
-    'attachmentId',
+    `attachmentId takes ${CHARACTERS}`,
     "It is the body.attachmentId of a part in the message's payload."
   );
   return `${message}/attachments/${attachmentId}`;

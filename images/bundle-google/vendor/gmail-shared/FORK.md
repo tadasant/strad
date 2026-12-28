@@ -556,9 +556,13 @@ draft IDs only.
 - `src/gmail-client/lib/gmail-ids.ts` holds one pattern per ID type and builds
   the paths. A value outside its set is refused as `Not a Gmail message ID: "…"`,
   with the parameter's name and where a valid one comes from. Draft IDs go
-  through the same helper and give the same kind of answer.
-- Every tool that takes a message ID also checks it first, before a token
-  refresh, a label create, an attachment download or a confirmation prompt.
+  through the same helper and give the same kind of answer, in
+  `delete_draft_email` too.
+- Every tool that takes a message or draft ID also checks it first, before a
+  token refresh, a label create, an attachment download or a confirmation
+  prompt. That includes `send_email`'s `from_draft_id`, which goes in a request
+  body rather than a path: a human is not asked to approve a draft that cannot
+  exist.
   `reply_to_email_id` is checked when it is used, which is with a `thread_id`.
 - Message and draft IDs are 1 to 256 characters of `[A-Za-z0-9_-]`. An attachment
   ID has the same alphabet, optional `=` padding, and NO maximum length: Gmail's
@@ -577,5 +581,5 @@ draft IDs only.
 
 **Tests.** `images/bundle-google/test/gmail-id-checks.test.ts`: nine malformed
 values per ID type, each refused with no `fetch`; valid IDs, a 2,700-character
-attachment ID included, at their exact URLs; and the five tools refusing with no
-client call, no request and no prompt. Stubs only.
+attachment ID included, at their exact URLs; each tool refusing with no client
+call, no request and no prompt; and an unused `reply_to_email_id` left alone. Stubs only.

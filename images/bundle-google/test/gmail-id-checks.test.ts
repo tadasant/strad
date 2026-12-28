@@ -16,6 +16,7 @@ import { getAttachment } from "../vendor/gmail-shared/src/gmail-client/lib/get-a
 import { getEmailConversationTool } from "../vendor/gmail-shared/src/tools/get-email-conversation.js";
 import { changeEmailConversationTool } from "../vendor/gmail-shared/src/tools/change-email-conversation.js";
 import { downloadEmailAttachmentsTool } from "../vendor/gmail-shared/src/tools/download-email-attachments.js";
+import { deleteDraftEmailTool } from "../vendor/gmail-shared/src/tools/delete-draft-email.js";
 import { upsertDraftEmailTool } from "../vendor/gmail-shared/src/tools/draft-email.js";
 import { sendEmailTool } from "../vendor/gmail-shared/src/tools/send-email.js";
 import type { IGmailClient } from "../vendor/gmail-shared/src/server.js";
@@ -108,7 +109,15 @@ describe("an attachment ID", () => {
   });
 });
 
-describe("the tools refuse a malformed message ID before doing anything", () => {
+describe("an ID that is too long", () => {
+  it("is refused with the limit in the error", async () => {
+    await expect(getMessage(BASE, {}, "a".repeat(257))).rejects.toThrow(/at most 256/);
+    await expect(getDraft(BASE, {}, "a".repeat(257))).rejects.toThrow(/at most 256/);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("the tools refuse a malformed ID before doing anything", () => {
   const SUBJECT = "Re: the apartment";
   // Every property is a spy, so any client call at all is seen.
   function watched() {
@@ -116,7 +125,7 @@ describe("the tools refuse a malformed message ID before doing anything", () => 
     const client = new Proxy({} as IGmailClient, {
       get: (_t, name) => async () => {
         used.push(String(name));
-        return {};
+        return name === "getAccountEmail" ? "me@example.com" : { id: "r-1", message: {} };
       },
     });
     return { client, used };
@@ -161,5 +170,48 @@ describe("the tools refuse a malformed message ID before doing anything", () => 
     expect(used).toEqual([]);
     expect(calls).toEqual([]);
     expect(prompt).not.toHaveBeenCalled();
+  });
+
+  const NEW_MAIL = { to: "a@example.com", subject: "s", plaintext_body: "b" };
+
+  it.each([
+    ["delete_draft_email", deleteDraftEmailTool, "draft_id", {}],
+    [
+      "upsert_draft_email",
+      upsertDraftEmailTool,
+      "draft_id",
+      { ...NEW_MAIL, attachments: [{ url: "https://example.com/a.pdf" }] },
+    ],
+    ["send_email", sendEmailTool, "from_draft_id", {}],
+  ])("%s, naming its draft parameter", async (_name, make, parameter, extra) => {
+    const prompt = vi.spyOn(server, "elicitInput");
+    const { client, used } = watched();
+    const result = await make(server, () => client).handler({ ...extra, [parameter]: SUBJECT });
+    expect(result.isError).toBe(true);
+    const [block] = result.content as Array<{ text: string }>;
+    expect(block.text).toContain(`Not a Gmail draft ID: "${SUBJECT}". ${parameter} takes`);
+    expect(used).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it("but leave a reply_to_email_id nothing reads alone", async () => {
+    // Without a thread_id the tool does not look the original message up.
+    const { client, used } = watched();
+    const result = await upsertDraftEmailTool(server, () => client).handler({
+      ...NEW_MAIL,
+      reply_to_email_id: SUBJECT,
+    });
+    expect(result.isError).toBeUndefined();
+    expect(used).toContain("createDraft");
+    expect(used).not.toContain("getMessage");
+
+    // Nor does a send of an existing draft, which has its own reply headers.
+    const sent = await sendEmailTool(server, () => client).handler({
+      from_draft_id: "r-1",
+      thread_id: "19a00000000000aa",
+      reply_to_email_id: SUBJECT,
+    });
+    expect(JSON.stringify(sent.content)).not.toContain("Not a Gmail message ID");
   });
 });
