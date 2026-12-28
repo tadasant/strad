@@ -34,6 +34,7 @@ import {
 import { forgetDeploymentDiagnosis } from "../ui/secret-status.ts";
 import { event } from "../telemetry/index.ts";
 import { errorSummary } from "../util/error-text.ts";
+import { param } from "./param.ts";
 
 /**
  * `GET`/`POST /_strad/params/{slug}/{VARIABLE}` — a hosted server reading and
@@ -338,8 +339,8 @@ function target(
 
   const listed = lookup(
     opts.config,
-    req.params.slug ?? "",
-    req.params.variable ?? "",
+    param(req, "slug"),
+    param(req, "variable"),
   );
   // The caller's own component, or nothing. `lookup` already matched the one
   // enabled supplementary server by this slug; its `bundle:` is the component
@@ -369,7 +370,7 @@ function target(
     event({ evt: "strad.param_refused" });
     console.warn(
       `[strad] refused ${req.method} /_strad/params for ` +
-        `${req.params.slug}/${req.params.variable} from component ` +
+        `${param(req, "slug")}/${param(req, "variable")} from component ` +
         `"${caller.component}": no enabled supplementary-image server on that ` +
         `component names it under ` +
         `${req.method === "GET" ? "paramsWritable: or paramsRefresh:" : "paramsWritable:"}`,

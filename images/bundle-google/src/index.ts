@@ -33,6 +33,7 @@ import express, { type Request, type Response } from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 
+import { defaultBody, stripError } from "./express-defaults.js";
 import { createMCPServer as createGmailServer } from "./gmail.js";
 import { createMCPServer as createCalendarServer } from "google-calendar-workspace-mcp-server-shared";
 import { createMCPServer as createDocsServer } from "./docs.js";
@@ -125,6 +126,7 @@ async function main(): Promise<void> {
   // Gmail/Docs payloads (attachments, document bodies) can be large; give the
   // JSON body parser real headroom rather than the 100kb default.
   app.use(express.json({ limit: "8mb" }));
+  app.use(defaultBody());
 
   // App Platform / CI liveness. Dependency-free on purpose: it must not depend
   // on Google being reachable, or a flaky upstream would get the whole
@@ -154,7 +156,12 @@ async function main(): Promise<void> {
     });
   }
 
-  const httpServer = app.listen(PORT, () => {
+  app.use(stripError());
+
+  const httpServer = app.listen(PORT, (err?: Error) => {
+    // Express hands a failed bind to this callback rather than leaving it to
+    // crash the process. A component that is not listening has to exit.
+    if (err) throw err;
     console.log(
       JSON.stringify({
         evt: "bundle-google.listening",

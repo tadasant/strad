@@ -23,6 +23,7 @@ import {
 } from "./console-auth.ts";
 import { esc, jsonForScript, layout, renderMessage } from "./render.ts";
 import { errorText } from "../util/error-text.ts";
+import { param } from "../http/param.ts";
 
 /**
  * `/playground/:server` — a human MCP client for ONE server, in the console.
@@ -161,7 +162,7 @@ export function mountPlayground(
   });
 
   app.get("/playground/:server", gate, (req, res) => {
-    const slug = req.params.server ?? "";
+    const slug = param(req, "server");
     const signedInAs = signedInLabel(res);
     const decision = decide(res, opts.config, slug);
 
@@ -354,7 +355,7 @@ export async function withSession(
   /** Telemetry only. The console app host (src/ui/apps.ts) is "app". */
   surface: Surface = "playground",
 ): Promise<void> {
-  const slug = req.params.server ?? "";
+  const slug = param(req, "server");
   const decision = decide(res, opts.config, slug);
   if (!decision.ok) {
     res.status(decision.status).json({

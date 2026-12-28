@@ -502,7 +502,7 @@ export async function startFakeOAuth(
         (req.params.principal === "any" ||
           issued.principal === req.params.principal);
       seen.push({
-        path: req.params.principal!,
+        path: String(req.params.principal),
         bearer,
         principal: issued?.principal ?? null,
         status: live ? 200 : 401,

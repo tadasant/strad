@@ -100,6 +100,7 @@ import {
   type BulkReport,
   type BulkReportLine,
 } from "./bulk-params.ts";
+import { param } from "../http/param.ts";
 
 /**
  * Mount the human, SSO-gated console.
@@ -291,9 +292,8 @@ export function mountConsoleUi(app: Express, opts: ConsoleUiOptions): void {
   });
 
   // The consolidated servers view. `asyncRoute` (src/http/async-route.ts), here
-  // and on every other console route: Express 4 does not catch a rejected async
-  // handler, so an unexpected error becomes a 500 page rather than a hung
-  // request — and, in this process, rather than an exit. `renderUnexpected` is
+  // and on every other console route: an unexpected error becomes the console's
+  // own 500 page rather than Express's bare one. `renderUnexpected` is
   // passed in rather than reached for, which is what keeps this page's wording
   // separate from the connector's (see the note on that function).
   //
@@ -527,7 +527,7 @@ async function handleServerView(
   opts: ConsoleUiOptions,
   gcsList: GcsLister,
 ): Promise<void> {
-  const slug = req.params.server ?? "";
+  const slug = param(req, "server");
   const signedInAs = signedInLabel(res);
 
   // A DECLARATION BEATS A DETECTOR. `resolveServerView` sniffs a server's env for
@@ -1067,7 +1067,7 @@ async function handleSecretAction(
   res: Response,
   opts: ConsoleUiOptions,
 ): Promise<void> {
-  const slug = req.params.server ?? "";
+  const slug = param(req, "server");
   const signedInAs = signedInLabel(res);
   const view = resolveServerView(opts.config, slug, opts.secrets);
 

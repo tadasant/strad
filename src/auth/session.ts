@@ -518,9 +518,8 @@ export function sanitizeNext(raw: unknown, fallback = "/connectors"): string {
  * keep the one that verifies.
  *
  * The value is attacker-controlled and `decodeURIComponent` throws a URIError on
- * a stray `%`. Unhandled, that is a 500 from the gate and — on the async callback
- * route, which Express 4 does not catch — an unhandled rejection that takes the
- * process down. An undecodable value is passed through raw instead; nothing
+ * a stray `%`. Unhandled, that is a 500 from the gate and from the callback
+ * route, for a cookie the human cannot see. An undecodable value is passed through raw instead; nothing
  * downstream trusts it either way.
  */
 export function readCookies(

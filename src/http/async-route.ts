@@ -8,22 +8,18 @@ import { errorSummary } from "../util/error-text.ts";
  *
  * ## Why it has to exist
  *
- * This is Express 4. It calls a handler, IGNORES the promise the handler
- * returns, and never routes that promise's rejection to `next(err)` — and there
- * is no error-handling middleware behind these routes to catch it if it did. So
- * a rejected async handler is an unhandled rejection.
+ * Express routes a rejected handler to `next(err)`, and what waits there is its
+ * stock error page: HTML with a bare 500, to an agent that asked for JSON, and
+ * no `strad.route_failed` event. So the promise is awaited here, once, at the
+ * mount site, and the route's own failure renderer answers the caller.
  *
- * And in this process an unhandled rejection is FATAL, deliberately and by two
- * separate mechanisms. `src/telemetry/errors.ts` registers an
- * `unhandledRejection` handler that calls `process.exit(1)`; on the path where
- * exception reporting is not configured and that handler is never registered,
- * Node 22's own `--unhandled-rejections=throw` default raises it as an uncaught
- * exception instead. Either way the container dies, and it takes every other
- * in-flight request on it with it.
- *
- * That trade — one caller's error response, or the whole component — is never
- * the right one. So the promise is awaited here, once, at the mount site, and
- * the route's own failure renderer answers the caller.
+ * The rejection must also never escape as an UNHANDLED one, which is why the
+ * renderer is guarded too. In this process that is FATAL, by two separate
+ * mechanisms: `src/telemetry/errors.ts` registers an `unhandledRejection`
+ * handler that calls `process.exit(1)`, and where that handler is not
+ * registered, Node 22's own `--unhandled-rejections=throw` default raises it as
+ * an uncaught exception. Either way the container dies, and it takes every
+ * other in-flight request with it.
  *
  * ## Why the renderer is a parameter
  *

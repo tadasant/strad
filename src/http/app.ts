@@ -106,6 +106,8 @@ import {
   STORE_REFRESH_ROUTE,
 } from "../secrets/param-route.ts";
 import { errorText } from "../util/error-text.ts";
+import { param } from "./param.ts";
+import { defaultBody, stripError } from "./express-defaults.ts";
 
 /**
  * The largest body `/mcp-upload` proxies: what the bundle host's own upload
@@ -282,6 +284,9 @@ export function createApp(opts: AppOptions): Express {
 
   app.disable("x-powered-by");
   app.set("trust proxy", true);
+  // Express's default parser reads `?servers[]=a` as a parameter named
+  // `servers[]`, so a selection written that way would narrow nothing.
+  app.set("query parser", "extended");
   // Ahead of every route: a request the edge never saw is refused (or, in log
   // mode, counted) before anything answers it. Core only — a bundle has no
   // public ingress. Null, and nothing installed, without `gateway.originAuth`.
@@ -298,8 +303,8 @@ export function createApp(opts: AppOptions): Express {
     "/mcp-upload/:slug/:token",
     asyncRoute(
       async (req, res) => {
-        const slug = req.params.slug;
-        const token = req.params.token;
+        const slug = param(req, "slug");
+        const token = param(req, "token");
         const adapter = slug ? opts.registry.get(slug) : undefined;
         if (
           adapter?.kind !== "supplementary-image" ||
@@ -351,8 +356,8 @@ export function createApp(opts: AppOptions): Express {
     "/mcp-download/:slug/:token",
     asyncRoute(
       async (req, res) => {
-        const slug = req.params.slug;
-        const token = req.params.token;
+        const slug = param(req, "slug");
+        const token = param(req, "token");
         const adapter = slug ? opts.registry.get(slug) : undefined;
         if (
           adapter?.kind !== "supplementary-image" ||
@@ -400,6 +405,7 @@ export function createApp(opts: AppOptions): Express {
     app.use(TOKEN_LOGIN_PATH, tokenLoginUrlGuard());
   }
   app.use(express.json({ limit: "4mb" }));
+  app.use(defaultBody());
 
   // --- health -------------------------------------------------------------
   // App Platform polls this. Keep it dependency-free: if it CHECKED upstream
@@ -463,11 +469,10 @@ export function createApp(opts: AppOptions): Express {
   // --- the endpoint -------------------------------------------------------
   //
   // Through `asyncRoute` (src/http/async-route.ts), which is not optional here:
-  // `handleMcp` is async, Express 4 drops the promise it returns, and an
-  // unhandled rejection exits this process. The throw surface below the auth
-  // catch is the widest in the repo — the MCP SDK driven over a caller-supplied
-  // body and a caller-controlled socket — so the failure answer is a 500 to the
-  // one caller rather than a restart for all of them.
+  // `handleMcp` is async, and Express would answer its rejection with an HTML
+  // error page and no event. The throw surface below the auth catch is the
+  // widest in the repo — the MCP SDK driven over a caller-supplied body and a
+  // caller-controlled socket.
   //
   // `jsonFailure` and not a renderer of its own, because the body is the point:
   // a fixed word. This endpoint says nothing to an agent about how it failed
@@ -728,6 +733,7 @@ export function createApp(opts: AppOptions): Express {
     app.post(PRESENCE_ROUTE, createPresenceHandler({ env }));
   }
 
+  app.use(stripError());
   return app;
 }
 

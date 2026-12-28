@@ -4,6 +4,7 @@ import {
   CLIENT_METADATA_ROUTE_PREFIX,
   clientMetadataDocument,
 } from "../connectors/upstream.ts";
+import { param } from "./param.ts";
 
 /**
  * `GET /_strad/oauth/client/{slug}.json` — strad's client ID metadata document
@@ -31,7 +32,7 @@ export function createClientMetadataHandler(
   config: StradConfig,
 ): RequestHandler {
   return (req: Request, res: Response) => {
-    const file = req.params.file ?? "";
+    const file = param(req, "file");
     const slug = file.endsWith(".json") ? file.slice(0, -".json".length) : "";
     const document = slug ? clientMetadataDocument(config, slug) : null;
     if (!document) {

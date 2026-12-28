@@ -290,6 +290,21 @@ describe("google-calendar standalone", () => {
     expect(await bad.json()).toMatchObject({ jsonrpc: "2.0", error: { code: -32700 } });
   });
 
+  it("exits non-zero, and never claims to serve, on a port that is taken", async () => {
+    const { url } = await startHttp([]);
+    const child = spawn(process.execPath, [CALENDAR, "--transport", "http", "--port", url.port], {
+      env: cleanEnv(),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    children.push(child);
+    let stderr = "";
+    child.stderr!.on("data", (d) => (stderr += d));
+    const [code] = await once(child, "exit");
+    expect(code).not.toBe(0);
+    expect(stderr).toContain("EADDRINUSE");
+    expect(stderr).not.toContain("serving MCP on");
+  });
+
   it("exits 0 and prints usage to stdout on --help", async () => {
     const child = spawn(process.execPath, [CALENDAR, "--help"], { env: cleanEnv(), stdio: ["ignore", "pipe", "pipe"] });
     children.push(child);

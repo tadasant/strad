@@ -53,6 +53,7 @@ import {
 import { event } from "../telemetry/index.ts";
 import { errorSummary } from "../util/error-text.ts";
 import { asyncRoute, jsonFailure } from "./async-route.ts";
+import { param } from "./param.ts";
 
 /**
  * `POST /_strad/deposit/{slug}/{VARIABLE}` — a WRITE-ONLY door into strad's
@@ -804,14 +805,14 @@ export function createDepositHandler(
         req,
         res,
         caller,
-        req.params.store,
-        req.params.target ?? "",
+        param(req, "store"),
+        param(req, "target"),
         opts,
       );
       return;
     }
-    const slug = req.params.slug ?? "";
-    const variable = req.params.variable ?? "";
+    const slug = param(req, "slug");
+    const variable = param(req, "variable");
     // `replace` exists for named stores alone. Anywhere else it is refused
     // rather than ignored, so nobody believes it overwrote strad's store.
     if (

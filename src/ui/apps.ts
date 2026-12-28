@@ -26,6 +26,7 @@ import type { ServerConfig } from "../config/schema.ts";
 import { withDeadline } from "../util/deadline.ts";
 import { appPwaHead } from "./pwa.ts";
 import { esc, jsonForScript, layout, renderMessage } from "./render.ts";
+import { param } from "../http/param.ts";
 
 /**
  * `/apps/:server` — the console as an MCP Apps HOST.
@@ -344,7 +345,7 @@ export function mountApps(
     "/apps/:server",
     gate,
     asyncRoute(async (req: Request, res: Response) => {
-      const slug = req.params.server ?? "";
+      const slug = param(req, "server");
       const signedInAs = signedInLabel(res);
       const decision = decide(res, opts.config, slug);
       if (!decision.ok) {

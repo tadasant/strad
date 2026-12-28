@@ -67,6 +67,7 @@ import {
   type ConsoleReadGrant,
   type ParameterStore,
 } from "../secrets/parameters/index.ts";
+import { param } from "../http/param.ts";
 
 /**
  * **Connect** / **Reconnect**, on a server slug's console page.
@@ -260,7 +261,7 @@ async function handleConnect(
   res: Response,
   opts: ConnectorUiOptions,
 ): Promise<void> {
-  const slug = req.params.server ?? "";
+  const slug = param(req, "server");
   const signedInAs = signedInLabel(res);
   const entry = connectorFor(opts.config, slug);
 
@@ -974,7 +975,7 @@ async function handleGrantClient(
   res: Response,
   opts: ConnectorUiOptions,
 ): Promise<void> {
-  const slug = req.params.server ?? "";
+  const slug = param(req, "server");
   const signedInAs = signedInLabel(res);
   const entry = connectorFor(opts.config, slug);
 

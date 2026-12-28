@@ -33,6 +33,8 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { localhostHostValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
 
+import { defaultBody } from "../express-defaults.js";
+
 export interface StandaloneServer {
   /** The name logged at startup and reported by `/healthz`. */
   name: string;
@@ -161,6 +163,7 @@ async function serveHttp(spec: StandaloneServer, options: StandaloneOptions): Pr
   app.disable("x-powered-by");
   if (LOOPBACK_HOSTS.includes(options.host)) app.use(localhostHostValidation());
   app.use(express.json({ limit: "8mb" }));
+  app.use(defaultBody());
 
   app.get("/healthz", (_req: Request, res: Response) => {
     res.json({ ok: true, server: spec.name });
@@ -206,15 +209,18 @@ async function serveHttp(spec: StandaloneServer, options: StandaloneOptions): Pr
   });
 
   await new Promise<void>((resolve, reject) => {
-    const httpServer = app.listen(options.port, options.host, () => {
-      httpServer.off("error", reject);
+    const httpServer = app.listen(options.port, options.host, (err?: Error) => {
+      // Express reports a failed bind here, not only as an `error` event.
+      if (err) {
+        reject(err);
+        return;
+      }
       const address = httpServer.address();
       const port = typeof address === "object" && address ? address.port : options.port;
       const host = options.host.includes(":") ? `[${options.host}]` : options.host;
       console.error(`[${spec.name}] serving MCP on http://${host}:${port}/mcp`);
       resolve();
     });
-    httpServer.on("error", reject);
     const shutdown = (): void => {
       httpServer.close(() => process.exit(0));
       setTimeout(() => process.exit(0), 3000).unref();
