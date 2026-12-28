@@ -33,6 +33,7 @@
     "capabilities:sync": "node scripts/sync-vendored.mjs --only capabilities",
     "paramroute:sync": "node scripts/sync-vendored.mjs --only paramroute",
     "envprefix:sync": "node scripts/sync-vendored.mjs --only envprefix",
+    "expressdefaults:sync": "node scripts/sync-vendored.mjs --only expressdefaults",
     "writerules:sync": "node scripts/sync-vendored.mjs --only writerules",
     "elicitation:sync": "node scripts/sync-vendored.mjs --only elicitation",
     "statestore:sync": "node scripts/sync-vendored.mjs --only statestore",
@@ -55,6 +56,7 @@
     "@opentelemetry/semantic-conventions": "^1.43.0",
     "@sentry/node": "10.69.0",
     "express": "^5.3.0",
+    "qs": "^6.16.3",
     "yaml": "^2.6.1",
     "zod": "^4.6.6"
   },
@@ -62,6 +64,7 @@
     "@eslint/js": "^9.17.0",
     "@types/express": "^5.0.6",
     "@types/node": "^22.10.2",
+    "@types/qs": "^6.15.1",
     "eslint": "^9.17.0",
     "globals": "^17.7.0",
     "prettier": "^3.4.2",

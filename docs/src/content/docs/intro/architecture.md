@@ -805,7 +805,9 @@ What `asyncRoute` does not wrap, such as a body the JSON parser refuses, gets
 Express's own answer: a bare `400` or `413` page. Express logs the whole error
 object when it does that, and the parser's errors carry the raw request body, so
 `stripError` in `src/http/express-defaults.ts` runs last and passes on only the
-stack and the status.
+stack and the status. For a body that did not parse, the stack is a fixed line,
+because its message can quote the body. The bundle host and `images/bundle-google`
+run the same file.
 
 ## Sizing bundles
 

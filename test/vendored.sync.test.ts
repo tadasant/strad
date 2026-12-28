@@ -9,7 +9,7 @@ const { copies, drifted, repoPath, select, VENDORED } = manifest;
 /**
  * Vendored copies rot. This is the thing that notices — for every seam at once.
  *
- * Twelve seams cross an npm-tree boundary — nineteen files, since two of them
+ * Thirteen seams cross an npm-tree boundary — twenty files, since two of them
  * are libraries that span four and five — because a supplementary image is its own Docker
  * build context and `servers/bundle/host`, `servers/secrets`, `servers/hatchbox` and `hostd` are
  * their own npm projects. Each has to exist twice, and the only thing standing between
@@ -106,6 +106,7 @@ describe("the vendored-module manifest", () => {
       "deposit",
       "elicitation",
       "envprefix",
+      "expressdefaults",
       "eventswebhook",
       "paramroute",
       "presence",

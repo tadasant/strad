@@ -519,8 +519,8 @@ export function sanitizeNext(raw: unknown, fallback = "/connectors"): string {
  *
  * The value is attacker-controlled and `decodeURIComponent` throws a URIError on
  * a stray `%`. Unhandled, that is a 500 from the gate and from the callback
- * route, for a cookie the human cannot see. An undecodable value is passed through raw instead; nothing
- * downstream trusts it either way.
+ * route, for a cookie the human cannot see. An undecodable value is passed
+ * through raw instead; nothing downstream trusts it either way.
  */
 export function readCookies(
   header: string | undefined,

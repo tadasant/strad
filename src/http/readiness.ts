@@ -416,11 +416,9 @@ export interface ReadinessHandlerOptions {
 export function createReadinessHandler(
   opts: ReadinessHandlerOptions,
 ): RequestHandler {
-  // Guarded by `asyncRoute` (src/http/async-route.ts): an unhandled rejection
-  // would leave the caller's request open until its own timeout, which for a
-  // machine consumer is the worst answer of the three (worse than a 500, which
-  // at least tells it something) — and in this process it would also exit the
-  // container. The two `try` blocks below stay: they answer 401 and
+  // Guarded by `asyncRoute` (src/http/async-route.ts): a rejection
+  // left to Express is an HTML page, to a machine consumer that asked for JSON,
+  // and no event. The two `try` blocks below stay: they answer 401 and
   // `readiness_failed` specifically, and a catch-all cannot.
   return asyncRoute(
     async (req: Request, res: Response) => {

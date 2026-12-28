@@ -1,4 +1,5 @@
 import express, { type Express } from "express";
+import qs from "qs";
 import {
   ConsoleTokenStore,
   consoleTokenLoginStatus,
@@ -284,9 +285,12 @@ export function createApp(opts: AppOptions): Express {
 
   app.disable("x-powered-by");
   app.set("trust proxy", true);
-  // Express's default parser reads `?servers[]=a` as a parameter named
-  // `servers[]`, so a selection written that way would narrow nothing.
-  app.set("query parser", "extended");
+  // Neither of Express's own parsers fits `?servers=`. The default reads
+  // `?servers[]=a` as a parameter named `servers[]`, which would narrow nothing,
+  // and "extended" turns more than 20 repeats into an object.
+  app.set("query parser", (query: string) =>
+    qs.parse(query, { allowPrototypes: true, arrayLimit: 1000 }),
+  );
   // Ahead of every route: a request the edge never saw is refused (or, in log
   // mode, counted) before anything answers it. Core only — a bundle has no
   // public ingress. Null, and nothing installed, without `gateway.originAuth`.
@@ -976,8 +980,7 @@ function mountConsole(
   // Wrapped, because everything down to `google.completeAuth` runs outside this
   // handler's own `try`: unsealing the transaction cookie, clearing it, the
   // state comparison and the session cookie it issues on the way out. Any of
-  // them throwing on a callback a browser can reach unauthenticated would be an
-  // unhandled rejection, and this process exits on one.
+  // them can throw on a callback a browser reaches unauthenticated.
   app.get(
     "/console/oauth/callback",
     asyncRoute(async (req, res) => {

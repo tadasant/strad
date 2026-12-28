@@ -85,11 +85,27 @@ describe("Express defaults, through the real app", () => {
       await vi.waitFor(() => expect(errs).toHaveBeenCalledOnce());
       const logged = errs.mock.calls[0]![0] as Error & { status?: number };
       expect(logged.status).toBe(400);
-      expect(logged.stack).toContain("SyntaxError");
+      expect(logged.stack).toBe("SyntaxError: the request body did not parse");
       expect(Object.keys(logged)).not.toContain("body");
       expect(inspect(logged, { depth: null, showHidden: true })).not.toContain(
         CANARY,
       );
+    } finally {
+      errs.mockRestore();
+    }
+  });
+
+  it("never logs a malformed body short enough for the message to quote whole", async () => {
+    const errs = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "[hunter2]",
+      });
+      // Express logs on a later turn than it answers.
+      await vi.waitFor(() => expect(errs).toHaveBeenCalledOnce());
+      expect(inspect(errs.mock.calls[0])).not.toContain("hunter2");
     } finally {
       errs.mockRestore();
     }
@@ -109,5 +125,12 @@ describe("Express defaults, through the real app", () => {
   it("reads `?servers[]=` as the servers parameter, so it still narrows", async () => {
     const res = await fetch(`${baseUrl}/probe?servers[]=alpha&servers[]=beta`);
     expect(await res.json()).toMatchObject({ servers: ["alpha", "beta"] });
+  });
+
+  it("reads more repeats than there are slugs as one list", async () => {
+    const slugs = Array.from({ length: 60 }, (_, i) => `s${i}`);
+    const query = slugs.map((s) => `servers=${s}`).join("&");
+    const res = await fetch(`${baseUrl}/probe?${query}`);
+    expect(await res.json()).toMatchObject({ servers: slugs });
   });
 });

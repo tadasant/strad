@@ -79,7 +79,7 @@
 // FIRST, before any other import is evaluated: restores the per-slug variables
 // the render baked once. See ./env-copies.ts.
 import "./env-copies.js";
-import express, { type Request, type Response } from "express";
+import express, { type Request, type RequestHandler, type Response } from "express";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -88,7 +88,7 @@ import { fileURLToPath } from "node:url";
 import { getSharedBrowser, closeSharedBrowser, browserIsUp, browserLaunchCount } from "./browser.js";
 import { serveDownload, type DownloadOutcome } from "./download-route.js";
 import { prefixedEnvName, slugEnvView } from "./env-prefix.js";
-import { jsonBodyParser, stripError } from "./express-defaults.js";
+import { defaultBody, stripError } from "./express-defaults.js";
 import { requireInternalToken } from "./internal-auth.js";
 import { errMessage, log, logError, logWarn } from "./log.js";
 import {
@@ -3552,7 +3552,14 @@ async function main(): Promise<void> {
   // body read and parsed before being told no. The raw upload routes above make
   // the same point from the other side: JSON artifacts there are stored as bytes
   // rather than parsed away, which is why they had to be registered first.
-  const jsonBody = jsonBodyParser("20mb");
+  const parseJson = express.json({ limit: "20mb" });
+  const emptyBody = defaultBody();
+  const jsonBody: RequestHandler = (req, res, next) => {
+    parseJson(req, res, (err?: unknown) => {
+      if (err) next(err);
+      else emptyBody(req, res, next);
+    });
+  };
 
   // Presence, for the console that cannot see this process.
   //

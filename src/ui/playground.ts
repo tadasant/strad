@@ -206,8 +206,8 @@ export function mountPlayground(
   // `withSession` is unguarded — its own `try` renders the upstream's words to
   // the human who asked for them. It is what runs OUTSIDE that `try`: `decide()`,
   // the linked transport pair, `buildGatewayServer()`, `consolePrincipal()`, and
-  // on the call route the body reading above it. An unhandled rejection out of
-  // any of those exits this process.
+  // on the call route the body reading above it. Express
+  // would answer a rejection out of any of those with its own HTML page.
   app.post(
     "/playground/:server/tools/list",
     gate,
