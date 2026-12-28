@@ -129,11 +129,15 @@ describe(".github/dependabot.yml", () => {
         );
         return Object.entries(manifest.overrides ?? {}).flatMap(
           ([key, rule]) => {
-            // A key may carry a range (`name@^1`), and an object's "." is the
-            // rule for the package itself. Without one it only reaches below.
+            // An object's "." is the rule for the package itself. Without one
+            // npm takes the key's range (`name@^1`), and a bare key has none:
+            // it only reaches the packages below.
             const name = key.replace(/(?<=.)@.*$/, "");
-            const spec = typeof rule === "string" ? rule : rule["."];
-            return direct.has(name) && spec && !spec.startsWith("$")
+            const spec =
+              typeof rule === "string"
+                ? rule
+                : (rule["."] ?? key.slice(name.length + 1));
+            return direct.has(name) && spec && spec !== "$" + name
               ? [`${f}: ${key} -> ${spec}`]
               : [];
           },
