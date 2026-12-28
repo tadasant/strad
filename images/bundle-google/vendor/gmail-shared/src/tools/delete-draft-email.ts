@@ -2,7 +2,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
 import { getHeader } from '../utils/email-helpers.js';
-import { DRAFT_ID_PATTERN } from '../gmail-client/lib/drafts.js';
+import { assertDraftId } from '../gmail-client/lib/gmail-ids.js';
 
 const PARAM_DESCRIPTIONS = {
   draft_id:
@@ -11,10 +11,7 @@ const PARAM_DESCRIPTIONS = {
 } as const;
 
 export const DeleteDraftEmailSchema = z.object({
-  draft_id: z
-    .string()
-    .regex(DRAFT_ID_PATTERN, 'draft_id must be a Gmail draft ID (letters, digits, "-" and "_").')
-    .describe(PARAM_DESCRIPTIONS.draft_id),
+  draft_id: z.string().describe(PARAM_DESCRIPTIONS.draft_id),
 });
 
 const TOOL_DESCRIPTION = `Delete (discard) one draft email.
@@ -47,6 +44,7 @@ export function deleteDraftEmailTool(server: Server, clientFactory: ClientFactor
     handler: async (args: unknown) => {
       try {
         const parsed = DeleteDraftEmailSchema.parse(args ?? {});
+        assertDraftId(parsed.draft_id);
         const client = clientFactory();
 
         // Read it first: a 404 here means the ID is not a draft in this

@@ -1,6 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
+import { assertDraftId, assertMessageId } from '../gmail-client/lib/gmail-ids.js';
 import type { ToolContext } from '../tools.js';
 import { buildGmailUrl, getHeader } from '../utils/email-helpers.js';
 import {
@@ -159,6 +160,12 @@ export function sendEmailTool(
       const uploads = context.uploads?.claims();
       try {
         const parsed = SendEmailSchema.parse(args ?? {});
+        // Before an attachment is downloaded or anyone is asked to confirm.
+        if (parsed.from_draft_id) {
+          assertDraftId(parsed.from_draft_id, 'from_draft_id');
+        } else if (parsed.reply_to_email_id && parsed.thread_id) {
+          assertMessageId(parsed.reply_to_email_id, 'reply_to_email_id');
+        }
         const client = clientFactory();
 
         // Download/decode attachments up front so bad input fails before confirmation.

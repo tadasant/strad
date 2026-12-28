@@ -1,5 +1,6 @@
 import type { Email } from '../../types.js';
 import { handleApiError } from './api-errors.js';
+import { messagePath } from './gmail-ids.js';
 
 /**
  * Modifies labels on a message
@@ -14,7 +15,7 @@ export async function modifyMessage(
     removeLabelIds?: string[];
   }
 ): Promise<Email> {
-  const url = `${baseUrl}/messages/${messageId}/modify`;
+  const url = `${baseUrl}${messagePath(messageId)}/modify`;
 
   const response = await fetch(url, {
     method: 'POST',

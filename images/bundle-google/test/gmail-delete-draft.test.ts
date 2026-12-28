@@ -14,11 +14,11 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
-  DRAFT_ID_PATTERN,
   deleteDraft,
   getDraft,
   updateDraft,
 } from "../vendor/gmail-shared/src/gmail-client/lib/drafts.js";
+import { DRAFT_ID_PATTERN } from "../vendor/gmail-shared/src/gmail-client/lib/gmail-ids.js";
 import { deleteDraftEmailTool } from "../vendor/gmail-shared/src/tools/delete-draft-email.js";
 import { upsertDraftEmailTool } from "../vendor/gmail-shared/src/tools/draft-email.js";
 import type { IGmailClient } from "../vendor/gmail-shared/src/server.js";

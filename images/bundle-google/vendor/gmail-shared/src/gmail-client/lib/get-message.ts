@@ -1,5 +1,6 @@
 import type { Email } from '../../types.js';
 import { handleApiError } from './api-errors.js';
+import { messagePath } from './gmail-ids.js';
 
 /**
  * Gets a specific message by ID
@@ -25,7 +26,7 @@ export async function getMessage(
   }
 
   const queryString = params.toString();
-  const url = `${baseUrl}/messages/${messageId}${queryString ? `?${queryString}` : ''}`;
+  const url = `${baseUrl}${messagePath(messageId)}${queryString ? `?${queryString}` : ''}`;
 
   const response = await fetch(url, {
     method: 'GET',

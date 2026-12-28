@@ -1,6 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
+import { assertDraftId, assertMessageId } from '../gmail-client/lib/gmail-ids.js';
 import type { ToolContext } from '../tools.js';
 import { buildGmailDraftsUrl, draftsAccountEmail, getHeader } from '../utils/email-helpers.js';
 import {
@@ -161,6 +162,11 @@ export function upsertDraftEmailTool(
           );
         }
         const parsed = UpsertDraftEmailSchema.parse(args ?? {});
+        // Before an attachment is downloaded.
+        if (parsed.draft_id) assertDraftId(parsed.draft_id);
+        if (parsed.reply_to_email_id && parsed.thread_id) {
+          assertMessageId(parsed.reply_to_email_id, 'reply_to_email_id');
+        }
         const client = clientFactory();
 
         const attachments = await resolveAttachments(parsed.attachments, uploads);

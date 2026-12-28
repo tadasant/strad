@@ -109,8 +109,9 @@ injected downstream (tadasant-internal) as App Platform SECRET env vars.
     `get_email_conversation` returns, `delete_draft_email`, and attachments
     `download_email_attachments` returns as embedded resources rather than
     paths on the server's disk, a Drafts folder link on the draft tools, and
-    labels by name (`list_email_labels`, `create_email_label`), and a local file
-    attached through a one-time upload URL (`create_upload_url`).
+    labels by name (`list_email_labels`, `create_email_label`), a local file
+    attached through a one-time upload URL (`create_upload_url`), and a check on
+    every message, draft and attachment ID before a request is built.
     `vendor/gmail-shared/FORK.md` lists every delta
     from upstream `0ed34de` and the tests that defend each one;
     `test/gmail-attachments.test.ts` is the main one. Its `README.md` is

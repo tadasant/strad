@@ -1,6 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
+import { assertMessageId } from '../gmail-client/lib/gmail-ids.js';
 import type { EmailPart } from '../types.js';
 
 /**
@@ -236,6 +237,7 @@ export function downloadEmailAttachmentsTool(_server: Server, clientFactory: Cli
     handler: async (args: unknown) => {
       try {
         const parsed = DownloadEmailAttachmentsSchema.parse(args ?? {});
+        assertMessageId(parsed.email_id);
         const client = clientFactory();
 
         // Fetch the email to discover attachments

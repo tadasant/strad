@@ -1,6 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { z } from 'zod';
 import type { ClientFactory, IGmailClient } from '../server.js';
+import { assertMessageId } from '../gmail-client/lib/gmail-ids.js';
 import { findLabelByName, type GmailLabel } from '../gmail-client/lib/labels.js';
 
 const PARAM_DESCRIPTIONS = {
@@ -88,6 +89,7 @@ export function changeEmailConversationTool(server: Server, clientFactory: Clien
       const notes: string[] = [];
       try {
         const parsed = ChangeEmailConversationSchema.parse(args ?? {});
+        assertMessageId(parsed.email_id);
         const client = clientFactory();
 
         const addLabelIds: string[] = [];
