@@ -2,7 +2,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
 import { getHeader } from '../utils/email-helpers.js';
-import { DRAFT_ID_PATTERN } from '../gmail-client/lib/drafts.js';
+import { DRAFT_ID_PATTERN } from '../gmail-client/lib/gmail-ids.js';
 
 const PARAM_DESCRIPTIONS = {
   draft_id:

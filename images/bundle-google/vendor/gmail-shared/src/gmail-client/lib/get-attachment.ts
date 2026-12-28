@@ -1,4 +1,5 @@
 import { handleApiError } from './api-errors.js';
+import { attachmentPath } from './gmail-ids.js';
 
 /**
  * Attachment data returned by the Gmail API
@@ -20,7 +21,7 @@ export async function getAttachment(
   messageId: string,
   attachmentId: string
 ): Promise<AttachmentData> {
-  const url = `${baseUrl}/messages/${messageId}/attachments/${attachmentId}`;
+  const url = `${baseUrl}${attachmentPath(messageId, attachmentId)}`;
 
   const response = await fetch(url, {
     method: 'GET',

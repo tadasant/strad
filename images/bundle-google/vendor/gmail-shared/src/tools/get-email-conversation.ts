@@ -1,6 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
+import { assertMessageId } from '../gmail-client/lib/gmail-ids.js';
 import type { Email, EmailPart } from '../types.js';
 import { buildGmailUrl, getHeader } from '../utils/email-helpers.js';
 import { formatSenderVerificationSection } from '../utils/sender-verification.js';
@@ -257,6 +258,7 @@ export function getEmailConversationTool(server: Server, clientFactory: ClientFa
     handler: async (args: unknown) => {
       try {
         const parsed = GetEmailConversationSchema.parse(args ?? {});
+        assertMessageId(parsed.email_id);
         const client = clientFactory();
 
         const [email, accountEmail] = await Promise.all([
