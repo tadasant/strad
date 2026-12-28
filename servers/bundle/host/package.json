@@ -18,12 +18,12 @@
     "telemetry": "otel/instrument.mjs (vendored from telemetry/bundle by `npm run telemetry:sync`) is loaded with `node --import` and resolves these from THIS package's node_modules \u2014 it sits at /app/host/otel/, inside the host tree, so resolution walks up to /app/host/node_modules."
   },
   "dependencies": {
-    "@opentelemetry/api": "^1.9.1",
-    "@opentelemetry/exporter-metrics-otlp-proto": "^0.220.0",
-    "@opentelemetry/exporter-trace-otlp-proto": "^0.220.0",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/exporter-metrics-otlp-proto": "^0.303.0",
+    "@opentelemetry/exporter-trace-otlp-proto": "^0.303.0",
     "@opentelemetry/resources": "^2.9.0",
     "@opentelemetry/sdk-metrics": "^2.9.0",
-    "@opentelemetry/sdk-node": "^0.220.0",
+    "@opentelemetry/sdk-node": "^0.303.0",
     "express": "^4.22.3",
     "playwright": "1.61.1",
     "playwright-extra": "^4.3.6",
@@ -31,7 +31,7 @@
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
-    "@types/node": "^22.10.6",
+    "@types/node": "^22.20.8",
     "typescript": "^5.7.3",
     "vitest": "^4.1.9"
   },
