@@ -6,6 +6,7 @@ import express, {
 import type { StradConfig } from "../config/schema.ts";
 import type { Registry } from "../gateway/registry.ts";
 import { asyncRoute, jsonFailure } from "./async-route.ts";
+import { param } from "./param.ts";
 
 /**
  * `POST /mcp-webhook/<slug>` — a provider's own webhook, handed to the mount
@@ -66,7 +67,7 @@ export function inboundWebhookHandler(opts: {
   );
   return asyncRoute(
     async (req, res) => {
-      const slug = req.params.slug ?? "";
+      const slug = param(req, "slug");
       const adapter = open.has(slug) ? opts.registry.get(slug) : undefined;
       if (adapter?.kind !== "supplementary-image" || !adapter.postRaw) {
         res.status(404).json({ error: "not_found" });
@@ -79,7 +80,7 @@ export function inboundWebhookHandler(opts: {
         return;
       }
       await adapter.postRaw("/webhook", req, res, {
-        // A request with no body leaves `{}` behind rather than bytes.
+        // A request with no body leaves no bytes behind.
         body: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0),
         forwardHeaders: WEBHOOK_HEADERS,
         timeoutMs: WEBHOOK_TIMEOUT_MS,

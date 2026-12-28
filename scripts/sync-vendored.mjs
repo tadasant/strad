@@ -160,6 +160,23 @@ export const VENDORED = [
     targets: ["servers/bundle/host/src/env-prefix.ts"],
   },
   {
+    // Three processes run an Express app, and Express logs an error nothing
+    // handled as the whole object, raw request body included. A drifted copy is
+    // one of them printing credentials or tool arguments to its container log,
+    // and nothing else would show it.
+    id: "expressdefaults",
+    source: "src/http/express-defaults.ts",
+    label: "the Express defaults",
+    banner: `// GENERATED — DO NOT EDIT.
+// Vendored from src/http/express-defaults.ts by \`npm run expressdefaults:sync\`.
+// Edit the source, run the sync, and commit both. CI fails if these drift.
+`,
+    targets: [
+      "servers/bundle/host/src/express-defaults.ts",
+      "images/bundle-google/src/express-defaults.ts",
+    ],
+  },
+  {
     // The half that WRITES versions and the halves that READ them, on either side
     // of an npm boundary. Parameter Manager has no `latest` alias, so "the
     // current version" is a decision every caller makes for itself — and a writer

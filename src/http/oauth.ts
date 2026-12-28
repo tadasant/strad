@@ -278,8 +278,8 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
   // --- the authorization endpoint -----------------------------------------
   //
   // Async, and so wrapped, because a metadata-document client is resolved by
-  // fetching its document. See `asyncRoute` for why an unwrapped async route
-  // is a process exit.
+  // fetching its document. See `asyncRoute` for what Express answers
+  // when an unwrapped one rejects.
   app.get(
     AUTHORIZE_PATH,
     asyncRoute(async (req, res) => {
@@ -541,8 +541,8 @@ export function mountMcpOAuth(app: Express, opts: McpOAuthRoutesOptions): void {
   //
   // Wrapped, because everything before `completeAuth` runs outside this
   // handler's own `try` — unsealing the cookie, clearing it, the state
-  // comparison — and any of them throwing on a route a browser reaches
-  // unauthenticated would be an unhandled rejection, which exits this process.
+  // comparison — and any of them can throw on a route a browser reaches
+  // unauthenticated.
   app.get(
     GOOGLE_CALLBACK_PATH,
     asyncRoute(async (req, res) => {

@@ -790,21 +790,24 @@ stderr under `strad.route_failed` and exported as that event's `error.kind`, and
 the request is counted with an `internal_error` outcome so the failure shows up
 in the request metrics rather than only in a log.
 
-That answer exists because the alternative is the container. Express 4 drops the
-promise an async handler returns and routes its rejection nowhere, and this
-process treats an unhandled rejection as fatal — so without a guard, a defect
-that costs one caller one response costs every concurrent request on the
-component. Every async route in strad is therefore mounted through one wrapper,
-`asyncRoute` in `src/http/async-route.ts`, which awaits the handler and hands
-the failure to that route's own renderer: JSON for `/mcp` and the machine
+Left alone, Express answers a rejected handler with its own HTML error page and
+nothing is counted. Every async route in strad is therefore mounted through one
+wrapper, `asyncRoute` in `src/http/async-route.ts`, which awaits the handler and
+hands the failure to that route's own renderer: JSON for `/mcp` and the machine
 routes, an HTML page for the console.
 
-One consequence is worth stating, because it is a narrowing. These failures are
-no longer fatal, so they no longer reach the [exception
-reporter](/operate/telemetry/#exception-reporting--glitchtip-over-the-sentry-protocol), which saw them as unhandled
-rejections and carried a stack. What replaces the stack is the metric — an
-`internal_error` outcome is countable and alertable, where a restart was neither
-— plus the event's kind and the class on stderr.
+These failures do not reach the [exception
+reporter](/operate/telemetry/#exception-reporting--glitchtip-over-the-sentry-protocol),
+which sees only what nobody handled. An `internal_error` outcome is countable and
+alertable, and the event's kind and the class are on stderr.
+
+What `asyncRoute` does not wrap, such as a body the JSON parser refuses, gets
+Express's own answer: a bare `400` or `413` page. Express logs the whole error
+object when it does that, and the parser's errors carry the raw request body, so
+`stripError` in `src/http/express-defaults.ts` runs last and passes on only the
+stack and the status. For a body that did not parse, the stack is a fixed line,
+because its message can quote the body. The bundle host and `images/bundle-google`
+run the same file.
 
 ## Sizing bundles
 

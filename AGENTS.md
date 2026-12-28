@@ -52,15 +52,15 @@ does not use it.
   the `bundle_image` CI job is where it runs. An allow list is exhaustive, so a
   typo'd or renamed entry narrows a slug's surface by one and errors nowhere.
   Anything CI cannot enumerate is skipped WITH A REASON, never failed.
-- TWELVE seams are VENDORED across an npm-tree boundary — nineteen files, since
+- THIRTEEN seams are VENDORED across an npm-tree boundary — twenty files, since
   two of them are libraries that span four and five — and ONE manifest owns all of them: the
   `VENDORED` array in `scripts/sync-vendored.mjs`. Edit the
   source, never the copy; run the sync and commit both halves.
   `npm run vendor:sync` writes every copy, `-- --check` fails if any has drifted,
   `-- --only <id>` does one seam, and `test/vendored.sync.test.ts` runs the check
   over the whole manifest in CI. The per-seam aliases below are thin wrappers on
-  `--only <id>`; adding a thirteenth seam is one entry in the manifest, not a
-  twelfth copy of the script. An entry is one `source` file copied to each of its
+  `--only <id>`; adding a fourteenth seam is one entry in the manifest, not a
+  thirteenth copy of the script. An entry is one `source` file copied to each of its
   `targets`, unless it declares `files:` — then `source` and every target are
   DIRECTORIES and each name in `files` crosses between them, so a library that
   spans several modules is still one id and one failure.
@@ -121,6 +121,13 @@ does not use it.
     `STRAD_ENV_COPIES`, the list of per-slug names the renderer bakes once and
     the host restores at boot (`HACKS.md` #146) — a drift there is every folded
     per-slug name missing from a running bundle.
+  - `npm run expressdefaults:sync` (`--only expressdefaults`) re-vendors
+    `src/http/express-defaults.ts` — `req.body` as `{}` when nothing was parsed,
+    and the last error handler — into the bundle host tree and
+    `images/bundle-google/src/`. Express logs an unhandled error as the whole
+    object, and body-parser's errors carry the raw request body. A drift is one
+    of the three processes printing a credential or a tool call's arguments to
+    its container log.
   - `npm run writerules:sync` (`--only writerules`) re-vendors
     `src/secrets/parameters/write-rules.ts` — the version ranking, the `v{n+1}`
     mint, and the `secretAccessor` policy edit that makes a secret parameter's
@@ -312,6 +319,7 @@ not a confession.
 | `src/http/instances.ts` — the store-served instance routes, what an instance is served                                               | `operate/secrets.md`, `operate/runtime-config.md`, `operate/telemetry.md`, `limitations.md`, and `npm run paramroute:sync` if the wire in `src/secrets/param-route.ts` moves with it             |
 | `scripts/resolve-image-tag.ts`, `src/deploy/imageTag.ts`                                                                             | `operate/operations.md`                                                                                                                                                                          |
 | `src/http/retry.ts` — the transient-status set, `Retry-After`, a budget's ceilings                                                   | `operate/operations.md`, `operate/secrets.md`, `limitations.md`                                                                                                                                  |
+| `src/http/express-defaults.ts` — what an unhandled error logs, or the empty body                                                     | `intro/architecture.md`, and `npm run expressdefaults:sync`                                                                                                                                      |
 | `src/http/async-route.ts` — the one async-route guard, or a route's failure answer                                                   | `intro/architecture.md`, `operate/telemetry.md`                                                                                                                                                  |
 | `servers/bundle-api/fork/slack/src/events/**`, `images/bundle-google/src/events/**` — an event type, an argument, the webhook engine | `servers/events.md`, `limitations.md`, `docs/mcp-events-spec-pin.md`, and `npm run eventswebhook:sync` if `webhook/` moved                                                                       |
 | `servers/whatsapp/**` — a tool, a cap or a retry rule in `groups.ts`, the group switch, what is persisted                            | `servers/whatsapp.md`, `limitations.md`, `servers/whatsapp/README.md`, and the counts in `servers/bundle/scripts/smoke.mjs`                                                                      |

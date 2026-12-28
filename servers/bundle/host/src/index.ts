@@ -79,7 +79,7 @@
 // FIRST, before any other import is evaluated: restores the per-slug variables
 // the render baked once. See ./env-copies.ts.
 import "./env-copies.js";
-import express, { type Request, type Response } from "express";
+import express, { type Request, type RequestHandler, type Response } from "express";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -88,6 +88,7 @@ import { fileURLToPath } from "node:url";
 import { getSharedBrowser, closeSharedBrowser, browserIsUp, browserLaunchCount } from "./browser.js";
 import { serveDownload, type DownloadOutcome } from "./download-route.js";
 import { prefixedEnvName, slugEnvView } from "./env-prefix.js";
+import { defaultBody, stripError } from "./express-defaults.js";
 import { requireInternalToken } from "./internal-auth.js";
 import { errMessage, log, logError, logWarn } from "./log.js";
 import {
@@ -3481,7 +3482,7 @@ async function main(): Promise<void> {
       (req, res) => {
         void mount
           .upload!(
-            req.params.token,
+            String(req.params.token),
             Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0),
           )
           .then((result) => {
@@ -3507,7 +3508,7 @@ async function main(): Promise<void> {
       const publicSlug = req.get(PUBLIC_SLUG_HEADER) || undefined;
       void serveUpload(
         mount.slug,
-        (request) => mount.uploadStream!(req.params.token!, request, publicSlug),
+        (request) => mount.uploadStream!(String(req.params.token), request, publicSlug),
         req,
         res,
       );
@@ -3538,7 +3539,7 @@ async function main(): Promise<void> {
   for (const mount of mounts) {
     if (!mount.download) continue;
     app.get(`/${mount.slug}/download/:token`, internalOnly, (req, res) => {
-      void serveDownload(mount.slug, () => mount.download!(req.params.token), res);
+      void serveDownload(mount.slug, () => mount.download!(String(req.params.token)), res);
     });
   }
 
@@ -3551,7 +3552,14 @@ async function main(): Promise<void> {
   // body read and parsed before being told no. The raw upload routes above make
   // the same point from the other side: JSON artifacts there are stored as bytes
   // rather than parsed away, which is why they had to be registered first.
-  const jsonBody = express.json({ limit: "20mb" });
+  const parseJson = express.json({ limit: "20mb" });
+  const emptyBody = defaultBody();
+  const jsonBody: RequestHandler = (req, res, next) => {
+    parseJson(req, res, (err?: unknown) => {
+      if (err) next(err);
+      else emptyBody(req, res, next);
+    });
+  };
 
   // Presence, for the console that cannot see this process.
   //
@@ -3613,7 +3621,7 @@ async function main(): Promise<void> {
   // caller hammering a path nothing serves costs core one list call per floor.
   app.all(`${INSTANCE_PATH_PREFIX}/:tree/:slug`, internalOnly, jsonBody, (req, res) => {
     const find = (): Mount | undefined => {
-      const held = instances.held().get(req.params.slug ?? "");
+      const held = instances.held().get(String(req.params.slug));
       return held && held.tree === req.params.tree ? held.value : undefined;
     };
     void (async () => {
@@ -3694,7 +3702,12 @@ async function main(): Promise<void> {
     shutdown("watchdog", 1);
   };
 
-  app.listen(PORT, "0.0.0.0", () => {
+  app.use(stripError());
+
+  app.listen(PORT, "0.0.0.0", (err?: Error) => {
+    // Express hands a failed bind to this callback rather than leaving it to
+    // crash the process. A component that is not listening has to exit.
+    if (err) throw err;
     log(
       `streamable-HTTP on :${PORT} — ${mounts.length} servers: ${mounts.map((m) => `/${m.slug}`).join(" ")}`,
     );

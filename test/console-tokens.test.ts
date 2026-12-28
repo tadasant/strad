@@ -996,8 +996,8 @@ describe("every console write refuses a token session", () => {
       };
     };
     const routes = (
-      app as unknown as { _router: { stack: RouteLayer[] } }
-    )._router.stack.flatMap((l) => (l.route ? [l.route] : []));
+      app as unknown as { router: { stack: RouteLayer[] } }
+    ).router.stack.flatMap((l) => (l.route ? [l.route] : []));
     const gatedWrites = routes
       .filter((r) =>
         Object.keys(r.methods).some((m) => m !== "get" && m !== "head"),

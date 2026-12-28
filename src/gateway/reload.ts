@@ -63,9 +63,9 @@ const DEFAULT_DRAIN_MS = 30_000;
  * ## Why the socket is not an Express app
  *
  * `http.createServer(gateway.handle)` rather than `outer.use(inner)`. Mounting
- * one Express app inside another runs both `expressInit` middlewares, so
- * `req.app` — which is where `req.protocol` looks for `trust proxy` — depends
- * on which one ran last. The console's `?servers=` URL is built from
+ * one Express app inside another gives a request two apps, so `req.app` —
+ * which is where `req.protocol` looks for `trust proxy` — depends on which one
+ * is handling it. The console's `?servers=` URL is built from
  * `req.protocol`, so getting that wrong behind App Platform's proxy means every
  * copied URL is `http://` on an https deployment. A plain dispatch has no
  * second app and no question.

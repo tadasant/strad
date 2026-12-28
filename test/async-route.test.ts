@@ -29,10 +29,10 @@ import {
 /**
  * THE GUARD, and the failure it replaces.
  *
- * Express 4 drops the promise an async handler returns; this process exits on an
- * unhandled rejection (`src/telemetry/errors.ts`). Between those two facts there
- * was no path from a throw inside the `/mcp` handler to a 500 — only to a
- * container restart that took every concurrent request with it. Issue #276.
+ * Express answers a rejected handler with its stock HTML page and no event, and
+ * this process exits on a rejection nobody handled (`src/telemetry/errors.ts`).
+ * A throw inside the `/mcp` handler has to become this route's own 500 instead.
+ * Issue #276.
  *
  * So the assertions here are about three things, in order of what actually
  * matters: the process is still serving afterwards, the caller got a 500 rather
