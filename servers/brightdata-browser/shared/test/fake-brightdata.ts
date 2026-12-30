@@ -144,7 +144,10 @@ export async function fakeShop() {
         <button onclick="setTimeout(() => document.getElementById('late').textContent = 'Added', 400)">Add</button><p id="late"></p>`),
     "/help": () => html(`<h1>Help page</h1><button onclick="window.close()">Close help</button>
         <button onclick="window.open('/moved'); window.close()">Move to a new tab</button>
+        <button onclick="window.open('/expiring')">Pay in a pop-up</button>
+        <input aria-label="One-time code" oninput="if (this.value.length === 2) window.close()">
         <input aria-label="Close on Enter" onkeydown="if (event.key === 'Enter') window.close()">`),
+    "/expiring": () => html(`<h1>Pay</h1><button disabled>Pay now</button><script>setTimeout(() => window.close(), 3000)</script>`),
     "/cart": () =>
       html(`<h1>Checkout</h1>
         <form action="/paid" method="get">

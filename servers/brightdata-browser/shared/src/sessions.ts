@@ -294,10 +294,11 @@ export class Sessions {
     page.on("close", () => {
       session.tabs = session.tabs.filter((tab) => tab !== page);
       if (session.page !== page) return;
-      const next = session.tabs.at(-1) ?? session.context.pages().filter((p) => !p.isClosed()).at(-1);
+      const before = session.tabs.at(-1);
+      const next = before ?? session.context.pages().filter((p) => !p.isClosed()).at(-1);
       if (!next) return;
       session.page = next;
-      note(session, "That tab closed, and this session is back on the one before it.");
+      note(session, `That tab closed, and this session is ${before ? "back on the one before it" : "on another that was open"}.`);
     });
   }
 }

@@ -10598,6 +10598,8 @@ instance.
   where the page repeats it as text. One the page splits between elements or lines,
   or draws as an image, CSS content or in a closed shadow root, is shown. An innocent
   number that matches one is hidden.
+- **A blank tab may not be followed.** When a site opens a blank tab and the tab that
+  opened it closes first, it looks the same as the browser's own startup tab.
 
 **Why.** strad forwards a tool's name and arguments and nothing else, and a CDP
 connection cannot be stored. BrightData ends an idle browser in five minutes, so a

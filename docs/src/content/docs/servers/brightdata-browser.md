@@ -53,6 +53,9 @@ When the site opens a new tab, the session moves to it. When that tab closes, th
 session goes back to the one before it. The result says so each time. A tab the
 site did not open, such as the browser's own blank startup tab, is ignored.
 
+If a tab closes while the agent is acting on it, the action may or may not have
+gone through. The result says that, so the agent checks before doing it again.
+
 Nothing asks before a click. A click can place an order, so the agent is told to
 have the user's go-ahead first. A dialog the page opens is dismissed, and the
 result says what it asked.

@@ -162,8 +162,30 @@ describe("a session across calls", () => {
           : await m.call("type_text", { session_id, ref: refOf(help.text, /Close on Enter/), text: "x", submit: true });
       expect(back.isError).toBe(false);
       expect(back.head.url).toBe(`${shop.url}/`);
-      expect(back.head.notes).toEqual([expect.stringContaining("That tab closed")]);
+      expect(back.head.notes).toContainEqual(expect.stringContaining("That tab closed"));
     }
+  });
+
+  it("does not call an action done when its tab closed before it landed", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/` });
+    const session_id = opened.head.session_id as string;
+    const help = await m.call("click", { session_id, ref: refOf(opened.text, /link "Help"/) });
+    // Disabled, so the click waits, and the pop-up expires under it.
+    const pay = await m.call("click", { session_id, ref: refOf(help.text, /Pay in a pop-up/) });
+    const expired = await m.call("click", { session_id, ref: refOf(pay.text, /Pay now/) });
+    expect(expired.head.url).toBe(`${shop.url}/help`);
+    expect(expired.head.notes).toContainEqual(expect.stringContaining("may or may not have gone through"));
+    // Typing can close the tab partway too.
+    const code = await m.call("type_text", {
+      session_id,
+      ref: refOf(expired.text, /One-time code/),
+      text: "4821",
+      one_key_at_a_time: true,
+    });
+    expect(code.head.url).toBe(`${shop.url}/`);
+    expect(code.head.typed_characters).toBeUndefined();
+    expect(code.head.notes).toContainEqual(expect.stringContaining("may or may not have gone through"));
   });
 
   it("dismisses a dialog and says what it asked", async () => {

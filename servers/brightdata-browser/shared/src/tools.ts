@@ -17,7 +17,7 @@ import type { Frame, Locator, Page } from "playwright-core";
 
 import { ConfigError, type ZoneLogin } from "./config.js";
 import { coverNumbers, hiddenRanges, hideInSnapshot, hideNumbers, known as knownNumbers, MASKED_FIELDS, type Known } from "./masking.js";
-import { SessionError, within, type Session, type Sessions } from "./sessions.js";
+import { note, SessionError, within, type Session, type Sessions } from "./sessions.js";
 
 /** The caller's input was wrong. Its message is shown as-is. */
 export class InputError extends Error {
@@ -205,17 +205,19 @@ function explainElement(error: unknown, doing: string): Error {
 }
 
 /**
- * Runs an action that can close its own tab. When it does, Playwright may reject
- * the action although the page took it, and an agent told "failed" would do it
- * again. The session is on the tab before by then, and `notes` says so.
+ * Runs an action on a tab, and says whether it finished. The tab can close under
+ * it: because the page took the action, which Playwright may still reject, or on
+ * its own before the action landed. Nothing here can tell which, so the agent is
+ * told that, on the tab the session went back to, rather than "failed" or "done".
  */
-async function act(session: Session, action: Promise<unknown>, describe: (error: unknown) => Error): Promise<void> {
-  const page = session.page;
+async function act(session: Session, page: Page, action: () => Promise<unknown>, describe: (error: unknown) => Error): Promise<boolean> {
   try {
-    await action;
+    await action();
+    return true;
   } catch (error) {
-    if (page.isClosed() && !session.page.isClosed() && session.browser.isConnected()) return;
-    throw describe(error);
+    if (!page.isClosed() || session.page.isClosed() || !session.browser.isConnected()) throw describe(error);
+    note(session, "The tab closed during that action, which may or may not have gone through. Check before doing it again.");
+    return false;
   }
 }
 
@@ -462,7 +464,9 @@ const click: ToolDefinition = {
   handler: async (args, ctx) =>
     ctx.sessions.use(str(args, "session_id"), async (session) => {
       const target = await element(session, args);
-      await act(session, target.click({ timeout: ACTION_TIMEOUT_MS }), (error) => explainElement(error, "The click"));
+      await act(session, target.page(), () => target.click({ timeout: ACTION_TIMEOUT_MS }), (error) =>
+        explainElement(error, "The click"),
+      );
       await settle(session.page);
       return pageResult(session);
     }),
@@ -503,17 +507,26 @@ const typeText: ToolDefinition = {
     return ctx.sessions.use(str(args, "session_id"), async (session) => {
       const target = await element(session, args);
       session.typed.add(text);
-      let holds: boolean | null;
-      try {
-        await target.fill(keyed ? "" : text, { timeout: ACTION_TIMEOUT_MS });
-        if (keyed) await target.pressSequentially(text, { delay: 40, timeout: ACTION_TIMEOUT_MS + MAX_KEYED_TEXT * 40 });
-        holds = await fieldHolds(target, text);
-      } catch (error) {
-        throw explainElement(error, "Typing");
+      const page = target.page();
+      const failed = (error: unknown) => explainElement(error, "Typing");
+      let holds: boolean | null = null;
+      const typed = await act(
+        session,
+        page,
+        async () => {
+          await target.fill(keyed ? "" : text, { timeout: ACTION_TIMEOUT_MS });
+          if (keyed) await target.pressSequentially(text, { delay: 40, timeout: ACTION_TIMEOUT_MS + MAX_KEYED_TEXT * 40 });
+          holds = await fieldHolds(target, text);
+        },
+        failed,
+      );
+      if (!typed) {
+        await settle(session.page);
+        return pageResult(session);
       }
-      if (submit) await act(session, target.press("Enter", { timeout: ACTION_TIMEOUT_MS }), (error) => explainElement(error, "Typing"));
       const facts = { typed_characters: text.length, field_holds_text: holds };
       if (!submit) return json({ session_id: session.id, ...facts, ...notesOf(session) });
+      await act(session, page, () => target.press("Enter", { timeout: ACTION_TIMEOUT_MS }), failed);
       await settle(session.page);
       return pageResult(session, { facts });
     });
@@ -550,7 +563,7 @@ const selectOption: ToolDefinition = {
     const option = str(args, "option");
     return ctx.sessions.use(str(args, "session_id"), async (session) => {
       const target = await element(session, args);
-      await act(session, target.selectOption(option, { timeout: ACTION_TIMEOUT_MS }), (error) =>
+      await act(session, target.page(), () => target.selectOption(option, { timeout: ACTION_TIMEOUT_MS }), (error) =>
         explainElement(error, "Choosing the option"),
       );
       await settle(session.page);
@@ -573,7 +586,8 @@ const pressKey: ToolDefinition = {
     const key = str(args, "key");
     if (!KEYS.includes(key)) throw new InputError(`key must be one of ${KEYS.join(", ")}.`);
     return ctx.sessions.use(str(args, "session_id"), async (session) => {
-      await act(session, session.page.keyboard.press(key), (error) => explain(error, "Pressing the key"));
+      const { page } = session;
+      await act(session, page, () => page.keyboard.press(key), (error) => explain(error, "Pressing the key"));
       await settle(session.page);
       return pageResult(session);
     });
