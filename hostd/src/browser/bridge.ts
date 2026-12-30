@@ -448,7 +448,8 @@ export class ExtensionBackend implements BrowserBackend {
         // attaches again.
         const lost = lostAttachment(err);
         if (lost) this.bridge.forget(n);
-        if (lost === "unknown" && once) throw new Error(MAY_HAVE_RUN);
+        if (lost === "unknown" && once)
+          throw new Error(MAY_HAVE_RUN, { cause: err });
         throw err;
       }
     };

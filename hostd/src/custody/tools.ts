@@ -159,7 +159,7 @@ function downloadsDir(config: Config): string {
 /** Names in a directory a finished download could have. */
 function settledFiles(dir: string): Map<string, number> {
   const out = new Map<string, number>();
-  let names: string[] = [];
+  let names: string[];
   try {
     names = readdirSync(dir);
   } catch {
@@ -238,10 +238,9 @@ export function custodyCapability(
    * the other servers stop refusing, and every handle it holds is dropped.
    */
   const sessionFor = (grant: Grant): BrowserSession => {
-    let s = sessions.get(grant.id);
-    if (s) return s;
+    const existing = sessions.get(grant.id);
+    if (existing) return existing;
     const session = new BrowserSession(config, bridge);
-    s = session;
     sessions.set(grant.id, session);
     grant.signal.addEventListener(
       "abort",

@@ -74,6 +74,8 @@ async function redactingErrors<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (err) {
+    // No `cause`: it would carry the unredacted text out with the redacted one.
+    // eslint-disable-next-line preserve-caught-error
     throw new Error(redactText(String((err as Error)?.message ?? err)).text);
   }
 }

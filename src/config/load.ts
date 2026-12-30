@@ -84,6 +84,7 @@ export async function loadConfigDocument(
       throw new Error(
         `no config at ${path}. strad ships with zero servers by default; ` +
           `copy strad.config.example.yaml to get started.`,
+        { cause: err },
       );
     }
     throw err;
@@ -129,6 +130,7 @@ export function decodeCompressedConfig(value: string): string {
     throw new Error(
       `${CONFIG_GZ_ENV} is base64 but not gzip ` +
         `(${err instanceof Error ? err.message : "unknown error"}).`,
+      { cause: err },
     );
   }
 }
