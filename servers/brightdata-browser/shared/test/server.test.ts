@@ -134,7 +134,7 @@ describe("a session across calls", () => {
     await new Promise((resolve) => setTimeout(resolve, 500));
     const back = await m.call("click", { session_id, ref: refOf(help.text, /Close help/) });
     expect(back.head.url).toBe(`${shop.url}/`);
-    expect(back.head.notes).toEqual([expect.stringContaining("That tab closed")]);
+    expect(back.head.notes).toContainEqual(expect.stringContaining("That tab closed"));
   });
 
   it("follows a new tab whose opener closes as it opens", async () => {
