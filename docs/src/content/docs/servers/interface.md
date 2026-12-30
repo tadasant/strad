@@ -1413,7 +1413,8 @@ default is shared CPU; an `apps-d-*` plan is dedicated. It takes the same slugs
 as a bundle and gets the same deploy-time check, against
 [the closed list](#nor-an-instancesizeslug-that-names-no-plan--and-that-is-the-same-split).
 It changes core only, and there is no count beside it: core always renders one
-instance.
+instance. strad sets a V8 heap size on a `strad-bundle` component and none on
+core, so a plan with more memory does not by itself promise core a larger heap.
 
 ## `auth.staticTokens`
 

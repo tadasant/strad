@@ -183,10 +183,10 @@ for (const message of gatewayVariableConflicts(config)) problem(message);
 // --- 3. instance sizes ------------------------------------------------------
 //
 // Core's and every bundle's, over the config, BEFORE the render and
-// independently of it. A bundle carrying no server renders no component, so a wrong slug on one is never sent
-// to DigitalOcean until some later change places a server there — which is how
-// `apps-s-1vcpu-512mb` sat in a prod config for a day and then failed a deploy
-// after the merge. Checking the declaration rather than the spec is what makes
+// independently of it. A bundle carrying no server renders no component, so a
+// wrong slug on one is never sent to DigitalOcean until some later change places
+// a server there — which is how `apps-s-1vcpu-512mb` sat in a prod config for a
+// day and then failed a deploy after the merge. Checking the declaration rather than the spec is what makes
 // this fire on the PR that writes the value.
 for (const bad of unknownInstanceSizes(config)) {
   problem(formatUnknownInstanceSize(bad));

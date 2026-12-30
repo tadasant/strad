@@ -8,10 +8,10 @@ import type { StradConfig } from "../config/schema.ts";
  *
  * `gateway.instanceSizeSlug` (core) and `bundles[].instanceSizeSlug` are plain
  * strings in the config schema, and `renderAppSpec` copies them into
- * `instance_size_slug` verbatim. So a plausible-but-nonexistent `apps-s-1vcpu-512mb` — the 512 MiB plan is really
- * `apps-s-1vcpu-0.5gb` — satisfies the schema, satisfies `check-config`,
- * satisfies CI, renders a spec, merges, and only then fails at
- * `doctl apps update`:
+ * `instance_size_slug` verbatim. So a plausible-but-nonexistent
+ * `apps-s-1vcpu-512mb` — the 512 MiB plan is really `apps-s-1vcpu-0.5gb` —
+ * satisfies the schema, satisfies `check-config`, satisfies CI, renders a spec,
+ * merges, and only then fails at `doctl apps update`:
  *
  *   error validating app spec field "services.instance_size_slug":
  *   unknown instance size "apps-s-1vcpu-512mb"
@@ -198,9 +198,8 @@ export function formatUnknownInstanceSize(bad: DeclaredInstanceSize): string {
   return (
     `${bad.field} "${bad.slug}" names no App ` +
     `Platform plan. DigitalOcean rejects a size it does not sell at ` +
-    `\`doctl apps update\`, after the merge, and a bundle that renders no ` +
-    `component yet is not sent until some later change creates it. Current ` +
-    `plans: ${APP_INSTANCE_SIZES.join(", ")}. Legacy plans, accepted only by ` +
+    `\`doctl apps update\`, after the merge. Current plans: ` +
+    `${APP_INSTANCE_SIZES.join(", ")}. Legacy plans, accepted only by ` +
     `apps created before 7 May 2024: ${LEGACY_APP_INSTANCE_SIZES.join(", ")}. ` +
     `See ${PRICING_URL}`
   );

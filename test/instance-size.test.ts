@@ -406,6 +406,23 @@ describe("render-spec refuses a plan that does not exist", () => {
     expect(out.stdout.trim()).toBe("");
   }, 30_000);
 
+  it("exits non-zero and emits no spec for core's size too", () => {
+    const out = render(withCoreSize("apps-d-1vcpu-1024mb"));
+    expect(out.status).not.toBe(0);
+    expect(out.stderr).toContain(
+      'gateway.instanceSizeSlug "apps-d-1vcpu-1024mb" names no App Platform plan',
+    );
+    expect(out.stdout.trim()).toBe("");
+  }, 30_000);
+
+  it("renders a legacy plan for core but warns, naming the field", () => {
+    const out = render(withCoreSize("professional-xs"));
+    expect(out.status).toBe(0);
+    expect(out.stderr).toContain(
+      'gateway.instanceSizeSlug "professional-xs" is a legacy App Platform plan',
+    );
+  }, 30_000);
+
   it("renders a current plan into instance_size_slug, silently", () => {
     const out = render(withBundleSize("apps-s-1vcpu-0.5gb"));
     expect(out.status).toBe(0);

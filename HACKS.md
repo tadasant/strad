@@ -4083,8 +4083,8 @@ successful scrape of an empty document.
 <https://docs.digitalocean.com/products/app-platform/details/pricing/>, read on
 2026-09-02. `check-config` and `render-spec` refuse a `gateway.instanceSizeSlug`
 or `bundles[].instanceSizeSlug` that is in neither, and `assertDeployableSpec`
-refuses a rendered spec whose `instance_size_slug` is — on the bytes `doctl` reads, so a spec strad's own
-renderer did not write is covered too.
+refuses a rendered spec whose `instance_size_slug` is — on the bytes
+`doctl` reads, so a spec strad's own renderer did not write is covered too.
 
 **Why it is a hack.** The list is authoritative somewhere else and static here.
 DigitalOcean publishes it as an API — `GET /v2/apps/tiers/instance_sizes` — and

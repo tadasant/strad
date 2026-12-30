@@ -656,10 +656,10 @@ Six checks, in order:
    `roles:` (the role's own fields, like `servers:`, _are_ checked).
 3. **Instance sizes.** `gateway.instanceSizeSlug`, which sizes core, and every
    declared bundle must name an App Platform compute plan that exists. Over the
-   **declaration**, not the rendered spec, and that is the whole point: a bundle carrying no server renders no component, so a wrong
-   slug on one is never sent to DigitalOcean until some later change places a
-   server there — which is how `apps-s-1vcpu-512mb` (the 512 MiB plan is
-   `apps-s-1vcpu-0.5gb`) sat in a prod config and then failed a deploy after the
+   **declaration**, not the rendered spec, and that is the whole point: a
+   bundle carrying no server renders no component, so a wrong slug on one is
+   never sent to DigitalOcean until some later change places a server there —
+   which is how `apps-s-1vcpu-512mb` (the 512 MiB plan is `apps-s-1vcpu-0.5gb`) sat in a prod config and then failed a deploy after the
    merge, at `doctl apps update`. The error names the field, the slug and every
    accepted value. A **legacy** `basic-*` / `professional-*` plan is a
    `::warning file=<config>::` rather than a failure — App Platform accepts one only from an app
