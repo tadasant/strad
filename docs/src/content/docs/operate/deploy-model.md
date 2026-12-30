@@ -68,11 +68,12 @@ flowchart LR
   See [which image a deploy
   ships](/operate/operations/#which-image-a-deploy-ships).
 - **A deploy ships a compute plan DigitalOcean sells.** `render-spec` refuses a
-  config whose `bundles[].instanceSizeSlug` names no App Platform plan, in the
+  config whose `gateway.instanceSizeSlug` (core's plan) or
+  `bundles[].instanceSizeSlug` names no App Platform plan, in the
   same place and for the same reason it refuses a mutable core image: the API
   rejects one at `doctl apps update`, which is the most expensive place to find
   out, and it happens after the merge. A legacy `basic-*` / `professional-*` plan
-  is a `::warning::` instead. The check is over the config's declared bundles, so
+  is a `::warning::` instead. The check covers every bundle the config declares, so
   a bundle that renders no component today answers for its slug anyway — see
   [check 3](#checking-a-config-before-it-deploys), which runs the same check one
   merge earlier.
@@ -407,7 +408,8 @@ learn:
 
 `infra/strad.staging.yaml` produces exactly **three** components — `core`,
 `bundle` and `bundle-zimmer-secrets` — and `test/staging-config.test.ts` asserts
-that. `core` runs `ghcr.io/tadasant/strad` with `http_port: 8080`; `bundle` runs
+that. `core` runs `ghcr.io/tadasant/strad` at the default `apps-s-1vcpu-1gb`
+with `http_port: 8080`; `bundle` runs
 `ghcr.io/tadasant/strad-bundle` at `apps-s-1vcpu-2gb` with `internal_ports: [8080]`,
 no public route, a liveness check on `/healthz` and a 1024 MB V8 heap.
 
@@ -652,13 +654,13 @@ Six checks, in order:
    the declarer's vocabulary, not the schema's, and are never flagged: an `env:` /
    `consoleEnv:` variable name, a builtin's `options:`, and a **role name** under
    `roles:` (the role's own fields, like `servers:`, _are_ checked).
-3. **Instance sizes.** Every declared bundle must name an App Platform compute
-   plan that exists. Over the **declaration**, not the rendered spec, and that is
-   the whole point: a bundle carrying no server renders no component, so a wrong
+3. **Instance sizes.** `gateway.instanceSizeSlug`, which sizes core, and every
+   declared bundle must name an App Platform compute plan that exists. Over the
+   **declaration**, not the rendered spec, and that is the whole point: a bundle carrying no server renders no component, so a wrong
    slug on one is never sent to DigitalOcean until some later change places a
    server there — which is how `apps-s-1vcpu-512mb` (the 512 MiB plan is
    `apps-s-1vcpu-0.5gb`) sat in a prod config and then failed a deploy after the
-   merge, at `doctl apps update`. The error names the bundle, the slug and every
+   merge, at `doctl apps update`. The error names the field, the slug and every
    accepted value. A **legacy** `basic-*` / `professional-*` plan is a
    `::warning file=<config>::` rather than a failure — App Platform accepts one only from an app
    created before 7 May 2024, and a config cannot say when its app was created.

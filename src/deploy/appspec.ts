@@ -199,7 +199,6 @@ export interface RenderOptions {
   onWarning?: (message: string) => void;
   /** Custom domains, if any. Omit to use the default *.ondigitalocean.app. */
   domains?: { domain: string; type?: "PRIMARY" | "ALIAS" }[];
-  coreInstanceSizeSlug?: string;
 }
 
 /**
@@ -1870,7 +1869,7 @@ export function renderAppSpec(opts: RenderOptions): AppSpec {
     {
       name: "core",
       image: opts.image,
-      instance_size_slug: opts.coreInstanceSizeSlug ?? "apps-s-1vcpu-1gb",
+      instance_size_slug: config.gateway.instanceSizeSlug,
       // ONE, and not configurable. Console login tokens and their sessions are
       // records in this process's memory (src/auth/console-tokens.ts); a second
       // replica fails them closed — a mint on one is unknown to the other — but

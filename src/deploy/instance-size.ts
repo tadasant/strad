@@ -6,9 +6,9 @@ import type { StradConfig } from "../config/schema.ts";
  *
  * ## The failure this closes
  *
- * `bundles[].instanceSizeSlug` is a plain string in the config schema, and
- * `renderAppSpec` copies it into `instance_size_slug` verbatim. So a
- * plausible-but-nonexistent `apps-s-1vcpu-512mb` — the 512 MiB plan is really
+ * `gateway.instanceSizeSlug` (core) and `bundles[].instanceSizeSlug` are plain
+ * strings in the config schema, and `renderAppSpec` copies them into
+ * `instance_size_slug` verbatim. So a plausible-but-nonexistent `apps-s-1vcpu-512mb` — the 512 MiB plan is really
  * `apps-s-1vcpu-0.5gb` — satisfies the schema, satisfies `check-config`,
  * satisfies CI, renders a spec, merges, and only then fails at
  * `doctl apps update`:
@@ -20,8 +20,8 @@ import type { StradConfig } from "../config/schema.ts";
  * second sense: a bundle nothing is placed on renders no component, so it is
  * never sent to DigitalOcean at all, and a wrong slug sits dormant until some
  * unrelated change enables a server on that bundle — weeks later, past the
- * merge, at the last step of a deploy. `unknownInstanceSizes` walks
- * `config.bundles` rather than a rendered spec precisely so a declared-but-empty
+ * merge, at the last step of a deploy. `unknownInstanceSizes` walks the config
+ * rather than a rendered spec precisely so a declared-but-empty
  * bundle answers for its slug on the pull request that writes it.
  *
  * ## Why a deploy gate and not a schema rule
@@ -139,32 +139,49 @@ export function isKnownInstanceSize(slug: string): boolean {
   );
 }
 
-/** A bundle whose declared size names something, and what it names. */
-export interface BundleInstanceSize {
-  bundle: string;
+/** A size a config declares: where it is written, and what it names. */
+export interface DeclaredInstanceSize {
+  /** The field as an operator would look for it, e.g. `gateway.instanceSizeSlug`. */
+  field: string;
   slug: string;
 }
 
 /**
- * Every declared bundle whose `instanceSizeSlug` names no App Platform plan.
+ * Every size a config declares: core's, then each bundle's.
  *
- * Over `config.bundles`, NOT over a rendered spec: a bundle that carries no
- * server renders no component, and that is exactly the case whose wrong slug
- * detonates later.
+ * Over the config, NOT over a rendered spec: a bundle that carries no server
+ * renders no component, and that is exactly the case whose wrong slug detonates
+ * later.
  */
-export function unknownInstanceSizes(
-  config: StradConfig,
-): BundleInstanceSize[] {
-  return config.bundles
-    .filter((b) => !isKnownInstanceSize(b.instanceSizeSlug))
-    .map((b) => ({ bundle: b.name, slug: b.instanceSizeSlug }));
+function declaredInstanceSizes(config: StradConfig): DeclaredInstanceSize[] {
+  return [
+    {
+      field: "gateway.instanceSizeSlug",
+      slug: config.gateway.instanceSizeSlug,
+    },
+    ...config.bundles.map((b) => ({
+      field: `bundle "${b.name}": instanceSizeSlug`,
+      slug: b.instanceSizeSlug,
+    })),
+  ];
 }
 
-/** Every declared bundle on a plan only a pre-7-May-2024 app may use. */
-export function legacyInstanceSizes(config: StradConfig): BundleInstanceSize[] {
-  return config.bundles
-    .filter((b) => isLegacyInstanceSize(b.instanceSizeSlug))
-    .map((b) => ({ bundle: b.name, slug: b.instanceSizeSlug }));
+/** Every declared size that names no App Platform plan. */
+export function unknownInstanceSizes(
+  config: StradConfig,
+): DeclaredInstanceSize[] {
+  return declaredInstanceSizes(config).filter(
+    (d) => !isKnownInstanceSize(d.slug),
+  );
+}
+
+/** Every declared size on a plan only a pre-7-May-2024 app may use. */
+export function legacyInstanceSizes(
+  config: StradConfig,
+): DeclaredInstanceSize[] {
+  return declaredInstanceSizes(config).filter((d) =>
+    isLegacyInstanceSize(d.slug),
+  );
 }
 
 const PRICING_URL =
@@ -177,9 +194,9 @@ const PRICING_URL =
  * near-miss — `apps-s-1vcpu-512mb` for `apps-s-1vcpu-0.5gb` — and reading the
  * right name off the message is faster than finding the page.
  */
-export function formatUnknownInstanceSize(bad: BundleInstanceSize): string {
+export function formatUnknownInstanceSize(bad: DeclaredInstanceSize): string {
   return (
-    `bundle "${bad.bundle}": instanceSizeSlug "${bad.slug}" names no App ` +
+    `${bad.field} "${bad.slug}" names no App ` +
     `Platform plan. DigitalOcean rejects a size it does not sell at ` +
     `\`doctl apps update\`, after the merge, and a bundle that renders no ` +
     `component yet is not sent until some later change creates it. Current ` +
@@ -190,9 +207,9 @@ export function formatUnknownInstanceSize(bad: BundleInstanceSize): string {
 }
 
 /** What an operator is told about a legacy plan. Never fatal. */
-export function formatLegacyInstanceSize(old: BundleInstanceSize): string {
+export function formatLegacyInstanceSize(old: DeclaredInstanceSize): string {
   return (
-    `bundle "${old.bundle}": instanceSizeSlug "${old.slug}" is a legacy App ` +
+    `${old.field} "${old.slug}" is a legacy App ` +
     `Platform plan, accepted only by apps created before 7 May 2024, and ` +
     `DigitalOcean intends to deprecate legacy plans. strad-prod and ` +
     `strad-staging were both created 2026-07-12, so on either one the deploy ` +
