@@ -17,7 +17,7 @@ import type { Frame, Locator, Page } from "playwright-core";
 
 import { ConfigError, type ZoneLogin } from "./config.js";
 import { coverNumbers, hiddenRanges, hideInSnapshot, hideNumbers, known as knownNumbers, MASKED_FIELDS, type Known } from "./masking.js";
-import { note, SessionError, within, type Session, type Sessions } from "./sessions.js";
+import { SessionError, within, type Session, type Sessions } from "./sessions.js";
 
 /** The caller's input was wrong. Its message is shown as-is. */
 export class InputError extends Error {
@@ -216,7 +216,8 @@ async function act(session: Session, page: Page, action: () => Promise<unknown>,
     return true;
   } catch (error) {
     if (!page.isClosed() || session.page.isClosed() || !session.browser.isConnected()) throw describe(error);
-    note(session, "The tab closed during that action, which may or may not have gone through. Check before doing it again.");
+    // First, and past the limit on notes: dialogs must not crowd this one out.
+    session.notes.unshift("The tab closed during that action, which may or may not have gone through. Check before doing it again.");
     return false;
   }
 }

@@ -146,8 +146,9 @@ export async function fakeShop() {
         <button onclick="window.open('/moved'); window.close()">Move to a new tab</button>
         <button onclick="window.open('/expiring')">Pay in a pop-up</button>
         <input aria-label="One-time code" oninput="if (this.value.length === 2) window.close()">
+        <input aria-label="Alerts, then closes" oninput="if (this.value.length === 2) { for (let i = 0; i < 12; i++) alert(i); window.close(); }">
         <input aria-label="Close on Enter" onkeydown="if (event.key === 'Enter') window.close()">`),
-    "/expiring": () => html(`<h1>Pay</h1><button disabled>Pay now</button><script>setTimeout(() => window.close(), 3000)</script>`),
+    "/expiring": () => html(`<h1>Pay</h1><button disabled>Pay now</button><script>fetch('/expired').then(() => window.close())</script>`),
     "/cart": () =>
       html(`<h1>Checkout</h1>
         <form action="/paid" method="get">
@@ -194,9 +195,11 @@ export async function fakeShop() {
     "/alerts": () => html(`<button onclick="for (let i = 0; i < 40; i++) alert('Security code:\\n' + 'x'.repeat(270) + ' 4111 1111 1111 1111')">Alerts</button>`),
     "/long": () => html(Array.from({ length: 900 }, (_, i) => `<p>Paragraph number ${i}</p>`).join("")),
   };
+  let expiring: http.ServerResponse | undefined;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://shop");
     if (url.pathname === "/slow") return; // never answers
+    if (url.pathname === "/expired") return void (expiring = res); // answered by `expire`
     if (url.pathname === "/paid") {
       received.push(Object.fromEntries(url.searchParams));
       res.setHeader("content-type", "text/html");
@@ -206,5 +209,5 @@ export async function fakeShop() {
     res.writeHead(page ? 200 : 404, { "content-type": "text/html" }).end(page ? page() : html("Not found"));
   });
   port = await new Promise((resolve) => server.listen(0, () => resolve((server.address() as AddressInfo).port)));
-  return { url: `http://127.0.0.1:${port}`, received, close: () => (server.closeAllConnections(), server.close()) };
+  return { url: `http://127.0.0.1:${port}`, received, expire: () => expiring?.end(), close: () => (server.closeAllConnections(), server.close()) };
 }

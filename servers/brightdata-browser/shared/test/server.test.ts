@@ -173,13 +173,21 @@ describe("a session across calls", () => {
     const help = await m.call("click", { session_id, ref: refOf(opened.text, /link "Help"/) });
     // Disabled, so the click waits, and the pop-up expires under it.
     const pay = await m.call("click", { session_id, ref: refOf(help.text, /Pay in a pop-up/) });
-    const expired = await m.call("click", { session_id, ref: refOf(pay.text, /Pay now/) });
+    const pending = m.call("click", { session_id, ref: refOf(pay.text, /Pay now/) });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    shop.expire();
+    const expired = await pending;
     expect(expired.head.url).toBe(`${shop.url}/help`);
     expect(expired.head.notes).toContainEqual(expect.stringContaining("may or may not have gone through"));
+    // Twelve dialogs are more than the notes hold, and none may push this one out.
+    const alerts = await m.call("type_text", { session_id, ref: refOf(expired.text, /Alerts, then closes/), text: "4821", one_key_at_a_time: true });
+    expect(alerts.head.url).toBe(`${shop.url}/`);
+    expect((alerts.head.notes as string[])[0]).toContain("may or may not have gone through");
     // Typing can close the tab partway too.
+    const again = await m.call("click", { session_id, ref: refOf(alerts.text, /link "Help"/) });
     const code = await m.call("type_text", {
       session_id,
-      ref: refOf(expired.text, /One-time code/),
+      ref: refOf(again.text, /One-time code/),
       text: "4821",
       one_key_at_a_time: true,
     });
