@@ -48,8 +48,10 @@ export interface Session {
   readonly id: string;
   readonly browser: Browser;
   readonly context: BrowserContext;
-  /** The tab being driven: the newest one the site opened that is still open. */
+  /** The tab being driven: the last of `tabs`, or whatever is left open when they have all closed. */
   page: Page;
+  /** The first tab, then each one the site opened from there, without those that have closed. */
+  tabs: Page[];
   /** What happened that the agent did not ask for, told on the next result. */
   notes: string[];
   /** How many more there were than `notes` keeps. */
@@ -157,6 +159,7 @@ export class Sessions {
         browser,
         context,
         page,
+        tabs: [page],
         notes: [],
         droppedNotes: 0,
         typed: new TypedNumbers(),
@@ -170,8 +173,9 @@ export class Sessions {
       context.on("page", (opened) => {
         this.watch(session, opened);
         void solveWithoutSubmitting(context, opened);
-        session.page = opened;
-        note(session, "The site opened a new tab, and this session is on it now.");
+        // `popup` never comes for a tab whose opener has closed. One with an
+        // address is still the site's: a browser's startup tab is blank.
+        if (/^https?:/.test(opened.url())) this.follow(session, opened);
       });
       browser.on("disconnected", () => {
         void this.end(session.id, "BrightData ended it, which it does after 5 minutes idle, 60 minutes in all, or a fault");
@@ -265,6 +269,14 @@ export class Sessions {
     return true;
   }
 
+  /** Moves the session to a tab the site opened, once. */
+  private follow(session: Session, opened: Page): void {
+    if (opened.isClosed() || session.tabs.includes(opened)) return;
+    session.tabs.push(opened);
+    session.page = opened;
+    note(session, "The site opened a new tab, and this session is on it now.");
+  }
+
   private watch(session: Session, page: Page): void {
     page.on("dialog", (dialog) => {
       // "Leave this page?", asked because the agent is leaving it.
@@ -276,9 +288,13 @@ export class Sessions {
       note(session, `The page showed a ${dialog.type()} dialog, and it was dismissed: ${dialog.message().slice(0, 2_000)}`);
       void dialog.dismiss().catch(() => {});
     });
+    // Not every tab that turns up: a browser's own startup tab can arrive after
+    // the connection, blank, and the site did not open that one.
+    page.on("popup", (opened) => this.follow(session, opened));
     page.on("close", () => {
+      session.tabs = session.tabs.filter((tab) => tab !== page);
       if (session.page !== page) return;
-      const next = session.context.pages().filter((p) => !p.isClosed()).at(-1);
+      const next = session.tabs.at(-1) ?? session.context.pages().filter((p) => !p.isClosed()).at(-1);
       if (!next) return;
       session.page = next;
       note(session, "That tab closed, and this session is back on the one before it.");
