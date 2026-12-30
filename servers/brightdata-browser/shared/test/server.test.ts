@@ -115,6 +115,87 @@ describe("a session across calls", () => {
     expect(back.head.url).toBe(`${shop.url}/`);
   });
 
+  it("stays with the site when a tab it did not open turns up", async () => {
+    // No tab at connect, so strad opens one, and the browser's own comes after it.
+    bright.state.startupTab = false;
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/` }).finally(() => (bright.state.startupTab = true));
+    const session_id = opened.head.session_id as string;
+    await bright.openBlankTab();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const still = await m.call("read_page", { session_id });
+    expect(still.head.url).toBe(`${shop.url}/`);
+    expect(still.head.notes).toBeUndefined();
+
+    const help = await m.call("click", { session_id, ref: refOf(still.text, /link "Help"/) });
+    expect(help.text).toContain("Help page");
+    // Newer than the shop's tab and the help tab, and still not the one to go back to.
+    await bright.openBlankTab();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const back = await m.call("click", { session_id, ref: refOf(help.text, /Close help/) });
+    expect(back.head.url).toBe(`${shop.url}/`);
+    expect(back.head.notes).toContainEqual(expect.stringContaining("That tab closed"));
+  });
+
+  it("follows a new tab whose opener closes as it opens", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/` });
+    const session_id = opened.head.session_id as string;
+    const help = await m.call("click", { session_id, ref: refOf(opened.text, /link "Help"/) });
+    await m.call("click", { session_id, ref: refOf(help.text, /Move to a new tab/) });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const moved = await m.call("read_page", { session_id });
+    expect(moved.head.url).toBe(`${shop.url}/moved`);
+  });
+
+  it("does not call an action failed because it closed its own tab", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/` });
+    const session_id = opened.head.session_id as string;
+    // Playwright rejects some of these and not others, so each is done a few times.
+    for (let i = 0; i < 4; i++) {
+      const shopPage = await m.call("read_page", { session_id });
+      const help = await m.call("click", { session_id, ref: refOf(shopPage.text, /link "Help"/) });
+      const back =
+        i % 2 === 0
+          ? await m.call("click", { session_id, ref: refOf(help.text, /Close help/) })
+          : await m.call("type_text", { session_id, ref: refOf(help.text, /Close on Enter/), text: "x", submit: true });
+      expect(back.isError).toBe(false);
+      expect(back.head.url).toBe(`${shop.url}/`);
+      expect(back.head.notes).toContainEqual(expect.stringContaining("That tab closed"));
+    }
+  });
+
+  it("does not call an action done when its tab closed before it landed", async () => {
+    const m = mount();
+    const opened = await m.call("open_session", { url: `${shop.url}/` });
+    const session_id = opened.head.session_id as string;
+    const help = await m.call("click", { session_id, ref: refOf(opened.text, /link "Help"/) });
+    // Disabled, so the click waits, and the pop-up expires under it.
+    const pay = await m.call("click", { session_id, ref: refOf(help.text, /Pay in a pop-up/) });
+    const pending = m.call("click", { session_id, ref: refOf(pay.text, /Pay now/) });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    shop.expire();
+    const expired = await pending;
+    expect(expired.head.url).toBe(`${shop.url}/help`);
+    expect(expired.head.notes).toContainEqual(expect.stringContaining("may or may not have gone through"));
+    // Twelve dialogs are more than the notes hold, and none may push this one out.
+    const alerts = await m.call("type_text", { session_id, ref: refOf(expired.text, /Alerts, then closes/), text: "4821", one_key_at_a_time: true });
+    expect(alerts.head.url).toBe(`${shop.url}/`);
+    expect((alerts.head.notes as string[])[0]).toContain("may or may not have gone through");
+    // Typing can close the tab partway too.
+    const again = await m.call("click", { session_id, ref: refOf(alerts.text, /link "Help"/) });
+    const code = await m.call("type_text", {
+      session_id,
+      ref: refOf(again.text, /One-time code/),
+      text: "4821",
+      one_key_at_a_time: true,
+    });
+    expect(code.head.url).toBe(`${shop.url}/`);
+    expect(code.head.typed_characters).toBeUndefined();
+    expect(code.head.notes).toContainEqual(expect.stringContaining("may or may not have gone through"));
+  });
+
   it("dismisses a dialog and says what it asked", async () => {
     const m = mount();
     const opened = await m.call("open_session", { url: `${shop.url}/` });

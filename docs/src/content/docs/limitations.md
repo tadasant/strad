@@ -6307,6 +6307,8 @@ the bundle process's memory.
 - **Hiding typed numbers and card numbers is a best effort.** One the page splits
   between elements or lines, or draws as an image, CSS content or in a closed shadow
   root, is shown. An innocent number that matches one is hidden.
+- **A blank tab may not be followed.** When a site opens a blank tab and the tab that
+  opened it closes first, it looks the same as the browser's own startup tab.
 - **BrightData's usage policy is not enforced by strad.** It forbids, among other
   things, buying tickets automatically.
 

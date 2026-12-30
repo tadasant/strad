@@ -34,11 +34,11 @@ function unmasked(chunk: Buffer): string {
 }
 
 /** One Chromium, and the DevTools address it prints when it is up. */
-async function launch(root: string): Promise<{ child: ChildProcess; url: URL }> {
+async function launch(root: string, startupTab: boolean): Promise<{ child: ChildProcess; url: URL }> {
   const dir = mkdtempSync(join(root, "profile-"));
   const child = spawn(
     chromium.executablePath(),
-    ["--headless", "--no-sandbox", "--site-per-process", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "about:blank"],
+    ["--headless", "--no-sandbox", "--site-per-process", "--remote-debugging-port=0", `--user-data-dir=${dir}`, startupTab ? "about:blank" : "--no-startup-window"],
     { stdio: ["ignore", "ignore", "pipe"] },
   );
   const url = await new Promise<URL>((resolve, reject) => {
@@ -58,7 +58,8 @@ export async function fakeBrightData() {
   const root = mkdtempSync(join(tmpdir(), "fake-brightdata-"));
   const children = new Set<ChildProcess>();
   const usernames: string[] = [];
-  const state = { ignoreCaptcha: false };
+  const state = { ignoreCaptcha: false, startupTab: true };
+  let newest: URL | undefined;
   const server = http.createServer((_req, res) => res.writeHead(404).end());
   server.on("upgrade", (req, client: net.Socket) => {
     void (async () => {
@@ -68,7 +69,8 @@ export async function fakeBrightData() {
         return;
       }
       usernames.push(user);
-      const { child, url } = await launch(root);
+      const { child, url } = await launch(root, state.startupTab);
+      newest = url;
       children.add(child);
       child.on("exit", () => {
         children.delete(child);
@@ -97,6 +99,11 @@ export async function fakeBrightData() {
     usernames,
     state,
     browsers: () => children.size,
+    /** The newest browser gets a blank tab the site did not open: its own startup tab, late. */
+    openBlankTab: async () => {
+      const res = await fetch(`http://${newest!.host}/json/new?about:blank`, { method: "PUT" });
+      if (!res.ok) throw new Error(`Chromium opened no tab: ${res.status}`);
+    },
     /** Every browser dies at once, as when BrightData ends a session. */
     kill: () => children.forEach((child) => child.kill("SIGKILL")),
     close: async () => {
@@ -135,7 +142,13 @@ export async function fakeShop() {
         <a href="/cart">Go to cart</a> <a href="/help" target="_blank">Help</a>
         <button onclick="document.title = confirm('Place this order?') ? 'ordered' : 'not ordered'">Order now</button>
         <button onclick="setTimeout(() => document.getElementById('late').textContent = 'Added', 400)">Add</button><p id="late"></p>`),
-    "/help": () => html(`<h1>Help page</h1><button onclick="window.close()">Close help</button>`),
+    "/help": () => html(`<h1>Help page</h1><button onclick="window.close()">Close help</button>
+        <button onclick="window.open('/moved'); window.close()">Move to a new tab</button>
+        <button onclick="window.open('/expiring')">Pay in a pop-up</button>
+        <input aria-label="One-time code" oninput="if (this.value.length === 2) window.close()">
+        <input aria-label="Alerts, then closes" oninput="if (this.value.length === 2) { for (let i = 0; i < 12; i++) alert(i); window.close(); }">
+        <input aria-label="Close on Enter" onkeydown="if (event.key === 'Enter') window.close()">`),
+    "/expiring": () => html(`<h1>Pay</h1><button disabled>Pay now</button><script>fetch('/expired').then(() => window.close())</script>`),
     "/cart": () =>
       html(`<h1>Checkout</h1>
         <form action="/paid" method="get">
@@ -182,9 +195,11 @@ export async function fakeShop() {
     "/alerts": () => html(`<button onclick="for (let i = 0; i < 40; i++) alert('Security code:\\n' + 'x'.repeat(270) + ' 4111 1111 1111 1111')">Alerts</button>`),
     "/long": () => html(Array.from({ length: 900 }, (_, i) => `<p>Paragraph number ${i}</p>`).join("")),
   };
+  let expiring: http.ServerResponse | undefined;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://shop");
     if (url.pathname === "/slow") return; // never answers
+    if (url.pathname === "/expired") return void (expiring = res); // answered by `expire`
     if (url.pathname === "/paid") {
       received.push(Object.fromEntries(url.searchParams));
       res.setHeader("content-type", "text/html");
@@ -194,5 +209,5 @@ export async function fakeShop() {
     res.writeHead(page ? 200 : 404, { "content-type": "text/html" }).end(page ? page() : html("Not found"));
   });
   port = await new Promise((resolve) => server.listen(0, () => resolve((server.address() as AddressInfo).port)));
-  return { url: `http://127.0.0.1:${port}`, received, close: () => (server.closeAllConnections(), server.close()) };
+  return { url: `http://127.0.0.1:${port}`, received, expire: () => expiring?.end(), close: () => (server.closeAllConnections(), server.close()) };
 }
