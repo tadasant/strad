@@ -2933,7 +2933,7 @@ export const StradConfig = z
         });
       }
       seenClients.add(client.clientId);
-      let url: URL | null = null;
+      let url: URL | null;
       try {
         url = new URL(client.clientId);
       } catch {

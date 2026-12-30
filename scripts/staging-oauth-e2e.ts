@@ -298,7 +298,7 @@ async function getJson(
 ): Promise<{ status: number; type: string; body: unknown }> {
   const res = await fetch(url, { redirect: "manual" });
   const text = await res.text();
-  let body: unknown = null;
+  let body: unknown;
   try {
     body = JSON.parse(text);
   } catch {
@@ -332,7 +332,7 @@ async function postForm(
     body: form,
   });
   const text = await res.text();
-  let body: Record<string, unknown> = {};
+  let body: Record<string, unknown>;
   try {
     body = JSON.parse(text) as Record<string, unknown>;
   } catch {

@@ -406,7 +406,7 @@ async function getJson(
         await res.body?.cancel().catch(() => undefined);
         return { status: res.status, json: null };
       }
-      let json: unknown = null;
+      let json: unknown;
       try {
         json = await res.json();
       } catch {

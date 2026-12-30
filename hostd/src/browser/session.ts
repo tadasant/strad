@@ -57,6 +57,7 @@ export class BrowserSession {
         this.bridge
           ? `${EXTENSION_ABSENT} ${(err as Error).message}`
           : (err as Error).message,
+        { cause: err },
       );
     }
     this.be = await CdpBackend.connect(url);
