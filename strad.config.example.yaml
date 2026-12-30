@@ -19,6 +19,13 @@ gateway:
   env: staging
   publicUrl: https://staging.strad.tadasant.com
 
+  # The App Platform plan for `core`, the component every call goes through.
+  # This is the default. An `apps-d-*` plan is dedicated CPU instead of shared.
+  # `config:check` refuses a plan DigitalOcean does not sell, as it does for
+  # `bundles[].instanceSizeSlug` below. Core always runs as one instance, so
+  # there is no count to set.
+  instanceSizeSlug: apps-s-1vcpu-1gb
+
   # Where every ${NAME} below resolves from, and WHEN. One provider per
   # deployment, on purpose: two ways to manage a credential means one of them is
   # out of date and nobody knows which.

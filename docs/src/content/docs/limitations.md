@@ -2973,10 +2973,10 @@ See `HACKS.md` #74.
 
 ### 75. The App Platform plan list is a hand-copied snapshot of DigitalOcean's plan table
 
-`check-config` and `render-spec` refuse a `bundles[].instanceSizeSlug` outside a
-closed set — the fourteen current App Platform plans plus the ten legacy
-`basic-*` / `professional-*` ones — transcribed into
-`src/deploy/instance-size.ts` from the [pricing
+`check-config` and `render-spec` refuse a `gateway.instanceSizeSlug` or
+`bundles[].instanceSizeSlug` outside a closed set — the fourteen current
+App Platform plans plus the ten legacy `basic-*` / `professional-*` ones —
+transcribed into `src/deploy/instance-size.ts` from the [pricing
 page](https://docs.digitalocean.com/products/app-platform/details/pricing/) on
 2026-09-02. That is what stops a plausible-but-nonexistent name from parsing
 clean, rendering clean, merging, and only then failing at `doctl apps update`.

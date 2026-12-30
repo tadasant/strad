@@ -2627,6 +2627,13 @@ export const StradConfig = z
         publicUrl: z.string().url().optional(),
         /** staging | prod | dev — also the middle segment of static tokens. */
         env: z.string().default("dev"),
+        /**
+         * The App Platform compute plan for the `core` component. The same
+         * field, with the same default and the same split between a lenient boot
+         * parse and a strict deploy gate, as `bundles[].instanceSizeSlug`. There
+         * is no instance count beside it: core runs as exactly one replica.
+         */
+        instanceSizeSlug: z.string().default("apps-s-1vcpu-1gb"),
         secrets: SecretsConfig,
         configStore: ConfigStoreConfig,
         elicitation: ElicitationConfig,

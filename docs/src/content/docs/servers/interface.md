@@ -1144,8 +1144,9 @@ npm run config:check -- --config infra/strad.staging.yaml
 
 ### Nor an `instanceSizeSlug` that names no plan — and that is the same split
 
-`bundles[].instanceSizeSlug` is a plain string in the schema, and `renderAppSpec`
-copies it into `instance_size_slug` verbatim. So a plausible-but-nonexistent
+`bundles[].instanceSizeSlug` and [`gateway.instanceSizeSlug`](#gatewayinstancesizeslug)
+are plain strings in the schema, and `renderAppSpec` copies them into
+`instance_size_slug` verbatim. So a plausible-but-nonexistent
 `apps-s-1vcpu-512mb` — the 512 MiB plan is really `apps-s-1vcpu-0.5gb` — parses
 clean, renders clean, merges, and fails at the very last step:
 
@@ -1165,7 +1166,7 @@ which is what makes an empty bundle answer for its slug on the pull request that
 writes it:
 
 - [`check-config`](/operate/deploy-model/#checking-a-config-before-it-deploys)
-  makes it a hard failure, naming the bundle, the slug and every accepted value.
+  makes it a hard failure, naming the field, the slug and every accepted value.
 - [`render-spec`](/operate/deploy-model/) refuses before the deploy does any
   work, beside the check that refuses a mutable core image.
 
@@ -1399,6 +1400,21 @@ one behind a CDN or edge proxy that owns the hostname: the platform must not
 hold a domain whose DNS points somewhere else. With it off the spec has no
 `domains`, which **detaches** a domain the app holds, and `--domain` is a
 render error. See [DNS](/operate/dns/).
+
+## `gateway.instanceSizeSlug`
+
+```yaml
+gateway:
+  instanceSizeSlug: apps-d-1vcpu-1gb # default apps-s-1vcpu-1gb
+```
+
+The App Platform plan for `core`, the component every call goes through. The
+default is shared CPU; an `apps-d-*` plan is dedicated. It takes the same slugs
+as a bundle and gets the same deploy-time check, against
+[the closed list](#nor-an-instancesizeslug-that-names-no-plan--and-that-is-the-same-split).
+It changes core only, and there is no count beside it: core always renders one
+instance. strad sets a V8 heap size on a `strad-bundle` component and none on
+core, so a plan with more memory does not by itself promise core a larger heap.
 
 ## `auth.staticTokens`
 

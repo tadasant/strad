@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config/load.ts";
+import { renderAppSpec } from "../src/deploy/appspec.ts";
 import { assertDeployableSpec } from "../src/deploy/spec-file.ts";
 import {
   APP_INSTANCE_SIZES,
@@ -95,6 +96,66 @@ describe("the accepted plan list", () => {
   });
 });
 
+/** Core's own size, which no bundle entry reaches. */
+function withCoreSize(slug: string): string {
+  return BASE.replace("env: prod", `env: prod, instanceSizeSlug: ${slug}`);
+}
+
+describe("gateway.instanceSizeSlug", () => {
+  /** The size every component renders at, by component name. */
+  function renderedSizes(yaml: string): Record<string, string> {
+    const spec = renderAppSpec({
+      config: parseConfig(yaml),
+      appName: "strad-test",
+      region: "nyc",
+      env: [{ key: "STRAD_INTERNAL_TOKEN", value: "internal" }],
+      image: {
+        registry_type: "GHCR",
+        registry: "tadasant",
+        repository: "strad",
+        tag: "1.2.3",
+      },
+    });
+    return Object.fromEntries(
+      spec.services.map((s) => [s.name, s.instance_size_slug]),
+    );
+  }
+
+  it("sizes core, and only core", () => {
+    const yaml = withBundleSize("apps-s-1vcpu-2gb").replace(
+      "env: prod",
+      "env: prod, instanceSizeSlug: apps-d-1vcpu-1gb",
+    );
+    expect(unknownInstanceSizes(parseConfig(yaml))).toEqual([]);
+    expect(renderedSizes(yaml)).toEqual({
+      core: "apps-d-1vcpu-1gb",
+      "bundle-api": "apps-s-1vcpu-2gb",
+    });
+  });
+
+  it("leaves core at apps-s-1vcpu-1gb when unset", () => {
+    expect(renderedSizes(BASE)).toEqual({ core: "apps-s-1vcpu-1gb" });
+  });
+
+  it("is refused by name when no such plan exists", () => {
+    const cfg = parseConfig(withCoreSize("apps-d-1vcpu-1024mb"));
+    expect(unknownInstanceSizes(cfg)).toEqual([
+      { field: "gateway.instanceSizeSlug", slug: "apps-d-1vcpu-1024mb" },
+    ]);
+    expect(() => assertKnownInstanceSizes(cfg)).toThrow(
+      'gateway.instanceSizeSlug "apps-d-1vcpu-1024mb" names no App Platform plan',
+    );
+  });
+
+  it("is only a warning on a legacy plan", () => {
+    const cfg = parseConfig(withCoreSize("professional-xs"));
+    expect(unknownInstanceSizes(cfg)).toEqual([]);
+    expect(legacyInstanceSizes(cfg)).toEqual([
+      { field: "gateway.instanceSizeSlug", slug: "professional-xs" },
+    ]);
+  });
+});
+
 describe("unknownInstanceSizes", () => {
   it("finds apps-s-1vcpu-512mb — the name that took prod deploys down", () => {
     // It reads like a real name and is not one: the 512 MiB plan is
@@ -103,7 +164,12 @@ describe("unknownInstanceSizes", () => {
     const bad = unknownInstanceSizes(
       parseConfig(withBundleSize("apps-s-1vcpu-512mb")),
     );
-    expect(bad).toEqual([{ bundle: "bundle-api", slug: "apps-s-1vcpu-512mb" }]);
+    expect(bad).toEqual([
+      {
+        field: 'bundle "bundle-api": instanceSizeSlug',
+        slug: "apps-s-1vcpu-512mb",
+      },
+    ]);
   });
 
   it("catches a bundle that carries no server, and so renders no component", () => {
@@ -115,7 +181,10 @@ bundles:
   - { name: bundle-empty, instanceSizeSlug: apps-s-1vcpu-512mb }
 `);
     expect(unknownInstanceSizes(cfg)).toEqual([
-      { bundle: "bundle-empty", slug: "apps-s-1vcpu-512mb" },
+      {
+        field: 'bundle "bundle-empty": instanceSizeSlug',
+        slug: "apps-s-1vcpu-512mb",
+      },
     ]);
   });
 
@@ -126,9 +195,9 @@ bundles:
   - { name: bundle-b, instanceSizeSlug: apps-s-1vcpu-2gb }
   - { name: bundle-c, instanceSizeSlug: professional-xxl }
 `);
-    expect(unknownInstanceSizes(cfg).map((b) => b.bundle)).toEqual([
-      "bundle-a",
-      "bundle-c",
+    expect(unknownInstanceSizes(cfg).map((d) => d.field)).toEqual([
+      'bundle "bundle-a": instanceSizeSlug',
+      'bundle "bundle-c": instanceSizeSlug',
     ]);
   });
 
@@ -146,7 +215,7 @@ bundles:
         [],
       );
       expect(legacyInstanceSizes(parseConfig(withBundleSize(slug)))).toEqual([
-        { bundle: "bundle-api", slug },
+        { field: 'bundle "bundle-api": instanceSizeSlug', slug },
       ]);
     },
   );
@@ -256,6 +325,15 @@ describe("check-config refuses a config naming no real plan", () => {
     expect(output).toContain('"apps-s-1vcpu-512mb" names no App Platform plan');
   }, 30_000);
 
+  it("exits 1 on core's size, and 0 on apps-d-1vcpu-1gb there", () => {
+    const bad = checkConfig(withCoreSize("apps-d-1vcpu-1024mb"));
+    expect(bad.status).toBe(1);
+    expect(bad.output).toContain(
+      'gateway.instanceSizeSlug "apps-d-1vcpu-1024mb" names no App Platform plan',
+    );
+    expect(checkConfig(withCoreSize("apps-d-1vcpu-1gb")).status).toBe(0);
+  }, 30_000);
+
   it("exits 1 for a bundle carrying no server", () => {
     const { status, output } = checkConfig(`${BASE}
 bundles:
@@ -326,6 +404,23 @@ describe("render-spec refuses a plan that does not exist", () => {
       '"apps-s-1vcpu-512mb" names no App Platform plan',
     );
     expect(out.stdout.trim()).toBe("");
+  }, 30_000);
+
+  it("exits non-zero and emits no spec for core's size too", () => {
+    const out = render(withCoreSize("apps-d-1vcpu-1024mb"));
+    expect(out.status).not.toBe(0);
+    expect(out.stderr).toContain(
+      'gateway.instanceSizeSlug "apps-d-1vcpu-1024mb" names no App Platform plan',
+    );
+    expect(out.stdout.trim()).toBe("");
+  }, 30_000);
+
+  it("renders a legacy plan for core but warns, naming the field", () => {
+    const out = render(withCoreSize("professional-xs"));
+    expect(out.status).toBe(0);
+    expect(out.stderr).toContain(
+      'gateway.instanceSizeSlug "professional-xs" is a legacy App Platform plan',
+    );
   }, 30_000);
 
   it("renders a current plan into instance_size_slug, silently", () => {
