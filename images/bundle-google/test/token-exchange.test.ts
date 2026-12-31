@@ -1,12 +1,13 @@
 /**
  * The Google token exchange itself, through the real google-auth-library.
  *
- * Every other suite here stubs `OAuth2Client.getAccessToken`, so none of them
- * can see an upgrade of the library, or of the gaxios and node-fetch under it,
- * break the exchange. This one stubs the socket instead: the library builds,
- * sends, retries and parses its own requests, and `https.request` hands them to
- * a local HTTP server standing in for `oauth2.googleapis.com`. TLS and Google's
- * own answers are the two things it does not reach.
+ * No other suite here reaches the token endpoint: those that need a token stub
+ * the call that mints it. So none of them can see an upgrade of the library, or
+ * of the gaxios and node-fetch under it, break the exchange. This one stubs the
+ * socket instead: the library builds, sends, retries and parses its own
+ * requests, and `https.request` hands them to a local HTTP server standing in
+ * for `oauth2.googleapis.com`. TLS and Google's own answers are the two things
+ * it does not reach.
  */
 import assert from "node:assert/strict";
 import { createVerify, generateKeyPairSync } from "node:crypto";
@@ -201,7 +202,25 @@ test("a bearer the API refuses is dropped from the library's cache too, so the n
   assert.deepEqual(bearers, ["Bearer tok-A", "Bearer tok-B"]);
 });
 
+/** What the domain-wide delegation has to be granted, spelled out rather than imported. */
+const SCOPES: Record<string, string> = {
+  gmail: ["gmail.readonly", "gmail.modify", "gmail.compose", "gmail.send"]
+    .map((s) => `https://www.googleapis.com/auth/${s}`)
+    .join(" "),
+  "google-calendar": "https://www.googleapis.com/auth/calendar",
+  "google-docs": "https://www.googleapis.com/auth/documents https://www.googleapis.com/auth/drive",
+};
+
 for (const [name, build] of Object.entries(SERVICE_ACCOUNT)) {
+  test(`${name}: a service account's token is renewed when its own expires_in runs out`, async () => {
+    // The clients assume an hour when the library reports no expiry, which would reuse tok-A.
+    answers = [granted("tok-A", 1), granted("tok-B")];
+    const read = build();
+    await read();
+    await read();
+    assert.deepEqual(bearers, ["Bearer tok-A", "Bearer tok-B"]);
+  });
+
   test(`${name}: a service account signs an assertion for the impersonated user`, async () => {
     answers = [granted("tok-SA")];
     const read = build();
@@ -218,7 +237,7 @@ for (const [name, build] of Object.entries(SERVICE_ACCOUNT)) {
     assert.equal(claims.iss, SA_EMAIL);
     assert.equal(claims.sub, SUBJECT);
     assert.equal(claims.aud, "https://oauth2.googleapis.com/token");
-    assert.match(String(claims.scope), /googleapis\.com|mail\.google\.com/);
+    assert.equal(claims.scope, SCOPES[name]);
     assert.equal(Number(claims.exp) - Number(claims.iat), 3600);
     assert.deepEqual(bearers, ["Bearer tok-SA", "Bearer tok-SA"]);
   });

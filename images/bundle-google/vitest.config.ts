@@ -34,7 +34,7 @@ import { defineConfig } from "vitest/config";
 //     deltas (`test/docs-tabs.test.ts`, `test/docs-comments.test.ts`,
 //     `test/docs-suggest-anchor.test.ts`, `test/docs-anchored-edits.test.ts`).
 //     `test/token-exchange.test.ts` runs all six Google packages' credentials
-//     through the real google-auth-library, which every other suite stubs.
+//     through the real google-auth-library to a local token endpoint.
 //
 // The sheets, drive and search console suites live outside each package's `include: ["src/**/*"]`, so
 // `npm run build` emits exactly the `build/` it emitted before; this image's own
