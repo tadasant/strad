@@ -10109,23 +10109,24 @@ loads through Node's `require` of ES modules (22.12 and later; the bundle runs
 `servers/telegram/shared/test/domutils-override.test.ts` covers the load and
 Telegram's own HTML parsing.
 
-**`glob` under the stealth plugin.** `servers/{fetchpet,good-eggs,bundle/host}`
-reach `glob` 7.2.3 (GHSA-c6wh-w8c3-cv3g) through `puppeteer-extra-plugin-stealth`
-→ `puppeteer-extra-plugin-user-data-dir` → `rimraf` 3, which asks for `glob ^7`.
-No glob 7 is patched, so Dependabot answers `security_update_not_possible`. A
-grouped job that cannot patch one dependency fails as a whole: on 2026-12-12 the
-job across fifteen tree roots opened its PR for the rest and still paged. phin
+**`glob` under the stealth plugin has no override.** `servers/{fetchpet,good-eggs,bundle/host}`
+reach `glob` 7.2.3 through `puppeteer-extra-plugin-stealth` →
+`puppeteer-extra-plugin-user-data-dir` → `rimraf` 3, which asks for `glob ^7`.
+npm prints a deprecation warning for that version, and no advisory covers it.
+GHSA-c6wh-w8c3-cv3g was first published against every glob below 14.0.6. GitHub
+narrowed it on 2026-12-21 to `>= 14.0.0, < 14.0.6`, and every other glob advisory
+starts at 9.0.0 or later. Do not lift glob with an override to quiet the
+deprecation warning. An override is a pin Dependabot cannot raise: `^14.0.6` held
+these trees on 14.0.9 when GHSA-w4g8-mp59-hhc3 was fixed only in 15.0.14, and the
+grouped job of 2026-12-31 failed on it. glob 9 and later is also not callable, and
+rimraf 3 calls it, so its pattern path throws. Each tree's
+`stealth-rimraf.test.ts` runs the plugin's own profile cleanup and that pattern
+path. If an advisory does reach glob 7, with no fixed 7.x, the job fails again and
+the choice is an override or a replacement for the plugin.
+
+A grouped job that cannot patch one dependency fails as a whole: on 2026-12-12
+the job across fifteen tree roots opened its PR for the rest and still paged. phin
 under image-tools' `jimp` (above) failed an earlier grouped job the same way.
-Each of the three trees overrides `glob` to `^14.0.6`. glob 14 is not what
-rimraf 3 was written against: `hasMagic` and `glob.sync` still work, but
-`require("glob")` is no longer callable, so rimraf 3's async pattern path throws
-an uncaught TypeError for a missing path containing `*`, `?` or `[…]`. The
-plugin never reaches it. It removes only the directory it made with
-`mkdtemp(os.tmpdir() + "/puppeteer_dev_profile-")`, whose suffix is
-alphanumeric, so `hasMagic` is false and glob is never called. A `TMPDIR` with
-a pattern character in it would change that. Each tree's
-`glob-override.test.ts` asserts the resolved glob, `hasMagic` on that path, and
-the plugin's own `rimraf(dir, { maxBusyTries: 4 }, cb)` call.
 
 **Core and `hostd/` are on zod 4 too**, so no zod 3 is left and the floor covers
 every `package.json`. An object default is `.prefault()` there, not

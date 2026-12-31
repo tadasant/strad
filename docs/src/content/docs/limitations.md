@@ -6020,13 +6020,15 @@ once: Dependabot schedules that commit's jobs from the alerts as they stood
 before GitHub re-scans it.
 
 A security job that cannot patch ONE dependency fails as a whole, and one job
-covers many tree roots. `phin` under image-tools' `jimp` and `glob` under the
-stealth plugin's `rimraf` 3 (fetchpet, good-eggs, `bundle/host`) were pinned by a
-parent to a version with no fix. So was `domutils` under telegram's
-`htmlparser2` 6. Each tree now overrides it. The glob override
-leaves one path broken that strad does not take. rimraf 3 can no longer expand a
-pattern, and the stealth plugin only ever removes a `mkdtemp` directory with no
-pattern characters in it, unless `TMPDIR` has one.
+covers many tree roots. `phin` under image-tools' `jimp` and `domutils` under
+telegram's `htmlparser2` 6 are pinned by a parent to a version with no fix, so
+each tree overrides it. An override is a pin too: Dependabot does not raise one,
+so an advisory whose fix is above its range fails the job until someone edits it.
+
+The stealth plugin's `rimraf` 3 (fetchpet, good-eggs, `bundle/host`) runs on
+`glob` 7.2.3, which npm marks as deprecated. No advisory covers that version. If
+one does, no fixed 7.x is likely to follow, and the job fails until glob is
+overridden or the plugin is replaced.
 
 `onepassword/shared`, `pointsyeah/shared`, `fetchpet/shared`, the three
 `servers/bundle-api/upstream/*` and bundle-google's vendored Google trees are
