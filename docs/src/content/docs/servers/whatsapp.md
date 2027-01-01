@@ -85,10 +85,12 @@ and `text` (the text, or a media caption). A media message — `document`,
 are not messages and never appear. An edit replaces a buffered message's text;
 a delete-for-everyone removes it.
 
-`whatsapp_status` returns one field beyond the minimum Zimmer needs,
+`whatsapp_status` returns two fields beyond the minimum Zimmer needs. One is
 `last_disconnect_reason` — `logged_out`, `connection_replaced`,
 `replaced_by_another_instance`, `pairing_code_expired`, `state_unreadable` and
-so on — so an unhealthy poll says why.
+so on — so an unhealthy poll says why. The other is `logged_out_at`, when WhatsApp
+logged the device out. It is saved, so it outlasts a restart and a failed pairing,
+and clears when a device connects.
 
 ## There is no history API
 
@@ -142,7 +144,7 @@ Under the prefix the server writes:
 
 ```
 {prefix}/auth.bin           the linked device's Signal state (creds + keys)
-{prefix}/index.bin          chat list, names, LID↔phone map, the group ledger
+{prefix}/index.bin          chat list, names, LID↔phone map, the group ledger, logged_out_at
 {prefix}/chats/{hash}.bin   one chat's buffered messages
 {prefix}/lease.json         which process owns the account
 ```
@@ -242,7 +244,14 @@ for about **14 days**. The server sees that as a logout (`401`): it deletes the
 dead login, keeps the buffer, stops reconnecting, and `whatsapp_status` reports
 `paired: false` with `last_disconnect_reason: "logged_out"`. A human pairs again.
 The same happens when someone removes the device from the phone's Linked devices
-list. A `403` (typically a banned or restricted account) also stops reconnecting,
+list, and when WhatsApp removes it itself, which it can do to an account it takes
+for automated. The code does not say which. Before pairing again, look on the phone
+for a ban or restriction notice. If there is one, do not pair.
+
+Nothing pages when this happens. The bridge exports no signal for "not paired", so
+it is found by whoever calls `whatsapp_status` or a tool next.
+
+A `403` (typically a banned or restricted account) also stops reconnecting,
 with `last_disconnect_reason: "forbidden"`; the login is kept, and a human decides
 what happens next.
 
@@ -339,10 +348,14 @@ WhatsApp has no idempotency key for a create, so the name is the key.
 has that name. A list that did not come back stops the create. The attempt is
 saved before it is sent, so a retry after a lost answer or a restart finds the
 group and finishes its settings. If WhatsApp confirmed nothing and the group is
-not listed, another create of that name waits five minutes. A lost create is matched to a group only if this account created it after the
+not listed, another create of that name waits out the same 30 minutes as any other. A lost create is matched to a group only if this account created it after the
 attempt. Any other group of that name is returned and left alone, and so is one
-this bridge made under that name and somebody renamed since. At most five tries a
-day, refused ones included.
+this bridge made under that name and somebody renamed since.
+
+Creates are at least **30 minutes apart, and at most five a day**, refused ones
+included. One that never left the server does not count. The count survives a restart. A create asked for sooner is refused with
+the seconds to wait, and nothing is queued. Finding a group that already exists is
+not held back. Three groups take an hour, so make them ahead of time.
 
 ### Adding people
 
@@ -405,7 +418,8 @@ one it revokes nothing and says the link may belong to another group.
   those on a phone. Make a person an admin early: if the account is banned, the
   group carries on with whoever else is one.
 
-None of this has met WhatsApp. See [Limitations #205](/limitations/).
+One real account has used these tools, and WhatsApp logged it out eleven minutes in.
+See [Limitations #205](/limitations/).
 
 ## Attachments
 

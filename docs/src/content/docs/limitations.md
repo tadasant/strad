@@ -3554,7 +3554,7 @@ The device cannot be named: it pairs as Baileys' `Browsers.macOS("Chrome")` pres
 
 State is written to GCS on a two-second debounce and on shutdown, so a crash loses up to that window. The bucket is strad's shared [state store](/operate/state-store/) (#138), reached through a hand-written GCS client on Node's built-in `fetch`, not `@google-cloud/storage`: that library's node-fetch 2 transport reported every token request from prod's `bundle-whatsapp-tadas` as `Premature close`, and what caused it on that container was never found. A GCS call that loses its connection, the token fetch included, is tried up to four times with no new try after 15 seconds; past that the tool answers `transient; retry` rather than the transport's error. Nothing in CI talks to real GCS: the client is tested against a fake JSON API. There is no history API: a gap WhatsApp does not replay on reconnect is a gap in `whatsapp_get_messages`. The phone has to come online about every 14 days or WhatsApp logs the device out. A new `WHATSAPP_STATE_ENCRYPTION_KEY` makes the stored state unreadable; there is no rotation path.
 
-**How you would know.** `whatsapp_status` reports `connected`, `paired` and `last_disconnect_reason` — `logged_out`, `connection_replaced`, `replaced_by_another_instance`, `state_unreadable`. Zimmer treats only `connected && paired` as healthy.
+**How you would know.** `whatsapp_status` reports `connected`, `paired`, `last_disconnect_reason` — `logged_out`, `connection_replaced`, `replaced_by_another_instance`, `state_unreadable` — and `logged_out_at`. Zimmer treats only `connected && paired` as healthy.
 
 **Undo:** an official API that can join a consumer group replaces all of it. Short of that, a key-rotation path, and a transactional store for the Signal state if strad ever has a database.
 
@@ -6222,16 +6222,26 @@ See `HACKS.md` #204.
 
 ---
 
-### 205. The WhatsApp group tools have met a fake WhatsApp only
+### 205. The WhatsApp group tools have met one real account, and WhatsApp logged it out
 
 The tools that [run a group](/servers/whatsapp/#running-a-group) are tested against
-a fake written from Baileys' source. No real account has used them. The server
-assumes that WhatsApp lets a group start with nobody else in it, that the codes it
+a fake written from Baileys' source. One real account has used them, on 2026-12-24.
+Creating a group with nobody else in it, adding people, making admins and pinning
+were all accepted. About eleven minutes in, after four creates in 86 seconds and six adds,
+WhatsApp logged the device out (`401`). It gave no reason that strad kept, so the
+pace is the likely cause and not a proven one. Creates are half an hour apart
+because of it.
+
+The server still assumes that the codes WhatsApp
 refuses a person with mean what other clients' users say they mean, that a join request names a phone number, and that an empty list still comes back
 as a list.
 
-- **The caps are strad's guess.** 5 adds in ten minutes, 10 an hour, 20 a day.
+- **The caps are strad's guess.** 5 adds in ten minutes, 10 an hour, 20 a day, and
+  a new group every half hour, five a day. Settings, admin changes and pins are only
+  spaced 1.5 seconds apart, with no cap.
   WhatsApp publishes no safe rate, and staying under these does not rule out a ban.
+- **Nothing pages when the device is logged out.** `whatsapp_status` says so, with
+  `logged_out_at`, to whoever asks.
 - **A settled refusal stays settled.** Somebody whose privacy settings refused an
   add is not tried again in that group. They can join by the invite link.
 - **A pin expires within 30 days and cannot be read back.**
