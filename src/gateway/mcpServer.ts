@@ -671,8 +671,9 @@ async function listWithin<T>(
  * now a tool that anything speaking MCP can already read.
  *
  * NOTE the boundary. This fires when `listTools()` THROWS a
- * `LocalHostUnavailableError` — a machine that is off, or one that refused
- * strad's credentials. Any OTHER failure from a local-tunnel (a 404 on a wrong
+ * `LocalHostUnavailableError` — a machine that is off, one that refused strad's
+ * credentials, or one whose listings have been failing for less time than it
+ * takes to call that a fault (`LISTING_FAULT_AFTER_MS`). Any OTHER failure from a local-tunnel (a 404 on a wrong
  * path, a 500) is an ordinary broken upstream and fails a named listing like
  * anything else: nobody at that machine can fix it, so sending them there would
  * be a lie. A named server that ANSWERS with an empty list is still an empty

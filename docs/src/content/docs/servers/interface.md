@@ -518,7 +518,7 @@ anki__troubleshoot_host   (no arguments)
 ```
 
 Calling it re-checks the machine and answers with which machine is down, which
-of the two failures it is, and the commands to run there. It is **listed** only
+of the three failures it is, and the commands to run there. It is **listed** only
 while the host is unavailable — in a `?servers=` listing and in an unfiltered
 "everything I'm entitled to" one alike — but it is **answerable** whenever, so
 somebody who has just run the commands can ask again and be told the machine is
@@ -544,16 +544,21 @@ for commands and machine names — not credentials. Nothing in it is
 secret-resolved, deliberately: a `${NAME}` written there reaches a caller as
 those six characters, not as a value.
 
-Two failures reach this surface, and the tool tells them apart because their
+Three failures reach this surface, and the tool tells them apart because their
 remedies have nothing in common:
 
-- **offline** — `502/503/504`, Cloudflare's `52x`, a refused connection, or a
+- **offline** — `502/503/504`, Cloudflare's `52x` other than `520`, a refused connection, or a
   handshake that does not finish inside `connectTimeoutMs`, including the one
   strad makes when a listing times out. The machine is not there. Go and start
   it.
 - **refused** — a `401` or `403` from the far side. The machine **is** there and
   said no, which means a credential went stale: an access service token, or the
   bearer the server on that machine checks. Restarting the tunnel does nothing.
+- **unsteady** — the machine answers a handshake and then its listing times out, is
+  cut off, or comes back `520`. A network dropping in and out does this and so does
+  a stuck server. After
+  [five minutes](/intro/architecture/#an-ambiguous-failure-has-to-last-five-minutes-to-be-a-fault)
+  of it strad calls it a fault, and a named listing fails.
 
 Anything else a machine answers with — a `404` on a wrong path, a `500` from a
 server that ran and threw — is an ordinary broken upstream and still fails a

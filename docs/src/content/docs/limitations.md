@@ -6202,14 +6202,21 @@ answer, strad makes a new handshake to tell a machine that has gone from a serve
 that does not list. A server that does not answer the handshake either looks the
 same as a closed lid, so it is reported as offline: `troubleshoot_host`, an Info
 record, and no page. That is a server that is wedged, or one that does a single
-thing at a time and is in the middle of a long tool call. One that answers the
-handshake and hangs on the listing does page.
+thing at a time and is in the middle of a long tool call.
 
+One that answers the handshake and then hangs on the listing, or answers `520`,
+does page, but only after
+[five minutes of it](/intro/architecture/#an-ambiguous-failure-has-to-last-five-minutes-to-be-a-fault).
+Before that it could be a laptop whose network is dropping in and out.
+
+- **A broken server on a laptop that is also flapping does not page.** Each
+  handshake the network loses starts the five minutes again. So do a restart of
+  strad and a deploy.
 - **`/healthz` is blunter.** Its probe waits 10s per slug, so a server that
-  answers handshakes and hangs on listings reads `offline` there while a client's
-  listing fails at ERROR.
-- **A listing slower than about 33s fails**, on a machine that is up. It pages,
-  whatever the slug's `timeoutMs` allows.
+  answers handshakes and hangs on listings reads `offline` there for good, while a
+  client's listing fails at ERROR once the five minutes are up.
+- **A listing slower than about 33s fails**, on a machine that is up. It pages
+  after five minutes of that, whatever the slug's `timeoutMs` allows.
 
 See `HACKS.md` #204.
 

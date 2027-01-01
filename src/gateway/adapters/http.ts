@@ -288,6 +288,8 @@ export class HttpServerAdapter implements ServerAdapter {
    * that is down does not lose the names of the calls failing against it.
    */
   private listed: ReadonlySet<string> = new Set();
+  /** When each listing of a `local-tunnel` began to fail. See `settled()`. */
+  private readonly failingSince = new Map<"tools" | "resources", number>();
 
   constructor(
     private readonly opts: {
@@ -883,8 +885,9 @@ export class HttpServerAdapter implements ServerAdapter {
    *   a refusal, a `404` or a `500` fails as that instead.
    * - It succeeds: the machine is there, so the listing is sent again on the new
    *   connection. When every look has ended in silence on a machine that still
-   *   answers a handshake, it is up with a server that does not list. That is a
-   *   fault: the timeout escapes as itself and pages.
+   *   answers a handshake, either its server does not list or its network came
+   *   back just long enough for the handshake. The timeout escapes as itself,
+   *   and `settled()` decides which of those to report.
    *
    * Earlier requests are left running, and the first answer from any of them
    * wins, a handshake in progress included. A machine that is merely slow
@@ -1091,7 +1094,61 @@ export class HttpServerAdapter implements ServerAdapter {
   }
 
   async listTools(): Promise<Tool[]> {
-    return this.transient("tools", () => this.listToolsOnce());
+    return this.settled("tools", () =>
+      this.transient("tools", () => this.listToolsOnce()),
+    );
+  }
+
+  /**
+   * Run a listing, and call an ambiguous failure of it a fault only once it has
+   * LASTED.
+   *
+   * On a `local-tunnel`, some failures come equally from a broken server on a
+   * machine that is up and from a working one whose network is dropping in and
+   * out (`isAmbiguousListFailure`). Nothing inside one listing separates them: a
+   * flapping network can let every handshake through and lose every answer, and
+   * that paged production (#763). Time does. A network that flaps soon fails a
+   * handshake or lets a listing through, and a broken server does neither.
+   *
+   * So the first ambiguous failure starts a clock, and until it has run for
+   * `LISTING_FAULT_AFTER_MS` each one is reported as a machine that is unsteady,
+   * at Info, with `troubleshoot_host`. After that the failure escapes as itself
+   * and pages. Two things stop the clock: this listing answering, and an offline
+   * verdict on the machine from either listing. One listing answering says
+   * nothing about the other, because a server can serve tools and hang on
+   * resources.
+   *
+   * `ToolSurfaceMonitor` lists tools every minute through this method, so that
+   * clock runs with no client asking. What the monitor itself concludes is not
+   * an input: its own deadline is shorter than `listing()`'s looks, so it calls
+   * a server that always hangs `offline`, and taking that for a verdict would
+   * stop the clock every minute and never page.
+   *
+   * Every other failure passes through untouched, and leaves the clock alone.
+   */
+  private async settled<T>(
+    what: "tools" | "resources",
+    run: () => Promise<T>,
+  ): Promise<T> {
+    if (this.kind !== "local-tunnel") return run();
+    try {
+      const value = await run();
+      this.failingSince.delete(what);
+      return value;
+    } catch (err) {
+      if (err instanceof LocalMachineOfflineError) this.failingSince.clear();
+      if (!isAmbiguousListFailure(err)) throw err;
+      const now = this.clock();
+      const since = this.failingSince.get(what) ?? now;
+      this.failingSince.set(what, since);
+      if (now - since >= LISTING_FAULT_AFTER_MS) throw err;
+      const host = this.opts.host;
+      throw new LocalMachineUnsteadyError(
+        this.slug,
+        err instanceof UpstreamError ? err.cause : err,
+        host && remedyText(host, "unsteady"),
+      );
+    }
   }
 
   private async listToolsOnce(): Promise<Tool[]> {
@@ -1243,8 +1300,10 @@ export class HttpServerAdapter implements ServerAdapter {
    * answer has to come from the handshake or from the code on the wire.
    */
   async listResources(): Promise<Resource[]> {
-    return this.transient("resources", () =>
-      this.authorized(() => this.listResourcesOnce()),
+    return this.settled("resources", () =>
+      this.transient("resources", () =>
+        this.authorized(() => this.listResourcesOnce()),
+      ),
     );
   }
 
@@ -1970,6 +2029,41 @@ const ORIGIN_UNREACHABLE_STATUSES = new Set([
 ]);
 
 /**
+ * How long a `local-tunnel` listing has to keep failing ambiguously before it is
+ * a fault. See `settled()`.
+ *
+ * Several probes long, so one unlucky minute cannot fill it. In the incident
+ * behind it, an offline verdict followed each such failure by 20 to 84 seconds.
+ */
+export const LISTING_FAULT_AFTER_MS = 5 * 60_000;
+
+/**
+ * Cloudflare's "the origin answered with something I could not use": empty,
+ * reset or malformed. A tunnel dropping mid-request produces it and so does a
+ * server that crashes on the request, which is why it is not in
+ * `ORIGIN_UNREACHABLE_STATUSES`.
+ */
+const ORIGIN_ANSWER_UNUSABLE = 520;
+
+/**
+ * Could this listing failure be either a broken server or a flapping network?
+ *
+ * Silence after a handshake that worked, a response cut short, or a `520`. Any
+ * other answer ARRIVED and says what it is: a `404`, a `500` and a refusal are
+ * faults the first time.
+ */
+function isAmbiguousListFailure(err: unknown): boolean {
+  if (err instanceof LocalHostUnavailableError) return false;
+  const cause = err instanceof UpstreamError ? err.cause : err;
+  return (
+    isRequestTimeout(cause) ||
+    isStreamCut(cause) ||
+    (cause instanceof StreamableHTTPError &&
+      cause.code === ORIGIN_ANSWER_UNUSABLE)
+  );
+}
+
+/**
  * Is this handshake failure a machine that is not there?
  *
  * Returns why, or null for "not an offline verdict". Null is the safe answer
@@ -2083,7 +2177,7 @@ export class UpstreamError extends Error {
  * instead of leaving the exporter to guess. See `SelfClassifyingError` in
  * redact.ts.
  *
- * The two subclasses declare DIFFERENT kinds, and that is the point. A machine
+ * Offline and refused declare DIFFERENT kinds, and that is the point. A machine
  * that is off is the one upstream failure this repo documents as expected. A
  * machine that REFUSES is an ordinary fault that happens to have a friendly
  * remedy attached — a credential has gone stale and somebody must act — so it
@@ -2091,8 +2185,8 @@ export class UpstreamError extends Error {
  *
  * It is also the licence `listToolsFor` needs: an error of this class is what
  * lets a slug be replaced by its troubleshooting tool rather than failing a
- * listing. That is why the two subclasses below are the ONLY things that may
- * produce it, and why both are narrow.
+ * listing. That is why the subclasses below are the ONLY things that may
+ * produce it, and why each is narrow.
  *
  * The message is strad's OWN, built from the slug, a duration and the config's
  * `recovery:` block. It relays no upstream prose, which is what makes it safe to
@@ -2109,7 +2203,7 @@ export abstract class LocalHostUnavailableError
 
 /** The machine is not there: asleep, shut down, or its tunnel is stopped. */
 export class LocalMachineOfflineError extends LocalHostUnavailableError {
-  readonly state = "offline" as const;
+  readonly state: HostState = "offline";
   readonly telemetryKind = "local_machine_offline" as const;
 
   constructor(
@@ -2127,6 +2221,28 @@ export class LocalMachineOfflineError extends LocalHostUnavailableError {
         `is running the server and its tunnel is up. Nothing is wrong with strad.` +
         (remedy ? `\n\n${remedy}` : ""),
     );
+  }
+}
+
+/**
+ * The machine answered a handshake and a listing of it still failed, in a way a
+ * flapping network and a broken server share, and it has not lasted long enough
+ * to say which. See `HttpServerAdapter.settled()`, its only source.
+ *
+ * It extends the offline error because everything that treats a machine being off
+ * as no fault must treat this the same way. Only the words differ: telling
+ * somebody their laptop is switched off while they type on it helps nobody.
+ */
+export class LocalMachineUnsteadyError extends LocalMachineOfflineError {
+  override readonly state = "unsteady" as const;
+
+  constructor(slug: string, cause: unknown, remedy?: string) {
+    super(slug, cause, undefined);
+    this.message =
+      `the machine hosting "${slug}" answered strad and then did not finish a ` +
+      `listing. Either its network is dropping in and out or the server on it is ` +
+      `stuck, and strad cannot tell which yet.` +
+      (remedy ? `\n\n${remedy}` : "");
   }
 }
 
