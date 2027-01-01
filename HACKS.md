@@ -10433,14 +10433,15 @@ thing at a time and is running a long tool call.
 A server that answers `initialize` and hangs on `tools/list`, or whose tunnel
 answers `520`, does page, but only once that has lasted five minutes
 (`LISTING_FAULT_AFTER_MS`, `settled()`, #763). A laptop whose network flaps gives
-the same two answers, and one logged four false faults in an hour and paged twice.
+the same two answers. One laptop logged four such faults in an hour and paged
+twice, and its network is the inferred cause.
 Until the five minutes are up it is an Info record with `state: unsteady`. The
-listing succeeding stops the clock, and so does a handshake that finds the machine
+listing succeeding stops the clock, and so does either listing finding the machine
 offline.
 
 The waits are constants (`LOCAL_LISTING_MS`: 4s, 25s, 4s). They come from one
 incident, not from a distribution of listing times. The five minutes come from
-another: an offline verdict followed each of its four failures by 20 to 84 seconds.
+another, in which listings got through again every one to five minutes.
 
 **Why.** From outside, a wedged process and an absent machine are both a tunnel
 that says nothing. A connection made from cold has always been read this way. The
@@ -10453,7 +10454,9 @@ sleeps with a connection open.
   through `troubleshoot_host`, not by an alert.
 - A server that hangs on listings is reported about seven minutes after it broke,
   by the next client listing, rather than by the first. Nothing probes resources,
-  so that clock waits for a client to start it.
+  so that clock waits for a client to start it. Once started, each tools listing
+  asks for resources again too, which is one more request a minute until they
+  answer.
 - A broken server on a laptop that is also flapping does not page, because each
   offline verdict stops the clock. The clock is in memory, one per adapter, so a
   restart, a deploy or a config reload stops it too.

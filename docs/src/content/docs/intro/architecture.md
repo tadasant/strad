@@ -553,15 +553,17 @@ reads **five minutes**, each one is an `mcp.local_machine_offline` at Info with
 listing to fail after that is `mcp.list_tools_failed` at ERROR, with `attempts`
 and `retry` as above, and so is every one after it.
 
-The clock stops when that listing succeeds, or when a handshake finds the machine
-offline. `tools/list` and `resources/list` have a clock each, because a server can
+The clock stops when that listing succeeds, or when either listing finds the
+machine offline. `tools/list` and `resources/list` have a clock each, because a server can
 answer one and hang on the other.
 
 The reachability probe lists tools every minute, so the tools clock runs when no
 client is asking. A server that breaks is therefore reported by the first client
 listing that fails about seven minutes after it broke: up to one for the next
 probe, up to one for the looks to run out, and five on the clock. Nothing probes
-resources, so that clock starts at the first client `resources/list` to fail.
+resources, so that clock starts at the first client `resources/list` to fail. While
+it runs, every tools listing asks for resources again too, so one lost answer
+clears within about a minute instead of counting against the next one hours later.
 
 A `404`, a `500` and a refused credential skip the clock and page the first time,
 after the retries above. No other kind has one.

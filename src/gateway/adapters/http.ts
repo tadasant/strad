@@ -290,6 +290,8 @@ export class HttpServerAdapter implements ServerAdapter {
   private listed: ReadonlySet<string> = new Set();
   /** When each listing of a `local-tunnel` began to fail. See `settled()`. */
   private readonly failingSince = new Map<"tools" | "resources", number>();
+  /** A `recheckResources()` is out, so the next tools listing starts no second. */
+  private rechecking = false;
 
   constructor(
     private readonly opts: {
@@ -1094,9 +1096,34 @@ export class HttpServerAdapter implements ServerAdapter {
   }
 
   async listTools(): Promise<Tool[]> {
-    return this.settled("tools", () =>
-      this.transient("tools", () => this.listToolsOnce()),
-    );
+    try {
+      return await this.settled("tools", () =>
+        this.transient("tools", () => this.listToolsOnce()),
+      );
+    } finally {
+      this.recheckResources();
+    }
+  }
+
+  /**
+   * Ask for resources again if their clock is running, so that it measures one
+   * unbroken failure.
+   *
+   * Only clients list resources. Without this, a clock started by one lost
+   * answer would still be running at the next, hours later, and the two would
+   * read as a server broken all that time. It rides on the tools listing because
+   * `ToolSurfaceMonitor` makes one every minute. The answer goes to `settled()`
+   * and nowhere else: the page belongs to a client's own listing.
+   */
+  private recheckResources(): void {
+    if (this.closed || this.rechecking) return;
+    if (!this.failingSince.has("resources")) return;
+    this.rechecking = true;
+    void this.listResources()
+      .catch(() => {})
+      .finally(() => {
+        this.rechecking = false;
+      });
   }
 
   /**
@@ -1119,7 +1146,8 @@ export class HttpServerAdapter implements ServerAdapter {
    * resources.
    *
    * `ToolSurfaceMonitor` lists tools every minute through this method, so that
-   * clock runs with no client asking. What the monitor itself concludes is not
+   * clock runs with no client asking, and a resources clock that has started is
+   * kept honest by `recheckResources()`. What the monitor itself concludes is not
    * an input: its own deadline is shorter than `listing()`'s looks, so it calls
    * a server that always hangs `offline`, and taking that for a verdict would
    * stop the clock every minute and never page.
@@ -2033,7 +2061,7 @@ const ORIGIN_UNREACHABLE_STATUSES = new Set([
  * a fault. See `settled()`.
  *
  * Several probes long, so one unlucky minute cannot fill it. In the incident
- * behind it, an offline verdict followed each such failure by 20 to 84 seconds.
+ * behind it, listings got through again every one to five minutes.
  */
 export const LISTING_FAULT_AFTER_MS = 5 * 60_000;
 

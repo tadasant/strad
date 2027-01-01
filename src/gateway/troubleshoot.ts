@@ -100,9 +100,16 @@ export const TROUBLESHOOT_TOOL = "troubleshoot_host";
  */
 export function troubleshootTool(host: LocalHost, state: HostState): Tool {
   const machine = host.machine ?? "the machine that hosts it";
+  const title = `${host.slug}: host machine ${
+    state === "refused"
+      ? "is refusing strad's credentials"
+      : state === "unsteady"
+        ? "is not finishing its listings"
+        : "is not answering"
+  }`;
   return {
     name: TROUBLESHOOT_TOOL,
-    title: `${host.slug}: host machine is not answering`,
+    title,
     description:
       `THIS SERVER'S OWN TOOLS ARE NOT AVAILABLE RIGHT NOW. "${host.slug}" runs on a ` +
       `machine somebody owns (${machine}), and it serves tools only while that machine ` +
@@ -130,7 +137,7 @@ export function troubleshootTool(host: LocalHost, state: HostState): Tool {
       additionalProperties: false,
     },
     annotations: {
-      title: `${host.slug}: host machine is not answering`,
+      title,
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,

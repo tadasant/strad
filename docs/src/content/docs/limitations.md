@@ -6210,7 +6210,7 @@ does page, but only after
 Before that it could be a laptop whose network is dropping in and out.
 
 - **A broken server on a laptop that is also flapping does not page.** Each
-  handshake the network loses starts the five minutes again. So do a restart of
+  time strad finds the machine offline, the five minutes start again. So do a restart of
   strad and a deploy.
 - **`/healthz` is blunter.** Its probe waits 10s per slug, so a server that
   answers handshakes and hangs on listings reads `offline` there for good, while a

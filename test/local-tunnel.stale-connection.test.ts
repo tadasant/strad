@@ -12,7 +12,7 @@ import {
   SimpleLogRecordProcessor,
   type ReadableLogRecord,
 } from "@opentelemetry/sdk-logs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config/load.ts";
 import {
   HttpServerAdapter,
@@ -372,8 +372,8 @@ async function unsteady(adapter: HttpServerAdapter): Promise<void> {
   expect(errors()).toHaveLength(before);
 }
 
-/** `resources/list` through the gateway. */
-async function resourceListing(adapter: HttpServerAdapter): Promise<unknown[]> {
+/** A client connected to the gateway, in this process. */
+async function gatewayClient(adapter: HttpServerAdapter): Promise<Client> {
   const server = buildGatewayServer({
     config: CONFIG,
     registry: registryOf(adapter),
@@ -387,6 +387,12 @@ async function resourceListing(adapter: HttpServerAdapter): Promise<unknown[]> {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
   await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+  return client;
+}
+
+/** `resources/list` through the gateway. */
+async function resourceListing(adapter: HttpServerAdapter): Promise<unknown[]> {
+  const client = await gatewayClient(adapter);
   const { resources } = await client.listResources();
   await client.close();
   return resources;
@@ -468,6 +474,50 @@ describe("a laptop whose network drops in and out (#763)", () => {
     expect(await resourceListing(adapter)).toEqual([]);
     expect(errors()).toEqual([]);
   });
+
+  it("does not add up two lost resource listings hours apart", async () => {
+    const laptop = await machine();
+    const time = clock();
+    const adapter = adapterFor(laptop.url, { now: time.now });
+    laptop.answer(lost);
+    await resourceListing(adapter);
+
+    // The next tools listing, with no client asking for resources.
+    laptop.answer(() => "ok");
+    await adapter.listTools();
+    await expect.poll(() => laptop.count("resources/list")).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Answered, so nothing asks again.
+    await adapter.listTools();
+    expect(laptop.count("resources/list")).toBe(1);
+
+    time.pass(3 * 60 * 60_000);
+    laptop.answer(lost);
+    expect(await resourceListing(adapter)).toEqual([]);
+    expect(errors()).toEqual([]);
+  });
+
+  it("gets the same answer from troubleshoot_host when the re-check hangs", async () => {
+    const adapter = adapterFor("http://127.0.0.1:1/mcp");
+    adapter.listTools = () => new Promise(() => {});
+    const client = await gatewayClient(adapter);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const call = client.callTool({
+        name: "laptop__troubleshoot_host",
+        arguments: {},
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      const res = await call;
+      expect(JSON.stringify(res.content)).toMatch(
+        /did not finish listing its tools/,
+      );
+      expect(res.isError).toBeFalsy();
+    } finally {
+      vi.useRealTimers();
+      await client.close();
+    }
+  });
 });
 
 describe("what must still page", () => {
@@ -531,6 +581,28 @@ describe("what must still page", () => {
     expect(errors()).toEqual([]);
     time.pass(LISTING_FAULT_AFTER_MS);
     expect(await namedListing(adapter)).toHaveLength(2);
+
+    await resourceListing(adapter);
+    expect(errors()).toEqual(["mcp.list_resources_failed"]);
+  });
+
+  it("a server that hangs on resources, however rarely a client lists them", async () => {
+    const laptop = await machine();
+    const time = clock();
+    const adapter = adapterFor(laptop.url, { now: time.now });
+    laptop.answer((method) => (method === "resources/list" ? "hang" : "ok"));
+    await resourceListing(adapter);
+    // Each re-check fails too, so the clock runs on.
+    for (let hour = 1; hour <= 2; hour++) {
+      time.pass(60 * 60_000);
+      await adapter.listTools();
+      await expect
+        .poll(() => laptop.count("resources/list"), { timeout: 5_000 })
+        .toBe(3 + hour * 3);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    // A re-check is not a client, and does not page by itself.
+    expect(errors()).toEqual([]);
 
     await resourceListing(adapter);
     expect(errors()).toEqual(["mcp.list_resources_failed"]);
