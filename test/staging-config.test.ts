@@ -386,7 +386,7 @@ describe("staging config", () => {
   it.each([
     // These tiers ARE the full tool set, so they carry no policy at all. Their
     // counts (gmail 12, docs 11, calendar 7, 1Password 9, slack 20, tailscale 15,
-    // monarch 24) are asserted against the running image by the bundle's smoke test.
+    // monarch 25) are asserted against the running image by the bundle's smoke test.
     "slack",
     "tailscale-readwrite",
     "monarch-money-readwrite",

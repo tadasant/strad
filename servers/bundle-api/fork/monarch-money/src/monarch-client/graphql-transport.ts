@@ -40,8 +40,21 @@ export interface GraphQLResponse<T> {
   errors?: GraphQLError[];
 }
 
+export interface GraphQLOperation {
+  query: string;
+  variables?: Record<string, unknown>;
+  /** Give up after this long. Unset leaves `fetch`'s own limits. */
+  timeoutMs?: number;
+  /**
+   * For a write that must not run twice: after a login, send it again only when
+   * Monarch answered 401/403. An auth-shaped GraphQL error on any other status
+   * does not prove the operation did nothing.
+   */
+  replayOnlyIfRefused?: boolean;
+}
+
 export interface GraphQLTransport {
-  request<T>(operation: { query: string; variables?: Record<string, unknown> }): Promise<T>;
+  request<T>(operation: GraphQLOperation): Promise<T>;
 }
 
 export interface CreateGraphQLTransportOptions {
@@ -95,6 +108,11 @@ export class MonarchAuthError extends Error {
   }
 }
 
+/** True when the operation cannot have run: 401/403, or no usable credential to send. */
+export function neverRan(err: MonarchAuthError): boolean {
+  return err.status === undefined || err.status === 401 || err.status === 403;
+}
+
 export class MonarchGraphQLError extends Error {
   constructor(
     message: string,
@@ -111,13 +129,7 @@ export function createGraphQLTransport(options: CreateGraphQLTransportOptions): 
   const clientPlatform = options.clientPlatform ?? 'web';
 
   return {
-    async request<T>({
-      query,
-      variables,
-    }: {
-      query: string;
-      variables?: Record<string, unknown>;
-    }): Promise<T> {
+    async request<T>({ query, variables, timeoutMs }: GraphQLOperation): Promise<T> {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         'x-cio-client-platform': clientPlatform,
@@ -129,6 +141,7 @@ export function createGraphQLTransport(options: CreateGraphQLTransportOptions): 
         method: 'POST',
         headers,
         body: JSON.stringify({ query, variables: variables ?? {} }),
+        ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
       });
 
       // Only a SUCCESSFUL response may re-issue the session: a refusal that

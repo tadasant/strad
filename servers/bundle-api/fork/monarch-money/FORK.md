@@ -15,8 +15,9 @@ this package — the image is the artifact.
 
 ## Why it is forked
 
-Two divergences. The second, Monarch's move to cookie authentication, has its
-own section below. The first was one defect, and the shape of it is why it could not wait for a round trip
+Three divergences. The second, Monarch's move to cookie authentication, and the
+third, a tool that creates a manual account, have their own sections below. The
+first was one defect, and the shape of it is why it could not wait for a round trip
 through upstream: **`get_accounts(includeHoldings: true)` returned
 `"holdings": []` for every account, on a workspace where fourteen accounts held
 forty-four positions.** Not an error, not a missing key — a well-formed empty
@@ -246,15 +247,77 @@ it. That is why there is no keepalive. What the server does instead:
 re-login and its cooldown, the CAPTCHA classification, verify-before-store, the
 `Set-Cookie` fold, the RFC 6238 vectors, and that no message echoes a cookie.
 
+## The third divergence: creating a manual account
+
+Upstream can write a manual account's balance history but cannot create the
+account. `create_manual_account` does, in the `manage` group beside the other
+writes. It takes `name`, `type`, `subtype`, a signed `balance` and
+`includeInNetWorth`, and returns the new account's id.
+
+| File | Delta |
+| --- | --- |
+| `src/monarch-client/operations.ts` | New `M_CREATE_MANUAL_ACCOUNT` |
+| `src/monarch-client/account-types.ts` | New. The types, their subtypes, and which side each type is on |
+| `src/monarch-client/client.ts` | New `createManualAccount` |
+| `src/monarch-client/graphql-transport.ts`, `auth-manager.ts` | An operation can carry a timeout, and can ask not to be sent again after a login unless Monarch answered 401/403 |
+| `src/tools/accounts.ts` | New `create_manual_account` tool |
+| `test/create-account.test.ts` | New. Drives the tool through a real MCP client over a fake Monarch |
+
+### Where the mutation came from
+
+Monarch has no public API, and this one has **not been run against the live
+service**.
+
+- **The operation and its input.** These public clients all send
+  `createManualAccount(input: CreateManualAccountMutationInput!)` with `type`,
+  `subtype`, `includeInNetWorth`, `name` and `displayBalance`:
+  `hammem/monarchmoney`, `bradleyseanf/monarchmoneycommunity`,
+  `pbassham/monarch-money-api`, `meseer/monarch-uploader`,
+  `thedavidweng/monarchmoney-cli`, `Fazekas-Solutions/YnabToMonarch` and
+  `tmas/monarchcommunity-php`. Several descend from the first, so they are not
+  seven separate observations.
+- **Against it.** Two other clients send a different shape: one uses
+  `currentBalance` and `isAsset`, one passes flat arguments.
+- **The types and subtypes.** Monarch's own `accountTypeOptions` response, as
+  captured on 2025-06-02 by `Fazekas-Solutions/YnabToMonarch`. It is a snapshot.
+- **`errors`.** The clients disagree on whether it is one object or a list. Both
+  are accepted.
+
+### What is still unproven
+
+- **That Monarch accepts the mutation.**
+- **The sign of a liability's `displayBalance`.** No client documents it. The
+  amount owed is sent as a POSITIVE number, because most clients that read
+  `displayBalance` on a debt describe it that way. One shows a negative. So the
+  tool reads the balance back from `snapshotsForAccount`, whose sign this fork
+  has seen live, and returns a warning when it is not the one asked for.
+- **`brokerage`.** `meseer/monarch-uploader` uses a different mutation for manual
+  investment accounts, so this type is the least certain.
+
+### No doubt about whether it exists
+
+Monarch takes no idempotency key. The tool lists the accounts first and refuses a
+name and type that already exist, naming that account's id. It sends the mutation
+once, and again after a login only when Monarch answered 401/403. Every request
+has a timeout. When the answer does not say what happened, it looks for the account twice,
+two seconds apart. A success means the account exists, and a failed read-back is a
+warning beside the id. An error opens with "No account was created" or "It is not
+known whether the account was created".
+
+The check has two gaps. Creates are serialised per process, so two bundle
+instances could both pass it. And a create Monarch is still working on is not in
+the list, so a retry in that moment could make a second account. The error for an
+account not found says to wait and look before retrying.
+
 ## The sharp edge
 
 A FORK has no upstream to diff against and no sync script to notice its loss: a
 re-vendor that pastes `monarch-money/shared/src` over `fork/monarch-money/src`
 reverts all of this with nothing to say so. What stands in for a drift test is
-`test/holdings.test.ts` and `test/auth.test.ts`, run by `ci.yml`'s
-`servers (bundle-api)` leg.
+`test/holdings.test.ts`, `test/auth.test.ts` and `test/create-account.test.ts`,
+run by `ci.yml`'s `servers (bundle-api)` leg.
 
-It asserts the two properties whose absence made a wrong answer look like a
+`holdings.test.ts` asserts the two properties whose absence made a wrong answer look like a
 right one:
 
 1. **The query text** reads `portfolio(input:)` / `aggregateHoldings`, carries
@@ -305,5 +368,6 @@ restore the `COPY` line in EACH of `servers/bundle/Dockerfile` and
 and move `fork/monarch-money` back to `upstream/monarch-money` in the
 `bundle-api` workspaces and build script while dropping it from the test script.
 `get_accounts(includeHoldings: true)` then reports every account as holding
-nothing again, and the server goes back to a bearer token that Monarch's web
-app no longer issues.
+nothing again, the server goes back to a bearer token that Monarch's web
+app no longer issues, and `create_manual_account` is gone: take one off
+`monarch-money` in `servers/bundle/scripts/smoke.mjs`.

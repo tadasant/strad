@@ -1,3 +1,4 @@
+import { ACCOUNT_TYPES } from './account-types.js';
 import type { IMonarchClient } from './client.js';
 import type {
   Account,
@@ -161,6 +162,16 @@ export function createIntegrationMockMonarchClient(
     },
     async getHoldingsByAccount() {
       return new Map<string, Holding[]>(Object.entries(data.holdingsByAccount ?? {}));
+    },
+    async createManualAccount(input) {
+      const { isAsset } = ACCOUNT_TYPES[input.type];
+      return {
+        created: true,
+        accountId: 'acc_created',
+        ...input,
+        isAsset,
+        recordedBalance: input.balance,
+      };
     },
     async setAccountBalanceHistory(input) {
       const dates = input.snapshots.map((s) => s.date).sort();

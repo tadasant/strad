@@ -1,6 +1,18 @@
 import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
-import { errorFromException, errorResult, okJSON, type ToolResult } from './helpers.js';
+import {
+  authErrorMessage,
+  errorFromException,
+  errorResult,
+  okJSON,
+  type ToolResult,
+} from './helpers.js';
+import {
+  ACCOUNT_TYPES,
+  ACCOUNT_TYPE_NAMES,
+  subtypesOf,
+} from '../monarch-client/account-types.js';
+import { MonarchAuthError } from '../monarch-client/graphql-transport.js';
 import type { RegisteredTool } from '../tools.js';
 import type { Account, Holding } from '../types.js';
 
@@ -90,7 +102,40 @@ Example response:
 **Use cases:**
 - Backfill a manual account's balance to a fixed value across a date range
 - Correct specific days' recorded balances
-- Seed balance history for a newly created manual account`;
+- Seed balance history for an account made with \`create_manual_account\``;
+
+const subtypeLines = (isAsset: boolean) =>
+  ACCOUNT_TYPE_NAMES.filter((t) => ACCOUNT_TYPES[t].isAsset === isAsset)
+    .map((t) => `- \`${t}\`: ${subtypesOf(t).join(', ')}`)
+    .join('\n');
+
+const CREATE_ACCOUNT_DESCRIPTION = `Create a manual account (one not linked to an institution) with an opening balance, and return its id.
+
+**Balance sign:** signed, as in \`set_account_balance_history\`. An asset is positive. A liability is NEGATIVE: a mortgage with 200000 owed is \`-200000\`. A positive balance on a liability type is refused before anything is sent.
+
+**Asset types and their subtypes:**
+${subtypeLines(true)}
+
+**Liability types and their subtypes:**
+${subtypeLines(false)}
+
+Example response:
+\`\`\`json
+{ "created": true, "accountId": "123", "name": "Example Mortgage", "type": "loan", "subtype": "mortgage", "isAsset": false, "balance": -200000, "recordedBalance": -200000, "includeInNetWorth": true }
+\`\`\`
+
+**Reading the outcome:**
+- A success means the account exists. \`recordedBalance\` is what Monarch reports after the create, or null if it could not be read. Read \`warnings\` when present: it says if the recorded balance differs from the one asked for.
+- An error opens with "No account was created" or "It is not known whether the account was created".
+- If an account with the same name and type is already listed, the call creates nothing and returns an error that names its id.
+- After "It is not known", wait a minute and check \`get_accounts\` before retrying. An account Monarch is still creating is not listed yet, so a quick retry could make a second one.
+
+This server cannot delete an account; that is done in Monarch's app.
+
+**Use cases:**
+- Track a home as an asset (\`real_estate\` / \`primary_home\`) and its mortgage as a liability (\`loan\` / \`mortgage\`)
+- Add a vehicle, a valuable, or a private loan to net worth
+- Create an account, then load its past balances with \`set_account_balance_history\``;
 
 const REFRESH_DESCRIPTION = `Force a sync against the upstream financial institutions for the given accounts (or all accounts when omitted). This is a long-running operation on Monarch's side — the tool returns immediately once the sync is enqueued.
 
@@ -381,6 +426,82 @@ export function accountTools(clientFactory: ClientFactory): RegisteredTool[] {
     },
   };
 
+  const CreateAccountSchema = z.object({
+    name: z.string().trim().min(1),
+    type: z.enum(ACCOUNT_TYPE_NAMES),
+    subtype: z.string().min(1),
+    balance: z.number(),
+    includeInNetWorth: z.boolean().optional().default(true),
+  });
+  const createManualAccount: RegisteredTool = {
+    name: 'create_manual_account',
+    description: CREATE_ACCOUNT_DESCRIPTION,
+    groups: ['manage'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          description:
+            'Display name, e.g. "Example House". An existing account with the same name and type blocks the create.',
+        },
+        type: {
+          type: 'string',
+          enum: [...ACCOUNT_TYPE_NAMES],
+          description: 'Account type, e.g. "real_estate" or "loan". It decides asset or liability.',
+        },
+        subtype: {
+          type: 'string',
+          description:
+            'Subtype, one of those the tool description lists for the type. E.g. "primary_home" for real_estate, "mortgage" for loan.',
+        },
+        balance: {
+          type: 'number',
+          description:
+            'Opening balance, signed: positive for an asset, negative for a liability. E.g. 350000, or -200000 for a mortgage.',
+        },
+        includeInNetWorth: {
+          type: 'boolean',
+          description: 'Whether the account counts toward net worth. Default: true.',
+        },
+      },
+      required: ['name', 'type', 'subtype', 'balance'],
+    },
+    handler: async (args): Promise<ToolResult> => {
+      try {
+        const checked = CreateAccountSchema.safeParse(args ?? {});
+        if (!checked.success) {
+          const issues = checked.error.issues
+            .map((i) => `${i.path.join('.') || 'arguments'}: ${i.message}`)
+            .join('; ');
+          return errorResult(`No account was created: invalid arguments (${issues}).`);
+        }
+        const input = checked.data;
+        if (!subtypesOf(input.type).includes(input.subtype)) {
+          return errorResult(
+            `No account was created: "${input.subtype}" is not a subtype of ${input.type}. ` +
+              `Valid subtypes: ${subtypesOf(input.type).join(', ')}.`
+          );
+        }
+        if (!ACCOUNT_TYPES[input.type].isAsset && input.balance > 0) {
+          return errorResult(
+            `No account was created: ${input.type} is a liability, so its balance is negative. ` +
+              `Pass ${-input.balance} if ${input.balance} is owed.`
+          );
+        }
+        const client = await clientFactory();
+        return okJSON(await client.createManualAccount(input));
+      } catch (err) {
+        // The client throws an auth error only when the create never ran.
+        if (err instanceof MonarchAuthError) {
+          return errorResult(`No account was created. ${authErrorMessage(err)}`);
+        }
+        // Every other message from the client already opens with the outcome.
+        return errorResult(err instanceof Error ? err.message : String(err));
+      }
+    },
+  };
+
   const RefreshSchema = z.object({
     accountIds: z
       .array(z.string().min(1))
@@ -418,5 +539,5 @@ export function accountTools(clientFactory: ClientFactory): RegisteredTool[] {
     },
   };
 
-  return [getAccounts, getBalanceHistory, setBalanceHistory, refreshAccounts];
+  return [getAccounts, getBalanceHistory, createManualAccount, setBalanceHistory, refreshAccounts];
 }
