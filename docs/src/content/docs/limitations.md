@@ -6222,16 +6222,26 @@ See `HACKS.md` #204.
 
 ---
 
-### 205. The WhatsApp group tools have met a fake WhatsApp only
+### 205. The WhatsApp group tools have met one real account, and WhatsApp logged it out
 
 The tools that [run a group](/servers/whatsapp/#running-a-group) are tested against
-a fake written from Baileys' source. No real account has used them. The server
-assumes that WhatsApp lets a group start with nobody else in it, that the codes it
+a fake written from Baileys' source. One real account has used them, on 2026-12-24.
+Creating a group with nobody else in it, adding people, making admins and pinning
+were all accepted. About eleven minutes in, after four creates in 86 seconds and six adds,
+WhatsApp logged the device out (`401`). It gave no reason that strad kept, so the
+pace is the likely cause and not a proven one. Creates are half an hour apart
+because of it.
+
+The server still assumes that the codes WhatsApp
 refuses a person with mean what other clients' users say they mean, that a join request names a phone number, and that an empty list still comes back
 as a list.
 
-- **The caps are strad's guess.** 5 adds in ten minutes, 10 an hour, 20 a day.
+- **The caps are strad's guess.** 5 adds in ten minutes, 10 an hour, 20 a day, and
+  a new group every half hour, five a day. Settings, admin changes and pins are only
+  spaced 1.5 seconds apart, with no cap.
   WhatsApp publishes no safe rate, and staying under these does not rule out a ban.
+- **Nothing pages when the device is logged out.** `whatsapp_status` says so, with
+  `logged_out_at`, to whoever asks.
 - **A settled refusal stays settled.** Somebody whose privacy settings refused an
   add is not tried again in that group. They can join by the invite link.
 - **A pin expires within 30 days and cannot be read back.**

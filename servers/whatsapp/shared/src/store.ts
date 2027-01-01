@@ -47,6 +47,8 @@ export interface IndexDoc {
   bridge_sent?: string[];
   /** What this bridge did to groups: the add caps, and what not to repeat. */
   groups?: GroupLedger;
+  /** When WhatsApp logged this device out (ms). Absent once a device connects. */
+  logged_out_at?: number;
 }
 
 export class SupersededError extends Error {

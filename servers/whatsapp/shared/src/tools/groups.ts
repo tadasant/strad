@@ -159,7 +159,8 @@ export function createGroupTool(bridge: BridgeFactory): ToolDefinition {
       "alone and `note` says why. `group` is null if it could not be read back.\n\n" +
       "`settings` reports each setting: changed, unchanged, failed, unconfirmed (sent, but " +
       "the group does not show it) or not_attempted. Fix one with whatsapp_update_group. " +
-      "At most 5 tries a day.\n\n" +
+      "One create per half hour and at most 5 tries a day, refused ones included; a create " +
+      "asked for sooner is refused with the seconds to wait. Do not plan several at once.\n\n" +
       `${UNOFFICIAL}\n\n` +
       'Example: {"created":true,"chat_id":"120363012345678901@g.us","group":{"chat_id":"120363012345678901@g.us","name":"Book club",' +
       '"description":"First Monday of the month","settings":{"who_can_send":"admins",' +

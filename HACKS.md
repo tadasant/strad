@@ -10480,38 +10480,49 @@ sleeps with a connection open.
 answers, and ask that instead of `initialize`. If a real server needs longer to
 list, make the looks a config field.
 
-## 205. The WhatsApp group tools have met a fake WhatsApp only, and their caps are a guess
+## 205. The WhatsApp group tools have met one real account, which WhatsApp logged out, and their caps are a guess
 
 **What.** `servers/whatsapp/shared/src/groups.ts` creates and runs groups through
 Baileys' group calls. The suite (`test/groups.test.ts`) drives them against
-`FakeGroupServer`, written from Baileys 7.0.0-rc14's source. No real account has
-used them. Assumed, not observed:
+`FakeGroupServer`, written from Baileys 7.0.0-rc14's source.
 
-1. **A group can be created with nobody else in it.** The create sends no
-   participants. WhatsApp's own apps allow it. If the protocol refuses, every
-   create fails with WhatsApp's code and nothing is made.
-2. **What a per-person add code means.** 403 is read as "privacy settings", 408 as
+One real account has used them, on 2026-12-24. Four creates with no participants
+landed in 86 seconds, then six adds, six admin changes, three pins and three sends,
+all accepted. About eleven minutes after the first create WhatsApp closed the socket
+with `401` and the login was dead. **Shown:** WhatsApp sent the 401, no deploy was
+near it, and nobody called `whatsapp_logout`. **Not shown:** why. The bridge's log
+lines stay in the container, and the code is the same for a device somebody removed
+and for a phone that was offline for 14 days. The timing points at the pace.
+
+Creates had a daily cap and no spacing, so the guard meant to stop a fast run let
+one through. `createGapMs` is the fix. Still assumed, not observed:
+
+1. **What a per-person add code means.** 403 is read as "privacy settings", 408 as
    "left recently", 409 as "already in", 401 as "blocked". These come from other
    clients' users, not from WhatsApp. A wrong reading misnames a failure and, for
    403, 408 and 401, stops that person being tried again in that group.
-3. **That a join request carries a phone number.** The bridge reads
+2. **That a join request carries a phone number.** The bridge reads
    `phone_number` or `participant_pn` and falls back to the LID map. Without either, a request shows a `jid` and a null number, and cannot be matched to a
    guest list.
-4. **That a pin shows.** It is sent and nothing reads it back.
-5. **That an empty list still comes with its wrapper.** An answer with no `groups`
+3. **That a pin shows.** It is sent and nothing reads it back.
+4. **That an empty list still comes with its wrapper.** An answer with no `groups`
    node, or no `membership_approval_requests` node, is treated as no answer. If
    WhatsApp leaves the wrapper out when there is nothing to list, an account in no
    groups cannot create its first, and a group with nobody waiting reports
    `pending_requests: null`. Both fail closed.
 
 **The caps are invented.** 5 in ten minutes, 10 an hour, 20 a day, 8 to 12 seconds
-apart, five groups a day, six hours off after a 429. WhatsApp publishes no number.
+apart, a new group every 30 minutes and five a day, six hours off after a 429. WhatsApp publishes no number.
 They bound how fast a mistake can go. They do not make adding strangers safe.
+Settings, admin changes and pins have a 1.5-second gap and no cap.
 
 **What it costs.**
 
 - `who_can_add_members`, admins and the other settings are read back, so a wrong
-  assumption there shows as `unconfirmed`. The first and fifth fail closed. The other three do not show.
+  assumption there shows as `unconfirmed`. The fourth fails closed. The other three do not show.
+- Three groups take an hour to make, whoever is waiting.
+- A device that is logged out pages nobody. `whatsapp_status` carries
+  `logged_out_at`, and the bridge exports no metric an alert could read.
 - An outcome that stands (`invite_needed`, `recently_left`, `blocked`) has no
   reset short of `whatsapp_logout`. The person joins by the invite link.
 - `whatsapp_logout` deletes the ledger, so pairing the same account again starts
@@ -10523,8 +10534,8 @@ They bound how fast a mistake can go. They do not make adding strangers safe.
 - Somebody who joined by link and left can be added by number. Only people an add
   call put in, or found there, are remembered.
 
-**Undo.** Run the plan once on an account and members who agreed to it, all of
-them the operator's own, then correct the table and delete what turned out true.
+**Undo.** Check the assumptions left on an account and members who agreed to it, all
+of them the operator's own, slowly, and delete what turns out true.
 Unset the switch and every write refuses.
 
 ## 206. An `events/list` that met a dead bundle waits two minutes before it is a fault

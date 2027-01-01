@@ -97,6 +97,7 @@ test("pairs by code with no shell, and persists the login sealed", async () => {
     last_event_at: null,
     pairing_in_progress: false,
     last_disconnect_reason: null,
+    logged_out_at: null,
   });
   // structuredContent and the text are the same JSON.
   assert.deepEqual(before.structured, before.json);
@@ -631,6 +632,44 @@ test("WhatsApp logging the device out (401) drops the login and stops reconnecti
   await waitFor(() => !blobs.objects.has("whatsapp/auth.bin"));
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(fake.sockets.length, 2);
+});
+
+test("a logout is still reported after a restart and a failed pairing, until a device connects", async () => {
+  const blobs = new MemoryBlobStore();
+  const cfg = config();
+  const old = await connect({ blobs, cfg });
+  await pairAndConnect(old.mcp, old.fake);
+  old.fake.latest().close(401);
+  assert.equal((await call(old.mcp, "whatsapp_status")).json.logged_out_at, NOW);
+  await waitFor(() => !blobs.objects.has("whatsapp/auth.bin"));
+  await old.close();
+
+  const fresh = await connect({ blobs, cfg, clock: () => (NOW + 86_400) * 1000 });
+  const after = (await call(fresh.mcp, "whatsapp_status")).json;
+  assert.equal(after.paired, false);
+  assert.equal(after.last_disconnect_reason, "logged_out");
+  assert.equal(after.logged_out_at, NOW);
+
+  const pairing = call(fresh.mcp, "whatsapp_pair", { phone_number: "15550000001" });
+  await waitFor(() => fresh.fake.sockets.length === 1);
+  fresh.fake.latest().offerPairing();
+  await pairing;
+  fresh.fake.latest().close(428);
+  const failed = (await call(fresh.mcp, "whatsapp_status")).json;
+  assert.equal(failed.last_disconnect_reason, "connection_closed");
+  assert.equal(failed.logged_out_at, NOW);
+  await fresh.close();
+
+  const last = await connect({ blobs, cfg });
+  await pairAndConnect(last.mcp, last.fake);
+  const healthy = (await call(last.mcp, "whatsapp_status")).json;
+  assert.equal(healthy.last_disconnect_reason, null);
+  assert.equal(healthy.logged_out_at, null);
+  await last.close();
+
+  // Connecting cleared the saved copy too.
+  const again = await connect({ blobs, cfg });
+  assert.equal((await call(again.mcp, "whatsapp_status")).json.logged_out_at, null);
 });
 
 test("a dropped connection reconnects with backoff", async () => {

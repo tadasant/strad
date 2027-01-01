@@ -248,7 +248,9 @@ test("a create nobody can confirm blocks a second one, across a restart, until i
   const early = await call(again.mcp, "whatsapp_create_group", { name: "Garden party" });
   assert.match(early.text, /making it now could leave two/);
   assert.equal(w.server.groups.size, 0);
-  again.time.ms += DEFAULT_GROUP_LIMITS.pendingCreateMs + 60_000;
+  // The wait it names is the longer of the two, so the next call is not refused again.
+  assert.match(early.text, /Call again in 1800s/);
+  again.time.ms += 1_800_000;
   const late = await call(again.mcp, "whatsapp_create_group", { name: "Garden party" });
   assert.equal(late.json.created, true);
   assert.equal(w.server.groups.size, 1);
@@ -293,13 +295,46 @@ test("a refused create leaves nothing pending, and creates are capped per day", 
   assert.match(refused.text, /406/);
   // The refused one counts: it reached WhatsApp.
   for (let i = 0; i < 4; i++) {
+    w.time.ms += DEFAULT_GROUP_LIMITS.createGapMs;
     assert.equal((await call(w.mcp, "whatsapp_create_group", { name: `G${i}` })).json.created, true);
   }
+  w.time.ms += DEFAULT_GROUP_LIMITS.createGapMs;
   const sixth = await call(w.mcp, "whatsapp_create_group", { name: "G5" });
   assert.match(sixth.text, /5 groups were already created or tried/);
   assert.equal(w.sent("create").length, 5);
   const long = await call(w.mcp, "whatsapp_create_group", { name: "x".repeat(101) });
   assert.match(long.text, /1 to 100 characters/);
+});
+
+test("four creates in 86 seconds: only the first reaches WhatsApp, across a restart", async () => {
+  // The pace at which a real account was logged out on 2026-12-24.
+  const blobs = new MemoryBlobStore();
+  const w = await world({ blobs });
+  const start = w.time.ms;
+  const at = async (seconds: number, name: string) => {
+    w.time.ms = start + seconds * 1000;
+    return call(w.mcp, "whatsapp_create_group", { name });
+  };
+  const first = await at(0, "One");
+  assert.equal(first.json.created, true);
+  for (const [seconds, name] of [[27, "Two"], [56, "Three"], [86, "Four"]] as const) {
+    const res = await at(seconds, name);
+    assert.equal(res.isError, true, `${name} was created ${seconds}s after the first`);
+    assert.match(res.text, /30 minutes between new groups.*Call again in 17\d\ds/);
+  }
+  assert.equal(w.sent("create").length, 1);
+  // The group that exists is still found and set up at once.
+  const retry = await at(90, "One");
+  assert.equal(retry.json.created, false);
+  assert.equal(retry.json.chat_id, first.json.chat_id);
+  await w.close();
+
+  w.fake.autoOpen = true;
+  const r = await world({ blobs, cfg: w.cfg, fake: w.fake });
+  r.time.ms = start + 100_000;
+  assert.equal((await call(r.mcp, "whatsapp_create_group", { name: "Two" })).isError, true);
+  r.time.ms = start + DEFAULT_GROUP_LIMITS.createGapMs;
+  assert.equal((await call(r.mcp, "whatsapp_create_group", { name: "Two" })).json.created, true);
 });
 
 // --- changing a group ----------------------------------------------------------------------------------
@@ -737,6 +772,7 @@ test("creating a name that a group had before does not touch that group", async 
   assert.equal(w.server.group(chat_id).desc, undefined);
   // Renamed through the tool: the old name is free again.
   await call(w.mcp, "whatsapp_update_group", { chat_id, name: "Party 2027" });
+  w.time.ms += DEFAULT_GROUP_LIMITS.createGapMs;
   const fresh = await call(w.mcp, "whatsapp_create_group", args);
   assert.equal(fresh.json.created, true);
   assert.notEqual(fresh.json.chat_id, chat_id);

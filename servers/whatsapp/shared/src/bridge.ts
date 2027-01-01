@@ -108,6 +108,11 @@ export interface Status {
   pairing_in_progress: boolean;
   /** Why the socket last closed, when it is not open. Additive to the contract. */
   last_disconnect_reason: string | null;
+  /**
+   * When WhatsApp logged this device out, until one connects again. Survives a
+   * restart and a failed pairing, which both replace the reason.
+   */
+  logged_out_at: number | null;
 }
 
 export interface ChatSummary {
@@ -303,6 +308,8 @@ export class WhatsAppBridge {
   private connected = false;
   private lastEventAt: number | null = null;
   private lastDisconnectReason: string | null = null;
+  /** Milliseconds; persisted in the index. */
+  private loggedOutAt: number | null = null;
   private pairing: {
     method: PairMethod;
     expiresAt: number;
@@ -472,6 +479,8 @@ export class WhatsAppBridge {
         logInfo(`restored a paired device (${this.self().jid ?? "unknown"}); connecting`);
         await this.connect();
       }
+    } else if (this.loggedOutAt !== null) {
+      this.lastDisconnectReason = "logged_out";
     }
   }
 
@@ -497,6 +506,7 @@ export class WhatsAppBridge {
     for (const [lid, pn] of index.lid_to_pn) this.buffer.lidToPn.set(lid, pn);
     for (const id of index.bridge_sent ?? []) this.bridgeSent.add(id);
     this.groupAdmin.load(index.groups);
+    this.loggedOutAt = index.logged_out_at ?? null;
     this.buffer.indexDirty = false;
   }
 
@@ -510,6 +520,7 @@ export class WhatsAppBridge {
       lid_to_pn: [...this.buffer.lidToPn],
       bridge_sent: [...this.bridgeSent],
       groups: this.groupAdmin.snapshot(),
+      ...(this.loggedOutAt === null ? {} : { logged_out_at: this.loggedOutAt }),
     };
   }
 
@@ -639,6 +650,10 @@ export class WhatsAppBridge {
       this.connected = true;
       this.reconnectAttempts = 0;
       this.lastDisconnectReason = null;
+      if (this.loggedOutAt !== null) {
+        this.loggedOutAt = null;
+        this.buffer.indexDirty = true;
+      }
       this.pairing = null;
       logInfo(`connected as ${this.self().jid ?? "unknown"}`);
       void this.enqueue(() => this.adoptOwner());
@@ -677,6 +692,11 @@ export class WhatsAppBridge {
       // buffer is kept, because re-pairing the same account should find it.
       logWarning("WhatsApp logged this device out; pair again to reconnect");
       this.lastDisconnectReason = "logged_out";
+      if (this.paired()) {
+        this.loggedOutAt = this.clock();
+        this.buffer.indexDirty = true;
+        this.scheduleFlush();
+      }
       this.pairing = null;
       this.auth = null;
       this.authDirty = false;
@@ -1124,6 +1144,7 @@ export class WhatsAppBridge {
       last_disconnect_reason: this.store.superseded
         ? "replaced_by_another_instance"
         : (this.stateError ? "state_unreadable" : this.lastDisconnectReason),
+      logged_out_at: this.loggedOutAt === null ? null : Math.floor(this.loggedOutAt / 1000),
     };
   }
 
@@ -1848,6 +1869,7 @@ export class WhatsAppBridge {
     this.recentSent.clear();
     this.ownerJid = null;
     this.stateError = null;
+    this.loggedOutAt = null;
     this.lastDisconnectReason = "logged_out_by_tool";
     logInfo("logged out and wiped persisted state");
     return { ok: true, unlinked_on_phone: unlinked };

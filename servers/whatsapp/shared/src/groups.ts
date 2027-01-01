@@ -3,7 +3,7 @@
  * hand out and revoke its invite link, pin a message.
  *
  * Every write here lands on real people and is made by an unofficial client,
- * so four rules shape the whole file:
+ * so five rules shape the whole file:
  *
  *   OFF BY DEFAULT. Nothing is written unless WHATSAPP_GROUP_ADMIN_ENABLED is
  *   `true` in this container. The gateway's `tools:` policy decides what a slug
@@ -15,6 +15,9 @@
  *   `undefined` and most of its group calls ignore that, so "it returned" is
  *   not "it happened". Each write compares against the group as WhatsApp has
  *   it, skips what is already so, and reads the group back.
+ *
+ *   CREATES ARE SPACED. A run of new groups is what bulk automation looks like.
+ *   Creates are half an hour apart and capped per day, in the same ledger.
  *
  *   ONE AT A TIME. All group writes share one chain, so two calls cannot both
  *   find no group of that name, or both find a person missing.
@@ -47,6 +50,8 @@ export interface GroupLimits {
   addsPerTenMinutes: number;
   addsPerHour: number;
   addsPerDay: number;
+  /** Gap between two creates, refused ones included. */
+  createGapMs: number;
   createsPerDay: number;
   /** No new add is started this long after the call arrived. */
   addCallBudgetMs: number;
@@ -67,6 +72,7 @@ export const DEFAULT_GROUP_LIMITS: GroupLimits = {
   addsPerTenMinutes: 5,
   addsPerHour: 10,
   addsPerDay: 20,
+  createGapMs: 30 * 60_000,
   createsPerDay: 5,
   // With one slow add after it, still inside the gateway's 120 s.
   addCallBudgetMs: 45_000,
@@ -433,6 +439,12 @@ export class GroupAdmin {
     );
   }
 
+  /** Milliseconds until another create may be sent; 0 when it may be sent now. */
+  private createWait(): number {
+    const last = Math.max(Number.NEGATIVE_INFINITY, ...this.ledger.create_attempts);
+    return Math.max(0, last + this.limits.createGapMs - this.host.clock());
+  }
+
   private addsLeftToday(): number {
     if (this.cooling()) return 0;
     const now = this.host.clock();
@@ -729,7 +741,8 @@ export class GroupAdmin {
       }
 
       if (mine && mine.id === null && now - mine.at < this.limits.pendingCreateMs) {
-        const wait = Math.ceil((mine.at + this.limits.pendingCreateMs - now) / 1000);
+        const pending = mine.at + this.limits.pendingCreateMs - now;
+        const wait = Math.ceil(Math.max(pending, this.createWait()) / 1000);
         throw new BridgeError(
           `A create of "${name}" was sent and never confirmed, and the group is not ` +
             `listed yet. Call again in ${wait}s: making it now could leave two.`,
@@ -740,6 +753,14 @@ export class GroupAdmin {
         throw new BridgeError(
           `Refused: ${this.limits.createsPerDay} groups were already created or tried in the ` +
             `last day. Creating many quickly is how an unofficial client gets banned.`,
+        );
+      }
+      const spacing = this.createWait();
+      if (spacing > 0) {
+        throw new BridgeError(
+          `Nothing was created: this bridge leaves ${Math.round(this.limits.createGapMs / 60_000)} ` +
+            `minutes between new groups, because creating several quickly can get the account ` +
+            `logged out or banned. Call again in ${Math.ceil(spacing / 1000)}s.`,
         );
       }
 
