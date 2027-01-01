@@ -165,8 +165,7 @@ query GetPortfolioHoldings($input: PortfolioInput) {
 // Creates a manual (unlinked) account. NOT verified against the live API: this
 // fork's tests are mocked. The operation, the input type and the five input
 // keys (`type`, `subtype`, `includeInNetWorth`, `name`, `displayBalance`) are
-// what seven independent public clients send, hammem/monarchmoney first among
-// them. `errors` is a `PayloadError`; the clients disagree on whether it is one
+// what seven public clients send, hammem/monarchmoney first among them. `errors` is a `PayloadError`; the clients disagree on whether it is one
 // object or a list, so the caller accepts both.
 //
 // The input has no `isAsset`: the type decides the side. No public client

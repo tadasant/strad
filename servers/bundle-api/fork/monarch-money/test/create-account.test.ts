@@ -23,6 +23,8 @@ type Input = {
 };
 type Row = { id: string; displayName: string; isAsset: boolean; type: { name: string }; signed: number | null };
 
+const LOGIN = 'https://api.monarch.test/auth/login/';
+
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 /** A Monarch that keeps accounts, answering the operations this tool uses. */
@@ -32,7 +34,7 @@ class FakeMonarch {
   queries: string[] = [];
   lists = 0;
   /** Replaces the create's answer. Call `commit` to have the account exist anyway. */
-  onCreate?: (commit: () => string) => Response | Promise<Response>;
+  onCreate?: (commit: () => string, signal?: AbortSignal | null) => Response | Promise<Response>;
   onList?: (nth: number) => Response | undefined;
   /** What Monarch makes of `displayBalance` on a liability. */
   sign = (isAsset: boolean, n: number): number | null => (isAsset ? n : -n);
@@ -50,13 +52,14 @@ class FakeMonarch {
     return id;
   }
 
-  fetch = (async (_url: string, init: RequestInit) => {
+  fetch = (async (url: string, init: RequestInit) => {
+    if (url === LOGIN) return json({ token: 'token-fake' });
     const { query, variables } = JSON.parse(String(init.body));
     this.queries.push(query);
     if (query.includes('createManualAccount(')) {
       this.creates.push(variables.input);
       const commit = () => this.add(variables.input);
-      if (this.onCreate) return this.onCreate(commit);
+      if (this.onCreate) return this.onCreate(commit, init.signal);
       return json({ data: { createManualAccount: { account: { id: commit() }, errors: null } } });
     }
     if (query.includes('snapshotsForAccount')) {
@@ -73,12 +76,13 @@ class FakeMonarch {
   }) as unknown as typeof fetch;
 }
 
-async function connect(monarch: FakeMonarch) {
+async function connect(monarch: FakeMonarch, env: NodeJS.ProcessEnv = {}) {
   const { server, registerHandlers } = createMCPServer({
     version: '0.0.0',
     sessionStore: createMemorySessionStore(),
-    env: { MONARCH_COOKIE: 'csrftoken=csrf-fake; sessionid=sess-fake' },
+    env: { MONARCH_COOKIE: 'csrftoken=csrf-fake; sessionid=sess-fake', ...env },
     endpoint: 'https://api.monarch.test/graphql',
+    loginEndpoint: LOGIN,
     fetchImpl: monarch.fetch,
   });
   await registerHandlers(server);
@@ -190,7 +194,7 @@ describe('refused before anything is sent', () => {
   test('an unreadable account list', async () => {
     monarch.onList = () => json({}, 502);
     const res = await create(HOUSE);
-    expect(res.text).toMatch(/No account was created: the existing accounts could not be read/);
+    expect(res.text).toMatch(/^No account was created: the existing accounts could not be read/);
     expect(monarch.creates).toEqual([]);
   });
 
@@ -206,7 +210,7 @@ describe('retries and errors', () => {
     await create(HOUSE);
     const res = await create({ ...HOUSE, name: 'example house ' });
     expect(res.isError).toBe(true);
-    expect(res.text).toContain('No account was created by this call');
+    expect(res.text).toMatch(/^No account was created by this call/);
     expect(res.text).toContain('id acct-1');
     expect(monarch.creates).toHaveLength(1);
   });
@@ -233,7 +237,7 @@ describe('retries and errors', () => {
     monarch.onCreate = () => json({ data: { createManualAccount: { account: null, errors } } });
     const res = await create(HOUSE);
     expect(res.isError).toBe(true);
-    expect(res.text).toContain('No account was created: Monarch rejected it');
+    expect(res.text).toMatch(/^No account was created: Monarch rejected it/);
     expect(res.text).toContain(says);
     expect(monarch.lists).toBe(1);
   });
@@ -271,13 +275,14 @@ describe('retries and errors', () => {
     expect((await create(HOUSE)).json().accountId).toBe('acct-1');
   });
 
-  test('a failure that made nothing says so, and is sent once', async () => {
+  test('an account never seen is called unknown, and the create is sent once', async () => {
     monarch.onCreate = () => {
       throw new TypeError('fetch failed');
     };
     const res = await create(HOUSE);
     expect(res.isError).toBe(true);
-    expect(res.text).toContain("No account was created, as far as Monarch's account list shows");
+    expect(res.text).toMatch(/^It is not known whether the account was created/);
+    expect(res.text).toContain('Wait a minute');
     expect(monarch.creates).toHaveLength(1);
   });
 
@@ -286,7 +291,61 @@ describe('retries and errors', () => {
     monarch.onList = (n) => (n > 1 ? json({}, 502) : undefined);
     const res = await create(HOUSE);
     expect(res.isError).toBe(true);
-    expect(res.text).toContain('It is not known whether the account was created');
+    expect(res.text).toMatch(/^It is not known whether the account was created/);
+  });
+
+  test('a missing account list is not read as an empty one', async () => {
+    monarch.onList = () => json({ data: { accounts: null } });
+    const res = await create(HOUSE);
+    expect(res.text).toMatch(/^No account was created: the existing accounts could not be read/);
+    expect(monarch.creates).toEqual([]);
+  });
+
+  test('a create that hangs is given up on, then looked for', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const c = new AbortController();
+      if (ms === 15_000) setTimeout(() => c.abort(new Error('timed out')), 10);
+      return c.signal;
+    });
+    monarch.onCreate = (commit, signal) =>
+      new Promise((_resolve, reject) => {
+        commit();
+        signal!.addEventListener('abort', () => reject(signal!.reason));
+      });
+    try {
+      const res = await create(HOUSE);
+      expect(res.json()).toMatchObject({ created: true, accountId: 'acct-1' });
+      expect(res.json().warnings[0]).toContain('timed out');
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  describe('with a headless login configured', () => {
+    beforeEach(async () => {
+      create = await connect(monarch, { MONARCH_EMAIL: 'a@example.com', MONARCH_PASSWORD: 'fake' });
+    });
+
+    test('a 401 is replayed once after the login', async () => {
+      monarch.onCreate = (commit) =>
+        monarch.creates.length === 1
+          ? json({}, 401)
+          : json({ data: { createManualAccount: { account: { id: commit() }, errors: null } } });
+      const res = await create(HOUSE);
+      expect(res.json()).toMatchObject({ created: true, accountId: 'acct-1' });
+      expect(monarch.creates).toHaveLength(2);
+      expect(monarch.rows).toHaveLength(1);
+    });
+
+    test('an auth-shaped GraphQL error on a 200 is not replayed: the account is found', async () => {
+      monarch.onCreate = (commit) => {
+        commit();
+        return json({ errors: [{ message: 'Forbidden' }] });
+      };
+      const res = await create(HOUSE);
+      expect(res.json()).toMatchObject({ created: true, accountId: 'acct-1' });
+      expect(monarch.creates).toHaveLength(1);
+    });
   });
 
   test('a create refused with a 401 made nothing', async () => {

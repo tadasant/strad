@@ -259,6 +259,7 @@ writes. It takes `name`, `type`, `subtype`, a signed `balance` and
 | `src/monarch-client/operations.ts` | New `M_CREATE_MANUAL_ACCOUNT` |
 | `src/monarch-client/account-types.ts` | New. The types, their subtypes, and which side each type is on |
 | `src/monarch-client/client.ts` | New `createManualAccount` |
+| `src/monarch-client/graphql-transport.ts`, `auth-manager.ts` | An operation can carry a timeout, and can ask not to be sent again after a login unless Monarch answered 401/403 |
 | `src/tools/accounts.ts` | New `create_manual_account` tool |
 | `test/create-account.test.ts` | New. Drives the tool through a real MCP client over a fake Monarch |
 
@@ -297,14 +298,16 @@ service**.
 
 Monarch takes no idempotency key. The tool lists the accounts first and refuses a
 name and type that already exist, naming that account's id. It sends the mutation
-once. When the answer does not say what happened, it looks for the account twice,
+once, and again after a login only when Monarch answered 401/403. Every request
+has a timeout. When the answer does not say what happened, it looks for the account twice,
 two seconds apart. A success means the account exists, and a failed read-back is a
 warning beside the id. An error opens with "No account was created" or "It is not
 known whether the account was created".
 
 The check has two gaps. Creates are serialised per process, so two bundle
-instances could both pass it. And an account that shows up after the second look
-was reported as not created; a retry then finds it and refuses.
+instances could both pass it. And a create Monarch is still working on is not in
+the list, so a retry in that moment could make a second account. The error for an
+account not found says to wait and look before retrying.
 
 ## The sharp edge
 

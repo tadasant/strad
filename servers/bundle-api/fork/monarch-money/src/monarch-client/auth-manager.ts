@@ -40,6 +40,8 @@ import {
 import {
   createGraphQLTransport,
   MonarchAuthError,
+  neverRan,
+  type GraphQLOperation,
   type GraphQLTransport,
 } from './graphql-transport.js';
 import type { SessionStore } from './session-store.js';
@@ -209,10 +211,12 @@ export class MonarchAuthManager {
 
   /**
    * Run `fn` with the current credential; on a refusal, log in (when
-   * configured) and run it once more with what the login minted.
+   * configured) and run it once more with what the login minted, unless
+   * `mayReplay` says the refused run could have had an effect.
    */
   async withCredential<T>(
-    fn: (credential: MonarchCredential, deviceUuid: string | undefined, source: CredentialSource) => Promise<T>
+    fn: (credential: MonarchCredential, deviceUuid: string | undefined, source: CredentialSource) => Promise<T>,
+    mayReplay: (err: MonarchAuthError) => boolean = () => true
   ): Promise<T> {
     let resolved = await this.resolve();
     if (!resolved) {
@@ -240,7 +244,7 @@ export class MonarchAuthManager {
       if (resolved.credential.method === 'cookie') {
         err.hint = cookieHint(resolved.credential.cookie) ?? undefined;
       }
-      if (!this.canLogin()) throw err;
+      if (!this.canLogin() || !mayReplay(err)) throw err;
       let fresh: Resolved;
       try {
         fresh = await this.relogin(resolved);
@@ -265,9 +269,10 @@ export class MonarchAuthManager {
   /** The GraphQL transport every tool uses. */
   transport(): GraphQLTransport {
     return {
-      request: <T>(op: { query: string; variables?: Record<string, unknown> }) =>
-        this.withCredential((credential, deviceUuid, source) =>
-          this.send<T>(credential, deviceUuid, source, op)
+      request: <T>(op: GraphQLOperation) =>
+        this.withCredential(
+          (credential, deviceUuid, source) => this.send<T>(credential, deviceUuid, source, op),
+          op.replayOnlyIfRefused ? neverRan : undefined
         ),
     };
   }
@@ -276,7 +281,7 @@ export class MonarchAuthManager {
     credential: MonarchCredential,
     deviceUuid: string | undefined,
     source: CredentialSource,
-    op: { query: string; variables?: Record<string, unknown> }
+    op: GraphQLOperation
   ): Promise<T> {
     return createGraphQLTransport({
       endpoint: this.endpoint,

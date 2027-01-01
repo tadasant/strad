@@ -127,7 +127,8 @@ Example response:
 **Reading the outcome:**
 - A success means the account exists. \`recordedBalance\` is what Monarch reports after the create, or null if it could not be read. Read \`warnings\` when present: it says if the recorded balance differs from the one asked for.
 - An error opens with "No account was created" or "It is not known whether the account was created".
-- Retrying with the same name and type is safe. If that account exists, the call creates nothing and returns an error that names its id.
+- If an account with the same name and type is already listed, the call creates nothing and returns an error that names its id.
+- After "It is not known", wait a minute and check \`get_accounts\` before retrying. An account Monarch is still creating is not listed yet, so a quick retry could make a second one.
 
 This server cannot delete an account; that is done in Monarch's app.
 
@@ -495,7 +496,8 @@ export function accountTools(clientFactory: ClientFactory): RegisteredTool[] {
         if (err instanceof MonarchAuthError) {
           return errorResult(`No account was created. ${authErrorMessage(err)}`);
         }
-        return errorFromException(err);
+        // Every other message from the client already opens with the outcome.
+        return errorResult(err instanceof Error ? err.message : String(err));
       }
     },
   };

@@ -22,7 +22,7 @@ import type {
   TransactionRule,
   TransactionRuleInput,
 } from '../types.js';
-import { type GraphQLTransport, MonarchAuthError } from './graphql-transport.js';
+import { type GraphQLTransport, MonarchAuthError, neverRan } from './graphql-transport.js';
 import type { MonarchAuthManager } from './auth-manager.js';
 import { ACCOUNT_TYPES } from './account-types.js';
 import { authHeaders } from './credentials.js';
@@ -222,6 +222,14 @@ function sameAccount(a: Account, input: CreateManualAccountInput): boolean {
 const RECONCILE_DELAY_MS = 2000;
 
 /**
+ * Limits on each request of a create. The longest path, with every request
+ * timing out, ends inside the 60 seconds an MCP client waits by default, so the
+ * caller hears the outcome.
+ */
+const CREATE_TIMEOUT_MS = 15_000;
+const CREATE_READ_TIMEOUT_MS = 8_000;
+
+/**
  * One create at a time per process. A caller that timed out and retries while
  * its first create is still in flight would otherwise pass the duplicate check
  * before the first account shows up in the list.
@@ -282,10 +290,11 @@ export class MonarchClient implements IMonarchClient {
    *   1. Refuse when an account with this name and type already exists, naming
    *      its id. Monarch takes no idempotency key, so this is what makes a
    *      retry safe.
-   *   2. Send the mutation ONCE. (The auth manager replays a request Monarch
-   *      refused with a 401/403; a refused request did not execute.)
-   *   3. If the answer does not say what happened (a dropped connection, a 5xx,
-   *      a GraphQL error, neither an id nor an error), look for the account.
+   *   2. Send the mutation ONCE. It is sent again after a login only when
+   *      Monarch answered 401/403; a refused request did not execute.
+   *   3. If the answer does not say what happened (a timeout, a dropped
+   *      connection, a 5xx, a GraphQL error, neither an id nor an error), look
+   *      for the account.
    *   4. Read the account back, because the sign Monarch gives a new
    *      liability's `displayBalance` is not verified against the live API.
    */
@@ -300,7 +309,7 @@ export class MonarchClient implements IMonarchClient {
   ): Promise<CreateManualAccountResult> {
     let before: Account[];
     try {
-      before = await this.getAccounts();
+      before = await this.readAccountList();
     } catch (err) {
       if (err instanceof MonarchAuthError) throw err;
       throw new Error(
@@ -327,6 +336,8 @@ export class MonarchClient implements IMonarchClient {
         } | null;
       }>({
         query: ops.M_CREATE_MANUAL_ACCOUNT,
+        timeoutMs: CREATE_TIMEOUT_MS,
+        replayOnlyIfRefused: true,
         variables: {
           input: {
             type: input.type,
@@ -357,13 +368,7 @@ export class MonarchClient implements IMonarchClient {
       if (!accountId) throw new Error('Monarch returned no account id and no error');
     } catch (err) {
       if (err instanceof ManualAccountRejected) throw err;
-      // 401/403, or no usable credential to send: the mutation never ran.
-      if (
-        err instanceof MonarchAuthError &&
-        (err.status === undefined || err.status === 401 || err.status === 403)
-      ) {
-        throw err;
-      }
+      if (err instanceof MonarchAuthError && neverRan(err)) throw err;
       accountId = await this.findAfterUnclearCreate(input, before, messageOf(err));
       warnings.push(
         `The create request failed (${messageOf(err)}), but the account is in Monarch's list, ` +
@@ -386,6 +391,16 @@ export class MonarchClient implements IMonarchClient {
     };
   }
 
+  /** The account list, or a throw. A missing list must not read as "no such account". */
+  private async readAccountList(): Promise<Account[]> {
+    const data = await this.options.transport.request<{ accounts: Account[] | null }>({
+      query: ops.Q_ACCOUNTS,
+      timeoutMs: CREATE_READ_TIMEOUT_MS,
+    });
+    if (!Array.isArray(data.accounts)) throw new Error('Monarch returned no account list');
+    return data.accounts;
+  }
+
   /** The id of the account an unclear create made. Throws when there is none to report. */
   private async findAfterUnclearCreate(
     input: CreateManualAccountInput,
@@ -397,22 +412,22 @@ export class MonarchClient implements IMonarchClient {
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       let after: Account[];
       try {
-        after = await this.getAccounts();
+        after = await this.readAccountList();
       } catch (err) {
         throw new Error(
           `It is not known whether the account was created: the create request failed (${cause}), ` +
             `and the account list could not be read afterwards (${messageOf(err)}). Look for ` +
-            `"${input.name}" with get_accounts before doing anything else. Calling this again with ` +
-            'the same name and type is safe: it refuses if the account exists.'
+            `"${input.name}" with get_accounts before creating it again.`
         );
       }
       const match = after.find((a) => !known.has(a.id) && sameAccount(a, input));
       if (match) return match.id;
     }
     throw new Error(
-      `No account was created, as far as Monarch's account list shows: the create request failed ` +
-        `(${cause}), and "${input.name}" was not in the list on two looks afterwards. To retry, ` +
-        'call this again with the same name and type: it refuses if the account has appeared since.'
+      `It is not known whether the account was created: the create request failed (${cause}). ` +
+        `"${input.name}" was not in the account list on two looks afterwards, so it probably was ` +
+        'not created, but a slow create can still appear. Wait a minute and look for it with ' +
+        'get_accounts before creating it again.'
     );
   }
 
@@ -433,16 +448,36 @@ export class MonarchClient implements IMonarchClient {
           'get_account_balance_history; do not create the account again.'
       );
     try {
-      const account = (await this.getAccounts()).find((a) => a.id === accountId);
+      const account = (await this.readAccountList()).find((a) => a.id === accountId);
+      if (!account) warnings.push("The new account is not in Monarch's account list yet.");
+      if (account?.subtype?.name && account.subtype.name !== input.subtype) {
+        warnings.push(`Monarch recorded the subtype ${account.subtype.name}, not ${input.subtype}.`);
+      }
+      if (
+        account?.includeInNetWorth !== undefined &&
+        account.includeInNetWorth !== input.includeInNetWorth
+      ) {
+        warnings.push(`Monarch recorded includeInNetWorth as ${account.includeInNetWorth}.`);
+      }
       if (account && account.isAsset !== undefined && account.isAsset !== isAsset) {
         warnings.push(
           `Monarch counts this account as ${account.isAsset ? 'an asset' : 'a liability'}, not ` +
             `${isAsset ? 'an asset' : 'a liability'} as its type implies.`
         );
       }
-      const snapshots = await this.getAccountBalanceHistory(accountId, '0000-01-01', '9999-12-31');
+      const snapshots = await this.getAccountBalanceHistory(
+        accountId,
+        '0000-01-01',
+        '9999-12-31',
+        CREATE_READ_TIMEOUT_MS
+      );
       if (snapshots.length === 0) {
-        unconfirmed('Monarch has no balance snapshot for it yet');
+        unconfirmed(
+          'Monarch has no balance snapshot for it yet' +
+            (account?.displayBalance != null
+              ? `; its unsigned display balance is ${account.displayBalance}`
+              : '')
+        );
         return null;
       }
       const latest = snapshots.reduce((a, b) => (b.date >= a.date ? b : a));
@@ -463,7 +498,8 @@ export class MonarchClient implements IMonarchClient {
   async getAccountBalanceHistory(
     accountId: string,
     startDate: string,
-    endDate: string
+    endDate: string,
+    timeoutMs?: number
   ): Promise<BalanceSnapshot[]> {
     const data = await this.options.transport.request<{
       snapshotsForAccount: Array<{
@@ -473,6 +509,7 @@ export class MonarchClient implements IMonarchClient {
     }>({
       query: ops.Q_ACCOUNT_BALANCE_HISTORY,
       variables: { accountId },
+      timeoutMs,
     });
     // `snapshotsForAccount` returns the full series with no server-side date
     // filtering, so window it here. ISO `YYYY-MM-DD` dates compare correctly

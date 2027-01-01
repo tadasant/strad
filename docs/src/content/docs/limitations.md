@@ -6347,8 +6347,8 @@ public clients, and it has not been run against the live service.
 - **The list of types and subtypes is a snapshot** from 2025-06-02. A newer subtype is
   refused.
 - **A duplicate is found by name and type, within one process.** Two bundle instances
-  could both create the account. An account that shows up more than two seconds after
-  a failed create was reported as not created; a retry finds it and refuses.
+  could both create the account. So could a retry sent while Monarch is still working
+  on a create that failed on the way back. The error says to wait and look first.
 - **There is no delete.** An account made by mistake is removed in Monarch's app.
 
 **How you would know.** The result carries `warnings`, or the error opens with "No

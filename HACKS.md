@@ -10658,8 +10658,8 @@ deletes an account, so a test account would be left for a person to remove.
 - **The types and subtypes are a snapshot** from 2025-06-02, in `account-types.ts`. A
   newer subtype is refused before anything is sent.
 - **The duplicate check is by name and type, and per process.** Two bundle instances
-  could both create the account. An account that shows up more than two seconds after
-  a failed create was reported as not created; a retry finds it and refuses.
+  could both create the account. So could a retry sent while Monarch is still working
+  on a create that failed on the way back. The error says to wait and look first.
 
 **Undo.** After the first real create of an asset and of a liability, record what
 Monarch answered in `FORK.md` and drop the first two points.
