@@ -5,6 +5,8 @@ import type {
   CashflowSummary,
   Category,
   CategoryGroup,
+  CreateManualAccountInput,
+  CreateManualAccountResult,
   Holding,
   NetWorthByTypeRow,
   NetWorthSnapshot,
@@ -22,6 +24,7 @@ import type {
 } from '../types.js';
 import { type GraphQLTransport, MonarchAuthError } from './graphql-transport.js';
 import type { MonarchAuthManager } from './auth-manager.js';
+import { ACCOUNT_TYPES } from './account-types.js';
 import { authHeaders } from './credentials.js';
 import * as ops from './operations.js';
 
@@ -37,6 +40,7 @@ export interface IMonarchClient {
   whoami(): Promise<{ id: string; email: string; name: string }>;
 
   getAccounts(): Promise<Account[]>;
+  createManualAccount(input: CreateManualAccountInput): Promise<CreateManualAccountResult>;
   getAccountBalanceHistory(
     accountId: string,
     startDate: string,
@@ -167,6 +171,16 @@ interface PayloadError {
   }> | null;
 }
 
+function payloadErrorParts(err: PayloadError): string[] {
+  const parts: string[] = [];
+  if (err.message) parts.push(err.message);
+  for (const fe of err.fieldErrors ?? []) {
+    const msgs = (fe.messages ?? []).join(', ');
+    if (msgs) parts.push(fe.field ? `${fe.field}: ${msgs}` : msgs);
+  }
+  return parts;
+}
+
 /**
  * Build a human-readable message from a rule mutation's `PayloadError`.
  *
@@ -178,12 +192,7 @@ interface PayloadError {
  * the failure is never mistaken for success.
  */
 function payloadErrorMessage(err: PayloadError): string {
-  const parts: string[] = [];
-  if (err.message) parts.push(err.message);
-  for (const fe of err.fieldErrors ?? []) {
-    const msgs = (fe.messages ?? []).join(', ');
-    if (msgs) parts.push(fe.field ? `${fe.field}: ${msgs}` : msgs);
-  }
+  const parts = payloadErrorParts(err);
   if (parts.length === 0) {
     return (
       'Monarch rejected the rule without a message. This usually means the ' +
@@ -197,6 +206,27 @@ function payloadErrorMessage(err: PayloadError): string {
   }
   return err.code ? `${parts.join('; ')} (code: ${err.code})` : parts.join('; ');
 }
+
+/** Monarch answered the create with a typed refusal, so nothing was created. */
+class ManualAccountRejected extends Error {}
+
+const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** The identity a create is deduplicated on: same name, same account type. */
+function sameAccount(a: Account, input: CreateManualAccountInput): boolean {
+  const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+  return norm(a.displayName) === norm(input.name) && a.type?.name === input.type;
+}
+
+/** How long to wait before the second look for an account whose create failed. */
+const RECONCILE_DELAY_MS = 2000;
+
+/**
+ * One create at a time per process. A caller that timed out and retries while
+ * its first create is still in flight would otherwise pass the duplicate check
+ * before the first account shows up in the list.
+ */
+let createQueue: Promise<unknown> = Promise.resolve();
 
 export class MonarchClient implements IMonarchClient {
   private session: SessionState | null;
@@ -240,6 +270,194 @@ export class MonarchClient implements IMonarchClient {
       query: ops.Q_ACCOUNTS,
     });
     return data.accounts ?? [];
+  }
+
+  /**
+   * Create a manual account, and leave no doubt about whether it exists.
+   *
+   * Resolving means the account exists and `accountId` is its id. Every thrown
+   * message opens by saying which of the other two states holds: "No account
+   * was created" or "It is not known whether the account was created".
+   *
+   *   1. Refuse when an account with this name and type already exists, naming
+   *      its id. Monarch takes no idempotency key, so this is what makes a
+   *      retry safe.
+   *   2. Send the mutation ONCE. (The auth manager replays a request Monarch
+   *      refused with a 401/403; a refused request did not execute.)
+   *   3. If the answer does not say what happened (a dropped connection, a 5xx,
+   *      a GraphQL error, neither an id nor an error), look for the account.
+   *   4. Read the account back, because the sign Monarch gives a new
+   *      liability's `displayBalance` is not verified against the live API.
+   */
+  async createManualAccount(input: CreateManualAccountInput): Promise<CreateManualAccountResult> {
+    const run = createQueue.then(() => this.createManualAccountOnce(input));
+    createQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async createManualAccountOnce(
+    input: CreateManualAccountInput
+  ): Promise<CreateManualAccountResult> {
+    let before: Account[];
+    try {
+      before = await this.getAccounts();
+    } catch (err) {
+      if (err instanceof MonarchAuthError) throw err;
+      throw new Error(
+        `No account was created: the existing accounts could not be read first (${messageOf(err)}).`
+      );
+    }
+    const existing = before.find((a) => sameAccount(a, input));
+    if (existing) {
+      throw new Error(
+        `No account was created by this call: a ${input.type} account named ` +
+          `"${existing.displayName}" already exists, id ${existing.id}` +
+          `${existing.createdAt ? `, created ${existing.createdAt}` : ''}. If this is a retry, ` +
+          'the earlier call succeeded: use that id. For a second account, pass a different name.'
+      );
+    }
+
+    const warnings: string[] = [];
+    let accountId: string | undefined;
+    try {
+      const data = await this.options.transport.request<{
+        createManualAccount: {
+          account: { id: string } | null;
+          errors: PayloadError | PayloadError[] | null;
+        } | null;
+      }>({
+        query: ops.M_CREATE_MANUAL_ACCOUNT,
+        variables: {
+          input: {
+            type: input.type,
+            subtype: input.subtype,
+            includeInNetWorth: input.includeInNetWorth,
+            name: input.name,
+            // Monarch's app shows a debt as a positive amount owed.
+            displayBalance: ACCOUNT_TYPES[input.type].isAsset
+              ? input.balance
+              : Math.abs(input.balance),
+          },
+        },
+      });
+      const payload = data.createManualAccount;
+      accountId = payload?.account?.id;
+      const errors = [payload?.errors ?? []].flat();
+      if (errors.length > 0) {
+        const detail = errors
+          .map((e) => payloadErrorParts(e).concat(e.code ? [`code: ${e.code}`] : []).join('; '))
+          .filter(Boolean)
+          .join(' | ');
+        const said = detail || 'Monarch gave no reason';
+        if (!accountId) {
+          throw new ManualAccountRejected(`No account was created: Monarch rejected it (${said}).`);
+        }
+        warnings.push(`Monarch created the account but also reported an error: ${said}.`);
+      }
+      if (!accountId) throw new Error('Monarch returned no account id and no error');
+    } catch (err) {
+      if (err instanceof ManualAccountRejected) throw err;
+      // 401/403, or no usable credential to send: the mutation never ran.
+      if (
+        err instanceof MonarchAuthError &&
+        (err.status === undefined || err.status === 401 || err.status === 403)
+      ) {
+        throw err;
+      }
+      accountId = await this.findAfterUnclearCreate(input, before, messageOf(err));
+      warnings.push(
+        `The create request failed (${messageOf(err)}), but the account is in Monarch's list, ` +
+          'so it was created. Do not create it again.'
+      );
+    }
+
+    const recordedBalance = await this.verifyCreatedAccount(accountId, input, warnings);
+    return {
+      created: true,
+      accountId,
+      name: input.name,
+      type: input.type,
+      subtype: input.subtype,
+      isAsset: ACCOUNT_TYPES[input.type].isAsset,
+      balance: input.balance,
+      recordedBalance,
+      includeInNetWorth: input.includeInNetWorth,
+      ...(warnings.length > 0 ? { warnings } : {}),
+    };
+  }
+
+  /** The id of the account an unclear create made. Throws when there is none to report. */
+  private async findAfterUnclearCreate(
+    input: CreateManualAccountInput,
+    before: Account[],
+    cause: string
+  ): Promise<string> {
+    const known = new Set(before.map((a) => a.id));
+    for (const delay of [0, RECONCILE_DELAY_MS]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      let after: Account[];
+      try {
+        after = await this.getAccounts();
+      } catch (err) {
+        throw new Error(
+          `It is not known whether the account was created: the create request failed (${cause}), ` +
+            `and the account list could not be read afterwards (${messageOf(err)}). Look for ` +
+            `"${input.name}" with get_accounts before doing anything else. Calling this again with ` +
+            'the same name and type is safe: it refuses if the account exists.'
+        );
+      }
+      const match = after.find((a) => !known.has(a.id) && sameAccount(a, input));
+      if (match) return match.id;
+    }
+    throw new Error(
+      `No account was created, as far as Monarch's account list shows: the create request failed ` +
+        `(${cause}), and "${input.name}" was not in the list on two looks afterwards. To retry, ` +
+        'call this again with the same name and type: it refuses if the account has appeared since.'
+    );
+  }
+
+  /**
+   * Compare what Monarch holds with what was asked for. The account exists by
+   * the time this runs, so nothing here throws: a failed or surprising read is a
+   * warning next to the id, never an error that hides it.
+   */
+  private async verifyCreatedAccount(
+    accountId: string,
+    input: CreateManualAccountInput,
+    warnings: string[]
+  ): Promise<number | null> {
+    const { isAsset } = ACCOUNT_TYPES[input.type];
+    const unconfirmed = (why: string) =>
+      warnings.push(
+        `The account was created, but its balance could not be confirmed (${why}). Check it with ` +
+          'get_account_balance_history; do not create the account again.'
+      );
+    try {
+      const account = (await this.getAccounts()).find((a) => a.id === accountId);
+      if (account && account.isAsset !== undefined && account.isAsset !== isAsset) {
+        warnings.push(
+          `Monarch counts this account as ${account.isAsset ? 'an asset' : 'a liability'}, not ` +
+            `${isAsset ? 'an asset' : 'a liability'} as its type implies.`
+        );
+      }
+      const snapshots = await this.getAccountBalanceHistory(accountId, '0000-01-01', '9999-12-31');
+      if (snapshots.length === 0) {
+        unconfirmed('Monarch has no balance snapshot for it yet');
+        return null;
+      }
+      const latest = snapshots.reduce((a, b) => (b.date >= a.date ? b : a));
+      if (Math.abs(latest.balance - input.balance) >= 0.005) {
+        warnings.push(
+          `Monarch recorded a balance of ${latest.balance} on ${latest.date}, not the ` +
+            `${input.balance} asked for. The account exists; do not create it again. Correct the ` +
+            'balance with set_account_balance_history.'
+        );
+      }
+      return latest.balance;
+    } catch (err) {
+      unconfirmed(messageOf(err));
+      return null;
+    }
   }
 
   async getAccountBalanceHistory(

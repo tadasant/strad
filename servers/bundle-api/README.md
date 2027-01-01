@@ -77,7 +77,9 @@ economy, one adult), the two baggage entries were read in the wrong order, and
 departure dates. Details and the evidence for each are in
 [`fork/google-flights/FORK.md`](fork/google-flights/FORK.md).
 
-**`fork/monarch-money`.** One defect, of the same kind: `get_accounts(includeHoldings:
+**`fork/monarch-money`.** Three divergences. Two are its cookie sign-in and a
+`create_manual_account` tool, both described in its `FORK.md`. The first was one
+defect, of the same kind: `get_accounts(includeHoldings:
 true)` reported `"holdings": []` for every account on a workspace where fourteen
 of them held forty-four positions. The query asked for `account(id:) { holdings }`,
 a field Monarch's schema does not have, so every request 400'd — and a bare

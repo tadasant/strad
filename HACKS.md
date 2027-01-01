@@ -4408,9 +4408,8 @@ servers/bundle-api/upstream/monarch-money`, restore the `COPY` line in EACH of
 `loadApiTree` in `servers/bundle/host/src/index.ts` back at
 `upstream/monarch-money/build/index.js`, and move the workspace back in the
 `bundle-api` workspaces and build script while dropping it from the test script.
-Tool names and tool count are unchanged either way — the delta is entirely in
-what `get_accounts` returns — so `check-tool-policy` and the smoke counts do not
-move.
+The holdings fix changes no tool name. `create_manual_account` (#210) goes with the
+fork, so the smoke count drops by one and the slug's tool list shrinks with it.
 
 ---
 
@@ -10639,3 +10638,28 @@ session kept across a deploy would need a second system to hold the connection.
 
 **Undo.** When core forwards a principal with a tool call, bind the session to it.
 If the bundle ever needs two instances, give this slug a component of its own.
+
+## 210. `create_manual_account` has met a fake Monarch only
+
+**What.** The monarch-money fork's `create_manual_account` sends a mutation taken from
+public clients, because Monarch has no public API. No test or person has run it
+against the live service. `servers/bundle-api/fork/monarch-money/FORK.md` lists the
+evidence.
+
+**Why.** The only live account is a real household's, and the server has no tool that
+deletes an account, so a test account would be left for a person to remove.
+
+**What it costs.**
+
+- **Monarch may refuse the mutation.** The tool then returns an error that says
+  whether an account was created.
+- **The sign of a new liability is inferred.** The amount owed is sent as a positive
+  number. The tool reads the balance back and warns when Monarch recorded another.
+- **The types and subtypes are a snapshot** from 2025-06-02, in `account-types.ts`. A
+  newer subtype is refused before anything is sent.
+- **The duplicate check is by name and type, and per process.** Two bundle instances
+  could both create the account. An account that shows up more than two seconds after
+  a failed create was reported as not created; a retry finds it and refuses.
+
+**Undo.** After the first real create of an asset and of a liability, record what
+Monarch answered in `FORK.md` and drop the first two points.

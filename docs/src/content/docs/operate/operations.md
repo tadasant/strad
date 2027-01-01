@@ -363,7 +363,7 @@ failure:
   the helper and the installer's launchd path have their own workflow, below.
 - **`bundle_image`** — builds `servers/bundle/Dockerfile`, **boots the container**,
   and runs `scripts/smoke.mjs` against every mount of the running image, asserting
-  the full-capability tool count for each (slack 20, tailscale 15, monarch-money 24,
+  the full-capability tool count for each (slack 20, tailscale 15, monarch-money 25,
   gmail 12, google-docs 16, google-calendar 7, 1Password 9, secrets 4, …). Those
   counts are the numbers the gateway's read-only allow-lists are carved out of, so
   if an upstream grows or renames a tool, this is where it surfaces. For `secrets`

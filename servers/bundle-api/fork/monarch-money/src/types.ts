@@ -7,6 +7,8 @@
  * ones, so unknown trailing properties are tolerated.
  */
 
+import type { AccountTypeName } from './monarch-client/account-types.js';
+
 export interface Account {
   id: string;
   displayName: string;
@@ -26,6 +28,35 @@ export interface Account {
 export interface BalanceSnapshot {
   date: string;
   balance: number;
+}
+
+export interface CreateManualAccountInput {
+  name: string;
+  type: AccountTypeName;
+  subtype: string;
+  /** Signed, like every balance this server takes: negative for a liability. */
+  balance: number;
+  includeInNetWorth: boolean;
+}
+
+/** A manual account that EXISTS. Every other outcome of a create is thrown. */
+export interface CreateManualAccountResult {
+  created: true;
+  accountId: string;
+  name: string;
+  type: string;
+  subtype: string;
+  isAsset: boolean;
+  /** The opening balance asked for, signed. */
+  balance: number;
+  /**
+   * The signed balance Monarch reports for the account after the create, or
+   * null when it could not be read back.
+   */
+  recordedBalance: number | null;
+  includeInNetWorth: boolean;
+  /** Present when the account exists but something about it needs attention. */
+  warnings?: string[];
 }
 
 /**

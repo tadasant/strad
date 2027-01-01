@@ -162,6 +162,29 @@ query GetPortfolioHoldings($input: PortfolioInput) {
   }
 }`;
 
+// Creates a manual (unlinked) account. NOT verified against the live API: this
+// fork's tests are mocked. The operation, the input type and the five input
+// keys (`type`, `subtype`, `includeInNetWorth`, `name`, `displayBalance`) are
+// what seven independent public clients send, hammem/monarchmoney first among
+// them. `errors` is a `PayloadError`; the clients disagree on whether it is one
+// object or a list, so the caller accepts both.
+//
+// The input has no `isAsset`: the type decides the side. No public client
+// says which sign `displayBalance` takes for a liability. It is sent as the
+// amount owed, POSITIVE, because that is how clients that read the field
+// describe it on existing debts; `createManualAccount` reads the result back.
+export const M_CREATE_MANUAL_ACCOUNT = `
+mutation Web_CreateManualAccount($input: CreateManualAccountMutationInput!) {
+  createManualAccount(input: $input) {
+    account { id }
+    errors {
+      fieldErrors { field messages }
+      message
+      code
+    }
+  }
+}`;
+
 export const M_REFRESH_ACCOUNTS = `
 mutation RefreshAccounts($accountIds: [UUID!]) {
   forceRefreshAccounts(accountIds: $accountIds) {

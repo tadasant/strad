@@ -3107,7 +3107,7 @@ Two defects had to hold at once for that to be invisible. The query asked for `a
 
 **How you would know.** `get_accounts` with `includeHoldings: true` returns an error naming Monarch's message and the query coordinates it rejected — `Monarch Money error: Monarch GraphQL errors: Something went wrong while processing: None on request_id: None. (at 6:5)` — rather than a well-formed list of accounts that hold nothing.
 
-**Undo:** move the tree back under `upstream/`, restore the Dockerfile `COPY` lines and `loadApiTree`'s path, and move the workspace back in the `bundle-api` workspaces and build script. Tool names and tool count are unchanged by the fork.
+**Undo:** move the tree back under `upstream/`, restore the Dockerfile `COPY` lines and `loadApiTree`'s path, and move the workspace back in the `bundle-api` workspaces and build script. The holdings fix changes no tool name, but `create_manual_account` (#210) goes with the fork, so the smoke count drops by one.
 
 See `HACKS.md` #80.
 
@@ -6332,3 +6332,26 @@ the bundle process's memory.
   things, buying tickets automatically.
 
 See `HACKS.md` #209.
+
+---
+
+### 210. Creating a Monarch account has met a fake Monarch only
+
+`create_manual_account` on the monarch-money server adds a manual account, such as a
+house or a mortgage. Monarch has no public API, so the request it sends comes from
+public clients, and it has not been run against the live service.
+
+- **Monarch may refuse it.** The error says whether an account was created.
+- **The sign of a new liability is inferred.** The tool reads the balance back and
+  warns when Monarch recorded a different one.
+- **The list of types and subtypes is a snapshot** from 2025-06-02. A newer subtype is
+  refused.
+- **A duplicate is found by name and type, within one process.** Two bundle instances
+  could both create the account. An account that shows up more than two seconds after
+  a failed create was reported as not created; a retry finds it and refuses.
+- **There is no delete.** An account made by mistake is removed in Monarch's app.
+
+**How you would know.** The result carries `warnings`, or the error opens with "No
+account was created" or "It is not known whether the account was created".
+
+See `HACKS.md` #210.
