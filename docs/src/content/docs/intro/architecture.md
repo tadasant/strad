@@ -521,9 +521,9 @@ a new handshake under `connectTimeoutMs`:
 - **It succeeds.** The machine is there, so the listing is sent again on the new
   connection, with an `mcp.list_retry` at Info. A laptop that dropped off and came
   back lists its tools here.
-- **It succeeds after the last look too.** The machine is up and its server does
-  not list, so `mcp.list_tools_failed` fires at ERROR with `error.kind: timeout`,
-  `attempts: 3` and `retry: deadline`.
+- **It succeeds after the last look too.** Either the server does not list, or the
+  network came back just long enough for each handshake. How long it lasts
+  decides which, as the next section says.
 
 Earlier requests are left running, and the first answer to any of them wins, so a
 machine that is only slow does not start over at each look. One pass takes at
@@ -535,6 +535,38 @@ Requests already running on the retired connection finish there. A `tools/call`
 is never settled this way: it cannot be sent again, so its timeout stays an
 ordinary upstream timeout. Neither are the other kinds, whose listings are sent
 once with the whole `timeoutMs`. `events/list` never reaches a `local-tunnel`.
+
+### An ambiguous failure has to last five minutes to be a fault
+
+Some failures of a `local-tunnel` listing come equally from a broken server and
+from a working one on a laptop whose network drops in and out:
+
+- a listing that times out while every handshake succeeds;
+- a response cut off partway;
+- a `520`, which is Cloudflare saying the tunnel gave it nothing usable.
+
+Nothing inside one listing tells the two apart. Time does: a flapping network
+soon fails a handshake or lets a listing through, and a broken server does
+neither. So on this kind strad starts a clock at the first such failure. Until it
+reads **five minutes**, each one is an `mcp.local_machine_offline` at Info with
+`state: unsteady`, and the client gets `troubleshoot_host`. The first client
+listing to fail after that is `mcp.list_tools_failed` at ERROR, with `attempts`
+and `retry` as above, and so is every one after it.
+
+The clock stops when that listing succeeds, or when either listing finds the
+machine offline. `tools/list` and `resources/list` have a clock each, because a server can
+answer one and hang on the other.
+
+The reachability probe lists tools every minute, so the tools clock runs when no
+client is asking. A server that breaks is therefore reported by the first client
+listing that fails about seven minutes after it broke: up to one for the next
+probe, up to one for the looks to run out, and five on the clock. Nothing probes
+resources, so that clock starts at the first client `resources/list` to fail. While
+it runs, every tools listing asks for resources again too, so one lost answer
+clears within about a minute instead of counting against the next one hours later.
+
+A `404`, a `500` and a refused credential skip the clock and page the first time,
+after the retries above. No other kind has one.
 
 Resource proxying asks the handshake rather than the error text: if an upstream
 never advertised the `resources` capability — which is every tools-only server,
@@ -570,16 +602,20 @@ plus that tool; `?servers=anki` alone is that tool rather than an error, which
 matters because the console hands out one `?servers=<slug>` per server. See
 [the kind's page](/servers/interface/#2-local-tunnel).
 
-Two failures qualify — a machine that is **offline** and one that **refuses**
-(`401`/`403`, a credential gone stale) — and the tool tells them apart. Anything
-else from a local-tunnel, a `404` on a wrong path or a `500`, is an ordinary
+Three failures qualify, and the tool tells them apart: a machine that is
+**offline**, one that **refuses** (`401`/`403`, a credential gone stale), and one
+that is **unsteady**, whose listings have been failing for
+[under five minutes](#an-ambiguous-failure-has-to-last-five-minutes-to-be-a-fault).
+Anything else from a local-tunnel, a `404` on a wrong path or a `500`, is an ordinary
 broken upstream and fails a named listing like any other kind. The exception is
 about machines somebody can go and switch on, not about the kind in general.
 
-Either way it reports as `mcp.local_machine_offline` rather than
-`mcp.list_tools_failed` — an Info-severity record, because nothing failed — and
-the hop's span and `strad.mcp.upstream.errors` label it
-`error.kind: local_machine_offline` rather than lumping it in with real faults.
+A machine that is offline or unsteady reports as `mcp.local_machine_offline`
+rather than `mcp.list_tools_failed` — an Info-severity record, because nothing is
+known to have failed. One that refuses is a fault and stays
+`mcp.list_tools_failed`. For an offline machine the hop's span and
+`strad.mcp.upstream.errors` say `error.kind: local_machine_offline` rather than
+lumping it in with real faults.
 `resources/list` makes the same distinction, and has to: `resources` is
 advertised unconditionally, so a closed laptop throws there on every session
 that lists them. Failing a request and declaring a strad fault are different

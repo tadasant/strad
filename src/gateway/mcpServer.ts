@@ -560,10 +560,14 @@ async function troubleshoot(
     if (err instanceof LocalHostUnavailableError) {
       return troubleshootResult(host, err.state);
     }
-    // The machine answered and something else is wrong — including our own
-    // deadline above, which only fires on a host that accepted a connection and
-    // then went quiet. Saying "it is offline" here would send its owner to
-    // restart a tunnel that is working fine.
+    // Our own deadline above. A machine that is gone is settled inside it, so
+    // this one accepted a connection and then went quiet, which is what the
+    // listing that offered this tool called unsteady.
+    if (err instanceof DeadlineError) {
+      return troubleshootResult(host, "unsteady");
+    }
+    // The machine answered and something else is wrong. Saying "it is offline"
+    // here would send its owner to restart a tunnel that is working fine.
     return undiagnosedResult(host);
   }
 }
@@ -671,8 +675,9 @@ async function listWithin<T>(
  * now a tool that anything speaking MCP can already read.
  *
  * NOTE the boundary. This fires when `listTools()` THROWS a
- * `LocalHostUnavailableError` — a machine that is off, or one that refused
- * strad's credentials. Any OTHER failure from a local-tunnel (a 404 on a wrong
+ * `LocalHostUnavailableError` — a machine that is off, one that refused strad's
+ * credentials, or one whose listings have been failing for less time than it
+ * takes to call that a fault (`LISTING_FAULT_AFTER_MS`). Any OTHER failure from a local-tunnel (a 404 on a wrong
  * path, a 500) is an ordinary broken upstream and fails a named listing like
  * anything else: nobody at that machine can fix it, so sending them there would
  * be a lie. A named server that ANSWERS with an empty list is still an empty

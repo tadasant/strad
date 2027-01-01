@@ -141,10 +141,11 @@ export const EXPORTABLE: Readonly<Record<string, readonly string[]>> =
      * `explicit` says whether a client named the slug, and is the one field the
      * older `_failed` record carried that would otherwise be lost. It is a
      * boolean strad computes, not a value from the wire. `state` is a closed
-     * set of strad's own words — `offline` or `refused` — and it is the one
-     * field here worth alerting on: a machine that is off is somebody's laptop,
-     * and one that REFUSES is a credential that has gone stale and will not fix
-     * itself. `listed` says whether the slug's own tools made it into the
+     * set of strad's own words: `offline`, or `unsteady` for a machine that
+     * answers handshakes and fails its listings, before that has lasted long
+     * enough to be a fault (`settled()` in gateway/adapters/http.ts). A machine
+     * that REFUSES is not here. It is answering, so it goes out as the `_failed`
+     * record and pages. `listed` says whether the slug's own tools made it into the
      * listing, which for this event is always false.
      */
     "mcp.local_machine_offline": ["slug", "listed", "explicit", "state"],

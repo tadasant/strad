@@ -12,14 +12,16 @@ import {
   SimpleLogRecordProcessor,
   type ReadableLogRecord,
 } from "@opentelemetry/sdk-logs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config/load.ts";
 import {
   HttpServerAdapter,
+  LISTING_FAULT_AFTER_MS,
   LocalMachineOfflineError,
   UpstreamError,
 } from "../src/gateway/adapters/http.ts";
 import { buildGatewayServer, listToolsFor } from "../src/gateway/mcpServer.ts";
+import { probeToolSurfaces } from "../src/gateway/reachability.ts";
 import type { Registry } from "../src/gateway/registry.ts";
 import { compileToolPolicies } from "../src/gateway/toolPolicy.ts";
 import {
@@ -251,9 +253,12 @@ describe("a listing on a cached connection to a machine that has gone", () => {
 
   it("says a machine that cuts every listing hung up, not that it timed out", async () => {
     const laptop = await machine();
-    const adapter = adapterFor(laptop.url);
+    const time = clock();
+    const adapter = adapterFor(laptop.url, { now: time.now });
     await adapter.listTools();
     laptop.answer((method) => (method === "tools/list" ? "cut" : "ok"));
+    await unsteady(adapter);
+    time.pass(LISTING_FAULT_AFTER_MS);
 
     await expect(namedListing(adapter)).rejects.toThrow(/could not be listed/);
     expect(named("mcp.list_tools_failed")?.attributes).toMatchObject({
@@ -323,22 +328,7 @@ describe("a listing on a cached connection to a machine that has gone", () => {
     expect(await adapter.listResources()).toHaveLength(1);
     laptop.answer(() => "hang");
 
-    const server = buildGatewayServer({
-      config: CONFIG,
-      registry: registryOf(adapter),
-      policies: POLICIES,
-      mode: "core",
-      selected: ["laptop"],
-      principalId: "test",
-      principalAttr: "test",
-      log: () => {},
-    });
-    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "test", version: "0" });
-    await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
-    cleanups.push(() => client.close());
-
-    expect(await client.listResources()).toEqual({ resources: [] });
+    expect(await resourceListing(adapter)).toEqual([]);
     expect(errors()).toEqual([]);
     expect(named("mcp.local_machine_offline")).toBeDefined();
   });
@@ -366,12 +356,281 @@ describe("a listing on a cached connection to a machine that has gone", () => {
   });
 });
 
+/** A clock that can be moved on, and otherwise runs. */
+function clock(): { now: () => number; pass: (ms: number) => void } {
+  let skipped = 0;
+  return {
+    now: () => Date.now() + skipped,
+    pass: (ms) => (skipped += ms),
+  };
+}
+
+/** A named listing that is ambiguous and not yet a fault. */
+async function unsteady(adapter: HttpServerAdapter): Promise<void> {
+  const before = errors().length;
+  expect(await namedListing(adapter)).toEqual(["laptop__troubleshoot_host"]);
+  expect(errors()).toHaveLength(before);
+}
+
+/** A client connected to the gateway, in this process. */
+async function gatewayClient(adapter: HttpServerAdapter): Promise<Client> {
+  const server = buildGatewayServer({
+    config: CONFIG,
+    registry: registryOf(adapter),
+    policies: POLICIES,
+    mode: "core",
+    selected: ["laptop"],
+    principalId: "test",
+    principalAttr: "test",
+    log: () => {},
+  });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test", version: "0" });
+  await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+  return client;
+}
+
+/** `resources/list` through the gateway. */
+async function resourceListing(adapter: HttpServerAdapter): Promise<unknown[]> {
+  const client = await gatewayClient(adapter);
+  const { resources } = await client.listResources();
+  await client.close();
+  return resources;
+}
+
+describe("a laptop whose network drops in and out (#763)", () => {
+  /** Handshakes land, listings are lost: the shape of three of the four pages. */
+  const lost = (method: string): Answer =>
+    method.endsWith("/list") ? "hang" : "ok";
+  /** The fourth: a silence, then the edge says 520 to what follows it. */
+  const unusable = (method: string, nth: number): Answer =>
+    method === "tools/list" ? (nth === 1 ? "hang" : 520) : "ok";
+
+  it("logs no ERROR over the sequence that paged", async () => {
+    const laptop = await machine();
+    const time = clock();
+    const adapter = adapterFor(laptop.url, { now: time.now });
+    await adapter.listTools();
+
+    // 03:23:50, then an offline verdict 20s later.
+    laptop.answer(lost);
+    await unsteady(adapter);
+    expect(named("mcp.local_machine_offline")?.attributes).toMatchObject({
+      slug: "laptop",
+      state: "unsteady",
+      explicit: true,
+    });
+    expect(named("mcp.local_machine_offline")?.severityNumber).toBe(
+      SeverityNumber.INFO,
+    );
+    time.pass(20_000);
+    laptop.answer(() => "hang");
+    await expect(adapter.listTools()).rejects.toThrow(/is not reachable/);
+
+    // 03:28:32, past the window counted from the first failure.
+    time.pass(LISTING_FAULT_AFTER_MS);
+    laptop.answer(unusable);
+    await unsteady(adapter);
+    time.pass(42_000);
+    laptop.answer(() => "hang");
+    await expect(adapter.listTools()).rejects.toThrow(/is not reachable/);
+
+    // 04:10:40.
+    time.pass(40 * 60_000);
+    laptop.answer(lost);
+    await unsteady(adapter);
+    expect(errors()).toEqual([]);
+  });
+
+  it("starts over when a listing gets through", async () => {
+    const laptop = await machine();
+    const time = clock();
+    const adapter = adapterFor(laptop.url, { now: time.now });
+    laptop.answer(lost);
+    await unsteady(adapter);
+    time.pass(LISTING_FAULT_AFTER_MS);
+    laptop.answer(() => "ok");
+    expect(await namedListing(adapter)).toHaveLength(2);
+    laptop.answer(lost);
+    await unsteady(adapter);
+  });
+
+  it("draws the same line on resources/list", async () => {
+    const laptop = await machine();
+    const time = clock();
+    const adapter = adapterFor(laptop.url, { now: time.now });
+    laptop.answer(lost);
+    expect(await resourceListing(adapter)).toEqual([]);
+    expect(errors()).toEqual([]);
+    expect(named("mcp.local_machine_offline")?.attributes).toMatchObject({
+      state: "unsteady",
+    });
+
+    // An offline verdict from the OTHER listing is still about this machine.
+    laptop.answer(() => "hang");
+    await expect(adapter.listTools()).rejects.toThrow(/is not reachable/);
+    time.pass(LISTING_FAULT_AFTER_MS);
+    laptop.answer(lost);
+    expect(await resourceListing(adapter)).toEqual([]);
+    expect(errors()).toEqual([]);
+  });
+
+  it("does not add up two lost resource listings hours apart", async () => {
+    const laptop = await machine();
+    const time = clock();
+    const adapter = adapterFor(laptop.url, { now: time.now });
+    laptop.answer(lost);
+    await resourceListing(adapter);
+
+    // The next tools listing, with no client asking for resources.
+    laptop.answer(() => "ok");
+    await adapter.listTools();
+    await expect.poll(() => laptop.count("resources/list")).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Answered, so nothing asks again.
+    await adapter.listTools();
+    expect(laptop.count("resources/list")).toBe(1);
+
+    time.pass(3 * 60 * 60_000);
+    laptop.answer(lost);
+    expect(await resourceListing(adapter)).toEqual([]);
+    expect(errors()).toEqual([]);
+  });
+
+  it("gets the same answer from troubleshoot_host when the re-check hangs", async () => {
+    const adapter = adapterFor("http://127.0.0.1:1/mcp");
+    adapter.listTools = () => new Promise(() => {});
+    const client = await gatewayClient(adapter);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const call = client.callTool({
+        name: "laptop__troubleshoot_host",
+        arguments: {},
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      const res = await call;
+      expect(JSON.stringify(res.content)).toMatch(
+        /did not finish listing its tools/,
+      );
+      expect(res.isError).toBeFalsy();
+    } finally {
+      vi.useRealTimers();
+      await client.close();
+    }
+  });
+});
+
 describe("what must still page", () => {
+  it.each(["the handshake", "the listing"])(
+    "a machine that keeps answering %s with a 520",
+    async (where) => {
+      const method = where === "the listing" ? "tools/list" : "initialize";
+      const laptop = await machine();
+      const time = clock();
+      const adapter = adapterFor(laptop.url, { now: time.now });
+      laptop.answer((m) => (m === method ? 520 : "ok"));
+      await unsteady(adapter);
+      time.pass(LISTING_FAULT_AFTER_MS - 10_000);
+      await unsteady(adapter);
+      time.pass(10_000);
+
+      await expect(namedListing(adapter)).rejects.toThrow(
+        /could not be listed/,
+      );
+      expect(errors()).toEqual(["mcp.list_tools_failed"]);
+      expect(named("mcp.list_tools_failed")?.attributes).toMatchObject({
+        status: 520,
+        attempts: 1,
+        retry: "not_transient",
+      });
+    },
+  );
+
+  it("a server that hangs on listings, when only the minute probe was asking", async () => {
+    const laptop = await machine();
+    const time = clock();
+    const adapter = adapterFor(laptop.url, { now: time.now });
+    laptop.answer((method) => (method === "tools/list" ? "hang" : "ok"));
+    // The probe gives up before the looks run out and says `offline`. That is
+    // its deadline talking, and it must not count as the machine being off.
+    for (let minute = 1; minute <= 6; minute++) {
+      const { snapshot } = await probeToolSurfaces({
+        registry: registryOf(adapter),
+        timeoutMs: 50,
+      });
+      expect(snapshot.surfaces[0]?.state).toBe("offline");
+      // The listing it abandoned runs on to its own end.
+      await expect
+        .poll(() => laptop.count("tools/list"), { timeout: 5_000 })
+        .toBe(minute * 3);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      time.pass(60_000);
+    }
+
+    // The first client to ask gets the fault, not another five minutes.
+    await expect(namedListing(adapter)).rejects.toThrow(/could not be listed/);
+    expect(errors()).toEqual(["mcp.list_tools_failed"]);
+  });
+
+  it("a server that lists tools and hangs on resources", async () => {
+    const laptop = await machine();
+    const time = clock();
+    const adapter = adapterFor(laptop.url, { now: time.now });
+    laptop.answer((method) => (method === "resources/list" ? "hang" : "ok"));
+    await resourceListing(adapter);
+    expect(errors()).toEqual([]);
+    time.pass(LISTING_FAULT_AFTER_MS);
+    expect(await namedListing(adapter)).toHaveLength(2);
+
+    await resourceListing(adapter);
+    expect(errors()).toEqual(["mcp.list_resources_failed"]);
+  });
+
+  it("a server that hangs on resources, however rarely a client lists them", async () => {
+    const laptop = await machine();
+    const time = clock();
+    const adapter = adapterFor(laptop.url, { now: time.now });
+    laptop.answer((method) => (method === "resources/list" ? "hang" : "ok"));
+    await resourceListing(adapter);
+    // Each re-check fails too, so the clock runs on.
+    for (let hour = 1; hour <= 2; hour++) {
+      time.pass(60 * 60_000);
+      await adapter.listTools();
+      await expect
+        .poll(() => laptop.count("resources/list"), { timeout: 5_000 })
+        .toBe(3 + hour * 3);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    // A re-check is not a client, and does not page by itself.
+    expect(errors()).toEqual([]);
+
+    await resourceListing(adapter);
+    expect(errors()).toEqual(["mcp.list_resources_failed"]);
+  });
+
+  it("a 404, 500 or 401 while a network failure is still unsettled", async () => {
+    for (const status of [404, 500, 401]) {
+      resetEventThrottle();
+      exporter.reset();
+      const laptop = await machine();
+      const adapter = adapterFor(laptop.url);
+      laptop.answer((method) => (method === "tools/list" ? 520 : "ok"));
+      await unsteady(adapter);
+      laptop.answer((method) => (method === "tools/list" ? status : "ok"));
+      await namedListing(adapter).catch(() => {});
+      expect(errors()).toEqual(["mcp.list_tools_failed"]);
+    }
+  });
+
   it("a machine that answers its handshake and never lists", async () => {
     const laptop = await machine();
-    const adapter = adapterFor(laptop.url);
+    const time = clock();
+    const adapter = adapterFor(laptop.url, { now: time.now });
     await adapter.listTools();
     laptop.answer((method) => (method === "tools/list" ? "hang" : "ok"));
+    await unsteady(adapter);
+    expect(laptop.count("tools/list")).toBe(3);
+    time.pass(LISTING_FAULT_AFTER_MS);
 
     await expect(namedListing(adapter)).rejects.toThrow(/could not be listed/);
     expect(errors()).toEqual(["mcp.list_tools_failed"]);
@@ -382,8 +641,7 @@ describe("what must still page", () => {
       attempts: 3,
       retry: "deadline",
     });
-    expect(named("mcp.local_machine_offline")).toBeUndefined();
-    expect(laptop.count("tools/list")).toBe(3);
+    expect(laptop.count("tools/list")).toBe(6);
   });
 
   it("a wrong path found by the last handshake, counting every request sent", async () => {
@@ -422,6 +680,17 @@ describe("what must still page", () => {
 });
 
 describe("what does not change", () => {
+  it("a 520 from a hosted upstream is a fault the first time", async () => {
+    const vendor = await machine();
+    const adapter = adapterFor(vendor.url, {
+      kind: "remote-http",
+      host: undefined,
+    });
+    vendor.answer((method) => (method === "tools/list" ? 520 : "ok"));
+    await expect(namedListing(adapter)).rejects.toThrow(/could not be listed/);
+    expect(errors()).toEqual(["mcp.list_tools_failed"]);
+  });
+
   it("closing the adapter ends a listing that is waiting, and opens nothing", async () => {
     const laptop = await machine();
     const adapter = adapterFor(laptop.url, { localListingMs: [60_000] });

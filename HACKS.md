@@ -10428,11 +10428,20 @@ handshake (`listing()` in `src/gateway/adapters/http.ts`, #721). No answer insid
 `connectTimeoutMs` is "the machine is off", at Info. Two servers on a machine that
 is awake give the same silence and are reported the same way, without a page: a
 process so wedged that it does not answer `initialize`, and one that does a single
-thing at a time and is running a long tool call. A server that answers
-`initialize` and hangs on `tools/list` does page.
+thing at a time and is running a long tool call.
+
+A server that answers `initialize` and hangs on `tools/list`, or whose tunnel
+answers `520`, does page, but only once that has lasted five minutes
+(`LISTING_FAULT_AFTER_MS`, `settled()`, #763). A laptop whose network flaps gives
+the same two answers. One laptop logged four such faults in an hour and paged
+twice, and its network is the inferred cause.
+Until the five minutes are up it is an Info record with `state: unsteady`. The
+listing succeeding stops the clock, and so does either listing finding the machine
+offline.
 
 The waits are constants (`LOCAL_LISTING_MS`: 4s, 25s, 4s). They come from one
-incident, not from a distribution of listing times.
+incident, not from a distribution of listing times. The five minutes come from
+another, in which listings got through again every one to five minutes.
 
 **Why.** From outside, a wedged process and an absent machine are both a tunnel
 that says nothing. A connection made from cold has always been read this way. The
@@ -10443,6 +10452,16 @@ sleeps with a connection open.
 
 - A wedged server on a laptop that is awake is found by whoever wants to use it,
   through `troubleshoot_host`, not by an alert.
+- A server that hangs on listings is reported about seven minutes after it broke,
+  by the next client listing, rather than by the first. Nothing probes resources,
+  so that clock waits for a client to start it. Once started, each tools listing
+  asks for resources again too, which is one more request a minute until they
+  answer.
+- A broken server on a laptop that is also flapping does not page, because each
+  offline verdict stops the clock. The clock is in memory, one per adapter, so a
+  restart, a deploy or a config reload stops it too.
+- A server that mixes `520` with `502`, `503` or `504` does not page either. Those
+  three read as an absent machine on this kind, and so stop the clock.
 - A busy one offers `troubleshoot_host` until its tool call ends, and the
   commands in it restart a server that was working. hostd answers while a command
   runs, so this is about other servers behind a tunnel.
@@ -10451,11 +10470,11 @@ sleeps with a connection open.
 - The reachability probe stops waiting at 10s, before the looks run out, and
   reads that as `offline` for this kind. So `/healthz` says `offline` about a
   server that hangs on listings only, while a client's listing of it logs ERROR.
-- A machine that is up and takes more than about 33s to list fails and pages,
-  where a long `timeoutMs` used to let it finish. Listings averaging 38s did
-  succeed during the incident, on a laptop whose network was coming and going. A
-  request on a new connection is expected to beat those, and that has not been
-  measured.
+- A machine that is up and takes more than about 33s to list fails, and pages
+  after five minutes of it, where a long `timeoutMs` used to let it finish.
+  Listings averaging 38s did succeed during the incident, on a laptop whose
+  network was coming and going. A request on a new connection is expected to beat
+  those, and that has not been measured.
 
 **Undo.** Give hostd a health route that something other than the MCP server
 answers, and ask that instead of `initialize`. If a real server needs longer to

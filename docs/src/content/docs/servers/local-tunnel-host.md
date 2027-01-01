@@ -269,7 +269,7 @@ sudo launchctl kickstart -k system/com.cloudflare.cloudflared    # LaunchDaemon
 
 The slug does not disappear and does not fail the request. It keeps its place in
 the listing and serves exactly one tool — `<slug>__troubleshoot_host` — whose
-result says which machine is down, which of the two failures it is, and what to
+result says which machine is down, which of the three failures it is, and what to
 run there. Calling it re-checks the machine first, so somebody who has just run
 the commands is told so rather than being handed a stale verdict.
 
@@ -342,6 +342,16 @@ it serves `troubleshoot_host` rather than nothing. `/healthz` reports it as
 `offline` rather than `unreachable` and leaves it out of `degraded`, because a
 machine somebody switched off is this kind's normal state and there is no
 component, image or path for anyone to go and check.
+
+### The machine is unsteady
+
+The machine answers strad's handshake, and then the listing times out, is cut off
+partway, or comes back as Cloudflare's `520`. Wi-Fi that drops in and out does
+this, and it clears on its own. A stuck server does it too, and that does not. So
+strad offers `troubleshoot_host` for
+[five minutes](/intro/architecture/#an-ambiguous-failure-has-to-last-five-minutes-to-be-a-fault),
+and after that fails the listing and logs a fault. If the laptop's network is
+fine, restart the server.
 
 ### The machine refuses — a `401` or `403`
 

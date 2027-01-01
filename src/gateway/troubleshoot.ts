@@ -39,14 +39,16 @@ import type { CallToolResult } from "./adapters/types.ts";
 /**
  * Why a local-tunnel host is not serving.
  *
- * Two states, because they have different remedies and sending someone to the
+ * Three states, because they have different remedies and sending someone to the
  * wrong one wastes an afternoon. `offline` is a machine that is not there —
  * asleep, shut, tunnel stopped. `refused` is a machine that IS there and whose
  * door said no: an Access service token that expired, an app bearer that no
  * longer matches. Restarting a tunnel fixes the first and does nothing for the
- * second.
+ * second. `unsteady` is a machine that answered a handshake and then failed a
+ * listing in a way that a bad network and a stuck server share. It is temporary:
+ * it ends in a listing, in `offline`, or in a fault.
  */
-export type HostState = "offline" | "refused";
+export type HostState = "offline" | "refused" | "unsteady";
 
 /**
  * What strad knows about the machine behind a `local-tunnel` slug.
@@ -98,16 +100,25 @@ export const TROUBLESHOOT_TOOL = "troubleshoot_host";
  */
 export function troubleshootTool(host: LocalHost, state: HostState): Tool {
   const machine = host.machine ?? "the machine that hosts it";
+  const title = `${host.slug}: host machine ${
+    state === "refused"
+      ? "is refusing strad's credentials"
+      : state === "unsteady"
+        ? "is not finishing its listings"
+        : "is not answering"
+  }`;
   return {
     name: TROUBLESHOOT_TOOL,
-    title: `${host.slug}: host machine is not answering`,
+    title,
     description:
       `THIS SERVER'S OWN TOOLS ARE NOT AVAILABLE RIGHT NOW. "${host.slug}" runs on a ` +
       `machine somebody owns (${machine}), and it serves tools only while that machine ` +
       `is awake, running the server, and holding its tunnel open. ` +
       (state === "refused"
         ? `That machine IS answering but refused strad's credentials, so its tools cannot be listed. `
-        : `That machine is not answering, so its tools cannot be listed. `) +
+        : state === "unsteady"
+          ? `That machine answers only some of what strad asks, so its tools cannot be listed. `
+          : `That machine is not answering, so its tools cannot be listed. `) +
       `Nothing is broken in strad and there is nothing here to retry — the real tools come ` +
       `back on their own once the machine does.\n\n` +
       `Call this tool (it takes no arguments) to get the diagnosis and the exact commands to ` +
@@ -126,7 +137,7 @@ export function troubleshootTool(host: LocalHost, state: HostState): Tool {
       additionalProperties: false,
     },
     annotations: {
-      title: `${host.slug}: host machine is not answering`,
+      title,
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
@@ -173,6 +184,13 @@ export function remedyText(
     lines.push(
       `Diagnosis: the machine is not answering. It is asleep, shut down, not running ` +
         `the server, or not running its tunnel.`,
+    );
+  } else if (state === "unsteady") {
+    lines.push(
+      `Diagnosis: the machine answered and then did not finish listing its tools. ` +
+        `Either its network is dropping in and out, which clears on its own, or the ` +
+        `server on it is stuck. If it is still like this in a few minutes, restart ` +
+        `the server.`,
     );
   }
 

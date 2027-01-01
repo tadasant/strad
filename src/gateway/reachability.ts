@@ -66,6 +66,10 @@ import { errorText } from "../util/error-text.ts";
  * and it will not clear until somebody rotates it — so it keeps `unreachable`
  * and keeps counting as degraded.
  *
+ * A machine that answers handshakes and fails its listings IS this, until that
+ * has lasted `LISTING_FAULT_AFTER_MS` (adapters/http.ts). A flapping network and
+ * a stuck server look the same before then.
+ *
  * `kind` rides along because the kinds are not equally actionable: a
  * `supplementary-image` that cannot be reached is a component WE deploy and is a
  * deploy failure, while a `remote-http` on the public internet having a bad
