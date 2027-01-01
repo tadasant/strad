@@ -688,21 +688,27 @@ export class WhatsAppBridge {
     }
     if (code === DISCONNECT.loggedOut) {
       // Unlinked from the phone, or the phone was offline long enough (about
-      // 14 days) that WhatsApp logged this device out. The login is dead; the
+      // 14 days) that WhatsApp logged this device out, or WhatsApp removed the
+      // device itself. The code does not say which. The login is dead; the
       // buffer is kept, because re-pairing the same account should find it.
       logWarning("WhatsApp logged this device out; pair again to reconnect");
       this.lastDisconnectReason = "logged_out";
       if (this.paired()) {
-        this.loggedOutAt = this.clock();
+        this.loggedOutAt ??= this.clock();
         this.buffer.indexDirty = true;
-        this.scheduleFlush();
       }
       this.pairing = null;
       this.auth = null;
       this.authDirty = false;
-      void this.store.deleteAuth().catch((err: unknown) =>
-        logWarning(`could not delete the dead login: ${errMessage(err)}`),
-      );
+      // The index first, so a crash between the two leaves a dead login that is
+      // refused again, not a missing one with no record of why. In the flush
+      // queue, so a new pairing's login is written after the delete or not deleted.
+      void this.flush().catch(() => {});
+      this.flushing = this.flushing
+        .then(() => (this.paired() ? undefined : this.store.deleteAuth()))
+        .catch((err: unknown) =>
+          logWarning(`could not delete the dead login: ${errMessage(err)}`),
+        );
       return;
     }
     if (!this.paired()) {

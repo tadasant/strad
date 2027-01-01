@@ -144,7 +144,7 @@ Under the prefix the server writes:
 
 ```
 {prefix}/auth.bin           the linked device's Signal state (creds + keys)
-{prefix}/index.bin          chat list, names, LID↔phone map, the group ledger
+{prefix}/index.bin          chat list, names, LID↔phone map, the group ledger, logged_out_at
 {prefix}/chats/{hash}.bin   one chat's buffered messages
 {prefix}/lease.json         which process owns the account
 ```
@@ -348,12 +348,12 @@ WhatsApp has no idempotency key for a create, so the name is the key.
 has that name. A list that did not come back stops the create. The attempt is
 saved before it is sent, so a retry after a lost answer or a restart finds the
 group and finishes its settings. If WhatsApp confirmed nothing and the group is
-not listed, another create of that name waits five minutes. A lost create is matched to a group only if this account created it after the
+not listed, another create of that name waits out the same 30 minutes as any other. A lost create is matched to a group only if this account created it after the
 attempt. Any other group of that name is returned and left alone, and so is one
 this bridge made under that name and somebody renamed since.
 
 Creates are at least **30 minutes apart, and at most five a day**, refused ones
-included. The count survives a restart. A create asked for sooner is refused with
+included. One that never left the server does not count. The count survives a restart. A create asked for sooner is refused with
 the seconds to wait, and nothing is queued. Finding a group that already exists is
 not held back. Three groups take an hour, so make them ahead of time.
 

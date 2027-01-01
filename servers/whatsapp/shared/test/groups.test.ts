@@ -248,9 +248,13 @@ test("a create nobody can confirm blocks a second one, across a restart, until i
   const early = await call(again.mcp, "whatsapp_create_group", { name: "Garden party" });
   assert.match(early.text, /making it now could leave two/);
   assert.equal(w.server.groups.size, 0);
-  // The wait it names is the longer of the two, so the next call is not refused again.
   assert.match(early.text, /Call again in 1800s/);
-  again.time.ms += 1_800_000;
+  // Past `pendingCreateMs` and inside the gap, it still says what became of the create.
+  again.time.ms += 6 * 60_000;
+  const later = await call(again.mcp, "whatsapp_create_group", { name: "Garden party" });
+  assert.match(later.text, /making it now could leave two/);
+  assert.match(later.text, /Call again in 1440s/);
+  again.time.ms += 1_440_000;
   const late = await call(again.mcp, "whatsapp_create_group", { name: "Garden party" });
   assert.equal(late.json.created, true);
   assert.equal(w.server.groups.size, 1);
@@ -301,9 +305,36 @@ test("a refused create leaves nothing pending, and creates are capped per day", 
   w.time.ms += DEFAULT_GROUP_LIMITS.createGapMs;
   const sixth = await call(w.mcp, "whatsapp_create_group", { name: "G5" });
   assert.match(sixth.text, /5 groups were already created or tried/);
+  // The first of the five was 2.5 hours ago.
+  assert.match(sixth.text, /Call again in 77400s/);
   assert.equal(w.sent("create").length, 5);
   const long = await call(w.mcp, "whatsapp_create_group", { name: "x".repeat(101) });
   assert.match(long.text, /1 to 100 characters/);
+});
+
+test("a create that never left this process does not hold back the retry", async () => {
+  const blobs = new MemoryBlobStore();
+  const w = await world({ blobs });
+  await new Promise((r) => setTimeout(r, 30)); // the flushes pairing started
+  // The socket drops while the attempt is being saved, just before the send.
+  const write = blobs.write.bind(blobs);
+  let dropped = false;
+  blobs.write = async (...args) => {
+    const generation = await write(...args);
+    if (!dropped && args[0].endsWith("index.bin")) {
+      dropped = true;
+      w.fake.autoOpen = true;
+      w.fake.latest().close(428);
+    }
+    return generation;
+  };
+  const unsent = await call(w.mcp, "whatsapp_create_group", { name: "Garden party" });
+  assert.equal(dropped, true);
+  assert.match(unsent.text, /The group was not created/);
+  assert.equal(w.sent("create").length, 0);
+  await waitFor(async () => (await call(w.mcp, "whatsapp_status")).json?.connected === true);
+  const retry = await call(w.mcp, "whatsapp_create_group", { name: "Garden party" });
+  assert.equal(retry.json?.created, true, retry.text);
 });
 
 test("four creates in 86 seconds: only the first reaches WhatsApp, across a restart", async () => {

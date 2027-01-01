@@ -61,7 +61,7 @@ export interface GroupLimits {
   queueWaitMs: number;
   /** How long every group write stops after WhatsApp says "rate limit". */
   cooldownMs: number;
-  /** How long an unconfirmed create blocks another of the same name. */
+  /** How long an unconfirmed create blocks another of the same name, at least: `createGapMs` if that is longer. */
   pendingCreateMs: number;
 }
 
@@ -117,7 +117,7 @@ export interface GroupLedger {
   /** When each add was attempted (ms), for the caps. */
   adds: number[];
   cooldown_until: number;
-  /** When each create was attempted (ms), refused ones included, for the cap. */
+  /** When each create was attempted (ms), refused ones included, for the cap and the gap. */
   create_attempts: number[];
   /** `id` is null while WhatsApp has not confirmed the create. */
   creates: { name: string; id: string | null; at: number }[];
@@ -441,8 +441,12 @@ export class GroupAdmin {
 
   /** Milliseconds until another create may be sent; 0 when it may be sent now. */
   private createWait(): number {
-    const last = Math.max(Number.NEGATIVE_INFINITY, ...this.ledger.create_attempts);
-    return Math.max(0, last + this.limits.createGapMs - this.host.clock());
+    const now = this.host.clock();
+    const today = this.ledger.create_attempts.filter((t) => now - t < DAY_MS);
+    const last = today.at(-1) ?? Number.NEGATIVE_INFINITY;
+    // With the day's creates used up, the one that has to age out first.
+    const capped = today.at(-this.limits.createsPerDay) ?? Number.NEGATIVE_INFINITY;
+    return Math.max(0, last + this.limits.createGapMs - now, capped + DAY_MS - now);
   }
 
   private addsLeftToday(): number {
@@ -740,9 +744,9 @@ export class GroupAdmin {
         );
       }
 
-      if (mine && mine.id === null && now - mine.at < this.limits.pendingCreateMs) {
-        const pending = mine.at + this.limits.pendingCreateMs - now;
-        const wait = Math.ceil(Math.max(pending, this.createWait()) / 1000);
+      const hold = Math.max(this.limits.pendingCreateMs, this.limits.createGapMs);
+      if (mine && mine.id === null && now - mine.at < hold) {
+        const wait = Math.ceil(Math.max(mine.at + hold - now, this.createWait()) / 1000);
         throw new BridgeError(
           `A create of "${name}" was sent and never confirmed, and the group is not ` +
             `listed yet. Call again in ${wait}s: making it now could leave two.`,
@@ -752,7 +756,8 @@ export class GroupAdmin {
       if (this.ledger.create_attempts.length >= this.limits.createsPerDay) {
         throw new BridgeError(
           `Refused: ${this.limits.createsPerDay} groups were already created or tried in the ` +
-            `last day. Creating many quickly is how an unofficial client gets banned.`,
+            `last day. Creating many quickly is how an unofficial client gets banned. Call ` +
+            `again in ${Math.ceil(this.createWait() / 1000)}s.`,
         );
       }
       const spacing = this.createWait();
@@ -780,8 +785,12 @@ export class GroupAdmin {
         throw err;
       }
       let id: string;
+      let sent = false;
       try {
-        const made = await this.mutate((s) => s.groupCreate(name, []));
+        const made = await this.mutate((s) => {
+          sent = true;
+          return s.groupCreate(name, []);
+        });
         id = normalizeJid(made.id) ?? made.id;
         this.host.learnGroup(made);
       } catch (err) {
@@ -789,6 +798,10 @@ export class GroupAdmin {
         if ((code !== undefined && code < 500) || err instanceof BridgeError) {
           // Refused, or never sent: there is no group to look for.
           this.ledger.creates = this.ledger.creates.filter((c) => c !== entry);
+          // Only what reached WhatsApp counts toward the gap and the cap.
+          if (!sent) {
+            this.ledger.create_attempts = this.ledger.create_attempts.filter((t) => t !== now);
+          }
           await this.save();
           throw new BridgeError(`The group was not created. ${describe(err)}.`);
         }
@@ -800,8 +813,9 @@ export class GroupAdmin {
         if (!made) {
           throw new BridgeError(
             `WhatsApp did not confirm the group "${name}" (${errMessage(err)}), so it may ` +
-              `or may not exist. Call this again with the same name in a few minutes: it ` +
-              `looks for the group first and does not make a second one.`,
+              `or may not exist. Call this again with the same name: it looks for the group ` +
+              `first, and makes no second one for ` +
+              `${Math.round(hold / 60_000)} minutes.`,
           );
         }
         id = made;

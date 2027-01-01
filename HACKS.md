@@ -5941,7 +5941,8 @@ requirement. What that costs:
   reconnect is a gap in `whatsapp_get_messages`.
 - **The phone must come online every ~14 days**, or WhatsApp logs the device out
   and a human pairs again. That is WhatsApp's rule, surfaced as
-  `last_disconnect_reason: "logged_out"`.
+  `last_disconnect_reason: "logged_out"` and `logged_out_at`. WhatsApp removing
+  the device itself looks the same (#205).
 - **Key rotation is not supported.** A new `WHATSAPP_STATE_ENCRYPTION_KEY` makes
   the stored state unreadable; the server reports `state_unreadable` and does
   not connect. The recovery is the old key, or `whatsapp_logout` and a new pair.
