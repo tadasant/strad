@@ -134,7 +134,8 @@ item tried. There was no other way to undo an add (`add_to_cart` rejects
 `quantity: 0` at the schema layer), so a wrong add was unrecoverable.
 
 **Here.** Presence is decided against the basket payload. The item's container is
-found by `[data-product-id="<id>"]`, which **both** layouts emit, and removal is
+found by `[data-product-id="<id>"]`, which **both** layouts emit for an available
+line (delta 16 covers the other kind), and removal is
 a bounded click loop over the controls either layout offers: the card layout's
 quantity pill (`[data-testid="qty-decrement"]`, which becomes
 `[data-testid="qty-trash"]` at quantity 1), or the summary layout's
@@ -825,6 +826,49 @@ returns the page's "Next available day for delivery" text inside the name.
 `shared/package.json` declares `zod: ^4.6.6`, not upstream's `^3.25.76`: every
 zod 3 is inside GHSA-mrhx-c7xc-m3w5, which no zod 3 release patches. No source
 changed. A validation error's text follows zod 4's wording. `HACKS.md` #194.
+
+## 16. A line that sells out after it was added is reported, and can be removed
+
+**Before.** Delta 14 checks stock when an item is added. Nothing checked it
+again. Good Eggs keeps a line in the basket after its product sells out for the
+delivery day, and leaves it out of every total. `get_cart` listed that line like
+any other, with `Line subtotal: N/A` as the only trace. `remove_from_cart` then
+failed on it with "Could not find a remove control for …".
+
+**Here.** Each cart line carries its availability on the basket's delivery day,
+by the basket page's own rule: available only when the product's
+`availabilitiesByDay` entry for `currentFulfillmentDay` has the status
+`available`. `get_cart` prints it on every line and puts a WARNING above the
+list for:
+
+- a line that is not available, with the reason and the next day it is;
+- a line holding more units than Good Eggs lists as left.
+
+A line whose product has no record, or a basket with no delivery day, is
+reported as UNKNOWN, never as in stock. `add_to_cart` adds the same caution to
+any answer that says an unavailable item is in the cart.
+
+`remove_from_cart` also looks for `.unavailable-basket-item` rows by product
+link. Good Eggs draws an unavailable line in a separate "Not Available" section,
+as a row with no `data-product-id`, which is why the delta 3 selector missed it.
+
+**Why.** In a January 2027 shop, a prepared meal was added while in stock and
+sold out within about an hour. The cart was read after the add and looked
+normal, so the agent reported it ready. A person noticed the gap.
+
+**Measured** on live `www.goodeggs.com`, anonymous session, 2027-01-02. Moving a
+basket to a day one of its products was not available on dropped that line from
+the subtotal. The real basket page, served with only its delivery day rewritten
+in flight to that day, drew the "Not Available" row. The old selector matched
+nothing and the new one matched the row. One click on `.summary-item__remove`
+removed both units, and an unmodified re-read showed the line gone.
+
+`shared/test/cart-sold-out.test.ts` pins all of this with made-up products.
+
+**What this delta does not cover.** No signed-in account, and no line with the
+status `soldout`, has been through it live. `get_cart` reports stock at the
+moment it is called: nothing watches the cart afterwards, so an item that sells
+out after the last read goes unreported until the next one.
 
 ## Deltas that predate this fork
 

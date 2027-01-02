@@ -34,6 +34,26 @@ export interface CartItem {
   productId?: string;
   /** Whether the line is a Subscribe & Save line. A basket update sends it back. */
   subscribed?: boolean;
+  /** Whether Good Eggs will deliver the line on the basket's day. */
+  availability?: CartLineAvailability;
+}
+
+/**
+ * A basket line's availability on the basket's delivery day. A line stays in the
+ * basket after its product sells out, so being in the cart says nothing about
+ * whether it will arrive.
+ */
+export interface CartLineAvailability {
+  /** `unknown` is never a claim that the line is in stock. */
+  state: 'available' | 'not-available' | 'unknown';
+  /** The basket's delivery day, e.g. `Sat 11/7`, when the payload names it. */
+  deliveryDay?: string;
+  /** Why it is not available, e.g. `sold out`. */
+  reason?: string;
+  /** Units Good Eggs lists as left that day, when the line is available. */
+  unitsLeft?: number;
+  /** The next listed day it is available, when it is not on the delivery day. */
+  nextAvailableDay?: string;
 }
 
 export interface GroceryDetails {

@@ -1,3 +1,4 @@
+import { cartLineAvailability } from './availability.js';
 import type { CartItem } from './types.js';
 
 /**
@@ -215,6 +216,7 @@ export function cartItemsFromStoreData(
       price: formatCents(subtotal),
       imageUrl: product.photoUrl || undefined,
       subscribed: item.shouldSubscribe === true,
+      availability: cartLineAvailability(storeData, productId),
     };
   });
 }
