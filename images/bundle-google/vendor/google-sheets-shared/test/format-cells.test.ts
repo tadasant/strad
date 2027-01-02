@@ -338,7 +338,7 @@ test("it styles a whole sheet in one call and says what it set where", async () 
 
   assert.equal(result.isError, undefined, textOf(result));
   const text = textOf(result);
-  assert.match(text, new RegExp(`Formatted 4 ranges in ${ID} \\(4 requests\\)`));
+  assert.match(text, new RegExp(`Updated 4 ranges in ${ID} \\(4 requests\\)`));
   assert.match(text, /- 'Offer A'!A1:F1 — backgroundColor, backgroundColorStyle, .*textFormat\.bold, horizontalAlignment/);
   assert.match(text, /- 'Offer A'!B2:D20 — numberFormat/);
   assert.match(text, /- 'Offer A'!A1:F20 — borders\.top, borders\.bottom, borders\.left, borders\.right/);

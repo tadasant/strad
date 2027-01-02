@@ -8,25 +8,22 @@
  * value and the format alone" is asserted on cells before and after, not on the
  * shape of a request. It is still a fake: these tests have not met Google.
  */
-import { test, beforeEach, afterEach } from "vitest";
+import { test, beforeEach, afterEach, vi } from "vitest";
 import assert from "node:assert/strict";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { OAuth2Client } from "google-auth-library";
 
 import { createRegisterTools } from "../src/tools.js";
-import { withOfficeFallback } from "../src/office/client.js";
-import { OfficeWorkbookLoader } from "../src/office/load.js";
-import { formatCells } from "../src/google-sheets-client/lib/format-cells.js";
-import { collectNotes, getNotes } from "../src/google-sheets-client/lib/notes.js";
-import { batchGetValues, getValues } from "../src/google-sheets-client/lib/values.js";
+import { createDefaultClient } from "../src/server.js";
+import { collectNotes } from "../src/google-sheets-client/lib/notes.js";
 import { renderNotes } from "../src/utils/format-notes.js";
 import { cellAddress, parseA1Range } from "../src/utils/a1.js";
 import { XLSX_MIME, xlsxFixture } from "./fixtures/workbook.js";
 
 const ID = "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms";
-const HEADERS = { Authorization: "Bearer t" };
 const TABS = { Summary: 0, "Offer A": 777 };
 const ROWS = 12;
 const COLUMNS = 6;
@@ -134,22 +131,20 @@ beforeEach(() => {
     ]),
   );
   globalThis.fetch = fakeGoogle;
+  vi.spyOn(OAuth2Client.prototype, "getAccessToken").mockImplementation(async () => ({ token: "t" }));
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   globalThis.fetch = realFetch;
 });
 
-/** The real wire functions under the real Office decorator. */
+/** The client the bundle builds, Office decorator and all. Only the token is stubbed. */
 const wireClient = () =>
-  withOfficeFallback(
-    {
-      getValues: (id, range, options) => getValues(HEADERS, id, range, options),
-      batchGetValues: (id, ranges, options) => batchGetValues(HEADERS, id, ranges, options),
-      getNotes: (id, ranges) => getNotes(HEADERS, id, ranges),
-      formatCells: (id, entries, gid) => formatCells(HEADERS, id, entries, gid),
-    },
-    new OfficeWorkbookLoader(async () => HEADERS),
-  );
+  createDefaultClient({
+    GOOGLE_SHEETS_OAUTH_CLIENT_ID: "id",
+    GOOGLE_SHEETS_OAUTH_CLIENT_SECRET: "secret",
+    GOOGLE_SHEETS_OAUTH_REFRESH_TOKEN: "refresh",
+  });
 
 async function connect(client = wireClient()) {
   const server = new Server({ name: "test", version: "0" }, { capabilities: { tools: {} } });
@@ -259,6 +254,8 @@ test("a note on an open or oversized range is refused, and nothing is sent", asy
   }
   const wide = await write({ range: "Summary!A1:A1001", note: "too wide" });
   assert.match(textOf(wide), /this one has 1001\. The limit is 1000/);
+  const square = await write({ range: "Summary!A1:B501", note: "too wide" });
+  assert.match(textOf(square), /this one has 1002\. The limit is 1000/);
   assert.equal(posts().length, 0);
 
   const limit = await write({ range: "Summary!A1:A1000", format: {}, note: "just fits" });
@@ -334,6 +331,12 @@ test("a batch read lists notes across tabs once, in one extra request", async ()
     }),
   );
   assert.equal(calls.length, 2);
+  // As Google echoed them, so values and notes are read from the same cells.
+  assert.deepEqual(calls[1].url.searchParams.getAll("ranges"), [
+    "'Summary'!A1:B2",
+    "'Offer A'!C3:D4",
+    "'Summary'!B2:C3",
+  ]);
   assert.match(text, /\n\n\*\*Notes \(2\):\*\*\n- 'Summary'!B2 — "s"\n- 'Offer A'!C3 — "o"$/);
 });
 

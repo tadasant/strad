@@ -135,7 +135,7 @@ Give a list of { range, format?, note? }, so a whole sheet styles in one call; e
 ] }
 
 **Returns:**
-Formatted 4 ranges in 1Bxi… (4 requests).
+Updated 4 ranges in 1Bxi… (4 requests).
 - 'Offer A'!A1:F1 — backgroundColor, backgroundColorStyle, textFormat.foregroundColor, …
 - 'Offer A'!B2:D20 — numberFormat
 - 'Offer A'!A1:F20 — borders.top, borders.bottom, …
@@ -249,7 +249,7 @@ export function formatCellsTool(_server: Server, clientFactory: ClientFactory) {
         );
 
         const lines = [
-          `Formatted ${result.applied.length} range${result.applied.length === 1 ? '' : 's'} ` +
+          `Updated ${result.applied.length} range${result.applied.length === 1 ? '' : 's'} ` +
             `in ${result.spreadsheetId} (${result.requestCount} request${result.requestCount === 1 ? '' : 's'}).`,
           ...result.applied.map((a) => `- ${a.range} — ${a.fields.join(', ')}`),
         ];
