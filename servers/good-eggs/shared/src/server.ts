@@ -427,10 +427,10 @@ export function reconcileAddResult(params: ReconcileAddParams): CartResult {
       message: addSent
         ? `Sent the add for ${displayName}, but the cart quantity did not change (still ` +
           `${cartQuantity}, below the requested ${requestedQuantity}). The add did not take ` +
-          `effect (a delivery day may need to be selected).`
+          `effect${caution ? '' : ' (a delivery day may need to be selected)'}.${caution}`
         : `The add for ${displayName} did not go through (${notSent}) and its cart quantity did ` +
           `not change (still ${cartQuantity}, below the requested ${requestedQuantity}). The ` +
-          `add did not take effect.`,
+          `add did not take effect.${caution}`,
       itemName: displayName,
       quantity: cartQuantity,
     };

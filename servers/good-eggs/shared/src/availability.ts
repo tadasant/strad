@@ -157,7 +157,8 @@ export function unavailableAddMessage(
   const nowhere = listed.length > 0 && listed.every((d) => d.status !== 'available');
   const held =
     inCart > 0
-      ? `nothing was sent. Your cart still holds ${inCart}, and no more can be added for that day.`
+      ? `nothing was sent. Your cart still holds ${inCart}, and no more can be added for that day. Do not ` +
+        `count on what is in the cart arriving either: remove or replace it.`
       : 'nothing was sent and it is not in your cart.';
   const next = availability.nextAvailableDay
     ? ` It is next available on ${describeDay(availability.nextAvailableDay)}, which only ` +
@@ -199,7 +200,7 @@ export function cartLineAvailability(
   return {
     state: 'not-available',
     deliveryDay,
-    reason: entry ? describeStatus(entry.status) : 'not offered that day',
+    reason: entry ? describeStatus(entry.status) : 'not offered',
     nextAvailableDay: availability.nextAvailableDay
       ? describeDay(availability.nextAvailableDay)
       : undefined,

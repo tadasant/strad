@@ -225,8 +225,8 @@ Returns a list of all items currently in your cart, including:
 - Whether Good Eggs will deliver it on the basket's delivery day
 plus the basket subtotal.
 
-An item can sell out after it was added. Good Eggs keeps it in the cart but does
-not charge for it. Those items are named in a WARNING above the list. Act on the
+An item can sell out after it was added. Good Eggs keeps it in the cart but leaves
+it out of the subtotal. Those items are named in a WARNING above the list. Act on the
 warning: remove or replace the item and tell the user. Stock changes, so call
 this again right before you report the cart as ready. An item whose availability
 could not be read is reported as UNKNOWN, which does not mean in stock.
@@ -244,7 +244,7 @@ never answers an unreadable basket with "your cart is empty": treat an error as
 // CART AVAILABILITY (FORK.md #16)
 // =============================================================================
 
-/** A line's money, or why there is none: an unavailable line is not charged for. */
+/** A line's money, or why there is none: an unavailable line is left out of the totals. */
 function lineSubtotal(item: CartItem): string {
   if (item.price) return item.price;
   return item.availability?.state === 'not-available'

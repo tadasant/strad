@@ -852,9 +852,8 @@ any answer that says an unavailable item is in the cart.
 link. Good Eggs draws an unavailable line in a separate "Not Available" section,
 as a row with no `data-product-id`, which is why the delta 3 selector missed it.
 
-**Why.** In a January 2027 shop, a prepared meal was added while in stock and
-sold out within about an hour. The cart was read after the add and looked
-normal, so the agent reported it ready. A person noticed the gap.
+**Why.** An item sold out after it was added. The cart read looked normal, so the
+agent reported the cart ready with a line that was not coming.
 
 **Measured** on live `www.goodeggs.com`, anonymous session, 2027-01-02. Moving a
 basket to a day one of its products was not available on dropped that line from

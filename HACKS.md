@@ -6871,7 +6871,9 @@ appear in your cart afterward".
 line and warns about one that has sold out since it was added. `remove_from_cart`
 finds such a line by the `.unavailable-basket-item` class of its row. If Good Eggs
 renames the field, every line reads as UNKNOWN. If it renames the class, the
-removal fails with "Could not find a remove control for …".
+removal fails with "Could not find a remove control for …". If it renames the
+`available` status, every line reads as NOT AVAILABLE, which is the page's own
+rule.
 `servers/good-eggs/FORK.md` #16 has the evidence.
 
 ---

@@ -17,6 +17,8 @@ import {
   createRegisterTools,
   cartItemsFromStoreData,
   reconcileAddResult,
+  productAvailabilityFromStoreData,
+  unavailableAddMessage,
 } from '../src/index.js';
 import { renderPage } from './fixtures/page.mjs';
 
@@ -133,7 +135,7 @@ test('a record with no entry for the delivery day is not available, as the site 
     storeData({ '2026-11-11': { status: 'available', quantity: 12 } })
   );
   assert.match(text, /NOT AVAILABLE/);
-  assert.match(text, /not offered that day/);
+  assert.match(text, /NOT AVAILABLE \(not offered\)/);
 });
 
 test('a line with no record, or a basket with no delivery day, is UNKNOWN and never in stock', async () => {
@@ -171,6 +173,32 @@ test('"already in your cart" says so when the line it found has sold out', () =>
   });
   assert.match(result.message, /already in your cart at quantity 1/);
   assert.match(result.message, /sold out for Sat 11\/7/);
+});
+
+test('a top-up that did not land says the units already held will not arrive', () => {
+  for (const addSent of [true, false]) {
+    const result = reconcileAddResult({
+      groceryUrl: BOWL_URL,
+      requestedQuantity: 3,
+      itemName: 'Smoky Lentil Bowl',
+      priorQuantity: 1,
+      priorQuantityKnown: true,
+      cartItems: cartItemsFromStoreData(storeData(SOLD_OUT) as never, BASE_URL),
+      addSent,
+      cartReadable: true,
+    });
+    assert.equal(result.success, false);
+    assert.match(result.message, /still 1, below the requested 3/);
+    assert.match(result.message, /sold out for Sat 11\/7.*Remove or replace it/);
+    assert.doesNotMatch(result.message, /may need to be selected/);
+  }
+});
+
+test('the sold-out refusal says the units already held will not arrive', () => {
+  const availability = productAvailabilityFromStoreData(storeData(SOLD_OUT) as never, BOWL_ID)!;
+  const held = unavailableAddMessage('Smoky Lentil Bowl', availability, 1);
+  assert.match(held, /Your cart still holds 1.*Do not count on what is in the cart arriving/);
+  assert.doesNotMatch(unavailableAddMessage('Smoky Lentil Bowl', availability), /arriving/);
 });
 
 // ---------------------------------------------------------------------------
