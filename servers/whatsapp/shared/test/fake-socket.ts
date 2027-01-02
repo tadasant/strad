@@ -247,6 +247,17 @@ export class FakeSocket implements WaSocket {
     return message;
   }
 
+  /** Deletes that reached WhatsApp, and how the next ends, when not accepted. */
+  readonly revokes: { jid: string; targetId: string; messageId: string }[] = [];
+  failNextRevoke: Error | null = null;
+
+  async revokeMessage(jid: string, targetId: string, messageId: string): Promise<void> {
+    this.revokes.push({ jid, targetId, messageId });
+    const err = this.failNextRevoke;
+    this.failNextRevoke = null;
+    if (err) throw err;
+  }
+
   async sendPresenceUpdate(type: "composing" | "paused", jid: string): Promise<void> {
     this.presence.push(`${type}:${jid}`);
   }

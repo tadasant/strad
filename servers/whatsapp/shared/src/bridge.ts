@@ -92,6 +92,7 @@ import {
   PAIRING_BROWSER,
   QR_REF_TTL_MS,
   qrPng,
+  revokeContent,
   type SocketFactory,
   type WaSocket,
 } from "./socket.js";
@@ -269,6 +270,12 @@ export const QR_INSTRUCTIONS =
 const MAX_TEXT_LENGTH = 4096;
 const BRIDGE_SENT_KEEP = 2000;
 const RECENT_SENT_KEEP = 200;
+/**
+ * WhatsApp's own rule: "You have two days after sending a message to choose
+ * Delete for Everyone" (faq.whatsapp.com/1370476507114859). It says nothing when
+ * a later one is ignored, so a later one is refused here instead of sent.
+ */
+const DELETE_WINDOW_SECONDS = 2 * 86_400;
 const PENDING_KEEP = 5000;
 /** How many messages an on-demand history request asks the phone for. */
 const RECOVERY_HISTORY_COUNT = 50;
@@ -1627,10 +1634,7 @@ export class WhatsAppBridge {
       );
     }
     const timestamp = toSeconds(sent.messageTimestamp) ?? this.nowSeconds();
-    this.recentSent.set(id, sent.message);
-    if (this.recentSent.size > RECENT_SENT_KEEP) {
-      this.recentSent.delete(this.recentSent.keys().next().value!);
-    }
+    this.keepForResend(id, sent.message);
     await this.enqueue(async () => {
       await this.ingest({ ...sent, key: { ...sent.key, id }, messageTimestamp: timestamp });
       await this.buffer.markSentByBridge(chatId, id);
@@ -1639,6 +1643,85 @@ export class WhatsAppBridge {
     // finds the message itself and not only its id.
     await this.flush().catch(() => {});
     return { id, timestamp };
+  }
+
+  /**
+   * Delete one of this account's own messages for everyone. Only WhatsApp's
+   * server answers, so that is what is reported: each recipient's app then
+   * deletes its own copy, and WhatsApp tells nobody when one did not.
+   *
+   * The buffer keeps the message until the server accepts, so a refused or
+   * unanswered delete can be repeated, and a read still shows what the chat shows.
+   */
+  async deleteMessage(request: {
+    chat_id: string;
+    message_id: string;
+  }): Promise<{ chat_id: string; message_id: string; status: "accepted" }> {
+    await this.ready();
+    this.requireConnected();
+    const chatId = this.resolveChat(request.chat_id);
+    const target = await this.buffer.get(chatId, request.message_id);
+    if (!target) {
+      throw new BridgeError(
+        `Message "${request.message_id}" is not in this bridge's buffer for ${chatId}, so ` +
+          `nothing was sent. Either it was already deleted, or the id is from another chat ` +
+          `or too old. Use an id from whatsapp_send_message or whatsapp_get_messages.`,
+      );
+    }
+    if (!target.from_me) {
+      throw new BridgeError(
+        `Message "${target.id}" was sent by somebody else, so nothing was sent. This tool ` +
+          `deletes only messages the paired account sent (from_me: true).`,
+      );
+    }
+    if (target.type === "reaction") {
+      throw new BridgeError(
+        `"${target.id}" is a reaction, not a message, so nothing was sent. This tool cannot ` +
+          `take a reaction back.`,
+      );
+    }
+    if (this.nowSeconds() - target.timestamp > DELETE_WINDOW_SECONDS) {
+      throw new BridgeError(
+        `Message "${target.id}" is more than two days old, which is past WhatsApp's limit for ` +
+          `deleting for everyone, so nothing was sent. It is still in the chat, unless an ` +
+          `earlier delete that was not confirmed got through. Repeating this will not help; ` +
+          `post a correction instead.`,
+      );
+    }
+    const id = `3EB0${randomBytes(18).toString("hex").toUpperCase()}`;
+    try {
+      await this.pacer.run(
+        "",
+        async () => {},
+        () => {
+          const socket = this.requireConnected();
+          // A device that could not decrypt the delete asks for it again.
+          this.keepForResend(id, revokeContent(chatId, target.id));
+          return socket.revokeMessage(chatId, target.id, id);
+        },
+      );
+    } catch (err) {
+      if (err instanceof BridgeError || err instanceof RateLimited) throw err;
+      const code = refusalCode(err);
+      if (code !== undefined) {
+        throw new BridgeError(
+          `WhatsApp refused this delete of message "${target.id}" (code ${code}). The message ` +
+            `is still in the chat, unless an earlier delete that was not confirmed got through.` +
+            (code === 429 || code === 463
+              ? " WhatsApp is limiting this account: do not repeat this now, and stop sending for a while."
+              : ""),
+        );
+      }
+      throw new BridgeError(
+        `WhatsApp did not confirm the delete of message "${target.id}" (${errMessage(err)}), so ` +
+          `it may or may not be gone. Repeating the call is safe.`,
+      );
+    }
+    // Or a phone that had failed to decrypt the original is sent it again on asking.
+    this.recentSent.delete(target.id);
+    await this.enqueue(() => this.buffer.revoke(chatId, target.id));
+    await this.flush().catch(() => {});
+    return { chat_id: chatId, message_id: target.id, status: "accepted" };
   }
 
   // --- groups -----------------------------------------------------------------------------
@@ -1715,6 +1798,14 @@ export class WhatsAppBridge {
         pinned_until: request.pinned ? this.nowSeconds() + seconds : null,
       };
     });
+  }
+
+  /** What `getMessage` answers when a device asks for something sent again. */
+  private keepForResend(id: string, content: unknown): void {
+    this.recentSent.set(id, content);
+    if (this.recentSent.size > RECENT_SENT_KEEP) {
+      this.recentSent.delete(this.recentSent.keys().next().value!);
+    }
   }
 
   private rememberSent(id: string): void {

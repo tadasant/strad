@@ -42,6 +42,7 @@ speaking, under their own name.
 | `whatsapp_get_messages` | readonly  | One chat's buffered messages, oldest first, with a forward cursor    |
 | `whatsapp_get_attachment` | readonly | Read one message's file: a PDF's text, an image, a one-time link    |
 | `whatsapp_send_message` | readwrite | Post a text message as the paired account, optionally quoting one    |
+| `whatsapp_delete_message` | readwrite | Delete a message the paired account sent, for everyone in the chat |
 | `whatsapp_get_group`    | readonly  | One group live: settings, members and roles, who is waiting to join   |
 | `whatsapp_create_group` | readwrite | Create a group and set it up                                         |
 | `whatsapp_update_group` | readwrite | Change a group's name, description or settings                       |
@@ -321,6 +322,38 @@ The device is marked `markOnlineOnConnect: false`, so the phone keeps getting
 notifications — on a personal number, the person is still told about their own
 messages.
 
+### Taking a message back
+
+`whatsapp_delete_message` deletes one message for everyone in the chat. It is a
+write, in the same group as sending and counted against the same limits, and it is
+not behind the group switch below.
+
+It deletes only what the **paired account** sent (`from_me: true`). On a personal
+number that includes what the person typed on their phone; `sent_by_bridge: true`
+marks what this server posted. There is no way to delete somebody else's message
+here, even as a group admin.
+
+The message has to be in the buffer. The buffer is persisted, so a message sent
+before a restart can be deleted.
+
+WhatsApp gives the sender
+[two days](https://faq.whatsapp.com/1370476507114859) to delete for everyone, and
+says it will not tell you when a delete did not work. So each outcome is reported
+apart:
+
+| Outcome | What the caller gets | Is the message still there? |
+| --- | --- | --- |
+| WhatsApp's server accepted the delete | `status: "accepted"` | No, once each phone has applied it |
+| WhatsApp's server refused it | An error with WhatsApp's code | Yes, unless an earlier unconfirmed delete got through |
+| No answer in 30 seconds, or the connection dropped | An error saying it was not confirmed | Unknown. Repeating is safe |
+| Sent more than two days ago, or not the account's own | An error, and nothing is sent | Yes, with the same exception |
+| Over the sending limits, or not connected | An error, and nothing is sent | Unchanged |
+| Not in the buffer | An error, and nothing is sent | Unknown. It may be deleted already, or the id is wrong |
+
+`accepted` is the most WhatsApp tells anyone. A phone running an old app can keep
+its copy, and WhatsApp does not say so. The buffer drops the message only on
+`accepted`, so until then `whatsapp_get_messages` still returns it.
+
 ## Running a group
 
 Nine tools create and run a WhatsApp group as the paired account. One reads
@@ -519,6 +552,7 @@ phone number is not redacted: it is what an operator needs to see.
 ## What is not here
 
 - **Sending media.** The bridge reads attachments; it sends text only.
+- **Editing a sent message.** Delete it and send another, or send a correction.
 - **Reactions as a tool.** Reactions others send arrive as `type: "reaction"`
   messages; the bridge does not send them.
 - **A second account in one deployment.** One linked device is one account. A

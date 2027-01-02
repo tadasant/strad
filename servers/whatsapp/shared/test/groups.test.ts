@@ -179,10 +179,11 @@ test("with the switch off every write refuses and nothing reaches WhatsApp; the 
     ["whatsapp_revoke_group_invite", { chat_id, invite_link: "https://chat.whatsapp.com/CODE1aaaaaaaa" }],
     ["whatsapp_pin_message", { chat_id, message_id: "X" }],
   ];
-  // Every group tool that is not a read is in that list.
+  // Every group tool that is not a read is in that list. These two are not group tools.
+  const posts = ["whatsapp_send_message", "whatsapp_delete_message"];
   const readonly = new Set(toolNames(["readonly"]));
   assert.deepEqual(
-    toolNames(["readwrite"]).filter((n) => !readonly.has(n) && n !== "whatsapp_send_message").sort(),
+    toolNames(["readwrite"]).filter((n) => !readonly.has(n) && !posts.includes(n)).sort(),
     writes.map(([n]) => n).sort(),
   );
   for (const [name, args] of writes) {

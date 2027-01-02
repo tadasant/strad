@@ -10663,3 +10663,28 @@ deletes an account, so a test account would be left for a person to remove.
 
 **Undo.** After the first real create of an asset and of a liability, record what
 Monarch answered in `FORK.md` and drop the first two points.
+
+## 211. Deleting a WhatsApp message has met a fake only, and `accepted` is not proof every phone did it
+
+**What.** `whatsapp_delete_message` sends the author's own delete and waits for WhatsApp's
+server to answer. It is tested against a fake, and the stanza was read out of
+Baileys' source. No real account has used it.
+
+- **`accepted` is the server's answer, not each phone's.** WhatsApp says it will not
+  tell the sender when a delete did not work. A phone that keeps its copy is
+  invisible here.
+- **A delete that is sent again is not quite the same stanza.** When a phone asks for
+  one it could not decrypt, Baileys sends it again without the `edit` attribute.
+  Whether that phone then applies it is not known.
+- **The two-day limit is strad's check of WhatsApp's published rule.** What the
+  server answers to a later delete is not known, so a later one is never sent.
+- **Only a buffered message can be deleted.** One pushed out by
+  `WHATSAPP_BUFFER_MAX_MESSAGES` inside the two days has to be deleted on the phone.
+
+**Why.** Baileys' own delete returns before the server answers and then reports the
+message deleted locally, so a refused delete looks like a real one. `revokeOwnMessage`
+in `servers/whatsapp/shared/src/socket.ts` waits for the ack instead, by listening for
+`CB:ack,id:<id>` on the socket. A test pins the Baileys lines it depends on.
+
+**Undo.** After the first real delete, check on a second phone that the message is
+gone, and drop the sentence saying no real account has used it.

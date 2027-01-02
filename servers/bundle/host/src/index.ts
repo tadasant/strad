@@ -1988,7 +1988,7 @@ async function loadTelegram(
  * opens a socket only when its four variables are present, and a component's
  * environment is its own servers' `env:` maps — so the container a
  * `path: /whatsapp` slug is bundled onto connects, and every other container
- * running this image lists the sixteen tools degraded and never touches WhatsApp.
+ * running this image lists the seventeen tools degraded and never touches WhatsApp.
  * Two sockets on one linked device kick each other off, which is why the
  * component that holds it must run one instance (the renderer refuses more).
  *

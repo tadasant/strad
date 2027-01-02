@@ -44,12 +44,13 @@ import {
   pairAndConnect,
 } from "./harness.js";
 
-test("tools/list: the sixteen contract tools, with honest annotations", async () => {
+test("tools/list: the seventeen contract tools, with honest annotations", async () => {
   const { mcp } = await connect();
   const { tools } = await mcp.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     "whatsapp_add_group_members",
     "whatsapp_create_group",
+    "whatsapp_delete_message",
     "whatsapp_get_attachment",
     "whatsapp_get_group",
     "whatsapp_get_group_invite",
@@ -76,6 +77,7 @@ test("tools/list: the sixteen contract tools, with honest annotations", async ()
     assert.equal(byName[read]!.annotations?.readOnlyHint, true, read);
   }
   assert.equal(byName.whatsapp_logout!.annotations?.destructiveHint, true);
+  assert.equal(byName.whatsapp_delete_message!.annotations?.destructiveHint, true);
   // Every description says what this is: unofficial, against the ToS, ban risk.
   for (const tool of tools) {
     assert.match(tool.description!, /UNOFFICIAL/);
@@ -781,7 +783,7 @@ test("a state sealed under another key is reported, not silently replaced", asyn
 test("unconfigured: tools list, every call names the missing variables", async () => {
   const { mcp } = await connect({ env: {} });
   const { tools } = await mcp.listTools();
-  assert.equal(tools.length, 16);
+  assert.equal(tools.length, 17);
   const res = await call(mcp, "whatsapp_status");
   assert.equal(res.isError, true);
   for (const name of [
