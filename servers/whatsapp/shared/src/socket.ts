@@ -17,7 +17,7 @@
  */
 import { installConsoleGuard } from "./logging.js";
 import { createDecipheriv, createHash, createHmac, timingSafeEqual } from "node:crypto";
-import type { RawKey, RawMessage } from "./normalize.js";
+import type { RawContent, RawKey, RawMessage } from "./normalize.js";
 
 /** The subset of Baileys' auth state this server builds and persists. */
 export interface AuthState {
@@ -101,6 +101,13 @@ export interface WaSocket {
     content: { text: string } | PinContent,
     options?: { quoted?: RawMessage; messageId?: string },
   ): Promise<RawMessage | undefined>;
+  /**
+   * Delete one of this account's OWN messages for everyone, and resolve only
+   * once WhatsApp's server has accepted it. Rejects with an error that carries
+   * WhatsApp's code (`refusalCode`) when it said no, and one without when it did
+   * not answer. See `revokeOwnMessage`.
+   */
+  revokeMessage(jid: string, targetId: string, messageId: string): Promise<void>;
   sendPresenceUpdate(type: "composing" | "paused", jid: string): Promise<void>;
   groupFetchAllParticipating(): Promise<Record<string, GroupInfo>>;
   /**
@@ -295,6 +302,19 @@ export const createBaileysSocket: SocketFactory = async (options) => {
     },
     listJoinRequests: (jid: string) =>
       listJoinRequestsStrict((node) => socket.query(node as never), jid),
+    revokeMessage: (jid: string, targetId: string, messageId: string) =>
+      revokeOwnMessage(
+        {
+          ws: socket.ws,
+          ev: socket.ev,
+          relay: (to, message, o) => socket.relayMessage(to, message as never, o),
+          // The one public call that drops a message by id alone.
+          forget: (id) => socket.messageRetryManager?.markRetryFailed(id),
+        },
+        jid,
+        targetId,
+        messageId,
+      ),
   }) as unknown as WaSocket;
 };
 
@@ -344,6 +364,100 @@ export async function listGroupsStrict(
         ]
       : [],
   );
+}
+
+/** WhatsApp's server answered a delete with an error code instead of accepting it. */
+export class RevokeRefused extends Error {
+  /** Where Baileys' own errors carry a code, so `refusalCode` reads both. */
+  readonly data: number;
+  constructor(code: string) {
+    super(`WhatsApp refused the delete (${code})`);
+    this.data = Number(code);
+    this.name = "RevokeRefused";
+  }
+}
+
+/** The message that deletes `targetId`: a few dozen bytes naming it, and no copy of it. */
+export const revokeContent = (jid: string, targetId: string): RawContent => ({
+  // proto.Message.ProtocolMessage.Type.REVOKE = 0.
+  protocolMessage: { key: { remoteJid: jid, fromMe: true, id: targetId }, type: 0 },
+});
+
+/** How long WhatsApp's server gets to answer a delete, sending it included. */
+const REVOKE_TIMEOUT_MS = 30_000;
+
+/** What `revokeOwnMessage` needs of a Baileys socket. */
+export interface RevokeLink {
+  ws: {
+    on(event: string, listener: (arg: any) => void): unknown;
+    off(event: string, listener: (arg: any) => void): unknown;
+  };
+  ev: {
+    on(event: "connection.update", listener: (update: any) => void): unknown;
+    off(event: "connection.update", listener: (update: any) => void): unknown;
+  };
+  /** Drop a message Baileys keeps to send again to a device that asks. */
+  forget(id: string): void;
+  relay(
+    jid: string,
+    message: RawContent,
+    options: { messageId: string; additionalAttributes: Record<string, string> },
+  ): Promise<unknown>;
+}
+
+/**
+ * What Baileys' `sendMessage(jid, { delete: key })` sends, for a message of this
+ * account's own, with the server's answer waited for. NOT Baileys' call, because:
+ *
+ *   - it returns once the stanza is written, so a delete WhatsApp refused looks
+ *     like one it accepted;
+ *   - it then reports the message as deleted to this very process, before the
+ *     server has answered, and the buffer would drop a message that is still
+ *     in the chat.
+ *
+ * `edit: "7"` is "the author deletes their own". Baileys sends "8", "an admin
+ * deletes someone else's", for a key that is not `fromMe`; nothing here can.
+ *
+ * Once accepted, Baileys' own copy of the deleted message goes too: a phone that
+ * had failed to decrypt it would otherwise be sent the text again on asking.
+ */
+export async function revokeOwnMessage(
+  link: RevokeLink,
+  jid: string,
+  targetId: string,
+  messageId: string,
+  timeoutMs = REVOKE_TIMEOUT_MS,
+): Promise<void> {
+  // By the ack's own tag: a delivery receipt carries the same id.
+  const acked = `CB:ack,id:${messageId}`;
+  let onAck!: (node: XmlNode) => void;
+  let onUpdate!: (update: { connection?: string }) => void;
+  let timer: NodeJS.Timeout | undefined;
+  const answer = new Promise<void>((resolve, reject) => {
+    onAck = ({ attrs }) => (attrs.error ? reject(new RevokeRefused(attrs.error)) : resolve());
+    // Not the websocket's own "close": Baileys takes those listeners off first.
+    onUpdate = ({ connection }) => {
+      if (connection === "close") {
+        reject(new Error("the connection closed before WhatsApp answered"));
+      }
+    };
+    timer = setTimeout(() => reject(new Error("no answer from WhatsApp in time")), timeoutMs);
+  });
+  link.ws.on(acked, onAck);
+  link.ev.on("connection.update", onUpdate);
+  try {
+    const relayed = link.relay(jid, revokeContent(jid, targetId), {
+      messageId,
+      additionalAttributes: { edit: "7" },
+    });
+    // The answer is what counts; a relay that fails ends the wait early.
+    await Promise.race([answer, relayed.then(() => answer)]);
+    link.forget(targetId);
+  } finally {
+    clearTimeout(timer);
+    link.ws.off(acked, onAck);
+    link.ev.off("connection.update", onUpdate);
+  }
 }
 
 /** What Baileys' `groupUpdateDescription` sends, once it has read the group. */

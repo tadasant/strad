@@ -14,6 +14,7 @@ import {
   setGroupAdminTool,
   updateGroupTool,
 } from "./tools/groups.js";
+import { deleteMessageTool } from "./tools/delete-message.js";
 import { getAttachmentTool } from "./tools/get-attachment.js";
 import { getMessagesTool } from "./tools/get-messages.js";
 import { listChatsTool } from "./tools/list-chats.js";
@@ -27,7 +28,7 @@ import { statusTool } from "./tools/status.js";
  * Tool groups, so a deployment can hand out a least-privileged surface.
  *
  * - `readonly`  is it healthy, which chats, what was said, what was attached
- * - `readwrite` + posting as the account, and running its groups (which also
+ * - `readwrite` + posting as the account and deleting its own posts, and running its groups (which also
  *   needs WHATSAPP_GROUP_ADMIN_ENABLED; see config.ts)
  * - `admin`     + pairing and unlinking the account
  *
@@ -66,6 +67,7 @@ const ENTRIES: Entry[] = [
   { factory: getAttachmentTool, groups: ["readonly", "readwrite", "admin"] },
   { factory: getGroupTool, groups: ["readonly", "readwrite", "admin"] },
   { factory: sendMessageTool, groups: ["readwrite", "admin"] },
+  { factory: deleteMessageTool, groups: ["readwrite", "admin"] },
   { factory: createGroupTool, groups: ["readwrite", "admin"] },
   { factory: updateGroupTool, groups: ["readwrite", "admin"] },
   { factory: addGroupMembersTool, groups: ["readwrite", "admin"] },

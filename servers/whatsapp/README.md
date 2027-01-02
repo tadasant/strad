@@ -26,6 +26,7 @@ refused past 6/minute or 60/hour) to keep the risk down, not to remove it.
 | `whatsapp_get_messages` | readonly  | the buffer, oldest first; `after` is an inclusive cursor |
 | `whatsapp_get_attachment` | readonly | one message's file: PDF text, an image block, a one-time link |
 | `whatsapp_send_message` | readwrite | posts AS the account; recorded `sent_by_bridge: true`   |
+| `whatsapp_delete_message` | readwrite | delete the account's own message for everyone, within two days |
 | `whatsapp_get_group`    | readonly  | one group live: settings, members, roles, join requests  |
 | `whatsapp_create_group` | readwrite | create and set up a group; the name is the retry key     |
 | `whatsapp_update_group` | readwrite | name, description, settings; sends only what differs     |
@@ -43,7 +44,7 @@ exactly `true`. They are listed either way.
 
 The names and shapes are a contract with Zimmer's `whatsapp` trigger, which
 polls `whatsapp_get_messages` every minute. Do not rename a tool or a field
-without changing Zimmer in step. `servers/bundle/scripts/smoke.mjs` pins the sixteen
+without changing Zimmer in step. `servers/bundle/scripts/smoke.mjs` pins the seventeen
 names against the built image.
 
 ## Environment

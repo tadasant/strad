@@ -6355,3 +6355,27 @@ public clients, and it has not been run against the live service.
 account was created" or "It is not known whether the account was created".
 
 See `HACKS.md` #210.
+
+---
+
+### 211. Deleting a WhatsApp message has met a fake only
+
+`whatsapp_delete_message` sends the author's own delete and waits for WhatsApp's
+server to answer. It is tested against a fake, and the stanza was read out of
+Baileys' source. No real account has used it.
+
+- **`accepted` is the server's answer, not each phone's.** WhatsApp says it will not
+  tell the sender when a delete did not work. A phone that keeps its copy is
+  invisible here.
+- **A delete that is sent again is not quite the same stanza.** When a phone asks for
+  one it could not decrypt, Baileys sends it again without the `edit` attribute.
+  Whether that phone then applies it is not known.
+- **The two-day limit is strad's check of WhatsApp's published rule.** What the
+  server answers to a later delete is not known, so a later one is never sent.
+- **Only a buffered message can be deleted.** One pushed out by
+  `WHATSAPP_BUFFER_MAX_MESSAGES` inside the two days has to be deleted on the phone.
+
+**How you would know.** The tool answers `accepted` and somebody in the chat can
+still read the message.
+
+See `HACKS.md` #211.
