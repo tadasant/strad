@@ -1,5 +1,5 @@
 import { extractStoreData, formatCents, type GoodEggsStoreData } from './basketState.js';
-import type { GroceryDetails } from './types.js';
+import type { CartItem, CartLineAvailability, GroceryDetails } from './types.js';
 
 /**
  * Whether Good Eggs will sell a product on the basket's delivery day, read from
@@ -157,7 +157,8 @@ export function unavailableAddMessage(
   const nowhere = listed.length > 0 && listed.every((d) => d.status !== 'available');
   const held =
     inCart > 0
-      ? `nothing was sent. Your cart still holds ${inCart}, and no more can be added for that day.`
+      ? `nothing was sent. Your cart still holds ${inCart}, and no more can be added for that day. Do not ` +
+        `count on what is in the cart arriving either: remove or replace it.`
       : 'nothing was sent and it is not in your cart.';
   const next = availability.nextAvailableDay
     ? ` It is next available on ${describeDay(availability.nextAvailableDay)}, which only ` +
@@ -170,6 +171,46 @@ export function unavailableAddMessage(
     `${name} is ${status} for ${when}, so ${held} ` +
     `Retrying will not add it.${next} Choose a substitute and tell the user it was swapped.`
   );
+}
+
+/**
+ * Whether a line already in the basket will be delivered on the basket's day.
+ * See FORK.md #16.
+ *
+ * This is the basket page's own rule: a line is drawn as available only when its
+ * product's entry for the delivery day is `available`, and everything else goes
+ * under "Not Available". So a product whose record lists other days and not this
+ * one is not available here, where `addable` leaves it undefined: an add can be
+ * sent and checked, but a cart can only report what the record says. No record
+ * at all, or no delivery day, is unknown.
+ */
+export function cartLineAvailability(
+  storeData: GoodEggsStoreData,
+  productId: string
+): CartLineAvailability {
+  const availability = productAvailabilityFromStoreData(storeData, productId);
+  const day = storeData.currentFulfillmentDay;
+  const deliveryDay = typeof day === 'string' && day ? describeDay(day) : undefined;
+  if (!availability || !deliveryDay) return { state: 'unknown', deliveryDay };
+
+  const entry = availability.onDeliveryDay;
+  if (entry?.status === 'available') {
+    return { state: 'available', deliveryDay, unitsLeft: entry.quantity };
+  }
+  return {
+    state: 'not-available',
+    deliveryDay,
+    reason: entry ? describeStatus(entry.status) : 'not offered',
+    nextAvailableDay: availability.nextAvailableDay
+      ? describeDay(availability.nextAvailableDay)
+      : undefined,
+  };
+}
+
+/** Whether the cart holds more of a line than Good Eggs lists as left that day. */
+export function isShort(item: CartItem): boolean {
+  const left = item.availability?.unitsLeft;
+  return left !== undefined && left < item.quantity;
 }
 
 /** HTML description → plain text, entities for the few characters Good Eggs escapes. */

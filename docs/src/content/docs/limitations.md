@@ -4216,7 +4216,15 @@ carries a status nobody has measured, the add is sent and the basket re-read
 decides. `get_grocery_details` reports the same
 record.
 
-See `HACKS.md` #128 and `servers/good-eggs/FORK.md` #13 and #14.
+An item can also sell out after it was added. Good Eggs keeps the line in the
+basket and leaves it out of the totals. `get_cart` reads the same record for
+every line and puts a warning above the list for each one that is not available
+on the delivery day, or that has fewer units left than the cart holds. A line
+with no record is reported as unknown. This is the stock when the cart is read.
+Nothing watches the cart between reads, so call `get_cart` again before relying
+on it.
+
+See `HACKS.md` #128 and `servers/good-eggs/FORK.md` #13, #14 and #16.
 
 ---
 

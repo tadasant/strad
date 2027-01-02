@@ -83,6 +83,8 @@ test('cartItemsFromStoreData joins basket lines to the products map', () => {
     price: '$11.98',
     imageUrl: 'https://images.goodeggs.com/tomatoes.jpg',
     subscribed: false,
+    // The fixture's product has no stock record, which is unknown, not in stock.
+    availability: { state: 'unknown', deliveryDay: 'Mon 8/24' },
   });
   assert.equal(items[1].name, 'Organic Yellow Onion');
   assert.equal(items[1].price, '$1.29');

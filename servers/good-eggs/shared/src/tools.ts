@@ -6,6 +6,7 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { ClientFactory, IGoodEggsClient } from './server.js';
+import { isShort } from './availability.js';
 import { formatCents } from './basketState.js';
 import {
   SEARCH_APP_URI,
@@ -24,6 +25,7 @@ import {
   AddFavoriteSchema,
   RemoveFavoriteSchema,
   RemoveFromCartSchema,
+  type CartItem,
 } from './types.js';
 
 // =============================================================================
@@ -206,6 +208,8 @@ renders into the page, not against the drawn markup, so "item not found in cart"
 means the basket really does not contain it. The removal itself is then verified
 by re-reading the basket.
 
+It also removes an item that has sold out since it was added.
+
 Returns confirmation of the removal, "item not found in cart", a failure if the
 item is still present afterward, or an UNVERIFIED result if the basket could not
 be read (in which case the outcome is unknown — read the cart before retrying).`;
@@ -218,7 +222,14 @@ Returns a list of all items currently in your cart, including:
 - Quantity in cart
 - Unit size (e.g., "6 count", "24 oz")
 - The line subtotal (quantity x unit price), labelled "Line subtotal"
+- Whether Good Eggs will deliver it on the basket's delivery day
 plus the basket subtotal.
+
+An item can sell out after it was added. Good Eggs keeps it in the cart but leaves
+it out of the subtotal. Those items are named in a WARNING above the list. Act on the
+warning: remove or replace the item and tell the user. Stock changes, so call
+this again right before you report the cart as ready. An item whose availability
+could not be read is reported as UNKNOWN, which does not mean in stock.
 
 The read comes from the basket state Good Eggs renders into the page, not from
 the drawn markup, so it does not depend on which basket layout the account is
@@ -228,6 +239,77 @@ If the basket cannot be read — including when the login has lapsed, where the
 page serves a readable but ANONYMOUS basket — this tool returns an ERROR. It
 never answers an unreadable basket with "your cart is empty": treat an error as
 "unknown", not as "empty", and do not infer that the user removed anything.`;
+
+// =============================================================================
+// CART AVAILABILITY (FORK.md #16)
+// =============================================================================
+
+/** A line's money, or why there is none: an unavailable line is left out of the totals. */
+function lineSubtotal(item: CartItem): string {
+  if (item.price) return item.price;
+  return item.availability?.state === 'not-available'
+    ? 'none (not counted in the basket subtotal)'
+    : 'N/A';
+}
+
+/** The per-line availability, for every line, so a missing one cannot pass as fine. */
+function lineAvailability(item: CartItem): string {
+  const a = item.availability;
+  const label = `Delivery day${a?.deliveryDay ? ` (${a.deliveryDay})` : ''}`;
+  if (a?.state === 'available') {
+    return isShort(item)
+      ? `${label}: available, but only ${a.unitsLeft} left and your cart holds ${item.quantity}`
+      : `${label}: available`;
+  }
+  if (a?.state === 'not-available') return `${label}: NOT AVAILABLE (${a.reason})`;
+  return `${label}: availability UNKNOWN`;
+}
+
+/** What has to be acted on, above the list: a long cart buries a per-line note. */
+function cartWarnings(items: CartItem[]): string {
+  const of = (count: number) =>
+    `${count} of these ${items.length} product${items.length === 1 ? '' : 's'}`;
+  const out = items.filter((item) => item.availability?.state === 'not-available');
+  const short = items.filter(isShort);
+  const unknown = items.filter((item) => (item.availability?.state ?? 'unknown') === 'unknown');
+  const blocks: string[] = [];
+
+  if (out.length > 0) {
+    blocks.push(
+      `WARNING: ${of(out.length)} ${out.length === 1 ? 'is' : 'are'} NOT AVAILABLE for your ` +
+        `delivery day (${out[0].availability?.deliveryDay}), so do not count on ` +
+        `${out.length === 1 ? 'it' : 'them'} arriving. Good Eggs keeps a sold-out item in the ` +
+        `cart. Remove or replace ${out.length === 1 ? 'it' : 'them'}, and tell the user:\n` +
+        out
+          .map((item) => {
+            const next = item.availability?.nextAvailableDay;
+            return (
+              `- ${item.name} (quantity ${item.quantity}): ${item.availability?.reason}.` +
+              (next ? ` Next available: ${next}.` : '')
+            );
+          })
+          .join('\n')
+    );
+  }
+  if (short.length > 0) {
+    blocks.push(
+      `WARNING: Good Eggs lists fewer units than your cart holds:\n` +
+        short
+          .map(
+            (item) =>
+              `- ${item.name}: only ${item.availability?.unitsLeft} left, cart holds ${item.quantity}.`
+          )
+          .join('\n')
+    );
+  }
+  if (unknown.length > 0) {
+    blocks.push(
+      `Delivery-day availability is UNKNOWN for ${of(unknown.length)}: the page did not say. ` +
+        `Do not report ${unknown.length === 1 ? 'it' : 'them'} as in stock.`
+    );
+  }
+  return blocks.map((block) => `${block}\n\n`).join('');
+}
 
 // =============================================================================
 // TOOL DEFINITIONS
@@ -934,7 +1016,7 @@ export function createRegisterTools(
                 // "Line subtotal", not "Price": every other tool's `Price:` is a
                 // per-unit price, and a 2 x $5.99 line rendered as `Price: $11.98`
                 // is read back as a unit price.
-                `${i + 1}. **${item.name}**\n   Brand: ${item.brand || 'N/A'}\n   Quantity: ${item.quantity}\n   Unit: ${item.unit || 'N/A'}\n   Line subtotal: ${item.price || 'N/A'}\n   URL: ${item.url}`
+                `${i + 1}. **${item.name}**\n   Brand: ${item.brand || 'N/A'}\n   Quantity: ${item.quantity}\n   Unit: ${item.unit || 'N/A'}\n   Line subtotal: ${lineSubtotal(item)}\n   ${lineAvailability(item)}\n   URL: ${item.url}`
             )
             .join('\n\n');
 
@@ -949,7 +1031,8 @@ export function createRegisterTools(
                 text:
                   `Your cart has ${results.length} product${results.length === 1 ? '' : 's'} ` +
                   `(${totalItems} total item${totalItems === 1 ? '' : 's'})` +
-                  `${subtotal ? `, subtotal ${subtotal}` : ''}:\n\n${formattedResults}`,
+                  `${subtotal ? `, subtotal ${subtotal}` : ''}:\n\n` +
+                  `${cartWarnings(results)}${formattedResults}`,
               },
             ],
           };

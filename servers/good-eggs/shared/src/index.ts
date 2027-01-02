@@ -94,6 +94,7 @@ export type {
   PastOrder,
   CartResult,
   CartItem,
+  CartLineAvailability,
   GoodEggsConfig,
 } from './types.js';
 
@@ -106,6 +107,7 @@ export {
   productAvailabilityFromHtml,
   groceryDetailsFromStoreData,
   unavailableAddMessage,
+  cartLineAvailability,
   describeDay,
   describeStatus,
   type DayAvailability,

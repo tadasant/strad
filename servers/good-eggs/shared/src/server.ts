@@ -338,6 +338,15 @@ export function reconcileAddResult(params: ReconcileAddParams): CartResult {
   const cartQuantity = match?.quantity ?? 0;
   const displayName = itemName && itemName !== 'Unknown item' ? itemName : match?.name || itemName;
   const delta = cartQuantity - priorQuantity;
+  // A line can be in the cart and still not be delivered: Good Eggs keeps it
+  // there after the product sells out. Every result that says the item is in the
+  // cart says that too. FORK.md #16.
+  const held = match?.availability;
+  const caution =
+    held?.state === 'not-available'
+      ? ` But it is ${held.reason} for ${held.deliveryDay}, your basket's delivery day, so do not ` +
+        `count on it arriving. Remove or replace it, and tell the user.`
+      : '';
 
   // The before-read failed, so there is no delta to reason from. Report the
   // cart quantity that IS known and decline to credit it to this call.
@@ -351,7 +360,7 @@ export function reconcileAddResult(params: ReconcileAddParams): CartResult {
         verified: true,
         message:
           `${displayName} is in your cart at quantity ${cartQuantity}. The basket could not be ` +
-          `read before this add, so whether this call is what put it there is unknown.`,
+          `read before this add, so whether this call is what put it there is unknown.${caution}`,
         itemName: displayName,
         quantity: cartQuantity,
       };
@@ -377,9 +386,9 @@ export function reconcileAddResult(params: ReconcileAddParams): CartResult {
         success: true,
         verified: true,
         message: addSent
-          ? `Successfully added ${displayName} to cart (cart now has ${cartQuantity}).`
+          ? `Successfully added ${displayName} to cart (cart now has ${cartQuantity}).${caution}`
           : `The add did not go through (${notSent}), but the cart quantity for ` +
-            `${displayName} increased to ${cartQuantity}. The add succeeded.`,
+            `${displayName} increased to ${cartQuantity}. The add succeeded.${caution}`,
         itemName: displayName,
         quantity: cartQuantity,
       };
@@ -389,7 +398,7 @@ export function reconcileAddResult(params: ReconcileAddParams): CartResult {
       verified: true,
       message:
         `Partially added: ${displayName} is now in your cart at quantity ${cartQuantity}, ` +
-        `below the requested ${requestedQuantity}. You may need to adjust the quantity.`,
+        `below the requested ${requestedQuantity}. You may need to adjust the quantity.${caution}`,
       itemName: displayName,
       quantity: cartQuantity,
     };
@@ -404,7 +413,7 @@ export function reconcileAddResult(params: ReconcileAddParams): CartResult {
       verified: true,
       message:
         `${displayName} is already in your cart at quantity ${cartQuantity}, which meets the ` +
-        `requested ${requestedQuantity}; no additional units were added.`,
+        `requested ${requestedQuantity}; no additional units were added.${caution}`,
       itemName: displayName,
       quantity: cartQuantity,
     };
@@ -418,10 +427,10 @@ export function reconcileAddResult(params: ReconcileAddParams): CartResult {
       message: addSent
         ? `Sent the add for ${displayName}, but the cart quantity did not change (still ` +
           `${cartQuantity}, below the requested ${requestedQuantity}). The add did not take ` +
-          `effect (a delivery day may need to be selected).`
+          `effect${caution ? '' : ' (a delivery day may need to be selected)'}.${caution}`
         : `The add for ${displayName} did not go through (${notSent}) and its cart quantity did ` +
           `not change (still ${cartQuantity}, below the requested ${requestedQuantity}). The ` +
-          `add did not take effect.`,
+          `add did not take effect.${caution}`,
       itemName: displayName,
       quantity: cartQuantity,
     };
@@ -1678,7 +1687,7 @@ export class GoodEggsClient implements IGoodEggsClient {
 
     // Good Eggs product ids are 24-char Mongo hex. Insisting on that shape is
     // also what makes the id safe to interpolate into a CSS selector below.
-    const productId = extractProductId(groceryUrl);
+    const productId = extractProductId(groceryUrl).toLowerCase();
     if (!PRODUCT_ID_PATTERN.test(productId)) {
       return {
         success: false,
@@ -1719,11 +1728,17 @@ export class GoodEggsClient implements IGoodEggsClient {
 
     const itemName = target.name.trim() || 'Unknown item';
 
-    // Both basket layouts tag the item's container with `data-product-id`, so
+    // Both basket layouts tag an available item's container with `data-product-id`, so
     // one selector finds it whichever one the account was bucketed into. The
     // basket page also carries recommendation tiles tagged the same way, hence
     // the search below for the container that actually holds a remove control.
-    const cardSelector = `[data-product-id="${productId}"]`;
+    //
+    // A line Good Eggs will not deliver on the basket's day is the exception. It
+    // is drawn in a separate "Not Available" section as a row with no
+    // `data-product-id`, so its product link is what identifies it. FORK.md #16.
+    const cardSelector =
+      `[data-product-id="${productId}"], ` +
+      `.unavailable-basket-item:has(a[href*="${productId}"])`;
 
     // The payload is in the served document but the CARDS are drawn by React, so
     // wait for one before probing rather than racing the first paint.
