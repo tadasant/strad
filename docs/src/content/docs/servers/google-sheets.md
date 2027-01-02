@@ -140,8 +140,8 @@ Four read:
 | Tool | What it does |
 | --- | --- |
 | `get_spreadsheet` | The map: tabs, their gids and sizes, named ranges. No cell values, so it is cheap on a large file — and it is where A1 tab names come from |
-| `get_sheet_values` | One A1 range, rendered as a table addressed with real column letters and row numbers. Takes a tab by gid, so a pasted browser URL is enough |
-| `batch_get_sheet_values` | Several ranges in one round trip |
+| `get_sheet_values` | One A1 range, rendered as a table addressed with real column letters and row numbers. Takes a tab by gid, so a pasted browser URL is enough. `include_notes` also lists the cells' [notes](#notes-on-cells) |
+| `batch_get_sheet_values` | Several ranges in one round trip. `include_notes` adds their notes, in one request more |
 | `find_in_spreadsheet` | Which cells contain a piece of text, as A1 addresses. The Sheets API has no server-side search, so this reads tabs and scans them — name the tabs when you can |
 
 Six write:
@@ -153,7 +153,7 @@ Six write:
 | `clear_sheet_values` | Empty a range, keeping its formatting |
 | `add_sheet` | Add a tab |
 | `create_spreadsheet` | Make a new spreadsheet file, optionally with named tabs and a frozen header row on each. Returns its id and URL |
-| `format_cells` | Style a list of ranges: fill and font colour, bold/italic/size/font, number format (currency, percent, a custom pattern like `$#,##0,,"M"`), alignment, wrapping, borders. Never touches a value |
+| `format_cells` | Style a list of ranges: fill and font colour, bold/italic/size/font, number format (currency, percent, a custom pattern like `$#,##0,,"M"`), alignment, wrapping, borders. Also sets or removes a cell's [note](#notes-on-cells). Never touches a value |
 
 One external, on the `-rw-external` tier only:
 
@@ -170,7 +170,7 @@ the file, so a failure leaves nothing half-built — but a timed-out call that i
 retried can leave two files, so look before retrying. See
 [limitations](/limitations/#104-a-new-spreadsheet-lands-in-the-drive-root-shared-with-no-one).
 
-`format_cells` takes a list of `{ range, format }` and sends them all in one
+`format_cells` takes a list of `{ range, format?, note? }` and sends them all in one
 `spreadsheets.batchUpdate`, so a sheet is styled whole or not at all, and a range
 that names no tab is refused rather than landed on the first one. Only the keys a
 format gives are written — the request's `fields` mask names exactly them — so a
@@ -181,6 +181,43 @@ tabs, rows and protected ranges, and the gateway's tool policy can allow or deny
 a tool but cannot inspect what is inside one. Column widths, merged cells and
 conditional formatting are not reachable. It needs the same
 `https://www.googleapis.com/auth/spreadsheets` scope as every other write.
+
+### Notes on cells
+
+A note is the text Sheets shows when you hover over a cell, marked by a small
+triangle in its corner. An agent that edits a sheet can leave one on each cell it
+changed, saying where the number came from.
+
+Writing one is a `note` on a `format_cells` entry, with or without a `format`:
+
+```json
+{
+  "spreadsheet_id": "1Bxi…",
+  "formats": [
+    { "range": "'Offer A'!B7", "note": "Sum of B2:B6" },
+    { "range": "'Offer A'!C7", "note": "Typed in from the signed offer" }
+  ]
+}
+```
+
+- **The value and the format are left alone.** Each note is its own `repeatCell`
+  whose `fields` mask is `note` and nothing else.
+- **A note replaces the one already there**, and `""` removes it. Read first when
+  someone else may have written one: `include_notes: true` on `get_sheet_values` or
+  `batch_get_sheet_values` lists every note in the range by cell address. It is also
+  how to confirm a write.
+- **A note goes on every cell of its range**, so different text per cell is one
+  entry per cell, all in one call. A range with no end (`C:C`, `3:3`, a whole tab)
+  or of more than 1,000 cells is refused, because a slip there would replace every
+  note in the column.
+
+It is a parameter on a tool that exists rather than a tool of its own, so a `-rw`
+slug whose `tools:` list names `format_cells` can write notes with no config change.
+It needs no wider scope in either direction.
+
+**A note is not a comment.** A comment is a thread: it has an author, people can
+reply to it, and posting one can email them. No tool here reads or writes comments,
+and `include_notes` does not list them.
 
 There is no tool that deletes a tab: adding is recoverable and deleting is not,
 so it is left out on purpose. Nor is there one that deletes or moves a
@@ -343,6 +380,7 @@ the two reads are not equivalent:
 | `UNFORMATTED_VALUE` | The stored number | The stored number, the same way |
 | Named ranges | Reported | Empty; an `.xlsx`'s defined names are formulas, not grid ranges |
 | `gid` | The Sheets gid | The workbook's own sheet id — stable in the file, and what `sheet_gid` resolves |
+| Notes | Listed under `include_notes` | Not read, and the result says so |
 | Writes | All the write tools | **None.** The five that edit a file refuse and name the conversion |
 | Size | Read a range at a time | Read whole: 20MB and 500,000 cells, refused past that |
 

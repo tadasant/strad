@@ -5,6 +5,7 @@ import { parseSpreadsheetId, parseSheetGid } from '../utils/parse-spreadsheet-id
 import {
   BORDER_STYLES,
   HORIZONTAL_ALIGNMENTS,
+  MAX_NOTE_CELLS,
   NUMBER_FORMAT_TYPES,
   VERTICAL_ALIGNMENTS,
   WRAP_STRATEGIES,
@@ -21,7 +22,7 @@ const PARAM_DESCRIPTIONS = {
     "A range that names its own tab (\"'Offer A'!B2:D20\") ignores it. A pasted URL's #gid= " +
     'counts as this.',
   formats:
-    'What to style, as a list of { range, format }. All of them are applied in ONE request: ' +
+    'What to set, as a list of { range, format?, note? }. All of them are applied in ONE request: ' +
     'every entry lands, or none does. Later entries win where ranges overlap.',
   range:
     "An A1 range, naming its tab unless sheet_gid is given: \"'Offer A'!B2:D20\", " +
@@ -29,7 +30,14 @@ const PARAM_DESCRIPTIONS = {
     '"Summary" (the whole tab).',
   format:
     'The formatting to set. Only the keys given are changed; everything else about the ' +
-    'cells — values, and formatting not named here — stays as it is.',
+    'cells — values, and formatting not named here — stays as it is. Optional when the ' +
+    'entry has a note.',
+  note:
+    'A note for the cell: the text shown on hover, marked by a small corner triangle. ' +
+    'REPLACES any note already there (read it first with include_notes on get_sheet_values); ' +
+    '"" removes it. The value and formatting are left alone. It goes on EVERY cell of the ' +
+    `range, so give one entry per cell for different text. Needs a range with an end (C5, ` +
+    `C5:C9, not C:C) of at most ${MAX_NOTE_CELLS} cells.`,
 } as const;
 
 const hexColor = z
@@ -84,7 +92,8 @@ export const FormatCellsSchema = z.object({
       z
         .object({
           range: z.string().trim().min(1).describe(PARAM_DESCRIPTIONS.range),
-          format: formatSchema.describe(PARAM_DESCRIPTIONS.format),
+          format: formatSchema.optional().describe(PARAM_DESCRIPTIONS.format),
+          note: z.string().optional().describe(PARAM_DESCRIPTIONS.note),
         })
         .strict()
     )
@@ -93,9 +102,9 @@ export const FormatCellsSchema = z.object({
     .describe(PARAM_DESCRIPTIONS.formats),
 });
 
-const TOOL_DESCRIPTION = `Style cells in a spreadsheet: fill colour, bold/italic/font, number format (currency, percent, custom patterns), alignment, wrapping and borders. Values are never touched.
+const TOOL_DESCRIPTION = `Style cells in a spreadsheet: fill colour, bold/italic/font, number format (currency, percent, custom patterns), alignment, wrapping and borders. Also sets a NOTE on a cell, the hover text that explains it. Values are never touched.
 
-Give a list of { range, format }, so a whole sheet styles in one call. Every entry is applied in ONE request — all land or none do. In each format, only the keys you give change; a cell's other formatting stays.
+Give a list of { range, format?, note? }, so a whole sheet styles in one call; each entry needs a format, a note or both. Every entry is applied in ONE request — all land or none do. In each format, only the keys you give change; a cell's other formatting stays.
 
 **format keys** (all optional; give at least one):
 - background_color, text_color: hex, "#1a73e8" or "#fff"
@@ -115,26 +124,31 @@ Give a list of { range, format }, so a whole sheet styles in one call. Every ent
   named on its own overrides them. style: SOLID, SOLID_MEDIUM, SOLID_THICK, DASHED, DOTTED,
   DOUBLE, or NONE to remove that border. color defaults to black. Unnamed sides are left as they are.
 
+**note:** text for every cell of the entry's range, so use one entry per cell to say something different on each. It REPLACES a note already there: get_sheet_values with include_notes shows what is there, and reads back what you wrote. "" removes the note. A note is not a comment thread: nobody is notified and nobody can reply.
+
 **Example:**
 { "spreadsheet_id": "1Bxi…", "formats": [
   { "range": "'Offer A'!A1:F1", "format": { "background_color": "#1f4e79", "text_color": "#fff", "bold": true, "horizontal_alignment": "CENTER" } },
   { "range": "'Offer A'!B2:D20", "format": { "number_format": { "type": "CURRENCY", "pattern": "$#,##0" } } },
-  { "range": "'Offer A'!A1:F20", "format": { "borders": { "outer": { "style": "SOLID_MEDIUM" }, "inner": { "style": "SOLID", "color": "#d9d9d9" } } } }
+  { "range": "'Offer A'!A1:F20", "format": { "borders": { "outer": { "style": "SOLID_MEDIUM" }, "inner": { "style": "SOLID", "color": "#d9d9d9" } } } },
+  { "range": "'Offer A'!B7", "note": "Sum of B2:B6" }
 ] }
 
 **Returns:**
-Formatted 3 ranges in 1Bxi… (3 requests).
+Formatted 4 ranges in 1Bxi… (4 requests).
 - 'Offer A'!A1:F1 — backgroundColor, backgroundColorStyle, textFormat.foregroundColor, …
 - 'Offer A'!B2:D20 — numberFormat
 - 'Offer A'!A1:F20 — borders.top, borders.bottom, …
+- 'Offer A'!B7 — note
 
 **Use cases:**
 - A header row: dark fill, white bold text, centred
 - Dollar, percent and multiple columns shown as "$1,250,000", "12.5%", "2.5x" instead of raw numbers
 - Banding or highlighting rows that need attention
 - Boxing a table with an outer border and light inner gridlines
+- Leaving a short note on each cell you changed, saying how you got the number
 
-Nothing here clears a property back to "unset"; to undo a style, set a neutral value — bold false, background_color "#ffffff" (a white fill), a border style NONE, number_format { "type": "NUMBER" }. Tab titles match ignoring case. Column widths, merged cells and conditional formatting are not reachable here. An uploaded .xlsx is refused; it must be saved as a Google Sheet first.`;
+Nothing here clears a format property back to "unset"; to undo a style, set a neutral value — bold false, background_color "#ffffff" (a white fill), a border style NONE, number_format { "type": "NUMBER" }. Tab titles match ignoring case. Column widths, merged cells and conditional formatting are not reachable here. An uploaded .xlsx is refused; it must be saved as a Google Sheet first.`;
 
 /** A refused argument reads as a sentence per issue, not as Zod's JSON dump. */
 function describeError(error: unknown): string {
@@ -214,8 +228,9 @@ export function formatCellsTool(_server: Server, clientFactory: ClientFactory) {
                   },
                 },
               },
+              note: { type: 'string', description: PARAM_DESCRIPTIONS.note },
             },
-            required: ['range', 'format'],
+            required: ['range'],
           },
         },
       },

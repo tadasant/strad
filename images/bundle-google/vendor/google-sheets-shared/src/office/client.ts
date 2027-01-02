@@ -23,6 +23,7 @@ import type {
 } from '../google-sheets-client/lib/values.js';
 import type { CreateSpreadsheetRequest } from '../google-sheets-client/lib/create-spreadsheet.js';
 import type { FormatEntry, FormatCellsResult } from '../google-sheets-client/lib/format-cells.js';
+import type { CellNote } from '../google-sheets-client/lib/notes.js';
 import type {
   CreatePermissionOptions,
   DrivePermission,
@@ -80,6 +81,15 @@ class OfficeAwareClient implements IGoogleSheetsClient {
       async () =>
         workbookBatchValueRanges(spreadsheetId, await this.office.load(spreadsheetId), ranges, options)
     );
+  }
+
+  /**
+   * Straight through, with no Office half: the workbook parser keeps no notes.
+   * The read tools ask only after a values read that did NOT come from an Office
+   * file, and say so when one did.
+   */
+  getNotes(spreadsheetId: string, ranges: string[]): Promise<CellNote[]> {
+    return this.sheets.getNotes(spreadsheetId, ranges);
   }
 
   updateValues(

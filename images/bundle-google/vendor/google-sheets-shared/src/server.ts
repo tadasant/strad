@@ -7,6 +7,7 @@ import type { Spreadsheet, SheetProperties, ValueRange, BatchGetValuesResponse }
 import type { ReadValuesOptions, ValueInputOption } from './google-sheets-client/lib/values.js';
 import type { CreateSpreadsheetRequest } from './google-sheets-client/lib/create-spreadsheet.js';
 import type { FormatEntry, FormatCellsResult } from './google-sheets-client/lib/format-cells.js';
+import type { CellNote } from './google-sheets-client/lib/notes.js';
 import type {
   CreatePermissionOptions,
   DrivePermission,
@@ -115,6 +116,8 @@ export interface IGoogleSheetsClient {
     ranges: string[],
     options?: ReadValuesOptions
   ): Promise<BatchGetValuesResponse>;
+  /** The notes on the cells of some ranges. Native spreadsheets only. */
+  getNotes(spreadsheetId: string, ranges: string[]): Promise<CellNote[]>;
   updateValues(
     spreadsheetId: string,
     range: string,
@@ -299,6 +302,11 @@ class OAuthGoogleSheetsClient implements IGoogleSheetsClient {
   ): Promise<BatchGetValuesResponse> {
     const { batchGetValues } = await import('./google-sheets-client/lib/values.js');
     return this.withAuth((headers) => batchGetValues(headers, spreadsheetId, ranges, options));
+  }
+
+  async getNotes(spreadsheetId: string, ranges: string[]): Promise<CellNote[]> {
+    const { getNotes } = await import('./google-sheets-client/lib/notes.js');
+    return this.withAuth((headers) => getNotes(headers, spreadsheetId, ranges));
   }
 
   async updateValues(
