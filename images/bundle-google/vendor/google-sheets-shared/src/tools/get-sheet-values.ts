@@ -4,6 +4,7 @@ import type { ClientFactory } from '../server.js';
 import { parseSpreadsheetId } from '../utils/parse-spreadsheet-id.js';
 import { intendedSheetGid, resolveRange } from '../utils/resolve-range.js';
 import { renderValueRange } from '../utils/format-values.js';
+import { OFFICE_NOTES_UNREAD, renderNotes } from '../utils/format-notes.js';
 import { officeNote } from '../office/to-sheets.js';
 import { logError } from '../logging.js';
 
@@ -24,6 +25,9 @@ const PARAM_DESCRIPTIONS = {
   format:
     'Output shape. "table" (default) renders a markdown table addressed with real A1 ' +
     'column letters and row numbers. "json" returns the raw API valueRange.',
+  include_notes:
+    'Also return the notes on these cells (the hover text, not comment threads), each with ' +
+    'its A1 address. Default false. Costs one extra request.',
 } as const;
 
 export const GetSheetValuesSchema = z.object({
@@ -35,6 +39,7 @@ export const GetSheetValuesSchema = z.object({
     .optional()
     .describe(PARAM_DESCRIPTIONS.value_render_option),
   format: z.enum(['table', 'json']).optional().describe(PARAM_DESCRIPTIONS.format),
+  include_notes: z.boolean().optional().describe(PARAM_DESCRIPTIONS.include_notes),
 });
 
 const TOOL_DESCRIPTION = `Read the cells of one range of a spreadsheet.
@@ -45,6 +50,7 @@ const TOOL_DESCRIPTION = `Read the cells of one range of a spreadsheet.
 - sheet_gid: tab by gid, instead of naming it in range
 - value_render_option: FORMATTED_VALUE (default) | UNFORMATTED_VALUE | FORMULA
 - format: "table" (default) | "json"
+- include_notes: true to also list the notes on these cells. format_cells sets them
 
 **Returns:** the cells, addressed the way the spreadsheet is — column letters
 across the top and real row numbers down the side, so a cell you want to change
@@ -79,6 +85,7 @@ export function getSheetValuesTool(_server: Server, clientFactory: ClientFactory
           enum: ['table', 'json'],
           description: PARAM_DESCRIPTIONS.format,
         },
+        include_notes: { type: 'boolean', description: PARAM_DESCRIPTIONS.include_notes },
       },
       required: ['spreadsheet_id'],
     },
@@ -99,13 +106,28 @@ export function getSheetValuesTool(_server: Server, clientFactory: ClientFactory
           valueRenderOption: parsed.value_render_option,
         });
 
+        // The range Google echoed is the one the values came from, so the notes
+        // are read from exactly the same cells.
+        const notes =
+          parsed.include_notes && !valueRange.officeSource
+            ? await client.getNotes(spreadsheetId, [valueRange.range ?? range])
+            : undefined;
+        const notesUnread = parsed.include_notes && !notes;
+
         if (parsed.format === 'json') {
-          return { content: [{ type: 'text', text: JSON.stringify(valueRange, null, 2) }] };
+          const payload = {
+            ...valueRange,
+            ...(notes ? { notes } : {}),
+            ...(notesUnread ? { notesUnread: OFFICE_NOTES_UNREAD } : {}),
+          };
+          return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] };
         }
 
         const rendered = renderValueRange(valueRange);
         let output = `**Range:** ${valueRange.range ?? range}\n\n`;
         output += rendered.text;
+        if (notes) output += renderNotes(notes);
+        if (notesUnread) output += `\n\n_${OFFICE_NOTES_UNREAD}_`;
         output += officeNote(valueRange.officeSource);
 
         return { content: [{ type: 'text', text: output }] };

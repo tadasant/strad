@@ -70,11 +70,21 @@ export interface CellFormat {
   borders?: Partial<Record<BorderSide | 'outer' | 'inner', BorderSpec>>;
 }
 
+/** A `format`, a `note`, or both. */
 export interface FormatEntry {
   /** A1, naming its tab unless `defaultSheetId` is given: `'Offer A'!B2:D20`. */
   range: string;
-  format: CellFormat;
+  format?: CellFormat;
+  /** Put on every cell of the range, replacing any note there. `''` removes it. */
+  note?: string;
 }
+
+/**
+ * The most cells one entry's note may land on. `repeatCell` copies it to every
+ * cell of the range, so a slip that is harmless for a style — `C:C` for `C5` —
+ * would replace every note in a column.
+ */
+export const MAX_NOTE_CELLS = 1000;
 
 /** What one entry turned into: the range it hit, and the fields it set. */
 export interface AppliedFormat {
@@ -189,11 +199,14 @@ export function buildFormatRequests(
     }
 
     const range = toGridRange(tab!.sheetId, parsed);
-    const { cell, fields } = cellFormat(entry.format, where);
-    const borders = updateBorders(range, entry.format.borders, where);
+    const { cell, fields } = cellFormat(entry.format ?? {}, where);
+    const borders = updateBorders(range, entry.format?.borders, where);
+    const note = entry.note === undefined ? undefined : noteRequest(range, entry.note, where);
 
-    if (fields.length === 0 && !borders) {
-      throw new Error(`${where} sets no formatting. Give it at least one property.`);
+    if (fields.length === 0 && !borders && !note) {
+      throw new Error(
+        `${where} sets no formatting and no note. Give it a note, or at least one format property.`
+      );
     }
     if (fields.length > 0) {
       requests.push({
@@ -201,10 +214,15 @@ export function buildFormatRequests(
       });
     }
     if (borders) requests.push({ updateBorders: borders.request });
+    if (note) requests.push(note);
 
     applied.push({
       range: sheetRange(tab!.title, cells || undefined),
-      fields: [...fields.map((f) => f.replace(/^userEnteredFormat\./, '')), ...(borders?.sides ?? [])],
+      fields: [
+        ...fields.map((f) => f.replace(/^userEnteredFormat\./, '')),
+        ...(borders?.sides ?? []),
+        ...(note ? [entry.note === '' ? 'note removed' : 'note'] : []),
+      ],
     });
   });
 
@@ -231,6 +249,29 @@ function toGridRange(sheetId: number, parsed: ReturnType<typeof parseA1Range>): 
     range.startColumnIndex = start.column;
   }
   return range;
+}
+
+/**
+ * A `repeatCell` whose mask is `note` and nothing else, which is what leaves the
+ * cell's value and format alone. With the mask naming it and the cell not
+ * carrying it, the API clears the note.
+ */
+function noteRequest(range: GridRange, note: string, where: string): Record<string, unknown> {
+  const { startRowIndex, endRowIndex, startColumnIndex, endColumnIndex } = range;
+  if (endRowIndex === undefined || endColumnIndex === undefined) {
+    throw new Error(
+      `${where}: a note goes on every cell of its range, so the range must have an end. ` +
+        'Name the cells, like C5 or C5:C9.'
+    );
+  }
+  const cells = (endRowIndex - startRowIndex!) * (endColumnIndex - startColumnIndex!);
+  if (cells > MAX_NOTE_CELLS) {
+    throw new Error(
+      `${where}: a note goes on every cell of its range, and this one has ${cells}. ` +
+        `The limit is ${MAX_NOTE_CELLS}.`
+    );
+  }
+  return { repeatCell: { range, cell: note === '' ? {} : { note }, fields: 'note' } };
 }
 
 /** `#1a73e8` or `#fff` to the API's 0..1 floats. */

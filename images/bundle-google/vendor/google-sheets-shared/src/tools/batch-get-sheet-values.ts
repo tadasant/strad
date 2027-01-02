@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ClientFactory } from '../server.js';
 import { parseSpreadsheetId } from '../utils/parse-spreadsheet-id.js';
 import { renderValueRange } from '../utils/format-values.js';
+import { OFFICE_NOTES_UNREAD, renderNotes } from '../utils/format-notes.js';
 import { officeNote } from '../office/to-sheets.js';
 import { logError } from '../logging.js';
 
@@ -13,6 +14,9 @@ const PARAM_DESCRIPTIONS = {
     'tab, since they may be different tabs.',
   value_render_option:
     'How cells are rendered: FORMATTED_VALUE (default), UNFORMATTED_VALUE, or FORMULA.',
+  include_notes:
+    'Also return the notes on these cells (the hover text, not comment threads), each with ' +
+    'its A1 address. Default false. Costs one extra request, however many ranges.',
 } as const;
 
 export const BatchGetSheetValuesSchema = z.object({
@@ -22,6 +26,7 @@ export const BatchGetSheetValuesSchema = z.object({
     .enum(['FORMATTED_VALUE', 'UNFORMATTED_VALUE', 'FORMULA'])
     .optional()
     .describe(PARAM_DESCRIPTIONS.value_render_option),
+  include_notes: z.boolean().optional().describe(PARAM_DESCRIPTIONS.include_notes),
 });
 
 const TOOL_DESCRIPTION = `Read several ranges of one spreadsheet in a single call.
@@ -33,6 +38,7 @@ you need — one HTTP round trip and one consistent read, rather than N.
 - spreadsheet_id: ID or full Sheets URL (required)
 - ranges: array of A1 ranges, each naming its tab (required)
 - value_render_option: FORMATTED_VALUE (default) | UNFORMATTED_VALUE | FORMULA
+- include_notes: true to also list the notes on these cells, after the tables
 
 **Returns:** one addressed table per range, in the order requested. Each range is
 truncated independently and says so.
@@ -59,6 +65,7 @@ export function batchGetSheetValuesTool(_server: Server, clientFactory: ClientFa
           enum: ['FORMATTED_VALUE', 'UNFORMATTED_VALUE', 'FORMULA'],
           description: PARAM_DESCRIPTIONS.value_render_option,
         },
+        include_notes: { type: 'boolean', description: PARAM_DESCRIPTIONS.include_notes },
       },
       required: ['spreadsheet_id', 'ranges'],
     },
@@ -77,6 +84,16 @@ export function batchGetSheetValuesTool(_server: Server, clientFactory: ClientFa
         for (const valueRange of valueRanges) {
           const rendered = renderValueRange(valueRange);
           output += `\n## ${valueRange.range ?? '(unnamed range)'}\n\n${rendered.text}\n`;
+        }
+        if (parsed.include_notes) {
+          output += response.officeSource
+            ? `\n_${OFFICE_NOTES_UNREAD}_\n`
+            : renderNotes(
+                await client.getNotes(
+                  spreadsheetId,
+                  valueRanges.map((valueRange, i) => valueRange.range ?? parsed.ranges[i])
+                )
+              ).slice(1);
         }
         output += officeNote(response.officeSource);
 
